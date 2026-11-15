@@ -121,8 +121,8 @@ make format        # writes
 make format-check  # dry-run
 ```
 
-- Build guide: [docs/getting-started/index.md#build-from-source-any-platform](docs/getting-started/index.md#build-from-source-any-platform)
-- Backend guides: [docs/backends/index.md](docs/backends/index.md)
+- [Build guide](docs/getting-started/index.md#build-from-source-any-platform)
+- [Backend guides](docs/backends/index.md)
 - Toolchains off PATH: oneAPI icpx/icx via `source /opt/intel/oneapi/setvars.sh`, nvcc /opt/cuda/bin, hipcc /opt/rocm/bin. Run scripts/dev/toolchain-probe.sh before any `no <toolchain>` / `not compiled` claim; paste its output.
 
 ## 3. Coding standards
@@ -147,9 +147,8 @@ make format-check  # dry-run
 
 ## 7. Release
 
-- `release-please` triggers on pushes to `master`. 0.x line restarted at `0.1.0` ([ADR-3292](docs/adr/3292-release-line-restart-0x.md)); pre-1.0 breaking = minor bump; release candidates only for 1.0.0.
-- Milestone map: [docs/development/release.md#release-map](docs/development/release.md#release-map).
-- Stage definitions and gate rules: [docs/development/agent-reference.md#release-stages](docs/development/agent-reference.md#release-stages).
+- `release-please` (`master`): 0.x from `0.1.0` ([ADR-3292](docs/adr/3292-release-line-restart-0x.md)); pre-1.0 `!` = minor; RCs 1.0.0 only. `release-please-config.json`, `.release-please-manifest.json` -> [release-line-invariants](scripts/release/AGENTS.d/release-line-invariants.md).
+- [Milestone map](docs/development/release.md#release-map); [stages + gates](docs/development/agent-reference.md#release-stages).
 
 ## 8. Hard rules and invariants
 
@@ -160,7 +159,7 @@ make format-check  # dry-run
 
 ## 9. Reference documentation
 
-- Full reference material: [docs/development/agent-reference.md](docs/development/agent-reference.md) (repository layout, skills table, golden detail, release stages).
+- [Full reference material](docs/development/agent-reference.md) (repository layout, skills table, golden detail, release stages).
 - Read before changing workspace setup or handing off a change: [docs/development/ide-setup.md](docs/development/ide-setup.md) (workspace defaults) and [docs/development/agent-reference.md#agent-integration-contract](docs/development/agent-reference.md#agent-integration-contract) (agent integrations and hand-off).
 
 ## 10. Interaction style
