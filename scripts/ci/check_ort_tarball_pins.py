@@ -1141,11 +1141,15 @@ def _check_nuget_download(
         return []
     raw_packages = NUGET_ADDRESS_RE.findall(line)
     if not raw_packages:
-        return []
+        return (
+            [f"{path}:{idx + 1}: ONNX Runtime download must use helper"]
+            if ORT_PACKAGE_RE.search(line)
+            else []
+        )
     if len(raw_packages) > MAX_COMMAND_LINES:
         return [f"{path}:{idx + 1}: NuGet address limit exceeded"]
     packages = [pkg.replace('"', "").replace("'", "") for pkg in raw_packages[:MAX_COMMAND_LINES]]
-    if any(ORT_PACKAGE_RE.search(pkg) for pkg in packages):
+    if any(ORT_PACKAGE_RE.search(pkg) for pkg in packages[:MAX_COMMAND_LINES]):
         return [f"{path}:{idx + 1}: ONNX Runtime download must use helper"]
     dynamic = [
         pkg for pkg in packages[:MAX_COMMAND_LINES] if not re.fullmatch(r"[A-Za-z0-9_.-]+", pkg)

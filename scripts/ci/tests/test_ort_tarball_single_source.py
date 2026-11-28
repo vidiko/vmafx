@@ -2056,6 +2056,41 @@ class TestOrtGuard(unittest.TestCase):
                 workflow.write_text(text, encoding="utf-8")
                 self.assertEqual(guard.check_tarball_pins(files=[workflow]), (1, expected))
 
+    def test_ort_package_from_non_nuget_host_refused(self) -> None:
+        """Refuse direct ONNX Runtime downloads from non-NuGet hosts while allowing other files."""
+        workflow = Path(self.temp.name) / "mirror.yml"
+        container = Path(self.temp.name) / "Containerfile"
+        step_head = "jobs:\n  build:\n    steps:\n      - run: "
+        cases: tuple[tuple[Path, str, tuple[int, list[str]]], ...] = (
+            (
+                workflow,
+                step_head
+                + "curl -fsSLO https://mirror.example/microsoft.ml.onnxruntime.1.30.0.nupkg\n",
+                (1, [f"{workflow}:4: ONNX Runtime download must use helper"]),
+            ),
+            (
+                container,
+                "FROM ubuntu:24.04\n"
+                "RUN curl -fsSLO https://mirror.example/microsoft.ml.onnxruntime.1.30.0.nupkg\n",
+                (1, [f"{container}:2: ONNX Runtime download must use helper"]),
+            ),
+            (
+                workflow,
+                step_head
+                + 'curl -fsSLO "https://mirror.example/microsoft.ml.onnxruntime.1.30.0.nupkg"\n',
+                (1, [f"{workflow}:4: ONNX Runtime download must use helper"]),
+            ),
+            (
+                workflow,
+                step_head + "curl -fsSLO https://mirror.example/other.pkg.1.0.nupkg\n",
+                (0, []),
+            ),
+        )
+        for target, text, expected in cases[: guard.MAX_COMMAND_LINES]:
+            with self.subTest(target=target.name, text=text):
+                target.write_text(text, encoding="utf-8")
+                self.assertEqual(guard.check_tarball_pins(files=[target]), expected)
+
     def test_workflow_continuation_indentation_and_token_gluing(self) -> None:
         """Preserve deeper continuation indentation in `run: |` while keeping base-indent gluing."""
         workflow = Path(self.temp.name) / "continuation_indent.yml"
