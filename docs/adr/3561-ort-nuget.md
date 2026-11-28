@@ -51,6 +51,10 @@ Replace `1.30.0` with the version to measure.
 - The installer includes both upstream licence notices under its prefix.
 - `scripts/ci/check_ort_tarball_pins.py` verifies that every workflow step
   calling the helper names a pinned `ORT_VERSION` for its package.
+- Workflow steps checked by `scripts/ci/check_ort_tarball_pins.py` accept
+  dynamic bindings only from a step `env:` key, trust a `#` comment boundary
+  before an ONNX Runtime marker only on a simple line, and join backslash
+  continuations before marker checks.
 - The development container uses the same installer; the guard checks tracked
   container files for old sources, direct NuGet downloads, and helper version
   pins, refusing addresses split across `RUN` or `ADD` continuations with

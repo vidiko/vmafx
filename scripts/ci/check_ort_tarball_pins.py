@@ -36,12 +36,20 @@ WORKFLOW_BOUNDARY_RE = re.compile(
     r"""`(?:\\.|[^`\\]++)*`|\$\([^()]*\)|\$\{[^}]*\}|"""
     r"""(?P<stop>\|\||[;|]|&&|(?<![<>])&(?!>)|(?<!\S)\#.*|\Z)"""
 )
-STEP_RUN_KEY_RE = re.compile(r"^\s*(?:-\s+)?run:(?:\s|$)")
-STEP_ENV_HEADER_RE = re.compile(r"^\s*env:\s*$")
+STEP_ITEM_PREFIX_RE = re.compile(r"^(\s*)-(?=\s|$)")
+RUN_BLOCK_SCALAR_RE = re.compile(r"^run:\s*[|>](?:[+-]?[1-9]?|[1-9]?[+-]?)\s*$")
 YAML_BINDING_RE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*):\s+(.+?)\s*$")
-SHELL_BINDING_RE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.+?)\s*$")
 CONTAINER_BINDING_RE = re.compile(r"^\s*(?:ARG|ENV)\s+([A-Za-z_][A-Za-z0-9_]*)=(.+?)\s*$")
 LITERAL_BINDING_RE = re.compile(r"""(["']?)([A-Za-z0-9_.+-]+)\1(?:\s+#.*)?""")
+GUARDED_COMMENT_MARKERS: tuple[str, ...] = (
+    "ort_nuget_install.py",
+    "api.nuget.org",
+    "nuget.org/api/v2/package",
+    "onnxruntime/releases/download",
+    "microsoft.ml.onnxruntime",
+)
+UNPROVABLE_COMMENT_PREFIX_CHARS: frozenset[str] = frozenset({"'", '"', "`", "$", "\\"})
+COMMENT_BOUNDARY_FINDING = "comment boundary before ONNX Runtime marker not provable"
 HELPER_FLAGS: frozenset[str] = frozenset(
     {
         "--package",
@@ -151,6 +159,18 @@ def _find_workflow_block(lines: list[str], site_idx: int) -> tuple[int, int]:
     return start_idx, end_idx
 
 
+def _continues_line(text: str) -> bool:
+    """Return True when text ends with an odd number of backslashes."""
+    return (len(text) - len(text.rstrip("\\"))) % 2 == 1
+
+
+def _append_continued_part(parts: list[str], text: str, allow_more: bool) -> bool:
+    """Append text without its continuation backslash and return whether it continues."""
+    continues = _continues_line(text)
+    parts.append(text[:-1] if continues else text)
+    return continues and allow_more
+
+
 def _container_instruction(
     lines: list[str], site_idx: int
 ) -> tuple[int, int, str | None, str | None]:
@@ -160,7 +180,7 @@ def _container_instruction(
         stripped = lines[j].strip()
         if not stripped or stripped.startswith("#"):
             continue
-        if not stripped.endswith("\\"):
+        if not _continues_line(stripped):
             break
         start_idx = j
 
@@ -171,8 +191,7 @@ def _container_instruction(
         stripped = lines[idx].strip()
         if idx > start_idx and (not stripped or stripped.startswith("#")):
             continue
-        parts.append(stripped.rstrip("\\"))
-        if not stripped.endswith("\\"):
+        if not _append_continued_part(parts, stripped, True):
             return start_idx, end_idx, " ".join(parts), "".join(parts)
     return start_idx, end_idx, None, None
 
@@ -357,69 +376,217 @@ def _strip_workflow_comment(line: str) -> str:
     return line
 
 
-def _extract_allowed_binding(
-    clean_line: str,
-    name: str,
-    in_run: bool,
-    before_site: bool,
-    prev_continues: bool,
-    is_workflow: bool,
-) -> str | None:
-    """Return literal binding value when clean_line is an allowed single binding site."""
-    if prev_continues:
-        return None
-    if not is_workflow:
-        match = CONTAINER_BINDING_RE.fullmatch(clean_line)
-    elif in_run:
-        match = SHELL_BINDING_RE.fullmatch(clean_line) if before_site else None
-    else:
-        match = YAML_BINDING_RE.fullmatch(clean_line)
+def _check_workflow_comment_boundary(line: str) -> tuple[str, bool]:
+    """Strip a workflow comment and report whether the `#` boundary is provable."""
+    head = _strip_workflow_comment(line)
+    if len(head) == len(line):
+        return line, True
+    tail = line[len(head) :].lower()
+    if not any(marker in tail for marker in GUARDED_COMMENT_MARKERS):
+        return head, True
+    provable = not any(ch in head for ch in UNPROVABLE_COMMENT_PREFIX_CHARS)
+    return head, provable
+
+
+def _advance_past_continuations(lines: list[str], idx: int, step_end_idx: int) -> int:
+    """Return the final physical line index of an over-limit continuation."""
+    end_idx = idx
+    for pos in range(idx, min(step_end_idx + 1, idx + MAX_STEP_LINES)):
+        end_idx = pos
+        if not _continues_line(lines[pos]) or pos == step_end_idx:
+            break
+    return end_idx
+
+
+def _workflow_logical_line(
+    lines: list[str], start_idx: int, step_end_idx: int
+) -> tuple[int, str | None, str | None]:
+    """Join backslash-continued workflow lines starting at start_idx."""
+    first = lines[start_idx].lstrip()
+    if first.startswith("#"):
+        return start_idx, first, first
+    parts: list[str] = []
+    simple_prefix = True
+    limit = min(step_end_idx + 1, start_idx + MAX_COMMAND_LINES)
+    for idx in range(start_idx, limit):
+        raw = lines[idx].lstrip()
+        head = _strip_workflow_comment(raw) if simple_prefix else raw
+        if len(head) < len(raw) and not any(ch in head for ch in UNPROVABLE_COMMENT_PREFIX_CHARS):
+            parts.append(head)
+            return idx, " ".join(parts), "".join(parts)
+        simple_prefix = simple_prefix and not any(
+            ch in raw for ch in UNPROVABLE_COMMENT_PREFIX_CHARS
+        )
+        if not _append_continued_part(parts, raw, idx < step_end_idx):
+            return idx, " ".join(parts), "".join(parts)
+    return _advance_past_continuations(lines, limit, step_end_idx), None, None
+
+
+def _extract_literal_binding(match: re.Match[str] | None, name: str) -> str | None:
+    """Return literal binding value when match binds name to an allow-listed literal."""
     if match is None or match.group(1) != name:
         return None
     literal = LITERAL_BINDING_RE.fullmatch(match.group(2))
     return literal.group(2) if literal else None
 
 
-def _next_run_state(clean_line: str, in_run: bool, is_workflow: bool) -> bool:
-    """Track whether subsequent workflow step lines belong to a run: block."""
-    if not is_workflow:
+def _normalize_step_first_line(line: str) -> str:
+    """Replace a leading YAML sequence `-` with a space to align step keys."""
+    match = STEP_ITEM_PREFIX_RE.match(line)
+    if match is None:
+        return line
+    idx = len(match.group(1))
+    return f"{line[:idx]} {line[idx + 1 :]}"
+
+
+def _step_key_indent(norm_lines: list[str]) -> int:
+    """Return the column of step-level YAML keys (`name:`, `env:`, `run:`)."""
+    for line in norm_lines[:MAX_STEP_LINES]:
+        stripped = line.lstrip(" ")
+        if stripped and not stripped.startswith("#"):
+            return len(line) - len(stripped)
+    return 0
+
+
+def _is_unclosed_quoted_scalar(value: str) -> bool:
+    """Return True when a YAML scalar opens a quote that does not close on the same line."""
+    if not value or value[0] not in ("'", '"'):
         return False
-    if STEP_RUN_KEY_RE.match(clean_line):
+    if not value[1:] or value[-1] != value[0]:
         return True
-    if STEP_ENV_HEADER_RE.match(clean_line):
-        return False
-    return in_run
+    return value[0] == '"' and _continues_line(value[:-1])
 
 
-def _resolve_single_binding(
-    block_lines: list[str], name: str, site_offset: int, is_workflow: bool
+def _extract_step_env_binding(
+    clean: str, name: str, indent: int, env_indent: int | None
+) -> tuple[int, bool, str | None]:
+    """Validate one line inside step `env:` and return name's literal binding if matched."""
+    target = indent if env_indent is None else env_indent
+    if indent < target:
+        return target, False, None
+    if indent > target:
+        return target, True, None
+    match = YAML_BINDING_RE.fullmatch(clean)
+    if match is None or _is_unclosed_quoted_scalar(match.group(2)):
+        return target, False, None
+    return target, True, _extract_literal_binding(match, name)
+
+
+def _advance_workflow_yaml_state(
+    clean: str,
+    indent: int,
+    key_indent: int,
+    in_env: bool,
+    seen_env: bool,
+    env_indent: int | None,
+    name: str,
+) -> tuple[bool, bool, bool, int | None, str | None]:
+    """Update `(in_run, in_env, seen_env, env_indent)` and extract an allowed binding."""
+    if indent == key_indent:
+        stripped = clean.lstrip(" ")
+        if stripped.rstrip() == "env:" and not seen_env:
+            return False, True, True, None, None
+        match = YAML_BINDING_RE.fullmatch(clean)
+        tainted = seen_env or (match is not None and _is_unclosed_quoted_scalar(match.group(2)))
+        is_run = RUN_BLOCK_SCALAR_RE.match(stripped) is not None
+        return is_run, False, tainted, None, None
+    if in_env and indent > key_indent:
+        next_indent, keep_env, value = _extract_step_env_binding(clean, name, indent, env_indent)
+        return False, keep_env, seen_env, next_indent, value
+    return False, False, seen_env, None, None
+
+
+def _count_run_scalar_sites(
+    raw_line: str, stripped: str, run_cont: str, site_re: re.Pattern[str]
+) -> tuple[int, str]:
+    """Count binding sites in one `run:` block line and track fused continuation prefix."""
+    if not stripped:
+        return 0, ""
+    if stripped.startswith("#") and not run_cont:
+        return 0, ""
+    hits = (
+        0 if stripped.startswith("#") else len(site_re.findall(_strip_workflow_comment(raw_line)))
+    )
+    combined = f"{run_cont}{stripped}"
+    if _continues_line(combined):
+        return hits, combined[:-1]
+    if run_cont:
+        hits += len(site_re.findall(_strip_workflow_comment(combined)))
+    return hits, ""
+
+
+def _resolve_workflow_binding(
+    block_lines: list[str], name: str, site_re: re.Pattern[str]
 ) -> tuple[str | None, str]:
-    """Count binding sites for name in block_lines and require one literal binding."""
-    if len(block_lines) > MAX_STEP_LINES:
-        return None, "step binding limit exceeded"
-    site_re = re.compile(rf"(?<![\w$])(?<!\$\{{){re.escape(name)}(?!\w)")
+    """Require name to be bound once as a literal under the step's own env: key."""
+    norm_lines = [
+        _normalize_step_first_line(line) if i == 0 else line
+        for i, line in enumerate(block_lines[:MAX_STEP_LINES])
+    ]
+    key_indent = _step_key_indent(norm_lines)
+    in_run = in_env = seen_env = False
+    env_indent: int | None = None
+    run_cont = ""
     count = 0
     resolved: str | None = None
-    in_run = False
-    prev_continues = False
-    for offset, raw_line in enumerate(block_lines[:MAX_STEP_LINES]):
-        if raw_line.lstrip().startswith("#"):
-            prev_continues = False
+    for raw_line in norm_lines[:MAX_STEP_LINES]:
+        stripped = raw_line.lstrip(" ")
+        indent = len(raw_line) - len(stripped)
+        if in_run and (not stripped or indent > key_indent):
+            extra, run_cont = _count_run_scalar_sites(raw_line, stripped, run_cont, site_re)
+            count += extra
+            continue
+        in_run = False
+        run_cont = ""
+        if not stripped or stripped.startswith("#"):
             continue
         clean = _strip_workflow_comment(raw_line)
         hits = len(site_re.findall(clean))
         count += hits
-        if count == 1 and hits == 1:
-            resolved = _extract_allowed_binding(
-                clean, name, in_run, offset < site_offset, prev_continues, is_workflow
-            )
-        in_run = _next_run_state(clean, in_run, is_workflow)
-        prev_continues = clean.rstrip().endswith("\\")
+        in_run, in_env, seen_env, env_indent, candidate = _advance_workflow_yaml_state(
+            clean, indent, key_indent, in_env, seen_env, env_indent, name
+        )
+        if count == 1 and hits == 1 and candidate is not None:
+            resolved = candidate
     if count == 0:
         return None, "missing"
     if count != 1 or resolved is None:
         return None, "ambiguous"
     return resolved, ""
+
+
+def _resolve_container_binding(
+    block_lines: list[str], name: str, site_re: re.Pattern[str]
+) -> tuple[str | None, str]:
+    """Count binding sites for name in container ARG/ENV lines and require one literal."""
+    count = 0
+    resolved: str | None = None
+    for raw_line in block_lines[:MAX_STEP_LINES]:
+        if raw_line.lstrip().startswith("#"):
+            continue
+        clean = _strip_workflow_comment(raw_line)
+        hits = len(site_re.findall(clean))
+        count += hits
+        if count == 1 and hits == 1:
+            resolved = _extract_literal_binding(CONTAINER_BINDING_RE.fullmatch(clean), name)
+    if count == 0:
+        return None, "missing"
+    if count != 1 or resolved is None:
+        return None, "ambiguous"
+    return resolved, ""
+
+
+def _resolve_single_binding(
+    block_lines: list[str], name: str, is_workflow: bool
+) -> tuple[str | None, str]:
+    """Count binding sites for name in block_lines and require one literal binding."""
+    if len(block_lines) > MAX_STEP_LINES:
+        return None, "step binding limit exceeded"
+    escaped = re.escape(name)
+    site_re = re.compile(rf"(?:(?<![\w$])(?<!\$\{{){escaped}(?!\w)|(?<=\$\{{){escaped}(?![\w\}}]))")
+    if is_workflow:
+        return _resolve_workflow_binding(block_lines, name, site_re)
+    return _resolve_container_binding(block_lines, name, site_re)
 
 
 def _parse_helper_flag_pairs(flags_tail: str) -> list[tuple[str, str]] | None:
@@ -454,7 +621,7 @@ def _valid_helper_flag_value(flag: str, value: str) -> bool:
 def _valid_container_helper_flags(flags_tail: str) -> bool:
     """Return True when every helper flag is known, unique, and has an allowed value."""
     pairs = _parse_helper_flag_pairs(flags_tail)
-    if not pairs or len(pairs) > MAX_HELPER_FLAGS:
+    if not pairs:
         return False
     seen: set[str] = set()
     for flag, value in pairs[:MAX_HELPER_FLAGS]:
@@ -547,8 +714,8 @@ def _container_helper_calls(lines: list[str], site_idx: int) -> list[str] | None
     return selected if len(selected) == count else None
 
 
-def _workflow_helper_calls(command: str, first_line_end: int) -> list[str] | None:
-    """Select calls starting on this physical line, including their continued arguments."""
+def _workflow_helper_calls(command: str) -> list[str] | None:
+    """Extract shell commands in a logical workflow line that invoke ort_nuget_install.py."""
     calls: list[str] = []
     start = 0
     for index, match in enumerate(WORKFLOW_BOUNDARY_RE.finditer(command)):
@@ -556,33 +723,33 @@ def _workflow_helper_calls(command: str, first_line_end: int) -> list[str] | Non
             return None
         if match["stop"] is None:
             continue
-        # Each following physical line is visited separately by scan_file.
-        if "ort_nuget_install.py" in command[start : min(first_line_end, match.start())]:
+        if "ort_nuget_install.py" in command[start : match.start()]:
             calls.append(command[start : match.start()])
-        if match["stop"].startswith("#") or match.end() >= first_line_end:
+        if match["stop"].startswith("#"):
             break
         start = match.end()
     return calls
 
 
 def _helper_command(
-    lines: list[str], site_idx: int, end_idx: int, is_workflow: bool = True
+    lines: list[str],
+    site_idx: int,
+    end_idx: int,
+    is_workflow: bool = True,
+    command: str | None = None,
 ) -> list[str] | None:
     """Collect shell helper call(s) at site_idx, rejecting excessively long continuations."""
     if not is_workflow:
         return _container_helper_calls(lines, site_idx)
-    parts: list[str] = []
-    for idx in range(site_idx, min(end_idx + 1, site_idx + MAX_COMMAND_LINES)):
-        line = lines[idx].strip()
-        parts.append(line.rstrip("\\"))
-        if not line.endswith("\\"):
-            return _workflow_helper_calls(" ".join(parts), len(parts[0]))
-    return None
+    if command is None:
+        _, command, _ = _workflow_logical_line(lines, site_idx, end_idx)
+    if command is None:
+        return None
+    return _workflow_helper_calls(command)
 
 
 def _resolve_helper_version(
     block_lines: list[str],
-    site_offset: int,
     raw_version: str | None,
     is_workflow: bool,
 ) -> tuple[str | None, str]:
@@ -591,7 +758,7 @@ def _resolve_helper_version(
         return None, ""
     if raw_version.strip('"') not in ("$ORT_VERSION", "${ORT_VERSION}"):
         return raw_version, ""
-    version, err = _resolve_single_binding(block_lines, "ORT_VERSION", site_offset, is_workflow)
+    version, err = _resolve_single_binding(block_lines, "ORT_VERSION", is_workflow)
     if err == "step binding limit exceeded":
         return None, err
     if err == "ambiguous":
@@ -601,7 +768,6 @@ def _resolve_helper_version(
 
 def _check_helper_call(
     block_lines: list[str],
-    site_offset: int,
     call_text: str,
     packages: dict[str, dict[str, Any]],
     is_workflow: bool,
@@ -612,9 +778,7 @@ def _check_helper_call(
         return "invalid ort_nuget_install.py arguments in step"
     pairs = dict(_parse_helper_flag_pairs(tail) or ())
     pkg_name = pairs.get("--package", "cpu").strip("\"'")
-    version, message = _resolve_helper_version(
-        block_lines, site_offset, pairs.get("--version"), is_workflow
-    )
+    version, message = _resolve_helper_version(block_lines, pairs.get("--version"), is_workflow)
     if message:
         return message
     if pkg_name not in packages:
@@ -632,10 +796,11 @@ def _check_helper_step(
     path: Path,
     packages: dict[str, dict[str, Any]],
     is_workflow: bool,
+    command: str | None = None,
 ) -> list[str]:
     """Verify helper invocation(s) whose token is on site_idx."""
     start_idx, end_idx = find_block_for_site(lines, site_idx, is_workflow)
-    calls = _helper_command(lines, site_idx, end_idx, is_workflow)
+    calls = _helper_command(lines, site_idx, end_idx, is_workflow, command)
     line_no = site_idx + 1
     if calls is None:
         msg = (
@@ -644,22 +809,18 @@ def _check_helper_step(
         return [f"{path}:{line_no}: {msg}"]
     if is_workflow:
         block_lines = lines[start_idx : end_idx + 1]
-        site_offset = site_idx - start_idx
     else:
         run_idx = _container_instruction(lines, site_idx)[0]
         block_lines = lines[start_idx:run_idx]
-        site_offset = len(block_lines)
     findings: list[str] = []
     for call_text in calls[:MAX_STEP_LINES]:
-        message = _check_helper_call(block_lines, site_offset, call_text, packages, is_workflow)
+        message = _check_helper_call(block_lines, call_text, packages, is_workflow)
         if message:
             findings.append(f"{path}:{line_no}: {message}")
     return findings
 
 
-def _nuget_binding_problem(
-    segments: list[str], block_lines: list[str], site_offset: int, is_workflow: bool
-) -> str:
+def _nuget_binding_problem(segments: list[str], block_lines: list[str], is_workflow: bool) -> str:
     """Require each dynamic NuGet package segment to resolve to one unrelated literal ID."""
     if len(block_lines) > MAX_STEP_LINES:
         return "step binding limit exceeded"
@@ -671,7 +832,7 @@ def _nuget_binding_problem(
         names.extend(g1 or g2 for g1, g2 in refs[:MAX_COMMAND_LINES])
         invalid = invalid or len(refs) != 1 or bool(var_re.sub("", seg))
     for name in names[:MAX_COMMAND_LINES]:
-        value, err = _resolve_single_binding(block_lines, name, site_offset, is_workflow)
+        value, err = _resolve_single_binding(block_lines, name, is_workflow)
         if value is not None and ORT_PACKAGE_RE.fullmatch(value):
             return "ONNX Runtime download must use helper"
         if err or value is None or not re.fullmatch(r"[A-Za-z0-9_.-]+", value):
@@ -699,8 +860,38 @@ def _check_nuget_download(
         return []
     start_idx, end_idx = find_block_for_site(lines, idx, is_workflow)
     block_lines = lines[start_idx : end_idx + 1]
-    problem = _nuget_binding_problem(dynamic, block_lines, idx - start_idx, is_workflow)
+    problem = _nuget_binding_problem(dynamic, block_lines, is_workflow)
     return [f"{path}:{idx + 1}: {problem}"] if problem else []
+
+
+def _scan_source_markers(
+    lines: list[str], idx: int, path: Path, text: str, is_workflow: bool
+) -> list[str]:
+    """Check release tarball markers and direct NuGet downloads on text."""
+    findings: list[str] = []
+    if "onnxruntime/releases/download" in text.lower():
+        findings.append(f"{path}:{idx + 1}: old ONNX Runtime release source forbidden")
+    findings.extend(_check_nuget_download(lines, idx, path, text, is_workflow))
+    return findings
+
+
+def _scan_workflow_candidate(
+    lines: list[str],
+    idx: int,
+    path: Path,
+    packages: dict[str, dict[str, Any]] | None,
+    candidate: str,
+) -> list[str]:
+    """Check one joined workflow candidate (spaced or fused) for ORT source rules."""
+    if candidate.lstrip().startswith("#"):
+        return []
+    clean, provable = _check_workflow_comment_boundary(candidate)
+    if not provable:
+        return [f"{path}:{idx + 1}: {COMMENT_BOUNDARY_FINDING}"]
+    findings = _scan_source_markers(lines, idx, path, clean, True)
+    if "ort_nuget_install.py" in clean and packages is not None:
+        findings.extend(_check_helper_step(lines, idx, path, packages, True, clean))
+    return findings
 
 
 def _scan_workflow_line(
@@ -708,23 +899,21 @@ def _scan_workflow_line(
     idx: int,
     path: Path,
     packages: dict[str, dict[str, Any]] | None,
-    is_workflow: bool,
-    line: str | None = None,
-) -> list[str]:
-    """Check a line or container command for ONNX Runtime source rules."""
-    line = lines[idx] if line is None else line
+) -> tuple[int, list[str]]:
+    """Join continuations from idx and check workflow ONNX Runtime rules once."""
+    line = lines[idx]
     if line.lstrip().startswith("#"):
-        return []
-    if is_workflow:
-        line = _strip_workflow_comment(line)
-    lower = line.lower()
-    findings: list[str] = []
-    if "onnxruntime/releases/download" in lower:
-        findings.append(f"{path}:{idx + 1}: old ONNX Runtime release source forbidden")
-    findings.extend(_check_nuget_download(lines, idx, path, line, is_workflow))
-    if "ort_nuget_install.py" in line and packages is not None:
-        findings.extend(_check_helper_step(lines, idx, path, packages, is_workflow))
-    return findings
+        return idx, []
+    if not _continues_line(line):
+        return idx, _scan_workflow_candidate(lines, idx, path, packages, line)
+    _, step_end_idx = _find_workflow_block(lines, idx)
+    end_idx, spaced, fused = _workflow_logical_line(lines, idx, step_end_idx)
+    if spaced is None or fused is None:
+        return end_idx, [f"{path}:{idx + 1}: helper command continuation exceeds limit"]
+    findings = _scan_workflow_candidate(lines, idx, path, packages, spaced)
+    if fused != spaced:
+        findings.extend(_scan_workflow_candidate(lines, idx, path, packages, fused))
+    return end_idx, list(dict.fromkeys(findings))
 
 
 def _scan_container_line(
@@ -741,7 +930,7 @@ def _scan_container_line(
         return []
     findings: list[str] = []
     if idx == start_idx:
-        findings = _scan_workflow_line(lines, idx, path, None, False, f"{command} {fused}")
+        findings = _scan_source_markers(lines, idx, path, f"{command} {fused}", False)
         if (
             packages is not None
             and "ort_nuget_install.py" in fused
@@ -767,10 +956,13 @@ def scan_file(
     is_workflow = path.suffix in (".yml", ".yaml")
     findings: list[str] = []
     site_records: list[tuple[str, str, str, str, Path, int]] = []
+    workflow_skip_until = -1
 
     for i, line in enumerate(lines):
         if is_workflow:
-            findings.extend(_scan_workflow_line(lines, i, path, packages, True))
+            if i > workflow_skip_until:
+                workflow_skip_until, step_findings = _scan_workflow_line(lines, i, path, packages)
+                findings.extend(step_findings)
         else:
             findings.extend(_scan_container_line(lines, i, path, packages))
         entry = _match_tracked_entry(line)

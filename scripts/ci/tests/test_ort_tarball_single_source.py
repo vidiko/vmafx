@@ -166,10 +166,9 @@ class TestOrtGuard(unittest.TestCase):
                 workflow.write_text(command + "2.0\n", encoding="utf-8")
                 self.assertEqual(guard.scan_file(workflow, packages)[0], [])
                 workflow.write_text(command + "9.9\n", encoding="utf-8")
-                line = 2 + separator.count("\n")
                 self.assertEqual(
                     guard.scan_file(workflow, packages)[0],
-                    [f"{workflow}:{line}: unpinned ORT_VERSION '9.9' for package 'gpu'"],
+                    [f"{workflow}:2: unpinned ORT_VERSION '9.9' for package 'gpu'"],
                 )
 
     def test_helper_version_bindings(self) -> None:
@@ -240,7 +239,7 @@ class TestOrtGuard(unittest.TestCase):
         cases = (
             (f"curl {address}microsoft.ml.onnxruntime/file", "must use helper"),
             (
-                f"ORT_PACKAGE: microsoft.ml.onnxruntime\n  run: curl {address}${{ORT_PACKAGE}}/file",
+                f"env:\n    ORT_PACKAGE: microsoft.ml.onnxruntime\n  run: curl {address}${{ORT_PACKAGE}}/file",
                 "must use helper",
             ),
             (
@@ -263,10 +262,14 @@ class TestOrtGuard(unittest.TestCase):
             ),
             (f'- run: curl {address}"$(cat pkg)"/file', "NuGet download with unresolved package"),
             (f"run: wget {address}$UNKNOWN/file", "NuGet download with unresolved package"),
+            (
+                f"OTHER: unrelated\n  run: curl {address}$OTHER/file",
+                "NuGet download with unresolved package",
+            ),
             (f"run: curl {address}other.package/file", None),
             (f"# curl {address}${{UNKNOWN}}/file", None),
-            (f"OTHER: unrelated\n  run: curl {address}$OTHER/file", None),
-            (f'OTHER: unrelated\n  run: curl {address}"$OTHER"/file', None),
+            (f"env:\n    OTHER: unrelated\n  run: curl {address}$OTHER/file", None),
+            (f'env:\n    OTHER: unrelated\n  run: curl {address}"$OTHER"/file', None),
         )
         for text, expected in cases:
             with self.subTest(text=text):
@@ -1007,6 +1010,11 @@ class TestOrtGuard(unittest.TestCase):
             (1, [f"{workflow}:6: ambiguous ORT_VERSION in step"]),
         )
         workflow.write_text(f"- run: echo a\\\\ #b; curl -L {dl}\n", encoding="utf-8")
+        self.assertEqual(
+            guard.check_tarball_pins(files=[workflow]),
+            (1, [f"{workflow}:1: comment boundary before ONNX Runtime marker not provable"]),
+        )
+        workflow.write_text(f"- run: echo a #b; curl -L {dl}\n", encoding="utf-8")
         self.assertEqual(guard.check_tarball_pins(files=[workflow]), (0, []))
         workflow.write_text(
             '- name: install\n  env:\n    ORT_VERSION: "1.30.0"\n  run: |\n'
@@ -1223,7 +1231,11 @@ class TestOrtGuard(unittest.TestCase):
 
     def test_workflow_whole_line_binding_quoted_hash_and_real_tree(self) -> None:
         workflow = Path(self.temp.name) / "whole_line.yml"
-        for assign in ("    ORT_VERSION=1.22.0\n", "    export ORT_VERSION=1.22.0\n"):
+        for assign in (
+            "    ORT_VERSION=1.22.0\n",
+            "    export ORT_VERSION=1.22.0\n",
+            "    ORT_VERSION=1.99.0\n",
+        )[: guard.MAX_COMMAND_LINES]:
             workflow.write_text(
                 "- name: Install ORT\n  run: |\n"
                 + assign
@@ -1231,15 +1243,263 @@ class TestOrtGuard(unittest.TestCase):
                 + '    python3 scripts/ci/ort_nuget_install.py --version "${ORT_VERSION}" \\\n'
                 + "      --prefix /opt/onnxruntime\n"
             )
-            self.assertEqual(guard.check_tarball_pins(files=[workflow]), (0, []))
+            self.assertEqual(
+                guard.check_tarball_pins(files=[workflow]),
+                (1, [f"{workflow}:5: ambiguous ORT_VERSION in step"]),
+            )
         workflow.write_text(
-            "- name: Install ORT\n  run: |\n    ORT_VERSION=1.99.0\n"
+            '- name: Install ORT\n  env:\n    ORT_VERSION: "1.22.0"\n  run: |\n'
             '    echo "step #1"\n'
             '    python3 scripts/ci/ort_nuget_install.py --version "${ORT_VERSION}" \\\n'
             "      --prefix /opt/onnxruntime\n"
         )
-        self.assertEqual(
-            guard.check_tarball_pins(files=[workflow]),
-            (1, [f"{workflow}:5: unpinned ORT_VERSION '1.99.0' for package 'cpu'"]),
-        )
+        self.assertEqual(guard.check_tarball_pins(files=[workflow]), (0, []))
         self.assertEqual(guard.check_tarball_pins(root=ROOT), (0, []))
+
+    def test_workflow_step_env_allowlist_and_shell_bypasses(self) -> None:
+        workflow = Path(self.temp.name) / "step_env_allowlist.yml"
+        packages: dict[str, dict[str, Any]] = {"cpu": {"versions": {"1.0": {}, "1.30.0": {}}}}
+        helper = "python3 scripts/ci/ort_nuget_install.py"
+        workflow.write_text(
+            "jobs:\n  t:\n    steps:\n"
+            "      - name: Install ORT\n"
+            "        env:\n"
+            '          ORT_VERSION: "1.0"\n'
+            "        run: |\n"
+            f'          {helper} --version "$ORT_VERSION" --prefix /opt/a\n'
+            f'          {helper} --version "${{ORT_VERSION}}" --prefix /opt/b\n'
+        )
+        self.assertEqual(guard.scan_file(workflow, packages)[0], [])
+
+        failure_steps = (
+            (
+                "jobs:\n  t:\n    steps:\n      - run: |\n"
+                "          false &&\n            ORT_VERSION=1.30.0\n"
+                '          : "${ORT_VERSION:=1.99.0}"\n'
+                f'          {helper} --version "${{ORT_VERSION}}" --prefix /opt/ort\n',
+                f"{workflow}:8: ambiguous ORT_VERSION in step",
+            ),
+            (
+                'env:\n  ORT_VERSION: "1.99.0"\njobs:\n  t:\n    steps:\n'
+                "      - run: |\n          (\n            ORT_VERSION=1.30.0\n          )\n"
+                f'          {helper} --version "${{ORT_VERSION}}" --prefix /opt/ort\n',
+                f"{workflow}:10: ambiguous ORT_VERSION in step",
+            ),
+            (
+                'env:\n  ORT_VERSION: "1.30.0"\njobs:\n  t:\n    steps:\n'
+                f'      - run: {helper} --version "${{ORT_VERSION}}" --prefix /opt/ort\n',
+                f"{workflow}:6: missing ORT_VERSION in step calling ort_nuget_install.py",
+            ),
+            (
+                'jobs:\n  t:\n    steps:\n      - env:\n          ORT_VERSION: "1.30.0"\n'
+                '        run: |\n          : "${ORT_VERSION:=1.99.0}"\n'
+                f'          {helper} --version "${{ORT_VERSION}}" --prefix /opt/ort\n',
+                f"{workflow}:8: ambiguous ORT_VERSION in step",
+            ),
+        )
+        for text, expected in failure_steps[: guard.MAX_COMMAND_LINES]:
+            with self.subTest(expected=expected):
+                workflow.write_text(text, encoding="utf-8")
+                self.assertEqual(guard.scan_file(workflow, packages)[0], [expected])
+
+    def test_workflow_scalar_env_spoof_and_nuget_rebind_refused(self) -> None:
+        workflow = Path(self.temp.name) / "scalar_spoof.yml"
+        packages: dict[str, dict[str, Any]] = {"cpu": {"versions": {"1.30.0": {}}}}
+        helper = "python3 scripts/ci/ort_nuget_install.py"
+        failure_steps = (
+            (
+                "jobs:\n  t:\n    steps:\n      - run: |\n"
+                '          env:\n            ORT_VERSION: "1.30.0"\n'
+                f'          {helper} --version "${{ORT_VERSION}}" --prefix /opt/ort\n',
+                f"{workflow}:7: ambiguous ORT_VERSION in step",
+            ),
+            (
+                "jobs:\n  t:\n    steps:\n      - run: >-\n"
+                '          env:\n            ORT_VERSION: "1.30.0"\n'
+                f'          {helper} --version "${{ORT_VERSION}}" --prefix /opt/ort\n',
+                f"{workflow}:7: ambiguous ORT_VERSION in step",
+            ),
+            (
+                "jobs:\n  t:\n    steps:\n      - run: |\n"
+                "          false &&\n            PKG=other\n"
+                '          : "${PKG:=microsoft.ml.onnxruntime}"\n'
+                "          curl https://api.nuget.org/v3-flatcontainer/${PKG}/1.99.0/file\n",
+                f"{workflow}:8: NuGet download with unresolved package",
+            ),
+        )
+        for text, expected in failure_steps[: guard.MAX_COMMAND_LINES]:
+            with self.subTest(expected=expected):
+                workflow.write_text(text, encoding="utf-8")
+                self.assertEqual(guard.scan_file(workflow, packages)[0], [expected])
+
+    def test_workflow_parameter_expansion_forms_and_env_indent_refused(self) -> None:
+        workflow = Path(self.temp.name) / "param_forms.yml"
+        packages: dict[str, dict[str, Any]] = {"cpu": {"versions": {"1.30.0": {}}}}
+        helper = (
+            'python3 scripts/ci/ort_nuget_install.py --version "${ORT_VERSION}" --prefix /opt/ort'
+        )
+        for expansion in (
+            "${ORT_VERSION:-1.99.0}",
+            "${ORT_VERSION=1.99.0}",
+            "${ORT_VERSION-1.99.0}",
+            "${ORT_VERSION#1.}",
+            "local ORT_VERSION=1.30.0",
+        )[: guard.MAX_COMMAND_LINES]:
+            workflow.write_text(
+                '- name: install\n  env:\n    ORT_VERSION: "1.30.0"\n  run: |\n'
+                f"    echo {expansion}\n    {helper}\n"
+            )
+            self.assertEqual(
+                guard.scan_file(workflow, packages)[0],
+                [f"{workflow}:6: ambiguous ORT_VERSION in step"],
+            )
+        for bad_env in (
+            f'- name: nested\n  env:\n    NESTED:\n      ORT_VERSION: "1.30.0"\n  run: {helper}\n',
+            '- name: quote_smuggle\n  env:\n    OTHER: "\n    ORT_VERSION: 1.30.0\n    "\n'
+            f"  run: {helper}\n",
+            f'- name: deep_env\n  with:\n    env:\n      ORT_VERSION: "1.30.0"\n  run: {helper}\n',
+        )[: guard.MAX_COMMAND_LINES]:
+            workflow.write_text(bad_env)
+            findings = guard.scan_file(workflow, packages)[0]
+            self.assertEqual(len(findings), 1, bad_env)
+            self.assertIn("ambiguous ORT_VERSION in step", findings[0])
+
+    def test_workflow_unprovable_comment_boundary_refused(self) -> None:
+        workflow = Path(self.temp.name) / "comment_boundary.yml"
+        helper = "python3 scripts/ci/ort_nuget_install.py --version 9.9"
+        failure_lines = (
+            f"- run: echo $'a\\' #b' && {helper}\n",
+            f"- run: echo ${{FOO:-'}} #b'}} && {helper}\n",
+            "- run: echo 'x' # https://api.nuget.org/v3-flatcontainer/other/1.0/a\n",
+            '- run: echo "x" # onnxruntime/releases/download/v1.0/a.tgz\n',
+            "- run: echo `true` # MICROSOFT.ML.ONNXRUNTIME\n",
+            "- run: echo $FOO # ort_nuget_install.py\n",
+            "- run: echo a\\\\ # ort_nuget_install.py\n",
+        )
+        for line in failure_lines[: guard.MAX_COMMAND_LINES]:
+            with self.subTest(line=line):
+                workflow.write_text(line, encoding="utf-8")
+                self.assertEqual(
+                    guard.check_tarball_pins(files=[workflow]),
+                    (
+                        1,
+                        [f"{workflow}:1: comment boundary before ONNX Runtime marker not provable"],
+                    ),
+                )
+        clean_lines = (
+            "- run: echo plain text # ort_nuget_install.py --version 9.9\n",
+            '- run: echo "step #1" # plain comment without marker\n',
+            "- run: echo $'a\\' #b' && echo plain\n",
+        )
+        for line in clean_lines[: guard.MAX_COMMAND_LINES]:
+            with self.subTest(line=line):
+                workflow.write_text(line, encoding="utf-8")
+                self.assertEqual(guard.check_tarball_pins(files=[workflow]), (0, []))
+
+    def test_workflow_continuations_joined_and_even_backslashes_respected(self) -> None:
+        workflow = Path(self.temp.name) / "continuations.yml"
+        cases = (
+            (
+                "jobs:\n  t:\n    steps:\n      - run: |\n"
+                "          curl -fsSL https://api.nuget.org/\\\n"
+                "          v3-flatcontainer/microsoft.ml.onnxruntime/1.99.0/ort.nupkg -o ort.nupkg\n",
+                f"{workflow}:5: ONNX Runtime download must use helper",
+            ),
+            (
+                "jobs:\n  t:\n    steps:\n      - run: |\n"
+                "          python3 scripts/ci/ort_nuget_\\\n"
+                "          install.py --version 9.9 --prefix /opt/ort\n",
+                f"{workflow}:5: unpinned ORT_VERSION '9.9' for package 'cpu'",
+            ),
+            (
+                "jobs:\n  t:\n    steps:\n      - run: |\n"
+                "          curl -fsSL https://github.com/microsoft/onnxruntime/releases/\\\n"
+                "          download/v1.30.0/ort.tgz\n",
+                f"{workflow}:5: old ONNX Runtime release source forbidden",
+            ),
+            (
+                "- run: |\n    echo a\\\\\n"
+                "    python3 scripts/ci/ort_nuget_install.py --version 9.9 --prefix /opt/ort\n",
+                f"{workflow}:3: unpinned ORT_VERSION '9.9' for package 'cpu'",
+            ),
+            (
+                "- run: |\n    echo a\\\\\\\n"
+                "    && python3 scripts/ci/ort_nuget_install.py --version 9.9 --prefix /opt/ort\n",
+                f"{workflow}:2: unpinned ORT_VERSION '9.9' for package 'cpu'",
+            ),
+        )
+        for text, expected in cases[: guard.MAX_COMMAND_LINES]:
+            with self.subTest(expected=expected):
+                workflow.write_text(text, encoding="utf-8")
+                self.assertEqual(guard.check_tarball_pins(files=[workflow]), (1, [expected]))
+        workflow.write_text(
+            "- run: |\n"
+            "    python3 scripts/ci/ort_nuget_install.py --version 1.30.0 --prefix /opt/ort"
+            " && echo a\\\\\n"
+            "    --not-a-helper-flag\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(guard.check_tarball_pins(files=[workflow]), (0, []))
+
+    def test_unreached_helper_flag_and_version_branches(self) -> None:
+        workflow = Path(self.temp.name) / "helper_branches.yml"
+        long_line = "a;" * (guard.MAX_STEP_LINES + 2) + " # trailing"
+        self.assertEqual(guard._strip_workflow_comment(long_line), long_line)
+
+        extra_flags = (
+            "--package cpu --version 1.30.0 --prefix /a --pkgconfig-dir /b"
+            " --cache-dir /c --print-pin 1.30.0 --extra /d"
+        )
+        cases = (
+            (
+                f"- run: python3 scripts/ci/ort_nuget_install.py {extra_flags}\n",
+                "invalid ort_nuget_install.py arguments in step",
+            ),
+            (
+                '- run: python3 scripts/ci/ort_nuget_install.py --version 1.30.0 --prefix "/opt/${ORT_VERSION}"\n',
+                "invalid ort_nuget_install.py arguments in step",
+            ),
+            (
+                "- run: python3 scripts/ci/ort_nuget_install.py --package cpu/gpu --version 1.30.0\n",
+                "invalid ort_nuget_install.py arguments in step",
+            ),
+            (
+                "- run: python3 scripts/ci/ort_nuget_install.py --prefix /opt/ort\n",
+                "missing ORT_VERSION in step calling ort_nuget_install.py",
+            ),
+            (
+                "- run: python3 scripts/ci/ort_nuget_install.py --package npu --version 1.30.0 --prefix /opt/ort\n",
+                "unknown ONNX Runtime package 'npu' in step",
+            ),
+        )
+        for line, expected in cases[: guard.MAX_COMMAND_LINES]:
+            with self.subTest(line=line):
+                workflow.write_text(line, encoding="utf-8")
+                self.assertEqual(
+                    guard.check_tarball_pins(files=[workflow]),
+                    (1, [f"{workflow}:1: {expected}"]),
+                )
+
+    def test_cross_site_digest_conflict_and_scan_oserror(self) -> None:
+        tmp_path = Path(self.temp.name)
+        first = tmp_path / "Containerfile.first"
+        second = tmp_path / "Containerfile.second"
+        template = (
+            "ARG CLANGBUILDANALYZER_SHA256={sha}\n"
+            "RUN curl https://github.com/aras-p/ClangBuildAnalyzer/archive/v1.6.0.tar.gz \\\n"
+            "    && sha256sum --check /tmp/cba.sha256 \\\n"
+            "    && tar -xzf /tmp/cba.tar.gz\n"
+        )
+        first.write_text(template.format(sha="a" * 64), encoding="utf-8")
+        second.write_text(template.format(sha="a" * 64), encoding="utf-8")
+        self.assertEqual(guard.check_tarball_pins(files=[first, second]), (0, []))
+
+        second.write_text(template.format(sha="b" * 64), encoding="utf-8")
+        rc, findings = guard.check_tarball_pins(files=[first, second])
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(findings), 1)
+        self.assertIn("conflicting sha256 for (default, 1.6.0)", findings[0])
+
+        rc_err, err_findings = guard.check_tarball_pins(files=[tmp_path / "missing.yml"])
+        self.assertEqual(rc_err, guard.EXIT_ERROR)
+        self.assertIn("Cannot read", err_findings[0])
