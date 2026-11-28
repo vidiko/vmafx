@@ -12,10 +12,57 @@ import unittest
 from pathlib import Path
 from typing import Any
 
+import yaml  # type: ignore[import-untyped]  # PyYAML ships no stubs in the hook env
+
 from scripts.ci import check_ort_tarball_pins as guard
 
 ROOT = Path(__file__).resolve().parents[3]
 SHAPE_FINDING = "container ort_nuget_install.py instruction violates canonical RUN shape"
+ORT_CI_STEP_NAME = "ONNX Runtime C tarballs have verified sha256 pins (ADR-3334)"
+
+
+def _maintainer_request_item(adr_text: str) -> str | None:
+    """Extract the paraphrased maintainer-request list item from `## References`."""
+    references = re.split(r"(?m)^#", adr_text.partition("## References\n")[2], maxsplit=1)[0]
+    match = re.search(
+        r"(?m)^- (?:req|Q\d+\.\d+) \(paraphrased[^\n]*(?:\n +(?![-\s])[^\n]*)*",
+        references,
+    )
+    return match.group(0) if match is not None else None
+
+
+def _ort_ci_venv_problems(workflow_text: str, lock_text: str) -> list[str]:
+    """Verify release-script-contract runs the ORT pin guard in an unconditional hashed venv."""
+    problems: list[str] = []
+    if re.search(r"(?im)^pyyaml==[0-9.]+\b", lock_text) is None:
+        problems.append("requirements/locks/build.txt does not pin pyyaml")
+    doc = yaml.safe_load(workflow_text)
+    steps = doc["jobs"]["release-script-contract"]["steps"]
+    venv_idx: int | None = None
+    ort_idx: int | None = None
+    for idx, step in enumerate(steps[: guard.MAX_YAML_NODES]):
+        run_cmd = str(step.get("run", ""))
+        if (
+            venv_idx is None
+            and '"$RUNNER_TEMP/dist"' in run_cmd
+            and "--require-hashes" in run_cmd
+            and "requirements/locks/build.txt" in run_cmd
+        ):
+            venv_idx = idx
+            if "if" in step:
+                problems.append("hashed venv step must not be conditional")
+        if step.get("name") == ORT_CI_STEP_NAME:
+            ort_idx = idx
+            if "if" in step:
+                problems.append("ORT pin step must not be conditional")
+            if (
+                '"$RUNNER_TEMP/dist/bin/python" -B scripts/ci/check_ort_tarball_pins.py'
+                not in run_cmd
+            ):
+                problems.append("ORT pin step must run in $RUNNER_TEMP/dist")
+    if venv_idx is None or ort_idx is None or venv_idx > ort_idx:
+        problems.append("hashed venv must be built before or in the ORT pin step")
+    return problems
 
 
 class TestOrtDocumentation(unittest.TestCase):
@@ -29,9 +76,41 @@ class TestOrtDocumentation(unittest.TestCase):
         self.assertEqual(set(tags.strip().split(", ")), set(header.replace("`", "").split(", ")))
 
     def test_decision_cites_maintainer_request(self) -> None:
-        references = self.adr.read_text(encoding="utf-8").partition("## References\n")[2]
-        self.assertRegex(references, r"(?m)^- (?:req|Q\d+\.\d+) \(paraphrased")
-        self.assertIn("NuGet", references)
+        """Require the paraphrased maintainer-request bullet itself to cite NuGet."""
+        item = _maintainer_request_item(self.adr.read_text(encoding="utf-8"))
+        if item is None:
+            self.fail("missing paraphrased maintainer request in ## References")
+        self.assertIn("NuGet", item)
+        other_bullet = (
+            "## References\n\n"
+            "- req (paraphrased, 2026-11-18, source): shared helper\n"
+            "  with pinned version.\n"
+            "- Other reference mentioning NuGet.\n"
+        )
+        detached_para = (
+            "## References\n\n"
+            "- req (paraphrased, 2026-11-18, source): shared helper.\n\n"
+            "  NuGet in a detached paragraph.\n"
+        )
+        for doc in (other_bullet, detached_para)[: guard.MAX_COMMAND_LINES]:
+            extracted = _maintainer_request_item(doc)
+            self.assertEqual(extracted is not None and "NuGet" in extracted, False)
+
+    def test_rule_enforcement_runs_ort_guard_in_hashed_venv(self) -> None:
+        """Require rule-enforcement.yml to run check_ort_tarball_pins.py in the hashed venv."""
+        workflow_text = (ROOT / ".github/workflows/rule-enforcement.yml").read_text(
+            encoding="utf-8"
+        )
+        lock_text = (ROOT / "requirements/locks/build.txt").read_text(encoding="utf-8")
+        self.assertEqual(_ort_ci_venv_problems(workflow_text, lock_text), [])
+        reverted = workflow_text.replace(
+            '"$RUNNER_TEMP/dist/bin/python" -B scripts/ci/check_ort_tarball_pins.py',
+            "python3 scripts/ci/check_ort_tarball_pins.py",
+        )
+        self.assertEqual(
+            _ort_ci_venv_problems(reverted, lock_text),
+            ["ORT pin step must run in $RUNNER_TEMP/dist"],
+        )
 
     def coverage_notes(self) -> str:
         text = self.notes.read_text(encoding="utf-8").partition("## coverage\n")[2]
@@ -1608,11 +1687,20 @@ class TestOrtGuard(unittest.TestCase):
     def test_workflow_f2_non_literal_run_scalars_refused(self) -> None:
         """Refuse quoted and folded `run` scalars on ONNX Runtime steps."""
         workflow = Path(self.temp.name) / "f2_styles.yml"
-        packages: dict[str, dict[str, Any]] = {"cpu": {"versions": {"1.29.0": {}}}}
+        packages: dict[str, dict[str, Any]] = {"cpu": {"versions": {"1.29.0": {}, "1.30.0": {}}}}
         call_ref = (
             "python3 scripts/ci/ort_nuget_install.py --version ${ORT_VERSION} --prefix /opt/ort"
         )
         cases = (
+            (
+                "- run: >-\n"
+                "    python3 scripts/ci/ort_nuget_install.py\n"
+                "    --version 1.30.0 --prefix /opt/ort\n",
+                [
+                    f"{workflow}:1: run scalar style not allowed for ONNX Runtime step"
+                    " (use run: | or a one-line run:)"
+                ],
+            ),
             (
                 '- env:\n    ORT_VERSION: "1.29.0"\n  run: "\n'
                 f'    ORT_\\\\\n    VERSION=1.99.0;\n    {call_ref}\n    "\n',
@@ -1822,3 +1910,245 @@ class TestOrtGuard(unittest.TestCase):
             with self.subTest(text=text):
                 workflow.write_text(text, encoding="utf-8")
                 self.assertEqual(guard.scan_file(workflow, packages)[0], [])
+
+    def test_container_quoted_version_literals_and_invalid_quotes(self) -> None:
+        """Accept matched-quote numeric `--version` in containers; refuse malformed quotes."""
+        container = Path(self.temp.name) / "Containerfile"
+        base = "RUN python3 scripts/ci/ort_nuget_install.py --package cpu "
+        for ver_arg in (
+            '--version "1.30.0"',
+            "--version '1.30.0'",
+            '--version="1.30.0"',
+            "--version='1.30.0'",
+        )[: guard.MAX_COMMAND_LINES]:
+            with self.subTest(ver_arg=ver_arg):
+                container.write_text(f"{base}{ver_arg} --prefix /usr/local\n", encoding="utf-8")
+                self.assertEqual(guard.check_tarball_pins(files=[container]), (0, []))
+        for ver_arg in ('--version "1.99.0"', "--version '1.99.0'")[: guard.MAX_COMMAND_LINES]:
+            with self.subTest(ver_arg=ver_arg):
+                container.write_text(f"{base}{ver_arg} --prefix /usr/local\n", encoding="utf-8")
+                self.assertEqual(
+                    guard.check_tarball_pins(files=[container]),
+                    (1, [f"{container}:1: unpinned ORT_VERSION '1.99.0' for package 'cpu'"]),
+                )
+        bad_args = (
+            '--version "1.30""0"',
+            '--version "1.30".0',
+            '--version 1."30.0"',
+            "--version '1.30''0'",
+            """--version "'1.30.0'" """,
+            """--version '"1.30.0"' """,
+            """--version "1.30.0'""",
+            """--version '1.30.0" """,
+            '--version "1.30.0',
+            '--version 1.30.0"',
+            "--version '$ORT_VERSION'",
+            "--version '${ORT_VERSION}'",
+            '--version "${ORT_VERSION:-1.30.0}"',
+        )
+        for bad in bad_args[: guard.MAX_COMMAND_LINES]:
+            with self.subTest(bad=bad):
+                container.write_text(f"{base}{bad.strip()} --prefix /usr/local\n", encoding="utf-8")
+                self.assertEqual(
+                    guard.check_tarball_pins(files=[container]),
+                    (1, [f"{container}:1: {SHAPE_FINDING}"]),
+                )
+
+    def test_workflow_quoted_version_literals_and_invalid_quotes(self) -> None:
+        """Accept matched-quote numeric `--version` in workflows; refuse malformed quotes."""
+        workflow = Path(self.temp.name) / "quoted_version.yml"
+        cmd = "python3 scripts/ci/ort_nuget_install.py"
+        for ver_arg in (
+            '--version "1.30.0"',
+            "--version '1.30.0'",
+            '--version="1.30.0"',
+            "--version='1.30.0'",
+        )[: guard.MAX_COMMAND_LINES]:
+            with self.subTest(ver_arg=ver_arg):
+                workflow.write_text(
+                    f"- run: |\n    {cmd} {ver_arg} --prefix /opt/ort\n", encoding="utf-8"
+                )
+                self.assertEqual(guard.check_tarball_pins(files=[workflow]), (0, []))
+        for ver_arg in ('--version "1.99.0"', "--version '1.99.0'")[: guard.MAX_COMMAND_LINES]:
+            with self.subTest(ver_arg=ver_arg):
+                workflow.write_text(
+                    f"- run: |\n    {cmd} {ver_arg} --prefix /opt/ort\n", encoding="utf-8"
+                )
+                self.assertEqual(
+                    guard.check_tarball_pins(files=[workflow]),
+                    (1, [f"{workflow}:2: unpinned ORT_VERSION '1.99.0' for package 'cpu'"]),
+                )
+        arg_errors = (
+            '--version "1.30""0"',
+            '--version "1.30".0',
+            '--version 1."30.0"',
+            "--version '1.30''0'",
+            """--version "'1.30.0'" """,
+            "--version '$ORT_VERSION'",
+            "--version '${ORT_VERSION}'",
+        )
+        for bad in arg_errors[: guard.MAX_COMMAND_LINES]:
+            with self.subTest(bad=bad):
+                workflow.write_text(
+                    f"- run: |\n    {cmd} {bad.strip()} --prefix /opt/ort\n", encoding="utf-8"
+                )
+                self.assertEqual(
+                    guard.check_tarball_pins(files=[workflow]),
+                    (1, [f"{workflow}:2: invalid ort_nuget_install.py arguments in step"]),
+                )
+        unclosed_errors = (
+            """--version "1.30.0'""",
+            """--version '1.30.0" """,
+            '--version "1.30.0',
+            '--version 1.30.0"',
+        )
+        for bad in unclosed_errors[: guard.MAX_COMMAND_LINES]:
+            with self.subTest(bad=bad):
+                workflow.write_text(
+                    f"- run: |\n    {cmd} {bad.strip()} --prefix /opt/ort\n", encoding="utf-8"
+                )
+                self.assertEqual(
+                    guard.check_tarball_pins(files=[workflow]),
+                    (1, [f"{workflow}:2: {guard.SHELL_LINE_FINDING}"]),
+                )
+
+    def test_nuget_package_identity_per_address(self) -> None:
+        """Decide NuGet ORT identity per extracted address rather than whole-line text."""
+        workflow = Path(self.temp.name) / "per_address.yml"
+        container = Path(self.temp.name) / "Containerfile"
+        other_url = "https://api.nuget.org/v3-flatcontainer/other.pkg/1.0/other.pkg.1.0.nupkg"
+        ort_url = (
+            "https://api.nuget.org/v3-flatcontainer/"
+            "microsoft.ml.onnxruntime/1.30.0/microsoft.ml.onnxruntime.1.30.0.nupkg"
+        )
+        clean_workflows = (
+            f"- run: echo microsoft.ml.onnxruntime && curl -fsSL {other_url}\n",
+            "- env:\n    OTHER: other.pkg\n  run: |\n"
+            "    echo microsoft.ml.onnxruntime"
+            " && curl -fsSL https://api.nuget.org/v3-flatcontainer/${OTHER}/1.0/file\n",
+        )
+        for text in clean_workflows[: guard.MAX_COMMAND_LINES]:
+            with self.subTest(text=text):
+                workflow.write_text(text, encoding="utf-8")
+                self.assertEqual(guard.check_tarball_pins(files=[workflow]), (0, []))
+        container.write_text(
+            f"RUN echo microsoft.ml.onnxruntime && curl -fsSL {other_url}\n", encoding="utf-8"
+        )
+        self.assertEqual(guard.check_tarball_pins(files=[container]), (0, []))
+        refused_workflows = (
+            (
+                f"- run: echo microsoft.ml.onnxruntime && curl -fsSL {other_url} {ort_url}\n",
+                [f"{workflow}:1: ONNX Runtime download must use helper"],
+            ),
+            (
+                "- env:\n    ORT: microsoft.ml.onnxruntime\n  run: |\n"
+                "    curl -fsSL https://api.nuget.org/v3-flatcontainer/${UNKNOWN}/1.0/a"
+                " https://api.nuget.org/v3-flatcontainer/${ORT}/1.0/b\n",
+                [f"{workflow}:4: ONNX Runtime download must use helper"],
+            ),
+            (
+                f'- run: echo "microsoft.ml".onnxruntime && curl -fsSL {other_url}\n',
+                [f"{workflow}:1: {guard.MARKER_SPLIT_FINDING}"],
+            ),
+        )
+        for text, expected in refused_workflows[: guard.MAX_COMMAND_LINES]:
+            with self.subTest(text=text):
+                workflow.write_text(text, encoding="utf-8")
+                self.assertEqual(guard.check_tarball_pins(files=[workflow]), (1, expected))
+
+    def test_workflow_continuation_indentation_and_token_gluing(self) -> None:
+        """Preserve deeper continuation indentation in `run: |` while keeping base-indent gluing."""
+        workflow = Path(self.temp.name) / "continuation_indent.yml"
+        clean_cases = (
+            "jobs:\n  build:\n    steps:\n      - run: |\n"
+            "          python3 scripts/ci/ort_nuget_install.py --version 1.30.0\\\n"
+            "            --prefix /opt/ort\n",
+            "jobs:\n  build:\n    steps:\n      - run: |\n"
+            "          python3 scripts/ci/ort_nuget_install.py --version 1.3\\\n"
+            "          0.0 --prefix /opt/ort\n",
+        )
+        for text in clean_cases[: guard.MAX_COMMAND_LINES]:
+            with self.subTest(text=text):
+                workflow.write_text(text, encoding="utf-8")
+                self.assertEqual(guard.check_tarball_pins(files=[workflow]), (0, []))
+        workflow.write_text(
+            "jobs:\n  build:\n    steps:\n      - run: |\n"
+            "          python3 scripts/ci/ort_nuget_install.py --version 1.9\\\n"
+            "          9.0 --prefix /opt/ort\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(
+            guard.check_tarball_pins(files=[workflow]),
+            (1, [f"{workflow}:5: unpinned ORT_VERSION '1.99.0' for package 'cpu'"]),
+        )
+
+    def test_container_nuget_address_counting_and_dedup(self) -> None:
+        """Count NuGet addresses per candidate and deduplicate continued container findings."""
+        container = Path(self.temp.name) / "Containerfile"
+        unit = " https://api.nuget.org/v3-flatcontainer/other.pkg/1.0/file"
+        clean_cases = (
+            "RUN curl" + unit * 129 + "\n",
+            "RUN curl" + unit * guard.MAX_COMMAND_LINES + "\n",
+            "RUN curl" + unit * 65 + " \\\n    " + unit.lstrip() + unit * 63 + "\n",
+            "RUN curl" + unit * 128 + " \\\n    " + unit.lstrip() + unit * 127 + "\n",
+        )
+        for count_idx, text in enumerate(clean_cases[: guard.MAX_COMMAND_LINES]):
+            with self.subTest(case=count_idx):
+                container.write_text(text, encoding="utf-8")
+                self.assertEqual(guard.check_tarball_pins(files=[container]), (0, []))
+        container.write_text(
+            "RUN curl" + unit * (guard.MAX_COMMAND_LINES + 1) + "\n", encoding="utf-8"
+        )
+        self.assertEqual(
+            guard.check_tarball_pins(files=[container]),
+            (1, [f"{container}:1: NuGet address limit exceeded"]),
+        )
+        container.write_text(
+            "RUN curl https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.0/a \\\n"
+            "    && echo done\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(
+            guard.check_tarball_pins(files=[container]),
+            (1, [f"{container}:1: ONNX Runtime download must use helper"]),
+        )
+
+    def test_workflow_duplicate_run_key_refused(self) -> None:
+        """Refuse ORT workflow steps that define duplicate `run:` keys."""
+        workflow = Path(self.temp.name) / "dup_run.yml"
+        packages: dict[str, dict[str, Any]] = {"cpu": {"versions": {"1.30.0": {}}}}
+        call = "python3 scripts/ci/ort_nuget_install.py --version 1.30.0 --prefix /opt/ort"
+        cases = (
+            (
+                f"- name: Install ORT\n  run: {call}\n  run: echo second\n",
+                [f"{workflow}:2: {guard.RUN_STYLE_FINDING}"],
+            ),
+            (
+                f"- name: Install ORT\n  run: echo first\n  run: |\n    {call}\n",
+                [f"{workflow}:3: {guard.RUN_STYLE_FINDING}"],
+            ),
+        )
+        for text, expected in cases[: guard.MAX_COMMAND_LINES]:
+            with self.subTest(text=text):
+                workflow.write_text(text, encoding="utf-8")
+                self.assertEqual(guard.scan_file(workflow, packages)[0], expected)
+
+    def test_workflow_duplicate_shell_key_refused(self) -> None:
+        """Refuse ORT workflow steps that define duplicate `shell:` keys."""
+        workflow = Path(self.temp.name) / "dup_shell.yml"
+        packages: dict[str, dict[str, Any]] = {"cpu": {"versions": {"1.30.0": {}}}}
+        call = "python3 scripts/ci/ort_nuget_install.py --version 1.30.0 --prefix /opt/ort"
+        cases = (
+            (
+                f"- name: Install ORT\n  shell: bash\n  shell: sh\n  run: |\n    {call}\n",
+                [f"{workflow}:4: {guard.SHELL_FINDING}"],
+            ),
+            (
+                f"- name: Install ORT\n  shell: bash\n  shell: bash\n  run: |\n    {call}\n",
+                [f"{workflow}:4: {guard.SHELL_FINDING}"],
+            ),
+        )
+        for text, expected in cases[: guard.MAX_COMMAND_LINES]:
+            with self.subTest(text=text):
+                workflow.write_text(text, encoding="utf-8")
+                self.assertEqual(guard.scan_file(workflow, packages)[0], expected)

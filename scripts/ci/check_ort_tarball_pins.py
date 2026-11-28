@@ -57,7 +57,9 @@ GUARDED_COMMENT_MARKERS: tuple[str, ...] = (
 UNPROVABLE_COMMENT_PREFIX_CHARS: frozenset[str] = frozenset({"'", '"', "`", "$", "\\"})
 COMMENT_BOUNDARY_FINDING = "comment boundary before ONNX Runtime marker not provable"
 YAML_PARSE_FINDING = "workflow YAML not parseable"
-RUN_STYLE_FINDING = "run scalar style not allowed for ONNX Runtime step"
+RUN_STYLE_FINDING = (
+    "run scalar style not allowed for ONNX Runtime step (use run: | or a one-line run:)"
+)
 SHELL_FINDING = "shell other than bash not allowed for ONNX Runtime step"
 SHELL_LINE_FINDING = "shell line in ONNX Runtime step not lexically closed"
 MARKER_SPLIT_FINDING = "ONNX Runtime marker split across shell quoting"
@@ -85,11 +87,14 @@ CONTAINER_HELPER_CMD_RE = re.compile(
 CONTAINER_HELPER_VERSION_REF_RE = re.compile(
     r'(--version(?:=|\s+))(?:\$ORT_VERSION|\$\{ORT_VERSION\}|"\$ORT_VERSION"|"\$\{ORT_VERSION\}")'
 )
+CONTAINER_QUOTED_VERSION_RE = re.compile(
+    r"""(--version(?:=|\s+))(["'])([0-9]+(?:\.[0-9]+)+)\2(?=\s|&&|$)"""
+)
 CONTAINER_FLAG_PAIR_RE = re.compile(
     r"""(?:\s+|^)(--[a-z-]+)(?:=|\s+)(?!-)((?:'[^']*'|"(?:\\.|[^"\\])*"|[^\s"'])+)"""
 )
 CONTAINER_VERSION_ARG_RE = re.compile(
-    r'^(?:[0-9]+(?:\.[0-9]+)+|\$ORT_VERSION|\$\{ORT_VERSION\}|"\$ORT_VERSION"|"\$\{ORT_VERSION\}")$'
+    r"""^(?:(["']?)[0-9]+(?:\.[0-9]+)+\1|\$ORT_VERSION|\$\{ORT_VERSION\}|"\$ORT_VERSION"|"\$\{ORT_VERSION\}")$"""
 )
 PACKAGE_VALUE_RE = re.compile(r"""^(["']?)([A-Za-z0-9_-]+)\1$""")
 CONTAINER_FLAG_VALUE_RE = re.compile(
@@ -353,8 +358,8 @@ def _workflow_model(text: str) -> WorkflowModel:
     return WorkflowModel((), None, 1, f"workflow YAML exceeds {MAX_YAML_NODES} nodes")
 
 
-def _find_workflow_block(lines: list[str], site_idx: int) -> tuple[int, int]:
-    """Find start and end line indices of the innermost YAML step enclosing site_idx."""
+def _enclosing_workflow_step(lines: list[str], site_idx: int) -> WorkflowStep | None:
+    """Return the innermost YAML WorkflowStep enclosing site_idx, if any."""
     model = _workflow_model("\n".join(lines))
     best: WorkflowStep | None = None
     for step in model.steps[:MAX_YAML_NODES]:
@@ -363,6 +368,12 @@ def _find_workflow_block(lines: list[str], site_idx: int) -> tuple[int, int]:
         rank = (step.last_line - step.first_line, -step.start_index)
         if best is None or rank < (best.last_line - best.first_line, -best.start_index):
             best = step
+    return best
+
+
+def _find_workflow_block(lines: list[str], site_idx: int) -> tuple[int, int]:
+    """Find start and end line indices of the innermost YAML step enclosing site_idx."""
+    best = _enclosing_workflow_step(lines, site_idx)
     if best is None:
         return site_idx, site_idx
     return best.first_line, best.last_line
@@ -585,12 +596,17 @@ def _strip_workflow_comment(line: str) -> str:
     return line
 
 
+def _has_unprovable_prefix_char(text: str) -> bool:
+    """Return True when text contains a quote, backtick, `$`, or backslash."""
+    return any(ch in text for ch in UNPROVABLE_COMMENT_PREFIX_CHARS)
+
+
 def _provable_comment_head(text: str, joined: bool = False) -> str | None:
     """Return comment-stripped head if provable, whole text if no `#`, else None."""
     head = _strip_workflow_comment(text)
     if len(head) == len(text):
         return text
-    if joined or any(ch in head for ch in UNPROVABLE_COMMENT_PREFIX_CHARS):
+    if joined or _has_unprovable_prefix_char(head):
         return None
     return head
 
@@ -617,6 +633,52 @@ def _advance_past_continuations(lines: list[str], idx: int, step_end_idx: int) -
     return end_idx
 
 
+def _literal_run_step(lines: list[str], start_idx: int) -> WorkflowStep | None:
+    """Return enclosing step or stepless root mapping for a `run: |` lookup."""
+    step = _enclosing_workflow_step(lines, start_idx)
+    if step is not None:
+        return step
+    model = _workflow_model("\n".join(lines))
+    if not model.steps and isinstance(model.root, yaml.MappingNode):
+        return _build_workflow_step(model.root, lines, 0)
+    return None
+
+
+def _literal_base_indent(run_node: Any, lines: list[str], header_line: int) -> int | None:
+    """Return the YAML base indentation stripped from a literal `run: |` scalar."""
+    val = str(run_node.value)
+    if not val:
+        return None
+    trimmed = val[:-1] if val.endswith("\n") else val
+    for off, vl in enumerate(trimmed.split("\n")[:MAX_RUN_LINES]):
+        phys_idx = header_line + 1 + off
+        if phys_idx < len(lines) and lines[phys_idx].strip():
+            return len(lines[phys_idx]) - len(vl)
+    return None
+
+
+def _literal_run_bounds(lines: list[str], start_idx: int) -> tuple[int | None, int | None]:
+    """Return `(base_indent, end_line)` when start_idx sits inside a `run: |` scalar."""
+    step = _literal_run_step(lines, start_idx)
+    span = _run_block_span(step)
+    if step is None or span is None or step.run_node.style != "|":
+        return None, None
+    if not (span[0] < start_idx <= span[1]):
+        return None, None
+    return _literal_base_indent(step.run_node, lines, span[0]), span[1]
+
+
+def _strip_line_indent(line: str, base_indent: int | None) -> str:
+    """Strip YAML `run: |` base indentation when known, otherwise leading whitespace."""
+    return line[base_indent:] if base_indent is not None else line.lstrip()
+
+
+def _join_workflow_parts(parts: list[str], exact_indent: bool) -> tuple[str, str]:
+    """Join continued workflow parts, preserving exact `run: |` spacing when known."""
+    fused = "".join(parts)
+    return (fused, fused) if exact_indent else (" ".join(parts), fused)
+
+
 def _workflow_logical_line(
     lines: list[str], start_idx: int, step_end_idx: int
 ) -> tuple[int, str | None, str | None]:
@@ -624,21 +686,23 @@ def _workflow_logical_line(
     first = lines[start_idx].lstrip()
     if first.startswith("#"):
         return start_idx, first, first
+    base_indent, run_end = _literal_run_bounds(lines, start_idx)
+    bound_end = run_end if run_end is not None else step_end_idx
     parts: list[str] = []
     simple_prefix = True
-    limit = min(step_end_idx + 1, start_idx + MAX_COMMAND_LINES)
+    limit = min(bound_end + 1, start_idx + MAX_COMMAND_LINES)
     for idx in range(start_idx, limit):
-        raw = lines[idx].lstrip()
+        raw = _strip_line_indent(lines[idx], base_indent)
         head = _strip_workflow_comment(raw) if simple_prefix else raw
-        if len(head) < len(raw) and not any(ch in head for ch in UNPROVABLE_COMMENT_PREFIX_CHARS):
+        if len(head) < len(raw) and not _has_unprovable_prefix_char(head):
             parts.append(head)
-            return idx, " ".join(parts), "".join(parts)
-        simple_prefix = simple_prefix and not any(
-            ch in raw for ch in UNPROVABLE_COMMENT_PREFIX_CHARS
-        )
-        if not _append_continued_part(parts, raw, idx < step_end_idx):
-            return idx, " ".join(parts), "".join(parts)
-    return _advance_past_continuations(lines, limit, step_end_idx), None, None
+            spaced, fused = _join_workflow_parts(parts, base_indent is not None)
+            return idx, spaced, fused
+        simple_prefix = simple_prefix and not _has_unprovable_prefix_char(raw)
+        if not _append_continued_part(parts, raw, idx < bound_end):
+            spaced, fused = _join_workflow_parts(parts, base_indent is not None)
+            return idx, spaced, fused
+    return _advance_past_continuations(lines, limit, bound_end), None, None
 
 
 def _extract_literal_binding(match: re.Match[str] | None, name: str) -> str | None:
@@ -877,10 +941,11 @@ def _parse_container_helper_instruction(command: str, fused: str) -> list[str] |
     if run_match is None:
         return None
     body = run_match.group(1)
-    normalized = (
+    normalized = CONTAINER_QUOTED_VERSION_RE.sub(
+        r"\1\3",
         body.replace('"${ORT_VERSION}"', "$ORT_VERSION")
         .replace('"$ORT_VERSION"', "$ORT_VERSION")
-        .replace("${ORT_VERSION}", "$ORT_VERSION")
+        .replace("${ORT_VERSION}", "$ORT_VERSION"),
     )
     if CONTAINER_FORBIDDEN_RE.search(normalized):
         return None
@@ -902,13 +967,13 @@ def _container_helper_calls(lines: list[str], site_idx: int) -> list[str] | None
     - RUN <cmd> (no RUN flags, no exec form RUN [, no heredoc <<), joined across <= 256 lines
     - <cmd> splits on && only (<= 256 simple commands); refuses ;, ||, |, &, (, ), `, $(,
       { or } outside ${ORT_VERSION}, eval, sh -c, bash -c, env , and quotes outside
-      "${ORT_VERSION}" or "$ORT_VERSION"
+      "${ORT_VERSION}", "$ORT_VERSION", or a matched quote pair around a numeric --version literal
     - helper simple command matches fullmatch:
       python3 [/build/vmaf/]scripts/ci/ort_nuget_install.py <flags>
       (/build/vmaf/ allowed for dev/Containerfile:745), with flags from ort_nuget_install.py
       (--package, --version, --prefix, --pkgconfig-dir, --cache-dir, --print-pin), each at
-      most once, and --version in {<literal>, $ORT_VERSION, ${ORT_VERSION}, "${ORT_VERSION}",
-      "$ORT_VERSION"}
+      most once, and --version in {<literal>, "<literal>", '<literal>', $ORT_VERSION,
+      ${ORT_VERSION}, "${ORT_VERSION}", "$ORT_VERSION"}
     - non-helper simple command naming ORT_VERSION matches fullmatch:
       [export ]ORT_VERSION=<literal>
     - any non-canonical instruction is refused once with CONTAINER_SHAPE_FINDING
@@ -963,6 +1028,13 @@ def _helper_command(
     return _workflow_helper_calls(command)
 
 
+def _unquote_matched_literal(value: str) -> str:
+    """Strip one matched outer single or double quote pair from value, if present."""
+    if len(value) > 1 and value[0] == value[-1] and value[0] in "\"'":
+        return value[1:-1]
+    return value
+
+
 def _resolve_helper_version(
     block_lines: list[str],
     raw_version: str | None,
@@ -971,8 +1043,13 @@ def _resolve_helper_version(
     """Resolve the literal or single-site bound ORT_VERSION for a helper call."""
     if raw_version is None:
         return None, ""
-    if raw_version.strip('"') not in ("$ORT_VERSION", "${ORT_VERSION}"):
-        return raw_version, ""
+    if raw_version not in (
+        "$ORT_VERSION",
+        "${ORT_VERSION}",
+        '"$ORT_VERSION"',
+        '"${ORT_VERSION}"',
+    ):
+        return _unquote_matched_literal(raw_version), ""
     version, err = _resolve_single_binding(block_lines, "ORT_VERSION", is_workflow)
     if err == "step binding limit exceeded":
         return None, err
@@ -1051,7 +1128,7 @@ def _nuget_binding_problem(segments: list[str], block_lines: list[str], is_workf
         if value is not None and ORT_PACKAGE_RE.fullmatch(value):
             return "ONNX Runtime download must use helper"
         if err or value is None or not re.fullmatch(r"[A-Za-z0-9_.-]+", value):
-            return "NuGet download with unresolved package"
+            invalid = True
     return "NuGet download with unresolved package" if invalid else ""
 
 
@@ -1063,10 +1140,12 @@ def _check_nuget_download(
     if "curl " not in lower and "wget " not in lower and "https://" not in lower:
         return []
     raw_packages = NUGET_ADDRESS_RE.findall(line)
+    if not raw_packages:
+        return []
     if len(raw_packages) > MAX_COMMAND_LINES:
         return [f"{path}:{idx + 1}: NuGet address limit exceeded"]
     packages = [pkg.replace('"', "").replace("'", "") for pkg in raw_packages[:MAX_COMMAND_LINES]]
-    if ORT_PACKAGE_RE.search(" ".join([line, *packages])):
+    if any(ORT_PACKAGE_RE.search(pkg) for pkg in packages):
         return [f"{path}:{idx + 1}: ONNX Runtime download must use helper"]
     dynamic = [
         pkg for pkg in packages[:MAX_COMMAND_LINES] if not re.fullmatch(r"[A-Za-z0-9_.-]+", pkg)
@@ -1132,6 +1211,17 @@ def _scan_workflow_line(
     return end_idx, list(dict.fromkeys(findings))
 
 
+def _scan_container_markers(
+    lines: list[str], idx: int, path: Path, command: str, fused: str
+) -> list[str]:
+    """Scan container instruction candidates for source markers, deduplicating findings."""
+    findings = _scan_source_markers(lines, idx, path, command, False)
+    if fused == command:
+        return findings
+    findings.extend(_scan_source_markers(lines, idx, path, fused, False))
+    return list(dict.fromkeys(findings))
+
+
 def _scan_container_line(
     lines: list[str], idx: int, path: Path, packages: dict[str, dict[str, Any]] | None
 ) -> list[str]:
@@ -1146,7 +1236,7 @@ def _scan_container_line(
         return []
     findings: list[str] = []
     if idx == start_idx:
-        findings = _scan_source_markers(lines, idx, path, f"{command} {fused}", False)
+        findings = _scan_container_markers(lines, idx, path, command, fused)
         if (
             packages is not None
             and "ort_nuget_install.py" in fused

@@ -2200,10 +2200,11 @@ class FailClosedCIContract(unittest.TestCase):
         self.assertNotRegex(coverage, r"(?m)^\s*coverage (?:report|xml|html) .*\s-i(?:\s|$)")
 
     def test_ort_cache_key_tracks_pin_catalog(self) -> None:
+        """Require a 40-hex commit pin on actions/cache and pin-catalog hash in key."""
         workflow = (WORKFLOWS / "tests-and-quality-gates.yml").read_text(encoding="utf-8")
         step = workflow_step(workflow_job(workflow, "coverage"), "Cache ONNX Runtime package")
         cache = yaml.safe_load(step)[0]
-        self.assertRegex(cache["uses"], r"^actions/cache@")
+        self.assertRegex(cache["uses"], r"^actions/cache@[0-9a-f]{40}$")
         self.assertIn("${{ hashFiles('scripts/ci/ort-nuget-pins.json') }}", cache["with"]["key"])
 
     def test_cpu_coverage_records_and_reasserts_pytest_failure(self) -> None:

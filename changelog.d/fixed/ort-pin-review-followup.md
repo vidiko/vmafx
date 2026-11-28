@@ -11,4 +11,7 @@
   count, and a comment on a continued line no longer hides the next line.
   Workflow files are now parsed as YAML, and a step that installs ONNX Runtime
   must use a literal `run: |` block or a one-line `run:` under bash, keep every
-  shell line closed, and spell each marker as one shell word.
+  shell line closed, and spell each marker as one shell word. Quoted numeric
+  `--version` literals, per-address NuGet package checks, deeper `run: |`
+  continuation indentation, and single-pass container address counts now work
+  as expected, and the CI gate runs in the hash-locked Python environment.
