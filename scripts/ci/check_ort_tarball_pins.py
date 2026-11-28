@@ -14,6 +14,7 @@ import argparse
 import json
 import re
 import sys
+import urllib.parse
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -33,6 +34,8 @@ GPU_MARKER_RE = re.compile(r"onnxruntime-[^\s\"'/]*-gpu")
 MAX_COMMAND_LINES = 256
 MAX_STEP_LINES = 10000
 MAX_YAML_NODES = 16_384
+MAX_YAML_EVENT_STEPS = MAX_YAML_NODES * 2 + 8
+MAX_PERCENT_DECODE_ROUNDS = 3
 MAX_RUN_LINES = MAX_STEP_LINES * 2
 MAX_RUN_TOKENS = MAX_STEP_LINES * 4
 MAX_EXPANSION_DEPTH = 32
@@ -63,6 +66,9 @@ RUN_STYLE_FINDING = (
 SHELL_FINDING = "shell other than bash not allowed for ONNX Runtime step"
 SHELL_LINE_FINDING = "shell line in ONNX Runtime step not lexically closed"
 MARKER_SPLIT_FINDING = "ONNX Runtime marker split across shell quoting"
+PERCENT_ENCODING_FINDING = "percent-encoding not resolvable"
+YAML_ANCHOR_FINDING = "YAML anchor, alias, or merge key not allowed in ONNX Runtime workflow"
+FLOW_STEP_FINDING = "flow-style YAML step or steps sequence not allowed for ONNX Runtime step"
 HELPER_FLAGS: frozenset[str] = frozenset(
     {
         "--package",
@@ -102,10 +108,12 @@ CONTAINER_FLAG_VALUE_RE = re.compile(
     r"""|'(?![-\s])[A-Za-z0-9_./:;-]+'"""
     r"""|"(?![-\s])(?:[A-Za-z0-9_./:;-]|\$\{[A-Za-z_][A-Za-z0-9_]*\}|\$[A-Za-z_][A-Za-z0-9_]*)+")$"""
 )
+NUGET_HOST_PATH_RE = re.compile(r"(?<![A-Za-z0-9_-])nuget\.org/([^\s]+)", re.I)
 NUGET_ADDRESS_RE = re.compile(
-    r"(?:api\.nuget\.org/v3-flatcontainer/|nuget\.org/api/v2/package/)([^/\s]+)",
+    r"(?:api\.nuget\.org/v3-flatcontainer/|nuget\.org/api/v2/package/)([^\s]*)",
     re.I,
 )
+STATIC_NUGET_ID_RE = re.compile(r"[A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?")
 ORT_PACKAGE_RE = re.compile(r"microsoft\.ml\.onnxruntime(?:[.a-z0-9_-]*)", re.I)
 
 
@@ -163,6 +171,7 @@ class WorkflowStep:
     shell_node: Any
     duplicate_keys: frozenset[str]
     has_non_bash_default: bool = False
+    has_flow_style: bool = False
 
 
 @dataclass(frozen=True)
@@ -179,6 +188,19 @@ def _yaml_error_line(error: Any) -> int:
     """Return the 1-based line number from a PyYAML error mark, or 1 when unmarked."""
     mark = getattr(error, "problem_mark", None) or getattr(error, "context_mark", None)
     return int(mark.line) + 1 if mark is not None else 1
+
+
+def _percent_decode(text: str) -> tuple[str, bool]:
+    """Percent-decode text up to MAX_PERCENT_DECODE_ROUNDS rounds and report stability."""
+    current = text
+    for _ in range(MAX_PERCENT_DECODE_ROUNDS):
+        if "%" not in current:
+            return current, True
+        updated = urllib.parse.unquote(current)
+        if updated == current:
+            return current, True
+        current = updated
+    return current, urllib.parse.unquote(current) == current
 
 
 def _push_child_collections(
@@ -245,6 +267,7 @@ def _build_workflow_step(
     lines: list[str],
     first_line: int,
     has_non_bash_default: bool = False,
+    enclosing_flow: bool = False,
 ) -> WorkflowStep | None:
     """Build a WorkflowStep when mapping has a scalar `run` or `uses` key."""
     seen: set[str] = set()
@@ -274,6 +297,7 @@ def _build_workflow_step(
         shell_node=first_values.get("shell"),
         duplicate_keys=frozenset(dupes),
         has_non_bash_default=has_non_bash_default,
+        has_flow_style=enclosing_flow or bool(mapping.flow_style),
     )
 
 
@@ -322,20 +346,97 @@ def _sequence_steps(seq: Any, lines: list[str], non_bash_default: bool) -> list[
     """Extract WorkflowStep entries from a YAML SequenceNode."""
     steps: list[WorkflowStep] = []
     floor_line = int(seq.start_mark.line)
+    seq_flow = bool(seq.flow_style)
     for item in seq.value[:MAX_YAML_NODES]:
         if not isinstance(item, yaml.MappingNode):
             continue
         first_line = _sequence_item_first_line(seq, item, lines, floor_line)
-        step = _build_workflow_step(item, lines, first_line, non_bash_default)
+        step = _build_workflow_step(item, lines, first_line, non_bash_default, seq_flow)
         if step is not None:
             steps.append(step)
         floor_line = max(floor_line, _mapping_last_line(item, lines, first_line) + 1)
     return steps
 
 
+def _scalar_event_has_ort_marker(event: Any) -> bool:
+    """Return True when a YAML ScalarEvent holds an ORT marker after decoding."""
+    bash_text = _bash_view(str(event.value))
+    if _has_ort_marker(bash_text):
+        return True
+    norm_raw, _ = _strip_expansions(bash_text, "")
+    norm_view = norm_raw.replace("'", "").replace('"', "").replace("\\", "")
+    if _has_ort_marker(norm_view):
+        return True
+    if getattr(event, "style", None) in (">", '"', "'"):
+        return _has_ort_marker(norm_view.replace(" ", "").replace("\n", ""))
+    return False
+
+
+def _is_forbidden_yaml_event(event: Any, is_map_key: bool) -> bool:
+    """Return True for a YAML alias, anchor, or merge-key event."""
+    if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None) is not None:
+        return True
+    if not is_map_key or not isinstance(event, yaml.ScalarEvent):
+        return False
+    return str(event.value) == "<<" or str(getattr(event, "tag", "")) == "tag:yaml.org,2002:merge"
+
+
+def _inspect_yaml_event(event: Any, containers: list[int | None]) -> tuple[bool, bool, bool]:
+    """Update container stack and return `(is_node, is_forbidden, is_ort_scalar)`."""
+    if isinstance(event, (yaml.SequenceEndEvent, yaml.MappingEndEvent)):
+        if containers:
+            containers.pop()
+        return False, False, False
+    if not isinstance(event, yaml.NodeEvent):
+        return False, False, False
+    is_map_key = bool(containers) and containers[-1] == 0
+    if containers and containers[-1] is not None:
+        containers[-1] ^= 1
+    forbidden = _is_forbidden_yaml_event(event, is_map_key)
+    ort_scalar = isinstance(event, yaml.ScalarEvent) and _scalar_event_has_ort_marker(event)
+    if isinstance(event, yaml.SequenceStartEvent):
+        containers.append(None)
+    elif isinstance(event, yaml.MappingStartEvent):
+        containers.append(0)
+    return True, forbidden, ort_scalar
+
+
+def _scan_yaml_event_stream(stream: Any) -> tuple[int | None, str]:
+    """Walk bounded YAML events and report node-cap or ORT anchor/alias/merge findings."""
+    containers: list[int | None] = []
+    node_count = 0
+    first_bad_line: int | None = None
+    has_ort = False
+    for _ in range(MAX_YAML_EVENT_STEPS):
+        event = next(stream, None)
+        if event is None:
+            if first_bad_line is not None and has_ort:
+                return first_bad_line, YAML_ANCHOR_FINDING
+            return None, ""
+        is_node, forbidden, ort_scalar = _inspect_yaml_event(event, containers)
+        node_count += int(is_node)
+        if node_count >= MAX_YAML_NODES:
+            return 1, f"workflow YAML exceeds {MAX_YAML_NODES} nodes"
+        if forbidden and first_bad_line is None:
+            first_bad_line = int(event.start_mark.line) + 1
+        has_ort = has_ort or ort_scalar
+    return 1, f"workflow YAML exceeds {MAX_YAML_NODES} nodes"
+
+
+def _check_workflow_yaml_events(text: str) -> tuple[int | None, str]:
+    """Parse workflow YAML events and refuse syntax, cap, or ORT anchor/alias/merge errors."""
+    try:
+        return _scan_yaml_event_stream(iter(yaml.parse(text, Loader=yaml.SafeLoader)))
+    except yaml.YAMLError as err:
+        return _yaml_error_line(err), YAML_PARSE_FINDING
+
+
 @lru_cache(maxsize=8)
 def _workflow_model(text: str) -> WorkflowModel:
     """Compose workflow YAML iteratively and cache steps and shell defaults."""
+    err_line, err_msg = _check_workflow_yaml_events(text)
+    if err_line is not None:
+        return WorkflowModel((), None, err_line, err_msg)
     try:
         root = yaml.compose(text, Loader=yaml.SafeLoader)
     except yaml.YAMLError as err:
@@ -348,6 +449,10 @@ def _workflow_model(text: str) -> WorkflowModel:
     seen: set[tuple[int, bool]] = {(id(root), False)}
     for _ in range(MAX_YAML_NODES):
         if not stack:
+            if isinstance(root, yaml.MappingNode) and bool(root.flow_style):
+                root_step = _build_workflow_step(root, lines, 0)
+                if root_step is not None:
+                    steps.append(root_step)
             return WorkflowModel(tuple(steps), root)
         current, non_bash = stack.pop()
         if isinstance(current, yaml.SequenceNode):
@@ -611,16 +716,19 @@ def _provable_comment_head(text: str, joined: bool = False) -> str | None:
     return head
 
 
-def _check_workflow_comment_boundary(line: str, joined: bool = False) -> tuple[str, bool]:
-    """Strip a workflow comment and report whether the `#` boundary is provable."""
+def _check_workflow_comment_boundary(line: str, joined: bool = False) -> tuple[str, str]:
+    """Strip a workflow comment and return `(head, finding_or_empty)`."""
     provable_head = _provable_comment_head(line, joined=joined)
     if provable_head is not None:
-        return provable_head, True
+        return provable_head, ""
     head = _strip_workflow_comment(line)
-    tail = line[len(head) :].lower()
+    decoded_tail, resolved = _percent_decode(line[len(head) :])
+    if not resolved:
+        return head, PERCENT_ENCODING_FINDING
+    tail = decoded_tail.lower()
     if not any(marker in tail for marker in GUARDED_COMMENT_MARKERS):
-        return head, True
-    return head, False
+        return head, ""
+    return head, COMMENT_BOUNDARY_FINDING
 
 
 def _advance_past_continuations(lines: list[str], idx: int, step_end_idx: int) -> int:
@@ -734,13 +842,18 @@ def _count_run_scalar_sites(
 
 
 def _step_from_block_lines(block_lines: list[str]) -> WorkflowStep | None:
-    """Return the parsed WorkflowStep for a step's physical block_lines."""
+    """Return the parsed WorkflowStep only when block_lines parses to one step."""
     model = _workflow_model("\n".join(block_lines))
     if model.error_line is not None:
         return None
-    if model.steps:
-        return model.steps[0]
+    if isinstance(model.root, yaml.SequenceNode):
+        if bool(model.root.flow_style) or len(model.root.value) != 1 or len(model.steps) != 1:
+            return None
+        step = model.steps[0]
+        return step if step.first_line == 0 and not step.has_flow_style else None
     if isinstance(model.root, yaml.MappingNode):
+        if bool(model.root.flow_style) or model.steps:
+            return None
         return _build_workflow_step(model.root, block_lines, 0)
     return None
 
@@ -816,16 +929,19 @@ def _count_step_binding_sites(
 
 
 def _resolve_workflow_binding(
-    block_lines: list[str], name: str, site_re: re.Pattern[str]
+    block_lines: list[str],
+    name: str,
+    site_re: re.Pattern[str],
+    start_idx: int = 0,
+    enclosing_first_line: int = 0,
 ) -> tuple[str | None, str]:
     """Require name to be bound once as a literal under the step's own env: key."""
     step = _step_from_block_lines(block_lines)
-    resolved: str | None = None
-    env_key_line: int | None = None
-    if step is not None:
-        resolved, env_key_line, is_dup = _extract_yaml_env_literal(step, name)
-        if is_dup:
-            return None, "ambiguous"
+    if step is None or start_idx + step.first_line != enclosing_first_line:
+        return None, "ambiguous"
+    resolved, env_key_line, is_dup = _extract_yaml_env_literal(step, name)
+    if is_dup:
+        return None, "ambiguous"
     count, hit_line = _count_step_binding_sites(block_lines, site_re, _run_block_span(step))
     if count == 0:
         return None, "missing"
@@ -856,7 +972,11 @@ def _resolve_container_binding(
 
 
 def _resolve_single_binding(
-    block_lines: list[str], name: str, is_workflow: bool
+    block_lines: list[str],
+    name: str,
+    is_workflow: bool,
+    start_idx: int = 0,
+    enclosing_first_line: int = 0,
 ) -> tuple[str | None, str]:
     """Count binding sites for name in block_lines and require one literal binding."""
     if len(block_lines) > MAX_STEP_LINES:
@@ -864,7 +984,9 @@ def _resolve_single_binding(
     escaped = re.escape(name)
     site_re = re.compile(rf"(?:(?<![\w$])(?<!\$\{{){escaped}(?!\w)|(?<=\$\{{){escaped}(?![\w\}}]))")
     if is_workflow:
-        return _resolve_workflow_binding(block_lines, name, site_re)
+        return _resolve_workflow_binding(
+            block_lines, name, site_re, start_idx, enclosing_first_line
+        )
     return _resolve_container_binding(block_lines, name, site_re)
 
 
@@ -1035,10 +1157,18 @@ def _unquote_matched_literal(value: str) -> str:
     return value
 
 
+def _workflow_enclosing_first_line(lines: list[str], site_idx: int, start_idx: int) -> int:
+    """Return enclosing step `first_line`, or `start_idx` for a stepless root mapping."""
+    enclosing = _enclosing_workflow_step(lines, site_idx)
+    return enclosing.first_line if enclosing is not None else start_idx
+
+
 def _resolve_helper_version(
     block_lines: list[str],
     raw_version: str | None,
     is_workflow: bool,
+    start_idx: int = 0,
+    enclosing_first_line: int = 0,
 ) -> tuple[str | None, str]:
     """Resolve the literal or single-site bound ORT_VERSION for a helper call."""
     if raw_version is None:
@@ -1050,7 +1180,9 @@ def _resolve_helper_version(
         '"${ORT_VERSION}"',
     ):
         return _unquote_matched_literal(raw_version), ""
-    version, err = _resolve_single_binding(block_lines, "ORT_VERSION", is_workflow)
+    version, err = _resolve_single_binding(
+        block_lines, "ORT_VERSION", is_workflow, start_idx, enclosing_first_line
+    )
     if err == "step binding limit exceeded":
         return None, err
     if err == "ambiguous":
@@ -1063,6 +1195,8 @@ def _check_helper_call(
     call_text: str,
     packages: dict[str, dict[str, Any]],
     is_workflow: bool,
+    start_idx: int = 0,
+    enclosing_first_line: int = 0,
 ) -> str:
     """Verify the package and version of a single helper invocation."""
     _, sep, tail = call_text.partition("ort_nuget_install.py")
@@ -1070,7 +1204,9 @@ def _check_helper_call(
         return "invalid ort_nuget_install.py arguments in step"
     pairs = dict(_parse_helper_flag_pairs(tail) or ())
     pkg_name = pairs.get("--package", "cpu").strip("\"'")
-    version, message = _resolve_helper_version(block_lines, pairs.get("--version"), is_workflow)
+    version, message = _resolve_helper_version(
+        block_lines, pairs.get("--version"), is_workflow, start_idx, enclosing_first_line
+    )
     if message:
         return message
     if pkg_name not in packages:
@@ -1099,20 +1235,30 @@ def _check_helper_step(
             "helper command continuation exceeds limit" if is_workflow else CONTAINER_SHAPE_FINDING
         )
         return [f"{path}:{line_no}: {msg}"]
+    enclosing_first = 0
     if is_workflow:
         block_lines = lines[start_idx : end_idx + 1]
+        enclosing_first = _workflow_enclosing_first_line(lines, site_idx, start_idx)
     else:
         run_idx = _container_instruction(lines, site_idx)[0]
         block_lines = lines[start_idx:run_idx]
     findings: list[str] = []
     for call_text in calls[:MAX_STEP_LINES]:
-        message = _check_helper_call(block_lines, call_text, packages, is_workflow)
+        message = _check_helper_call(
+            block_lines, call_text, packages, is_workflow, start_idx, enclosing_first
+        )
         if message:
             findings.append(f"{path}:{line_no}: {message}")
     return findings
 
 
-def _nuget_binding_problem(segments: list[str], block_lines: list[str], is_workflow: bool) -> str:
+def _nuget_binding_problem(
+    segments: list[str],
+    block_lines: list[str],
+    is_workflow: bool,
+    start_idx: int = 0,
+    enclosing_first_line: int = 0,
+) -> str:
     """Require each dynamic NuGet package segment to resolve to one unrelated literal ID."""
     if len(block_lines) > MAX_STEP_LINES:
         return "step binding limit exceeded"
@@ -1124,41 +1270,66 @@ def _nuget_binding_problem(segments: list[str], block_lines: list[str], is_workf
         names.extend(g1 or g2 for g1, g2 in refs[:MAX_COMMAND_LINES])
         invalid = invalid or len(refs) != 1 or bool(var_re.sub("", seg))
     for name in names[:MAX_COMMAND_LINES]:
-        value, err = _resolve_single_binding(block_lines, name, is_workflow)
+        value, err = _resolve_single_binding(
+            block_lines, name, is_workflow, start_idx, enclosing_first_line
+        )
         if value is not None and ORT_PACKAGE_RE.fullmatch(value):
             return "ONNX Runtime download must use helper"
-        if err or value is None or not re.fullmatch(r"[A-Za-z0-9_.-]+", value):
+        if err or value is None or STATIC_NUGET_ID_RE.fullmatch(value) is None:
             invalid = True
     return "NuGet download with unresolved package" if invalid else ""
+
+
+def _nuget_path_has_dot_segment(raw_path: str) -> bool:
+    """Return True when a NuGet URL path contains a `.` or `..` segment."""
+    clean_path = raw_path.split("?", 1)[0].split("#", 1)[0]
+    segments = clean_path.split("/", MAX_COMMAND_LINES + 1)
+    if len(segments) > MAX_COMMAND_LINES:
+        return True
+    return any(
+        seg.replace('"', "").replace("'", "") in (".", "..") for seg in segments[:MAX_COMMAND_LINES]
+    )
+
+
+def _extract_nuget_packages(decoded: str) -> tuple[list[str] | None, str]:
+    """Validate NuGet URL paths on decoded and return dynamic package IDs or an error."""
+    host_paths = NUGET_HOST_PATH_RE.findall(decoded)
+    raw_addresses = NUGET_ADDRESS_RE.findall(decoded)
+    if len(raw_addresses) > MAX_COMMAND_LINES or len(host_paths) > MAX_COMMAND_LINES:
+        return None, "NuGet address limit exceeded"
+    if any(_nuget_path_has_dot_segment(hp) for hp in host_paths[:MAX_COMMAND_LINES]):
+        return None, "NuGet download with unresolved package"
+    packages = [
+        addr.split("?", 1)[0].split("#", 1)[0].split("/", 1)[0].replace('"', "").replace("'", "")
+        for addr in raw_addresses[:MAX_COMMAND_LINES]
+    ]
+    dynamic = [
+        pkg for pkg in packages[:MAX_COMMAND_LINES] if STATIC_NUGET_ID_RE.fullmatch(pkg) is None
+    ]
+    return dynamic, ""
 
 
 def _check_nuget_download(
     lines: list[str], idx: int, path: Path, line: str, is_workflow: bool
 ) -> list[str]:
     """Reject direct runtime downloads and unresolved NuGet package variables."""
-    lower = line.lower()
+    decoded, resolved = _percent_decode(line)
+    if not resolved:
+        return [f"{path}:{idx + 1}: {PERCENT_ENCODING_FINDING}"]
+    lower = decoded.lower()
     if "curl " not in lower and "wget " not in lower and "https://" not in lower:
         return []
-    raw_packages = NUGET_ADDRESS_RE.findall(line)
-    if not raw_packages:
-        return (
-            [f"{path}:{idx + 1}: ONNX Runtime download must use helper"]
-            if ORT_PACKAGE_RE.search(line)
-            else []
-        )
-    if len(raw_packages) > MAX_COMMAND_LINES:
-        return [f"{path}:{idx + 1}: NuGet address limit exceeded"]
-    packages = [pkg.replace('"', "").replace("'", "") for pkg in raw_packages[:MAX_COMMAND_LINES]]
-    if any(ORT_PACKAGE_RE.search(pkg) for pkg in packages[:MAX_COMMAND_LINES]):
+    if ORT_PACKAGE_RE.search(decoded):
         return [f"{path}:{idx + 1}: ONNX Runtime download must use helper"]
-    dynamic = [
-        pkg for pkg in packages[:MAX_COMMAND_LINES] if not re.fullmatch(r"[A-Za-z0-9_.-]+", pkg)
-    ]
+    dynamic, addr_error = _extract_nuget_packages(decoded)
+    if addr_error:
+        return [f"{path}:{idx + 1}: {addr_error}"]
     if not dynamic:
         return []
     start_idx, end_idx = find_block_for_site(lines, idx, is_workflow)
     block_lines = lines[start_idx : end_idx + 1]
-    problem = _nuget_binding_problem(dynamic, block_lines, is_workflow)
+    enclosing_first = _workflow_enclosing_first_line(lines, idx, start_idx) if is_workflow else 0
+    problem = _nuget_binding_problem(dynamic, block_lines, is_workflow, start_idx, enclosing_first)
     return [f"{path}:{idx + 1}: {problem}"] if problem else []
 
 
@@ -1166,8 +1337,11 @@ def _scan_source_markers(
     lines: list[str], idx: int, path: Path, text: str, is_workflow: bool
 ) -> list[str]:
     """Check release tarball markers and direct NuGet downloads on text."""
+    decoded, resolved = _percent_decode(text)
+    if not resolved:
+        return [f"{path}:{idx + 1}: {PERCENT_ENCODING_FINDING}"]
     findings: list[str] = []
-    if "onnxruntime/releases/download" in text.lower():
+    if "onnxruntime/releases/download" in decoded.lower():
         findings.append(f"{path}:{idx + 1}: old ONNX Runtime release source forbidden")
     findings.extend(_check_nuget_download(lines, idx, path, text, is_workflow))
     return findings
@@ -1184,9 +1358,9 @@ def _scan_workflow_candidate(
     """Check one joined workflow candidate (spaced or fused) for ORT source rules."""
     if candidate.lstrip().startswith("#"):
         return []
-    clean, provable = _check_workflow_comment_boundary(candidate, joined=joined)
-    if not provable:
-        return [f"{path}:{idx + 1}: {COMMENT_BOUNDARY_FINDING}"]
+    clean, boundary_finding = _check_workflow_comment_boundary(candidate, joined=joined)
+    if boundary_finding:
+        return [f"{path}:{idx + 1}: {boundary_finding}"]
     findings = _scan_source_markers(lines, idx, path, clean, True)
     if "ort_nuget_install.py" in clean and packages is not None:
         findings.extend(_check_helper_step(lines, idx, path, packages, True, clean))
@@ -1281,10 +1455,13 @@ def _strip_expansions(text: str, replacement: str) -> tuple[str, bool]:
 
 
 def _has_ort_marker(text: str) -> bool:
-    """Return True when text contains a guarded marker (case-insensitive) or ORT_VERSION."""
-    if "ORT_VERSION" in text:
+    """Return True when decoded text contains a guarded marker or ORT_VERSION."""
+    decoded, resolved = _percent_decode(text)
+    if not resolved:
         return True
-    lower = text.lower()
+    if "ORT_VERSION" in decoded:
+        return True
+    lower = decoded.lower()
     return any(marker in lower for marker in GUARDED_COMMENT_MARKERS)
 
 
@@ -1292,10 +1469,16 @@ def _has_split_marker(normalized_view: str, spaced_view: str, stable: bool) -> b
     """Return True when quote/backslash/expansion stripping synthesizes an ORT marker."""
     if not stable:
         return True
-    if normalized_view.count("ORT_VERSION") > spaced_view.count("ORT_VERSION"):
+    norm_dec, norm_ok = _percent_decode(normalized_view)
+    spaced_dec, spaced_ok = _percent_decode(spaced_view)
+    if not norm_ok:
+        return spaced_ok
+    if not spaced_ok:
+        return False
+    if norm_dec.count("ORT_VERSION") > spaced_dec.count("ORT_VERSION"):
         return True
-    norm_lower = normalized_view.lower()
-    spaced_lower = spaced_view.lower()
+    norm_lower = norm_dec.lower()
+    spaced_lower = spaced_dec.lower()
     return any(
         norm_lower.count(marker) > spaced_lower.count(marker) for marker in GUARDED_COMMENT_MARKERS
     )
@@ -1414,6 +1597,8 @@ def _valid_ort_run_style(step: WorkflowStep, run_node: Any) -> bool:
     """Return True when step uses a single literal-block or one-line plain `run` scalar."""
     if "run" in step.duplicate_keys or not isinstance(run_node, yaml.ScalarNode):
         return False
+    if step.run_key_line is None or int(run_node.start_mark.line) != step.run_key_line:
+        return False
     if run_node.style == "|":
         return True
     return run_node.style is None and int(run_node.start_mark.line) == int(run_node.end_mark.line)
@@ -1444,12 +1629,14 @@ def _first_unclosed_line(run_node: Any, fallback_line: int) -> int | None:
 
 
 def _ort_step_finding(step: WorkflowStep, path: Path) -> str | None:
-    """Validate ONNX Runtime step allow-list rules a-d in order, returning first finding."""
+    """Validate ONNX Runtime step allow-list rules in order, returning first finding."""
     views = _ort_run_views(step)
     if views is None:
         return None
     key_line, run_node, norm_view, spaced_view, stable = views
     run_line = key_line + 1
+    if step.has_flow_style:
+        return f"{path}:{run_line}: {FLOW_STEP_FINDING}"
     if not _valid_ort_run_style(step, run_node):
         return f"{path}:{run_line}: {RUN_STYLE_FINDING}"
     if not _valid_ort_shell(step):
@@ -1457,9 +1644,11 @@ def _ort_step_finding(step: WorkflowStep, path: Path) -> str | None:
     bad_line = _first_unclosed_line(run_node, run_line)
     if bad_line is not None:
         return f"{path}:{bad_line}: {SHELL_LINE_FINDING}"
-    if _has_split_marker(norm_view, spaced_view, stable):
-        return f"{path}:{run_line}: {MARKER_SPLIT_FINDING}"
-    return None
+    return (
+        f"{path}:{run_line}: {MARKER_SPLIT_FINDING}"
+        if _has_split_marker(norm_view, spaced_view, stable)
+        else None
+    )
 
 
 def _blocked_ort_steps(model: WorkflowModel, path: Path) -> dict[int, tuple[int, str]]:

@@ -2013,7 +2013,7 @@ class TestOrtGuard(unittest.TestCase):
                 )
 
     def test_nuget_package_identity_per_address(self) -> None:
-        """Decide NuGet ORT identity per extracted address rather than whole-line text."""
+        """Refuse ORT package names on any download line while allowing separate clean lines."""
         workflow = Path(self.temp.name) / "per_address.yml"
         container = Path(self.temp.name) / "Containerfile"
         other_url = "https://api.nuget.org/v3-flatcontainer/other.pkg/1.0/other.pkg.1.0.nupkg"
@@ -2021,21 +2021,31 @@ class TestOrtGuard(unittest.TestCase):
             "https://api.nuget.org/v3-flatcontainer/"
             "microsoft.ml.onnxruntime/1.30.0/microsoft.ml.onnxruntime.1.30.0.nupkg"
         )
-        clean_workflows = (
-            f"- run: echo microsoft.ml.onnxruntime && curl -fsSL {other_url}\n",
+        workflow.write_text(
             "- env:\n    OTHER: other.pkg\n  run: |\n"
-            "    echo microsoft.ml.onnxruntime"
-            " && curl -fsSL https://api.nuget.org/v3-flatcontainer/${OTHER}/1.0/file\n",
+            "    echo microsoft.ml.onnxruntime\n"
+            "    curl -fsSL https://api.nuget.org/v3-flatcontainer/${OTHER}/1.0/file\n",
+            encoding="utf-8",
         )
-        for text in clean_workflows[: guard.MAX_COMMAND_LINES]:
-            with self.subTest(text=text):
-                workflow.write_text(text, encoding="utf-8")
-                self.assertEqual(guard.check_tarball_pins(files=[workflow]), (0, []))
+        self.assertEqual(guard.check_tarball_pins(files=[workflow]), (0, []))
         container.write_text(
             f"RUN echo microsoft.ml.onnxruntime && curl -fsSL {other_url}\n", encoding="utf-8"
         )
-        self.assertEqual(guard.check_tarball_pins(files=[container]), (0, []))
+        self.assertEqual(
+            guard.check_tarball_pins(files=[container]),
+            (1, [f"{container}:1: ONNX Runtime download must use helper"]),
+        )
         refused_workflows = (
+            (
+                f"- run: echo microsoft.ml.onnxruntime && curl -fsSL {other_url}\n",
+                [f"{workflow}:1: ONNX Runtime download must use helper"],
+            ),
+            (
+                "- env:\n    OTHER: other.pkg\n  run: |\n"
+                "    echo microsoft.ml.onnxruntime"
+                " && curl -fsSL https://api.nuget.org/v3-flatcontainer/${OTHER}/1.0/file\n",
+                [f"{workflow}:4: ONNX Runtime download must use helper"],
+            ),
             (
                 f"- run: echo microsoft.ml.onnxruntime && curl -fsSL {other_url} {ort_url}\n",
                 [f"{workflow}:1: ONNX Runtime download must use helper"],
@@ -2187,3 +2197,208 @@ class TestOrtGuard(unittest.TestCase):
             with self.subTest(text=text):
                 workflow.write_text(text, encoding="utf-8")
                 self.assertEqual(guard.scan_file(workflow, packages)[0], expected)
+
+    def test_nuget_and_ort_address_bypasses_refused(self) -> None:
+        """Refuse mixed NuGet/mirror ORT lines, dot segments, and percent-encoded markers."""
+        workflow = Path(self.temp.name) / "addr_bypasses.yml"
+        head = "jobs:\n  build:\n    steps:\n      - run: "
+        nuget = "https://api.nuget.org/v3-flatcontainer/"
+        dl_msg = "ONNX Runtime download must use helper"
+        unres_msg = "NuGet download with unresolved package"
+        cases: tuple[tuple[str, tuple[int, list[str]]], ...] = (
+            (
+                f"{head}curl -fsSLO {nuget}other.pkg/1.0/a.nupkg"
+                " https://mirror.example/microsoft.ml.onnxruntime.1.99.0.nupkg\n",
+                (1, [f"{workflow}:4: {dl_msg}"]),
+            ),
+            (
+                f"{head}curl -fsSLO {nuget}./microsoft.ml.onnxruntime/1.99.0/ort.nupkg\n",
+                (1, [f"{workflow}:4: {dl_msg}"]),
+            ),
+            (
+                f"{head}curl -fsSLO {nuget}./other.pkg/1.0/a.nupkg\n",
+                (1, [f"{workflow}:4: {unres_msg}"]),
+            ),
+            (
+                f"{head}curl -fsSLO {nuget}other.pkg/../other.pkg/1.0/a.nupkg\n",
+                (1, [f"{workflow}:4: {unres_msg}"]),
+            ),
+            (
+                f"{head}curl -fsSLO {nuget}-bad.pkg-/1.0/a.nupkg\n",
+                (1, [f"{workflow}:4: {unres_msg}"]),
+            ),
+            (
+                f'- env:\n    PKG: "."\n  run: |\n    curl -fsSLO {nuget}${{PKG}}/other/1.0/a\n',
+                (1, [f"{workflow}:4: {unres_msg}"]),
+            ),
+            (
+                f"{head}curl -fsSLO https://mirror.example/microsoft.ml.%6fnnxruntime.1.99.0.nupkg\n",
+                (1, [f"{workflow}:4: {dl_msg}"]),
+            ),
+            (
+                f"{head}curl -fsSLO https://mirror.example/microsoft.ml.%256fnnxruntime.1.99.0.nupkg\n",
+                (1, [f"{workflow}:4: {dl_msg}"]),
+            ),
+            (f"{head}curl -fsSLO https://example.com/cpython-3.13.16%2B20261001.tar.gz\n", (0, [])),
+        )
+        for label, (text, expected) in enumerate(cases[: guard.MAX_COMMAND_LINES]):
+            with self.subTest(case=label):
+                workflow.write_text(text, encoding="utf-8")
+                self.assertEqual(guard.check_tarball_pins(files=[workflow]), expected)
+
+    def test_percent_decode_round_boundaries(self) -> None:
+        """Accept percent-encoding settling in <=3 rounds and refuse encoded markers or round 4."""
+        workflow = Path(self.temp.name) / "decode_bounds.yml"
+        container = Path(self.temp.name) / "Containerfile"
+        head = "jobs:\n  build:\n    steps:\n      - run: "
+        cases: tuple[tuple[Path, str, tuple[int, list[str]]], ...] = (
+            (
+                workflow,
+                f"{head}curl -fsSLO https://example.com/cpython-3.13%25252B2026.tar.gz\n",
+                (0, []),
+            ),
+            (
+                workflow,
+                f"{head}curl -fsSLO https://mirror.example/microsoft.ml.%25256fnnxruntime.1.99.0.nupkg\n",
+                (1, [f"{workflow}:4: ONNX Runtime download must use helper"]),
+            ),
+            (
+                workflow,
+                f"{head}curl -fsSLO https://example.com/cpython-3.13%2525252B2026.tar.gz\n",
+                (1, [f"{workflow}:4: {guard.PERCENT_ENCODING_FINDING}"]),
+            ),
+            (
+                container,
+                "FROM ubuntu:24.04\n"
+                "RUN curl -fsSLO https://example.com/cpython-3.13%2525252B2026.tar.gz\n",
+                (1, [f"{container}:2: {guard.PERCENT_ENCODING_FINDING}"]),
+            ),
+            (
+                workflow,
+                "- run: echo 'x' # https://mirror.example/microsoft.ml.%6fnnxruntime.1.99.0.nupkg\n",
+                (1, [f"{workflow}:1: {guard.COMMENT_BOUNDARY_FINDING}"]),
+            ),
+            (
+                workflow,
+                "- run: >-\n    curl https://mirror.example/microsoft.ml.%6fnnxruntime.1.99.0.nupkg\n",
+                (1, [f"{workflow}:1: {guard.RUN_STYLE_FINDING}"]),
+            ),
+            (
+                workflow,
+                f"{head}curl https://github.com/microsoft/onnxruntime/releases/%64ownload/v1/a.tgz\n",
+                (1, [f"{workflow}:4: old ONNX Runtime release source forbidden"]),
+            ),
+        )
+        for label, (target, text, expected) in enumerate(cases[: guard.MAX_COMMAND_LINES]):
+            with self.subTest(case=label, target=target.name):
+                target.write_text(text, encoding="utf-8")
+                self.assertEqual(guard.check_tarball_pins(files=[target]), expected)
+
+    def test_workflow_yaml_anchors_aliases_and_merge_keys_refused(self) -> None:
+        """Refuse YAML anchors, aliases, merge keys, and shifted `run` scalars on ORT files."""
+        workflow = Path(self.temp.name) / "yaml_aliases.yml"
+        helper = "python3 scripts/ci/ort_nuget_install.py"
+        cases: tuple[tuple[str, tuple[int, list[str]]], ...] = (
+            (
+                "jobs:\n  build:\n    steps:\n"
+                '      - env: {ORT_VERSION: "1.30.0"}\n'
+                "        run: &r |\n"
+                f'          {helper} --version "$ORT_VERSION" --prefix /opt/ort\n'
+                '      - env: {ORT_VERSION: "1.99.0"}\n'
+                "        run: *r\n",
+                (1, [f"{workflow}:5: {guard.YAML_ANCHOR_FINDING}"]),
+            ),
+            (
+                "x: &s\n"
+                "  run: >-\n"
+                "    python3 scripts/ci/ort_nuget_\n"
+                "    install.py --version 9.9\n"
+                "jobs:\n  build:\n    steps:\n      - <<: *s\n",
+                (1, [f"{workflow}:1: {guard.YAML_ANCHOR_FINDING}"]),
+            ),
+            (
+                "jobs:\n  build:\n    steps:\n"
+                f"      - <<: {{run: {helper} --version 9.9 --prefix /opt/ort}}\n",
+                (1, [f"{workflow}:4: {guard.YAML_ANCHOR_FINDING}"]),
+            ),
+            (
+                f"- run:\n    {helper} --version 1.30.0 --prefix /opt/ort\n",
+                (1, [f"{workflow}:1: {guard.RUN_STYLE_FINDING}"]),
+            ),
+            (
+                "x: &s\n  run: echo ok\njobs:\n  build:\n    steps:\n      - <<: *s\n",
+                (0, []),
+            ),
+        )
+        for label, (text, expected) in enumerate(cases[: guard.MAX_COMMAND_LINES]):
+            with self.subTest(case=label):
+                workflow.write_text(text, encoding="utf-8")
+                self.assertEqual(guard.check_tarball_pins(files=[workflow]), expected)
+
+    def test_workflow_yaml_node_cap_boundary(self) -> None:
+        """Accept workflows of MAX_YAML_NODES - 1 nodes and refuse one node past the cap."""
+        workflow = Path(self.temp.name) / "node_cap.yml"
+        cases: tuple[tuple[str, tuple[int, list[str]]], ...] = (
+            ("- []\n" * (guard.MAX_YAML_NODES - 2), (0, [])),
+            ("- a\n" * (guard.MAX_YAML_NODES - 2), (0, [])),
+            (
+                "- []\n" * (guard.MAX_YAML_NODES - 1),
+                (1, [f"{workflow}:1: workflow YAML exceeds {guard.MAX_YAML_NODES} nodes"]),
+            ),
+            (
+                "- a\n" * (guard.MAX_YAML_NODES - 1),
+                (1, [f"{workflow}:1: workflow YAML exceeds {guard.MAX_YAML_NODES} nodes"]),
+            ),
+        )
+        for label, (text, expected) in enumerate(cases[: guard.MAX_COMMAND_LINES]):
+            with self.subTest(case=label, lines=text.count("\n")):
+                workflow.write_text(text, encoding="utf-8")
+                self.assertEqual(guard.check_tarball_pins(files=[workflow]), expected)
+
+    def test_workflow_flow_steps_and_nested_reparse_refused(self) -> None:
+        """Refuse flow-style ORT steps and multi-step slices during binding resolution."""
+        workflow = Path(self.temp.name) / "flow_steps.yml"
+        call = 'python3 scripts/ci/ort_nuget_install.py --version "$ORT_VERSION" --prefix /opt/ort'
+        job_head = 'jobs:\n  build:\n    env:\n      ORT_VERSION: "1.99.0"\n'
+        cases: tuple[tuple[str, tuple[int, list[str]]], ...] = (
+            (
+                f"{job_head}"
+                '    steps: [ { env: { ORT_VERSION: "1.30.0" }, run: echo ok }, {\n'
+                f"      run: {call}\n"
+                "    } ]\n",
+                (1, [f"{workflow}:6: {guard.FLOW_STEP_FINDING}"]),
+            ),
+            (
+                f"{job_head}"
+                "    steps:\n"
+                '      - { a: [ { env: { ORT_VERSION: "1.30.0" }, run: echo ok } ],\n'
+                f"          run: {call}\n"
+                "        }\n",
+                (1, [f"{workflow}:7: {guard.FLOW_STEP_FINDING}"]),
+            ),
+            (
+                f"{job_head}"
+                "    steps: [\n"
+                '      { a: [ { env: { ORT_VERSION: "1.30.0" }, run: echo ok } ],\n'
+                f"        run: {call}\n"
+                "      }\n"
+                "    ]\n",
+                (1, [f"{workflow}:7: {guard.FLOW_STEP_FINDING}"]),
+            ),
+            (
+                f"{job_head}"
+                "    steps:\n"
+                "      - a:\n"
+                "          - env:\n"
+                '              ORT_VERSION: "1.30.0"\n'
+                "            run: echo ok\n"
+                "        run: |\n"
+                f"          {call}\n",
+                (1, [f"{workflow}:11: ambiguous ORT_VERSION in step"]),
+            ),
+            ("jobs:\n  build:\n    steps: [ { run: echo ok } ]\n", (0, [])),
+        )
+        for label, (text, expected) in enumerate(cases[: guard.MAX_COMMAND_LINES]):
+            with self.subTest(case=label):
+                workflow.write_text(text, encoding="utf-8")
+                self.assertEqual(guard.check_tarball_pins(files=[workflow]), expected)

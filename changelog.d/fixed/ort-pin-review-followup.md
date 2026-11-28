@@ -15,3 +15,6 @@
   `--version` literals, per-address NuGet package checks, deeper `run: |`
   continuation indentation, and single-pass container address counts now work
   as expected, and the CI gate runs in the hash-locked Python environment.
+  The check also refuses ONNX Runtime addresses hidden by percent-encoding,
+  dot segments, or mixed NuGet download lines, as well as YAML anchors,
+  aliases, merge keys, and flow-style steps in ONNX Runtime workflows.

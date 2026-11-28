@@ -93,4 +93,13 @@ heredoc), and must spell each marker as one shell word. Inside such a step a
 `#` comment boundary is trusted only when the text before it on that line
 holds no quote, backtick, `$` or backslash, and never on a continued line.
 Container helper calls no longer accept the `[ORT_VERSION=<literal>]` prefix
-listed under Consequences.
+listed under Consequences. Download lines and ONNX Runtime marker checks
+percent-decode up to three rounds (refusing text that still changes), always
+reject direct ONNX Runtime package names even alongside unrelated NuGet URLs,
+and refuse NuGet paths with `.` or `..` segments or malformed static package
+identifiers. Workflow files holding an ONNX Runtime marker after decoding
+refuse any YAML anchor, alias, or `<<` merge key in the bounded event stream
+and require each `run` scalar to start on its own `run:` key line. ONNX Runtime
+workflow steps may not use flow-style step mappings or flow-style `steps`
+sequences, and step binding resolution refuses any slice that does not parse to
+a single step matching the enclosing step's start line.
