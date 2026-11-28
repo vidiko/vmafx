@@ -177,7 +177,13 @@ environment installation. Lefthook fails the job when that time expires.
 At `commit-msg`, `.pre-commit-config.yaml` runs `conventional-pre-commit`
 `v4.5.0` with `--strict` and the repository's fourteen allowed types (`feat`,
 `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`, `chore`, `revert`,
-`port`, `sycl`, `cuda`, `simd`). A refused message exits `1` and prints
+`port`, `sycl`, `cuda`, `simd`). `default_stages: [pre-commit, pre-push, manual]`
+keeps hooks without their own `stages:` out of `commit-msg`
+(`scripts/githooks/tests/test_hook_stages.py`). Without it, pre-commit's default
+of every stage ran each stage-less `always_run` check a second time on the
+commit message, including history-dependent ones such as
+`check-adr-status-drift` that fail in a shallow clone. A refused message exits
+`1` and prints
 `[Bad commit message] >> <message>`,
 `Your commit message does not follow Conventional Commits formatting`,
 `https://www.conventionalcommits.org/` and
@@ -682,6 +688,7 @@ bash scripts/ci/tests/test-native-pre-commit.sh
 
 ```bash
 python3 scripts/githooks/tests/test_install.py
+python3 scripts/githooks/tests/test_hook_stages.py
 python3 scripts/git-hooks/test-pre-push-mypy.py
 python3 -m unittest scripts.lib.test_safe_subprocess \
   scripts.ci.tests.test_agent_eligibility_precheck

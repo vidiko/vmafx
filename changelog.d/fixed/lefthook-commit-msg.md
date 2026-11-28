@@ -10,4 +10,7 @@
   file checks out with LF everywhere and a symlinked message file is refused;
   in existing checkouts that installed only some Lefthook hooks, Git has no
   `commit-msg` shim and never calls the bridge, so run `lefthook install` (or
-  `lefthook install commit-msg`) once after pulling.
+  `lefthook install commit-msg`) once after pulling. The `commit-msg` stage
+  runs only the hooks that declare it (`default_stages` in
+  `.pre-commit-config.yaml`), so repository-wide checks no longer run a second
+  time on the commit message.

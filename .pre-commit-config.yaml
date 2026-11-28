@@ -4,6 +4,9 @@
 
 minimum_pre_commit_version: "3.5.0"
 default_install_hook_types: [pre-commit, commit-msg, pre-push]
+# Hooks without their own `stages:` keep running at pre-commit, pre-push and manual; `commit-msg`
+# runs only hooks declaring it (the default, every stage, also ran them on the commit message).
+default_stages: [pre-commit, pre-push, manual]
 fail_fast: false
 # Pin node hooks (markdownlint-cli2) to build-config.env's NODE_VERSION. Without
 # a pin, pre-commit on Windows always builds a nodeenv at "latest", the head of
