@@ -34,6 +34,9 @@ DIMENSIONS = (
     "matchDepTypes",
     "matchCurrentValue",
 )
+# Renovate's applyPackageRules rewrites datasource, depName, or packageName in place when a
+# matching rule sets one of these keys, so later rules match against the rewritten value.
+OVERRIDE_KEYS = ("overrideDatasource", "overrideDepName", "overridePackageName")
 # Pin independently of packageRules so deletion or disabling cannot erase the expectation.
 REQUIRED_HOLD_RULES = {
     "CI Node.js",
@@ -145,6 +148,10 @@ def unsupported_selectors(rule: Rule) -> list[str]:
     return [key for key in rule if key.startswith(("match", "exclude")) and key not in DIMENSIONS]
 
 
+def unsupported_overrides(rule: Rule) -> list[str]:
+    return [key for key in rule if key in OVERRIDE_KEYS]
+
+
 def dimension_covers(patterns: list[str], reviewed: list[str]) -> bool:
     for value in reviewed:
         if not concrete(value) or not any(matches(p, value) for p in patterns):
@@ -156,10 +163,14 @@ def dimension_covers(patterns: list[str], reviewed: list[str]) -> bool:
 
 def covers(k: Rule, r: Rule) -> bool:
     """Prove every selector on k covers the reviewed rule r."""
-    return not unsupported_selectors(k) and all(
-        key in r and dimension_covers(values(k[key]), values(r[key]))
-        for key in DIMENSIONS
-        if key in k
+    return (
+        not unsupported_selectors(k)
+        and not unsupported_overrides(k)
+        and all(
+            key in r and dimension_covers(values(k[key]), values(r[key]))
+            for key in DIMENSIONS
+            if key in k
+        )
     )
 
 
@@ -205,15 +216,20 @@ def name(rule: Rule, index: int) -> str:
     return str(rule.get("groupName", rule.get("description", index)))
 
 
-def rule_findings(rules: list[Rule], i: int, initial: State = (True, False)) -> list[str]:
-    rule = rules[i]
-    label = name(rule, i)
-    reviewed = rule.get("automerge") is False
-    errors: list[str] = []
+def unmodeled_findings(rule: Rule, label: str) -> list[str]:
+    errors = [f"unsupported override {key} on {label}" for key in unsupported_overrides(rule)]
     if "automerge" in rule:
         errors.extend(
             f"unsupported selector {key} on {label}" for key in unsupported_selectors(rule)
         )
+    return errors
+
+
+def rule_findings(rules: list[Rule], i: int, initial: State = (True, False)) -> list[str]:
+    rule = rules[i]
+    label = name(rule, i)
+    reviewed = rule.get("automerge") is False
+    errors = unmodeled_findings(rule, label)
     # https://docs.renovatebot.com/configuration-options/#labels replaces earlier labels.
     # https://docs.renovatebot.com/configuration-options/#addlabels accumulates across rules.
     added = HOLD in rule.get("addLabels", [])
@@ -597,6 +613,74 @@ class ReviewedRulesCarryHold(unittest.TestCase):
             covers({"matchPackageNames": ["foo"], "excludePackageNames": ["bar"]}, rules[0])
         )
         self.assertTrue(covers(rules[0], rules[2]))
+
+    def test_override_package_name_rewrite_is_refused(self) -> None:
+        rules: list[Rule] = [
+            {"matchPackageNames": ["foo"], "automerge": False, "addLabels": [HOLD]},
+            {"matchPackageNames": ["foo"], "overridePackageName": "bar"},
+            {"matchPackageNames": ["bar"], "automerge": True},
+        ]
+        self.assertEqual(
+            policy_findings({"packageRules": rules}),
+            ["unsupported override overridePackageName on 1"],
+        )
+        config = copy.deepcopy(self.config)
+        index = len(config["packageRules"])
+        config["packageRules"].extend(rules)
+        self.assertIn(f"unsupported override overridePackageName on {index + 1}", findings(config))
+
+    def test_override_dep_name_and_datasource_without_automerge_fail(self) -> None:
+        for key, value in (
+            ("overrideDepName", "renamed-dep"),
+            ("overrideDatasource", "pypi"),
+        ):
+            with self.subTest(key=key):
+                label = f"{key}-rule"
+                rule: Rule = {"matchPackageNames": ["foo"], "groupName": label, key: value}
+                self.assertEqual(
+                    policy_findings({"packageRules": [rule]}),
+                    [f"unsupported override {key} on {label}"],
+                )
+                config = copy.deepcopy(self.config)
+                config["packageRules"].append(rule)
+                self.assertEqual(findings(config), [f"unsupported override {key} on {label}"])
+
+    def test_override_keys_block_coverage(self) -> None:
+        reviewed: Rule = {"matchPackageNames": ["foo"], "automerge": False, "addLabels": [HOLD]}
+        for key in OVERRIDE_KEYS:
+            with self.subTest(key=key):
+                self.assertFalse(covers({"matchPackageNames": ["foo"], key: "bar"}, reviewed))
+                self.assertFalse(covers({key: "bar"}, reviewed))
+        rules: list[Rule] = [
+            reviewed,
+            {"matchManagers": ["custom.regex"], "automerge": True},
+            {
+                "matchPackageNames": ["foo"],
+                "overridePackageName": "bar",
+                "automerge": False,
+                "addLabels": [HOLD],
+            },
+        ]
+        self.assertTrue(leaks(rules, 0))
+        self.assertEqual(
+            policy_findings({"packageRules": rules}),
+            [
+                "hold on 0 reaches an automerged update",
+                "unsupported override overridePackageName on 2",
+            ],
+        )
+
+    def test_override_word_in_metadata_is_allowed(self) -> None:
+        for field in ("description", "groupName"):
+            with self.subTest(field=field):
+                rule: Rule = {
+                    "matchPackageNames": ["foo"],
+                    field: "override group mentioning overridePackageName",
+                }
+                self.assertEqual(policy_findings({"packageRules": [rule]}), [])
+                config = copy.deepcopy(self.config)
+                config["packageRules"].append(rule)
+                self.assertEqual(findings(config), [])
 
 
 if __name__ == "__main__":

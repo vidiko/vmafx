@@ -260,8 +260,10 @@ checks that every active named review group or ungrouped review rule is present
 and carries its own `addLabels: ["hold"]`. It traces `enabled` and `automerge`
 across matching rules in order, checks both `labels` and `addLabels` for
 misplaced holds, and flags a hold that can reach an enabled automerged update.
-When a review or automerge rule introduces a selector the test cannot model,
-the diagnostic names the rule and selector. Only the catch-all rule is exempt.
+When a review or automerge rule introduces a selector the test cannot model, or
+any package rule sets `overrideDatasource`, `overrideDepName` or
+`overridePackageName`, the diagnostic names the rule and key. Only the
+catch-all rule is exempt from carrying `hold`.
 
 The numpy rule names its PyPI managers and datasource, and the OpenSSF Scorecard
 action rule names its GitHub tag and digest datasources, so the hold test can
