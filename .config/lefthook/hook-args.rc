@@ -1,0 +1,9 @@
+# Copyright 2026 Lusoris
+# SPDX-License-Identifier: EUPL-1.2
+# shellcheck shell=sh
+#
+# Sourced by every lefthook hook shim before lefthook starts (lefthook.yml rc:).
+# $1 is Git's first hook argument as data; scripts/git-hooks/framework-hooks.sh
+# reads it for commit-msg.
+VMAFX_GIT_HOOK_ARG1=${1-}
+export VMAFX_GIT_HOOK_ARG1
