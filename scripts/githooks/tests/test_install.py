@@ -1009,6 +1009,54 @@ class LefthookBridgeTests(unittest.TestCase):
                 self.assertIn(path.as_posix(), result.stderr)
                 self.assertFalse(self.argv_log.exists())
 
+    def test_commit_msg_rejects_symlink_or_directory_message_file(self) -> None:
+        git_dir = self.prepare_message_repo("repository with spaces")
+        outside = self.repo.parent / "outside-commit-msg"
+        outside.write_text("fix: outside\n", encoding="utf-8")
+        edit_msg = git_dir / "COMMIT_EDITMSG"
+        with self.subTest(kind="symlink"):
+            edit_msg.unlink(missing_ok=True)
+            try:
+                edit_msg.symlink_to(outside)
+            except (OSError, NotImplementedError) as error:
+                self.skipTest(f"cannot create symlink: {error}")
+            self.argv_log.unlink(missing_ok=True)
+            result = self.bridge("commit-msg", edit_msg.as_posix())
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn(edit_msg.as_posix(), result.stderr)
+            self.assertFalse(self.argv_log.exists())
+        edit_msg.unlink(missing_ok=True)
+
+        merge_msg = git_dir / "MERGE_MSG"
+        with self.subTest(kind="directory"):
+            merge_msg.mkdir()
+            self.argv_log.unlink(missing_ok=True)
+            result = self.bridge("commit-msg", merge_msg.as_posix())
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn(merge_msg.as_posix(), result.stderr)
+            self.assertFalse(self.argv_log.exists())
+        merge_msg.rmdir()
+
+        self.argv_log.unlink(missing_ok=True)
+        edit_msg.write_text("fix: subject\n", encoding="utf-8")
+        ok = self.bridge("commit-msg", edit_msg.as_posix())
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        self.assertEqual(
+            self.argv_calls(),
+            [
+                ["install-hooks"],
+                [
+                    "hook-impl",
+                    "--config=.pre-commit-config.yaml",
+                    "--hook-type=commit-msg",
+                    "--hook-dir",
+                    ".git/hooks",
+                    "--",
+                    edit_msg.as_posix(),
+                ],
+            ],
+        )
+
     def test_commit_msg_preserves_newlines_in_directory_comparison(self) -> None:
         git_dir = self.prepare_message_repo("repository")
         other_dir = git_dir.with_name(".git\n")

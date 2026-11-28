@@ -6,4 +6,5 @@
   `rc: .config/lefthook/hook-args.rc` from the hook shim to export Git's
   argument as `VMAFX_GIT_HOOK_ARG1`, which the bridge validates against
   `COMMIT_EDITMSG` and `MERGE_MSG` in the worktree's Git directory (as for an
-  explicit message-file argument). The job times out after 300 seconds.
+  explicit message-file argument). The job times out after 300 seconds; the rc
+  file checks out with LF everywhere and a symlinked message file is refused.

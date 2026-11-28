@@ -102,14 +102,15 @@ validate_commit_msg_file() {
     echo "framework-hooks.sh: commit-msg needs the message file" >&2
     exit 2
   fi
-  # Git supplies one of two files in this worktree's git dir. Compare physical
-  # directories so a Git for Windows drive path and its MSYS spelling agree.
+  # Git writes one of two regular files in this worktree's git dir, so a symlink
+  # is refused. Compare physical directories so a Git for Windows drive path and
+  # its MSYS spelling agree.
   name=${1##*/}
   parent=${1%"$name"}
   if ! git_output=$(git rev-parse --absolute-git-dir 2>/dev/null && printf .) ||
     ! expected=$(physical_dir "${git_output%$'\n.'}" 2>/dev/null) ||
     ! received=$(physical_dir "${parent:-.}" 2>/dev/null) ||
-    [[ $received != "$expected" || ! -f $1 ||
+    [[ $received != "$expected" || ! -f $1 || -L $1 ||
       ($name != COMMIT_EDITMSG && $name != MERGE_MSG) ]]; then
     git_dir=${git_output%$'\n.'}
     git_dir=${git_dir:-current worktree git dir (unavailable)}
