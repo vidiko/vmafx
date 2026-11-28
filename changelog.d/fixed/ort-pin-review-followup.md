@@ -7,4 +7,5 @@
   also refused, and an escaped space before `#` no longer starts a comment.
   Workflow checks now also require a simple prefix before any `#` comment
   preceding an ONNX Runtime marker and join backslash continuations before
-  scanning markers.
+  scanning markers; binding sites behind an unprovable comment boundary now
+  count, and a comment on a continued line no longer hides the next line.

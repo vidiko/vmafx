@@ -376,16 +376,26 @@ def _strip_workflow_comment(line: str) -> str:
     return line
 
 
-def _check_workflow_comment_boundary(line: str) -> tuple[str, bool]:
+def _provable_comment_head(text: str, joined: bool = False) -> str | None:
+    """Return comment-stripped head if provable, whole text if no `#`, else None."""
+    head = _strip_workflow_comment(text)
+    if len(head) == len(text):
+        return text
+    if joined or any(ch in head for ch in UNPROVABLE_COMMENT_PREFIX_CHARS):
+        return None
+    return head
+
+
+def _check_workflow_comment_boundary(line: str, joined: bool = False) -> tuple[str, bool]:
     """Strip a workflow comment and report whether the `#` boundary is provable."""
+    provable_head = _provable_comment_head(line, joined=joined)
+    if provable_head is not None:
+        return provable_head, True
     head = _strip_workflow_comment(line)
-    if len(head) == len(line):
-        return line, True
     tail = line[len(head) :].lower()
     if not any(marker in tail for marker in GUARDED_COMMENT_MARKERS):
         return head, True
-    provable = not any(ch in head for ch in UNPROVABLE_COMMENT_PREFIX_CHARS)
-    return head, provable
+    return head, False
 
 
 def _advance_past_continuations(lines: list[str], idx: int, step_end_idx: int) -> int:
@@ -504,14 +514,15 @@ def _count_run_scalar_sites(
         return 0, ""
     if stripped.startswith("#") and not run_cont:
         return 0, ""
-    hits = (
-        0 if stripped.startswith("#") else len(site_re.findall(_strip_workflow_comment(raw_line)))
-    )
-    combined = f"{run_cont}{stripped}"
+    head = _provable_comment_head(raw_line, joined=bool(run_cont))
+    target = raw_line if head is None else head
+    hits = len(site_re.findall(target))
+    combined = f"{run_cont}{target.lstrip(' ')}"
     if _continues_line(combined):
         return hits, combined[:-1]
     if run_cont:
-        hits += len(site_re.findall(_strip_workflow_comment(combined)))
+        comb_head = _provable_comment_head(combined, joined=True)
+        hits += len(site_re.findall(combined if comb_head is None else comb_head))
     return hits, ""
 
 
@@ -519,10 +530,11 @@ def _resolve_workflow_binding(
     block_lines: list[str], name: str, site_re: re.Pattern[str]
 ) -> tuple[str | None, str]:
     """Require name to be bound once as a literal under the step's own env: key."""
-    norm_lines = [
-        _normalize_step_first_line(line) if i == 0 else line
-        for i, line in enumerate(block_lines[:MAX_STEP_LINES])
-    ]
+    norm_lines = (
+        [_normalize_step_first_line(block_lines[0]), *block_lines[1:MAX_STEP_LINES]]
+        if block_lines
+        else []
+    )
     key_indent = _step_key_indent(norm_lines)
     in_run = in_env = seen_env = False
     env_indent: int | None = None
@@ -541,7 +553,8 @@ def _resolve_workflow_binding(
         if not stripped or stripped.startswith("#"):
             continue
         clean = _strip_workflow_comment(raw_line)
-        hits = len(site_re.findall(clean))
+        head = _provable_comment_head(raw_line, joined=False)
+        hits = len(site_re.findall(raw_line if head is None else head))
         count += hits
         in_run, in_env, seen_env, env_indent, candidate = _advance_workflow_yaml_state(
             clean, indent, key_indent, in_env, seen_env, env_indent, name
@@ -881,11 +894,12 @@ def _scan_workflow_candidate(
     path: Path,
     packages: dict[str, dict[str, Any]] | None,
     candidate: str,
+    joined: bool = False,
 ) -> list[str]:
     """Check one joined workflow candidate (spaced or fused) for ORT source rules."""
     if candidate.lstrip().startswith("#"):
         return []
-    clean, provable = _check_workflow_comment_boundary(candidate)
+    clean, provable = _check_workflow_comment_boundary(candidate, joined=joined)
     if not provable:
         return [f"{path}:{idx + 1}: {COMMENT_BOUNDARY_FINDING}"]
     findings = _scan_source_markers(lines, idx, path, clean, True)
@@ -905,14 +919,14 @@ def _scan_workflow_line(
     if line.lstrip().startswith("#"):
         return idx, []
     if not _continues_line(line):
-        return idx, _scan_workflow_candidate(lines, idx, path, packages, line)
+        return idx, _scan_workflow_candidate(lines, idx, path, packages, line, joined=False)
     _, step_end_idx = _find_workflow_block(lines, idx)
     end_idx, spaced, fused = _workflow_logical_line(lines, idx, step_end_idx)
     if spaced is None or fused is None:
         return end_idx, [f"{path}:{idx + 1}: helper command continuation exceeds limit"]
-    findings = _scan_workflow_candidate(lines, idx, path, packages, spaced)
+    findings = _scan_workflow_candidate(lines, idx, path, packages, spaced, joined=True)
     if fused != spaced:
-        findings.extend(_scan_workflow_candidate(lines, idx, path, packages, fused))
+        findings.extend(_scan_workflow_candidate(lines, idx, path, packages, fused, joined=True))
     return end_idx, list(dict.fromkeys(findings))
 
 

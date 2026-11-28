@@ -1023,6 +1023,17 @@ class TestOrtGuard(unittest.TestCase):
             " --prefix /opt/onnxruntime\n",
             encoding="utf-8",
         )
+        self.assertEqual(
+            guard.check_tarball_pins(files=[workflow]),
+            (1, [f"{workflow}:6: ambiguous ORT_VERSION in step"]),
+        )
+        workflow.write_text(
+            '- name: install\n  env:\n    ORT_VERSION: "1.30.0"\n  run: |\n'
+            "    echo a #b; ORT_VERSION=1.99.0\n"
+            '    python3 scripts/ci/ort_nuget_install.py --version "${ORT_VERSION}"'
+            " --prefix /opt/onnxruntime\n",
+            encoding="utf-8",
+        )
         self.assertEqual(guard.check_tarball_pins(files=[workflow]), (0, []))
 
     def test_workflow_command_substitution_boundary_refused(self) -> None:
@@ -1503,3 +1514,63 @@ class TestOrtGuard(unittest.TestCase):
         rc_err, err_findings = guard.check_tarball_pins(files=[tmp_path / "missing.yml"])
         self.assertEqual(rc_err, guard.EXIT_ERROR)
         self.assertIn("Cannot read", err_findings[0])
+
+    def test_workflow_continued_comment_and_rebind_boundaries(self) -> None:
+        """Refuse continued-line comments before markers and rebinds behind unprovable `#`."""
+        workflow = Path(self.temp.name) / "continued_and_rebind.yml"
+        helper_ref = (
+            '    python3 scripts/ci/ort_nuget_install.py --version "${ORT_VERSION}"'
+            " --prefix /opt/ort\n"
+        )
+        env_head = '- name: install\n  env:\n    ORT_VERSION: "1.29.0"\n  run: |\n'
+        failure_cases = (
+            (
+                "- run: |\n    echo a \\\n      b # c \\\n"
+                "    python3 scripts/ci/ort_nuget_install.py --version 9.9 --prefix /opt/ort\n",
+                [f"{workflow}:2: comment boundary before ONNX Runtime marker not provable"],
+            ),
+            (
+                "- run: |\n    echo a \\\n      b # c \\\n"
+                "    curl -fsSL https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.99.0/x.nupkg\n",
+                [f"{workflow}:2: comment boundary before ONNX Runtime marker not provable"],
+            ),
+            (
+                env_head + "    echo $'a\\' #b'; ORT_VERSION=1.99.0\n" + helper_ref,
+                [f"{workflow}:6: ambiguous ORT_VERSION in step"],
+            ),
+            (
+                env_head + "    echo ${FOO:-'} #b'}; ORT_VERSION=1.99.0\n" + helper_ref,
+                [f"{workflow}:6: ambiguous ORT_VERSION in step"],
+            ),
+            (
+                "- name: dl\n  env:\n    PKG: other\n  run: |\n"
+                "    echo $'a\\' #b'; PKG=microsoft.ml.onnxruntime\n"
+                "    curl https://api.nuget.org/v3-flatcontainer/${PKG}/1.99.0/file\n",
+                [
+                    f"{workflow}:5: comment boundary before ONNX Runtime marker not provable",
+                    f"{workflow}:6: NuGet download with unresolved package",
+                ],
+            ),
+            (
+                '- name: install\n  env:\n    ORT_VERSION: "1.29.0"\n  run:\n'
+                "    echo $'a\\' #b'; ORT_VERSION=1.99.0;\n" + helper_ref,
+                [f"{workflow}:6: ambiguous ORT_VERSION in step"],
+            ),
+            (
+                env_head + "    echo $'a\\' #b'; ORT_\\\n    VERSION=1.99.0\n" + helper_ref,
+                [f"{workflow}:7: ambiguous ORT_VERSION in step"],
+            ),
+        )
+        for text, expected in failure_cases[: guard.MAX_COMMAND_LINES]:
+            with self.subTest(text=text):
+                workflow.write_text(text, encoding="utf-8")
+                self.assertEqual(guard.check_tarball_pins(files=[workflow]), (1, expected))
+
+        clean_cases = (
+            env_head + "    true  # ORT_VERSION comes from env\n" + helper_ref,
+            env_head + "    echo a # c \\\n" + helper_ref,
+        )
+        for text in clean_cases[: guard.MAX_COMMAND_LINES]:
+            with self.subTest(text=text):
+                workflow.write_text(text, encoding="utf-8")
+                self.assertEqual(guard.check_tarball_pins(files=[workflow]), (0, []))

@@ -53,8 +53,9 @@ Replace `1.30.0` with the version to measure.
   calling the helper names a pinned `ORT_VERSION` for its package.
 - Workflow steps checked by `scripts/ci/check_ort_tarball_pins.py` accept
   dynamic bindings only from a step `env:` key, trust a `#` comment boundary
-  before an ONNX Runtime marker only on a simple line, and join backslash
-  continuations before marker checks.
+  only on a simple first physical line both before an ONNX Runtime marker and
+  when counting binding sites, and join backslash continuations before marker
+  checks.
 - The development container uses the same installer; the guard checks tracked
   container files for old sources, direct NuGet downloads, and helper version
   pins, refusing addresses split across `RUN` or `ADD` continuations with
