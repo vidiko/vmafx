@@ -122,7 +122,7 @@ validate_commit_msg_file() {
 }
 
 msg_file=
-stage=${stage:-${1:-}}
+stage=${1:-${stage:-}}
 if [ "$stage" = commit-msg ]; then
   if [ "$#" -gt 0 ]; then
     shift

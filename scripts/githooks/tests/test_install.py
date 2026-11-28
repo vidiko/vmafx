@@ -110,6 +110,7 @@ class HookInstallTests(unittest.TestCase):
         self.assertIn("scripts/githooks/state-sync.sh", lefthook)
 
     def setUp(self) -> None:
+        """Create an isolated temporary Git repository and remote for hook tests."""
         self.temporary = tempfile.TemporaryDirectory(prefix="vmafx-hook-test-")
         self.addCleanup(self.temporary.cleanup)
         self.base = Path(self.temporary.name)
@@ -134,6 +135,7 @@ class HookInstallTests(unittest.TestCase):
         self.env.pop("SKIP", None)
         self.env.pop("VMAFX_NATIVE_HOOKS", None)
         self.env.pop("VMAFX_GIT_HOOK_ARG1", None)
+        self.env.pop("LEFTHOOK", None)
         self.run_git("init", "-b", "master")
         self.run_git("config", "user.name", "Hook Test")
         self.run_git("config", "user.email", "hook-test@example.invalid")
@@ -351,6 +353,7 @@ class HookInstallTests(unittest.TestCase):
         self.assertTrue(any(event[0] == "commit-msg" for event in self.events()))
 
     def test_shipped_commit_msg_policy_rejects_nonconventional_messages(self) -> None:
+        """Run the shipped conventional-pre-commit hook against positive and negative messages."""
         raw = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
         self.assertIsInstance(raw, dict)
         repos = raw.get("repos")
@@ -370,8 +373,10 @@ class HookInstallTests(unittest.TestCase):
         config.write_text(yaml.safe_dump({"repos": entries}, sort_keys=False), encoding="utf-8")
         self.run_git("add", ".pre-commit-config.yaml")
         message = self.repo / ".git/COMMIT_EDITMSG"
-        # Reuse the caller's store so a cached v4.5.0 hook environment needs no network clone.
-        store = os.environ.get("PRE_COMMIT_HOME") or str(Path("~/.cache/pre-commit").expanduser())
+        # Reuse the caller's cache (PRE_COMMIT_HOME, else pre-commit's XDG/default store).
+        cmd_env = {k: v for k, v in self.env.items() if k != "PRE_COMMIT_HOME"}
+        if "PRE_COMMIT_HOME" in os.environ:
+            cmd_env["PRE_COMMIT_HOME"] = os.environ["PRE_COMMIT_HOME"]
         cases = (
             ("negative", "update stuff\n", 1),
             ("positive", "fix: good\n", 0),
@@ -395,7 +400,7 @@ class HookInstallTests(unittest.TestCase):
                     ],
                     allowed_executables=("pre-commit",),
                     cwd=self.repo,
-                    env={**self.env, "PRE_COMMIT_HOME": store},
+                    env=cmd_env,
                     capture_output=True,
                     text=True,
                     check=False,
@@ -1100,6 +1105,7 @@ class LefthookBridgeTests(unittest.TestCase):
                 self.assertFalse(set(canonical) & set("<>&"), "Go would escape these")
 
     def setUp(self) -> None:
+        """Create an isolated temporary Git repository for framework-hooks.sh tests."""
         temporary = tempfile.TemporaryDirectory(prefix="vmafx-bridge-")
         self.addCleanup(temporary.cleanup)
         self.repo = Path(temporary.name)
@@ -1115,6 +1121,7 @@ class LefthookBridgeTests(unittest.TestCase):
             GIT_CONFIG_NOSYSTEM="1",
         )
         self.env.pop("VMAFX_GIT_HOOK_ARG1", None)
+        self.env.pop("LEFTHOOK", None)
         self.init_repo()
 
     def init_repo(self) -> None:
@@ -1137,17 +1144,26 @@ class LefthookBridgeTests(unittest.TestCase):
             reuse.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8", newline="\n")
             reuse.chmod(0o755)
 
-    def bridge(self, *args: str, path: str | None = None, stdin: str = "") -> TextCommandResult:
+    def bridge(
+        self,
+        *args: str,
+        path: str | None = None,
+        stdin: str = "",
+        env: Mapping[str, str] | None = None,
+    ) -> TextCommandResult:
+        """Run framework-hooks.sh in the fixture repository with optional env/PATH overrides."""
         # lefthook hands Git Bash a PWD of the C:/... form on Windows; the
         # bridge must still build a working PATH entry from it.
-        env = dict(self.env, PWD=self.repo.as_posix())
+        cmd_env = dict(self.env, PWD=self.repo.as_posix())
+        if env is not None:
+            cmd_env.update(env)
         if path is not None:
-            env["PATH"] = path
+            cmd_env["PATH"] = path
         return run_command(
             (self.bash, str(ROOT / "scripts/git-hooks/framework-hooks.sh"), *args),
             allowed_executables=(self.bash,),
             cwd=self.repo,
-            env=env,
+            env=cmd_env,
             input_data=stdin,
             capture_output=True,
             text=True,
@@ -1260,6 +1276,55 @@ class LefthookBridgeTests(unittest.TestCase):
                 ],
             ],
         )
+
+    def test_commit_msg_argument_beats_inherited_stage(self) -> None:
+        """Explicit stage argument overrides inherited stage; env fallback remains without args."""
+        self.stub(".venv/bin/pre-commit")
+        message = self.repo / ".git" / "COMMIT_EDITMSG"
+        message.write_text("fix: subject\n", encoding="utf-8", newline="\n")
+        expected_calls = [
+            ["install-hooks"],
+            [
+                "hook-impl",
+                "--config=.pre-commit-config.yaml",
+                "--hook-type=commit-msg",
+                "--hook-dir",
+                ".git/hooks",
+                "--",
+                message.as_posix(),
+            ],
+        ]
+        result = self.bridge("commit-msg", message.as_posix(), env={"stage": "pre-push"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.argv_calls(), expected_calls)
+
+        # Negative control: without a positional stage, the environment fallback still
+        # selects commit-msg (refusing missing VMAFX_GIT_HOOK_ARG1 and forwarding it when set).
+        self.argv_log.unlink(missing_ok=True)
+        missing = self.bridge(env={"stage": "commit-msg"})
+        self.assertEqual(missing.returncode, 2, missing.stderr)
+        self.assertIn("commit-msg needs the message file", missing.stderr)
+        self.assertFalse(self.argv_log.exists())
+
+        fallback = self.bridge(
+            env={"stage": "commit-msg", "VMAFX_GIT_HOOK_ARG1": message.as_posix()}
+        )
+        self.assertEqual(fallback.returncode, 0, fallback.stderr)
+        self.assertEqual(self.argv_calls(), expected_calls)
+
+    def test_setup_drops_caller_lefthook_override(self) -> None:
+        """Both fixture setUp methods drop LEFTHOOK so LEFTHOOK=0 cannot skip shims."""
+        with mock.patch.dict(os.environ, {"LEFTHOOK": "0"}):
+            self.setUp()
+            install_case = HookInstallTests("test_repository_config_and_required_ci_wiring")
+            self.addCleanup(install_case.doCleanups)
+            install_case.setUp()
+        for name, env in (
+            ("LefthookBridgeTests", self.env),
+            ("HookInstallTests", install_case.env),
+        ):
+            with self.subTest(fixture=name):
+                self.assertNotIn("LEFTHOOK", env)
 
     def test_commit_msg_requires_message_file_argument(self) -> None:
         self.stub(".venv/bin/pre-commit")

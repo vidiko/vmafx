@@ -163,9 +163,13 @@ before starting lefthook to export Git's first hook argument as
 worktree's Git directory, as for a direct caller passing one file argument) and
 forwards it to `pre-commit hook-impl`; a shim installed before this change
 misses `rc:` and stops with an error until `lefthook install` or the next hook
-invocation resyncs it. `.gitattributes` keeps `hook-args.rc` LF on every
-platform because `/bin/sh` reads a carriage return into the exported value, and
-the bridge refuses a symlinked message file.
+invocation resyncs it. A checkout that installed only some Lefthook hooks (for
+example `lefthook install pre-commit`) has no `.git/hooks/commit-msg` shim, so
+Git never calls the bridge and the bridge cannot report it. Run
+`lefthook install` (or `lefthook install commit-msg`) once after pulling this
+change. `.gitattributes` keeps `hook-args.rc` LF on every platform because
+`/bin/sh` reads a carriage return into the exported value, and the bridge
+refuses a symlinked message file.
 
 The Lefthook job allows 300 seconds for the framework, including its first-run
 environment installation. Lefthook fails the job when that time expires.

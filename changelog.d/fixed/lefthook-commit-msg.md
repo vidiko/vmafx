@@ -7,4 +7,7 @@
   argument as `VMAFX_GIT_HOOK_ARG1`, which the bridge validates against
   `COMMIT_EDITMSG` and `MERGE_MSG` in the worktree's Git directory (as for an
   explicit message-file argument). The job times out after 300 seconds; the rc
-  file checks out with LF everywhere and a symlinked message file is refused.
+  file checks out with LF everywhere and a symlinked message file is refused;
+  in existing checkouts that installed only some Lefthook hooks, Git has no
+  `commit-msg` shim and never calls the bridge, so run `lefthook install` (or
+  `lefthook install commit-msg`) once after pulling.
