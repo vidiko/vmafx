@@ -81,8 +81,16 @@ Replace `1.30.0` with the version to measure.
 
 ### Status update 2026-11-28
 
-Workflow steps checked by `scripts/ci/check_ort_tarball_pins.py` accept
-dynamic `ORT_VERSION` bindings only from a step `env:` key. They trust a `#`
-comment boundary only on a simple first physical line, both before an ONNX
-Runtime marker and when counting binding sites, and they join backslash
-continuations before marker checks.
+Workflow files checked by `scripts/ci/check_ort_tarball_pins.py` are read with
+a YAML parser: step boundaries, the step `env:` mapping and the `run:` script
+come from the parsed document, and a file that does not parse is refused.
+Dynamic `ORT_VERSION` and NuGet package variables bind only from the step's
+own `env:` key. A step whose `run:` script names an ONNX Runtime marker or
+`ORT_VERSION` must use a literal block (`run: |`) or a one-line plain scalar,
+must run under bash, must keep every shell line closed (after joining
+backslash continuations, no open quote, backtick, `$(` or `${`, and no
+heredoc), and must spell each marker as one shell word. Inside such a step a
+`#` comment boundary is trusted only when the text before it on that line
+holds no quote, backtick, `$` or backslash, and never on a continued line.
+Container helper calls no longer accept the `[ORT_VERSION=<literal>]` prefix
+listed under Consequences.

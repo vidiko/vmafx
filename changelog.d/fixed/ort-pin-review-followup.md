@@ -9,3 +9,6 @@
   preceding an ONNX Runtime marker and join backslash continuations before
   scanning markers; binding sites behind an unprovable comment boundary now
   count, and a comment on a continued line no longer hides the next line.
+  Workflow files are now parsed as YAML, and a step that installs ONNX Runtime
+  must use a literal `run: |` block or a one-line `run:` under bash, keep every
+  shell line closed, and spell each marker as one shell word.

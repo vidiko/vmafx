@@ -14,8 +14,12 @@ import argparse
 import json
 import re
 import sys
+from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
+
+import yaml  # type: ignore[import-untyped]  # PyYAML ships no stubs in the hook env, as in scripts/ci/check-helm-selector-isolation.py
 
 EXIT_SUCCESS = 0
 EXIT_FINDINGS = 1
@@ -23,24 +27,26 @@ EXIT_ERROR = 2
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[2]
 HEX_RE = re.compile(r"^[a-f0-9]{64}$")
-STEP_START_RE = re.compile(r"^(\s*)-\s+(?:name|uses|run):")
-GENERIC_STEP_RE = re.compile(r"^(\s*)-\s+")
 TAR_EXTRACT_RE = re.compile(r"\btar\b.*?(?:-[a-zA-Z0-9]*x|--extract)")
 SHA_CHECK_RE = re.compile(r"\bsha256sum\b.*?(?:--check|-c\b)")
 GPU_MARKER_RE = re.compile(r"onnxruntime-[^\s\"'/]*-gpu")
 MAX_COMMAND_LINES = 256
 MAX_STEP_LINES = 10000
+MAX_YAML_NODES = 16_384
+MAX_RUN_LINES = MAX_STEP_LINES * 2
+MAX_RUN_TOKENS = MAX_STEP_LINES * 4
+MAX_EXPANSION_DEPTH = 32
 # Skip quoted strings and expansions when finding shell command boundaries or comments.
 WORKFLOW_BOUNDARY_RE = re.compile(
-    r"""\\.\#?|'[^']*'|"(?:\\.|`(?:\\.|[^`\\]++)*`|\$\([^()]*\)|\$\{[^}]*\}|\$|[^"\\$`]++)*"|"""
+    r"""\\.\#?|'[^']*'|"(?:\\.|`(?:\\.|[^`\\]++)*`|\$\([^()]*\)|\$\{[^}]*\}|\$(?![({])|[^"\\$`]++)*"|"""
     r"""`(?:\\.|[^`\\]++)*`|\$\([^()]*\)|\$\{[^}]*\}|"""
     r"""(?P<stop>\|\||[;|]|&&|(?<![<>])&(?!>)|(?<!\S)\#.*|\Z)"""
 )
-STEP_ITEM_PREFIX_RE = re.compile(r"^(\s*)-(?=\s|$)")
-RUN_BLOCK_SCALAR_RE = re.compile(r"^run:\s*[|>](?:[+-]?[1-9]?|[1-9]?[+-]?)\s*$")
-YAML_BINDING_RE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*):\s+(.+?)\s*$")
+EXPANSION_SPAN_RE = re.compile(r"`(?:\\.|[^`\\])*`|\$\([^()]*\)|\$\{\{[^}]*\}\}|\$\{[^}]*\}")
+UNCLOSED_SHELL_GAP_RE = re.compile(r"""['"`\\]|\$\(|\$\{|(?<!<)<<(?!<)""")
 CONTAINER_BINDING_RE = re.compile(r"^\s*(?:ARG|ENV)\s+([A-Za-z_][A-Za-z0-9_]*)=(.+?)\s*$")
 LITERAL_BINDING_RE = re.compile(r"""(["']?)([A-Za-z0-9_.+-]+)\1(?:\s+#.*)?""")
+LITERAL_VALUE_RE = re.compile(r"[A-Za-z0-9_.+-]+")
 GUARDED_COMMENT_MARKERS: tuple[str, ...] = (
     "ort_nuget_install.py",
     "api.nuget.org",
@@ -50,6 +56,11 @@ GUARDED_COMMENT_MARKERS: tuple[str, ...] = (
 )
 UNPROVABLE_COMMENT_PREFIX_CHARS: frozenset[str] = frozenset({"'", '"', "`", "$", "\\"})
 COMMENT_BOUNDARY_FINDING = "comment boundary before ONNX Runtime marker not provable"
+YAML_PARSE_FINDING = "workflow YAML not parseable"
+RUN_STYLE_FINDING = "run scalar style not allowed for ONNX Runtime step"
+SHELL_FINDING = "shell other than bash not allowed for ONNX Runtime step"
+SHELL_LINE_FINDING = "shell line in ONNX Runtime step not lexically closed"
+MARKER_SPLIT_FINDING = "ONNX Runtime marker split across shell quoting"
 HELPER_FLAGS: frozenset[str] = frozenset(
     {
         "--package",
@@ -133,30 +144,228 @@ TRACKED_DOWNLOADS: tuple[TrackedDownload, ...] = (
 )
 
 
-def _find_workflow_block(lines: list[str], site_idx: int) -> tuple[int, int]:
-    """Find start and end line indices of the workflow step enclosing site_idx."""
-    n = len(lines)
-    start_idx = site_idx
-    indent = 6
-    for j in range(site_idx, -1, -1):
-        m = STEP_START_RE.match(lines[j]) or GENERIC_STEP_RE.match(lines[j])
-        if m:
-            start_idx = j
-            indent = len(m.group(1))
-            break
+@dataclass(frozen=True)
+class WorkflowStep:
+    """Parsed YAML step boundaries, key nodes, shell inheritance, and duplicate keys."""
 
-    end_idx = n - 1
-    for j in range(site_idx + 1, n):
-        line = lines[j]
-        m = GENERIC_STEP_RE.match(line)
-        if m and len(m.group(1)) <= indent:
-            end_idx = j - 1
-            break
-        m_key = re.match(r"^(\s*)([a-zA-Z0-9_-]+):\s*$", line)
-        if m_key and len(m_key.group(1)) <= indent:
-            end_idx = j - 1
-            break
-    return start_idx, end_idx
+    first_line: int
+    last_line: int
+    start_index: int
+    run_key_line: int | None
+    run_node: Any
+    run_nodes: tuple[tuple[int, Any], ...]
+    env_node: Any
+    shell_node: Any
+    duplicate_keys: frozenset[str]
+    has_non_bash_default: bool = False
+
+
+@dataclass(frozen=True)
+class WorkflowModel:
+    """Parsed workflow YAML step list and parse finding."""
+
+    steps: tuple[WorkflowStep, ...]
+    root: Any = None
+    error_line: int | None = None
+    error_message: str = ""
+
+
+def _yaml_error_line(error: Any) -> int:
+    """Return the 1-based line number from a PyYAML error mark, or 1 when unmarked."""
+    mark = getattr(error, "problem_mark", None) or getattr(error, "context_mark", None)
+    return int(mark.line) + 1 if mark is not None else 1
+
+
+def _push_child_collections(
+    node: Any,
+    non_bash: bool,
+    stack: list[tuple[Any, bool]],
+    seen: set[tuple[int, bool]],
+) -> None:
+    """Push unvisited `(child, non_bash)` collection nodes onto stack in reverse source order."""
+    children: list[Any] = []
+    if isinstance(node, yaml.SequenceNode):
+        children = list(node.value[:MAX_YAML_NODES])
+    elif isinstance(node, yaml.MappingNode):
+        for key_node, val_node in node.value[:MAX_YAML_NODES]:
+            children.extend((key_node, val_node))
+    for child in reversed(children[:MAX_YAML_NODES]):
+        state = (id(child), non_bash)
+        if isinstance(child, yaml.CollectionNode) and state not in seen:
+            seen.add(state)
+            stack.append((child, non_bash))
+
+
+def _sequence_item_first_line(seq: Any, item: Any, lines: list[str], floor_line: int) -> int:
+    """Return 0-based first physical line of a sequence item, including a bare `-` line."""
+    item_line = int(item.start_mark.line)
+    if bool(seq.flow_style) or not lines:
+        return item_line
+    seq_col = int(seq.start_mark.column)
+    lower = max(floor_line, int(seq.start_mark.line), item_line - MAX_STEP_LINES)
+    for line_idx in range(min(item_line, len(lines) - 1), lower - 1, -1):
+        raw = lines[line_idx]
+        if len(raw) > seq_col and not raw[:seq_col].strip() and raw[seq_col] == "-":
+            return line_idx
+    return item_line
+
+
+def _mapping_last_line(mapping: Any, lines: list[str], first_line: int) -> int:
+    """Return 0-based last physical content line of a YAML mapping node."""
+    if not lines:
+        return first_line
+    end_line = int(mapping.end_mark.line)
+    end_col = int(mapping.end_mark.column)
+    if bool(mapping.flow_style):
+        return max(first_line, min(end_line, len(lines) - 1))
+    if end_line < len(lines):
+        prefix = lines[end_line][:end_col].strip()
+        if prefix and not prefix.startswith("#"):
+            return max(first_line, end_line)
+    last = min(end_line - 1, len(lines) - 1)
+    key_col = int(mapping.start_mark.column)
+    floor = max(first_line, last - MAX_STEP_LINES)
+    for line_idx in range(last, floor - 1, -1):
+        stripped = lines[line_idx].lstrip(" ")
+        if not stripped:
+            continue
+        if stripped.startswith("#") and len(lines[line_idx]) - len(stripped) <= key_col:
+            continue
+        return line_idx
+    return first_line
+
+
+def _build_workflow_step(
+    mapping: Any,
+    lines: list[str],
+    first_line: int,
+    has_non_bash_default: bool = False,
+) -> WorkflowStep | None:
+    """Build a WorkflowStep when mapping has a scalar `run` or `uses` key."""
+    seen: set[str] = set()
+    dupes: set[str] = set()
+    first_values: dict[str, Any] = {}
+    run_nodes: list[tuple[int, Any]] = []
+    for key_node, val_node in mapping.value[:MAX_YAML_NODES]:
+        if not isinstance(key_node, yaml.ScalarNode):
+            continue
+        key = str(key_node.value)
+        if key in seen:
+            dupes.add(key)
+        seen.add(key)
+        first_values.setdefault(key, val_node)
+        if key == "run":
+            run_nodes.append((int(key_node.start_mark.line), val_node))
+    if "run" not in seen and "uses" not in seen:
+        return None
+    return WorkflowStep(
+        first_line=first_line,
+        last_line=_mapping_last_line(mapping, lines, first_line),
+        start_index=int(mapping.start_mark.index),
+        run_key_line=run_nodes[0][0] if run_nodes else None,
+        run_node=first_values.get("run"),
+        run_nodes=tuple(run_nodes),
+        env_node=first_values.get("env"),
+        shell_node=first_values.get("shell"),
+        duplicate_keys=frozenset(dupes),
+        has_non_bash_default=has_non_bash_default,
+    )
+
+
+def _run_mapping_sets_non_bash(run_map: Any) -> bool:
+    """Return True when a defaults.run mapping sets shell to anything other than bash."""
+    if not isinstance(run_map, yaml.MappingNode):
+        return False
+    shells = [
+        val
+        for key, val in run_map.value[:MAX_YAML_NODES]
+        if isinstance(key, yaml.ScalarNode) and str(key.value) == "shell"
+    ]
+    if not shells:
+        return False
+    if len(shells) > 1:
+        return True
+    shell_val = shells[0]
+    return not (
+        isinstance(shell_val, yaml.ScalarNode)
+        and str(shell_val.tag) == "tag:yaml.org,2002:str"
+        and str(shell_val.value) == "bash"
+    )
+
+
+def _defaults_node_has_non_bash(defaults_node: Any) -> bool:
+    """Return True when a `defaults` value node sets `run.shell` to non-bash."""
+    if not isinstance(defaults_node, yaml.MappingNode):
+        return False
+    return any(
+        isinstance(k, yaml.ScalarNode) and str(k.value) == "run" and _run_mapping_sets_non_bash(v)
+        for k, v in defaults_node.value[:MAX_YAML_NODES]
+    )
+
+
+def _mapping_sets_non_bash_default(mapping: Any) -> bool:
+    """Return True when mapping contains a `defaults.run.shell` other than bash."""
+    return any(
+        isinstance(k, yaml.ScalarNode)
+        and str(k.value) == "defaults"
+        and _defaults_node_has_non_bash(v)
+        for k, v in mapping.value[:MAX_YAML_NODES]
+    )
+
+
+def _sequence_steps(seq: Any, lines: list[str], non_bash_default: bool) -> list[WorkflowStep]:
+    """Extract WorkflowStep entries from a YAML SequenceNode."""
+    steps: list[WorkflowStep] = []
+    floor_line = int(seq.start_mark.line)
+    for item in seq.value[:MAX_YAML_NODES]:
+        if not isinstance(item, yaml.MappingNode):
+            continue
+        first_line = _sequence_item_first_line(seq, item, lines, floor_line)
+        step = _build_workflow_step(item, lines, first_line, non_bash_default)
+        if step is not None:
+            steps.append(step)
+        floor_line = max(floor_line, _mapping_last_line(item, lines, first_line) + 1)
+    return steps
+
+
+@lru_cache(maxsize=8)
+def _workflow_model(text: str) -> WorkflowModel:
+    """Compose workflow YAML iteratively and cache steps and shell defaults."""
+    try:
+        root = yaml.compose(text, Loader=yaml.SafeLoader)
+    except yaml.YAMLError as err:
+        return WorkflowModel((), None, _yaml_error_line(err), YAML_PARSE_FINDING)
+    if root is None or not isinstance(root, yaml.CollectionNode):
+        return WorkflowModel((), root)
+    lines = text.splitlines()
+    steps: list[WorkflowStep] = []
+    stack: list[tuple[Any, bool]] = [(root, False)]
+    seen: set[tuple[int, bool]] = {(id(root), False)}
+    for _ in range(MAX_YAML_NODES):
+        if not stack:
+            return WorkflowModel(tuple(steps), root)
+        current, non_bash = stack.pop()
+        if isinstance(current, yaml.SequenceNode):
+            steps.extend(_sequence_steps(current, lines, non_bash))
+        elif isinstance(current, yaml.MappingNode):
+            non_bash = non_bash or _mapping_sets_non_bash_default(current)
+        _push_child_collections(current, non_bash, stack, seen)
+    return WorkflowModel((), None, 1, f"workflow YAML exceeds {MAX_YAML_NODES} nodes")
+
+
+def _find_workflow_block(lines: list[str], site_idx: int) -> tuple[int, int]:
+    """Find start and end line indices of the innermost YAML step enclosing site_idx."""
+    model = _workflow_model("\n".join(lines))
+    best: WorkflowStep | None = None
+    for step in model.steps[:MAX_YAML_NODES]:
+        if not (step.first_line <= site_idx <= step.last_line):
+            continue
+        rank = (step.last_line - step.first_line, -step.start_index)
+        if best is None or rank < (best.last_line - best.first_line, -best.start_index):
+            best = step
+    if best is None:
+        return site_idx, site_idx
+    return best.first_line, best.last_line
 
 
 def _continues_line(text: str) -> bool:
@@ -440,72 +649,6 @@ def _extract_literal_binding(match: re.Match[str] | None, name: str) -> str | No
     return literal.group(2) if literal else None
 
 
-def _normalize_step_first_line(line: str) -> str:
-    """Replace a leading YAML sequence `-` with a space to align step keys."""
-    match = STEP_ITEM_PREFIX_RE.match(line)
-    if match is None:
-        return line
-    idx = len(match.group(1))
-    return f"{line[:idx]} {line[idx + 1 :]}"
-
-
-def _step_key_indent(norm_lines: list[str]) -> int:
-    """Return the column of step-level YAML keys (`name:`, `env:`, `run:`)."""
-    for line in norm_lines[:MAX_STEP_LINES]:
-        stripped = line.lstrip(" ")
-        if stripped and not stripped.startswith("#"):
-            return len(line) - len(stripped)
-    return 0
-
-
-def _is_unclosed_quoted_scalar(value: str) -> bool:
-    """Return True when a YAML scalar opens a quote that does not close on the same line."""
-    if not value or value[0] not in ("'", '"'):
-        return False
-    if not value[1:] or value[-1] != value[0]:
-        return True
-    return value[0] == '"' and _continues_line(value[:-1])
-
-
-def _extract_step_env_binding(
-    clean: str, name: str, indent: int, env_indent: int | None
-) -> tuple[int, bool, str | None]:
-    """Validate one line inside step `env:` and return name's literal binding if matched."""
-    target = indent if env_indent is None else env_indent
-    if indent < target:
-        return target, False, None
-    if indent > target:
-        return target, True, None
-    match = YAML_BINDING_RE.fullmatch(clean)
-    if match is None or _is_unclosed_quoted_scalar(match.group(2)):
-        return target, False, None
-    return target, True, _extract_literal_binding(match, name)
-
-
-def _advance_workflow_yaml_state(
-    clean: str,
-    indent: int,
-    key_indent: int,
-    in_env: bool,
-    seen_env: bool,
-    env_indent: int | None,
-    name: str,
-) -> tuple[bool, bool, bool, int | None, str | None]:
-    """Update `(in_run, in_env, seen_env, env_indent)` and extract an allowed binding."""
-    if indent == key_indent:
-        stripped = clean.lstrip(" ")
-        if stripped.rstrip() == "env:" and not seen_env:
-            return False, True, True, None, None
-        match = YAML_BINDING_RE.fullmatch(clean)
-        tainted = seen_env or (match is not None and _is_unclosed_quoted_scalar(match.group(2)))
-        is_run = RUN_BLOCK_SCALAR_RE.match(stripped) is not None
-        return is_run, False, tainted, None, None
-    if in_env and indent > key_indent:
-        next_indent, keep_env, value = _extract_step_env_binding(clean, name, indent, env_indent)
-        return False, keep_env, seen_env, next_indent, value
-    return False, False, seen_env, None, None
-
-
 def _count_run_scalar_sites(
     raw_line: str, stripped: str, run_cont: str, site_re: re.Pattern[str]
 ) -> tuple[int, str]:
@@ -526,44 +669,103 @@ def _count_run_scalar_sites(
     return hits, ""
 
 
+def _step_from_block_lines(block_lines: list[str]) -> WorkflowStep | None:
+    """Return the parsed WorkflowStep for a step's physical block_lines."""
+    model = _workflow_model("\n".join(block_lines))
+    if model.error_line is not None:
+        return None
+    if model.steps:
+        return model.steps[0]
+    if isinstance(model.root, yaml.MappingNode):
+        return _build_workflow_step(model.root, block_lines, 0)
+    return None
+
+
+def _scalar_env_literal(key_node: Any, val_node: Any) -> tuple[str | None, int | None]:
+    """Validate one single-line scalar `(key_node, val_node)` against LITERAL_VALUE_RE."""
+    if not isinstance(val_node, yaml.ScalarNode) or val_node.style not in (None, "'", '"'):
+        return None, None
+    key_line = int(key_node.start_mark.line)
+    val_line = int(val_node.start_mark.line)
+    if key_line != int(key_node.end_mark.line) or val_line != int(val_node.end_mark.line):
+        return None, None
+    raw_val = str(val_node.value)
+    if LITERAL_VALUE_RE.fullmatch(raw_val) is None:
+        return None, None
+    return raw_val, key_line
+
+
+def _extract_yaml_env_literal(step: WorkflowStep, name: str) -> tuple[str | None, int | None, bool]:
+    """Return `(literal, key_line, is_dup_error)` for `name` in `step.env_node`."""
+    if "env" in step.duplicate_keys:
+        return None, None, True
+    if not isinstance(step.env_node, yaml.MappingNode):
+        return None, None, False
+    matches = [
+        (k, v)
+        for k, v in step.env_node.value[:MAX_YAML_NODES]
+        if isinstance(k, yaml.ScalarNode) and str(k.value) == name
+    ]
+    if len(matches) > 1:
+        return None, None, True
+    if not matches:
+        return None, None, False
+    key_node, val_node = matches[0]
+    resolved, key_line = _scalar_env_literal(key_node, val_node)
+    return resolved, key_line, False
+
+
+def _run_block_span(step: WorkflowStep | None) -> tuple[int, int] | None:
+    """Return `(header_line, end_line)` for a block `run:` scalar in step, if any."""
+    if step is None or not isinstance(step.run_node, yaml.ScalarNode):
+        return None
+    if step.run_node.style not in ("|", ">"):
+        return None
+    start_line = int(step.run_node.start_mark.line)
+    end_line = int(step.run_node.end_mark.line)
+    if int(step.run_node.end_mark.column) == 0 and end_line > start_line:
+        end_line -= 1
+    return start_line, end_line
+
+
+def _count_step_binding_sites(
+    block_lines: list[str], site_re: re.Pattern[str], run_span: tuple[int, int] | None
+) -> tuple[int, int | None]:
+    """Count binding sites across block_lines and return `(count, last_hit_line)`."""
+    count = 0
+    hit_line: int | None = None
+    run_cont = ""
+    for line_idx, raw_line in enumerate(block_lines[:MAX_STEP_LINES]):
+        stripped = raw_line.lstrip(" ")
+        if run_span is not None and run_span[0] < line_idx <= run_span[1]:
+            hits, run_cont = _count_run_scalar_sites(raw_line, stripped, run_cont, site_re)
+        else:
+            run_cont = ""
+            if not stripped or stripped.startswith("#"):
+                continue
+            head = _provable_comment_head(raw_line, joined=False)
+            hits = len(site_re.findall(raw_line if head is None else head))
+        if hits:
+            count += hits
+            hit_line = line_idx
+    return count, hit_line
+
+
 def _resolve_workflow_binding(
     block_lines: list[str], name: str, site_re: re.Pattern[str]
 ) -> tuple[str | None, str]:
     """Require name to be bound once as a literal under the step's own env: key."""
-    norm_lines = (
-        [_normalize_step_first_line(block_lines[0]), *block_lines[1:MAX_STEP_LINES]]
-        if block_lines
-        else []
-    )
-    key_indent = _step_key_indent(norm_lines)
-    in_run = in_env = seen_env = False
-    env_indent: int | None = None
-    run_cont = ""
-    count = 0
+    step = _step_from_block_lines(block_lines)
     resolved: str | None = None
-    for raw_line in norm_lines[:MAX_STEP_LINES]:
-        stripped = raw_line.lstrip(" ")
-        indent = len(raw_line) - len(stripped)
-        if in_run and (not stripped or indent > key_indent):
-            extra, run_cont = _count_run_scalar_sites(raw_line, stripped, run_cont, site_re)
-            count += extra
-            continue
-        in_run = False
-        run_cont = ""
-        if not stripped or stripped.startswith("#"):
-            continue
-        clean = _strip_workflow_comment(raw_line)
-        head = _provable_comment_head(raw_line, joined=False)
-        hits = len(site_re.findall(raw_line if head is None else head))
-        count += hits
-        in_run, in_env, seen_env, env_indent, candidate = _advance_workflow_yaml_state(
-            clean, indent, key_indent, in_env, seen_env, env_indent, name
-        )
-        if count == 1 and hits == 1 and candidate is not None:
-            resolved = candidate
+    env_key_line: int | None = None
+    if step is not None:
+        resolved, env_key_line, is_dup = _extract_yaml_env_literal(step, name)
+        if is_dup:
+            return None, "ambiguous"
+    count, hit_line = _count_step_binding_sites(block_lines, site_re, _run_block_span(step))
     if count == 0:
         return None, "missing"
-    if count != 1 or resolved is None:
+    if count != 1 or resolved is None or hit_line != env_key_line:
         return None, "ambiguous"
     return resolved, ""
 
@@ -956,6 +1158,272 @@ def _scan_container_line(
     return findings
 
 
+def _bash_view(run_text: str) -> str:
+    """Return run_text with unescaped backslash-newline continuations joined."""
+    raw_lines = run_text.split("\n")
+    if len(raw_lines) > MAX_RUN_LINES:
+        return run_text
+    parts: list[str] = []
+    buf: list[str] = []
+    for idx, line in enumerate(raw_lines[:MAX_RUN_LINES]):
+        if idx < len(raw_lines) - 1 and _continues_line(line):
+            buf.append(line[:-1])
+            continue
+        buf.append(line)
+        parts.append("".join(buf))
+        buf = []
+    return "\n".join(parts)
+
+
+def _strip_expansions(text: str, replacement: str) -> tuple[str, bool]:
+    """Repeatedly replace `${...}`, `$(...)`, and backtick spans until stable."""
+    current = text
+    for _ in range(MAX_EXPANSION_DEPTH):
+        updated = EXPANSION_SPAN_RE.sub(replacement, current)
+        if updated == current:
+            return current, True
+        current = updated
+    return current, False
+
+
+def _has_ort_marker(text: str) -> bool:
+    """Return True when text contains a guarded marker (case-insensitive) or ORT_VERSION."""
+    if "ORT_VERSION" in text:
+        return True
+    lower = text.lower()
+    return any(marker in lower for marker in GUARDED_COMMENT_MARKERS)
+
+
+def _has_split_marker(normalized_view: str, spaced_view: str, stable: bool) -> bool:
+    """Return True when quote/backslash/expansion stripping synthesizes an ORT marker."""
+    if not stable:
+        return True
+    if normalized_view.count("ORT_VERSION") > spaced_view.count("ORT_VERSION"):
+        return True
+    norm_lower = normalized_view.lower()
+    spaced_lower = spaced_view.lower()
+    return any(
+        norm_lower.count(marker) > spaced_lower.count(marker) for marker in GUARDED_COMMENT_MARKERS
+    )
+
+
+def _inner_expansion_work(token: str) -> tuple[str, bool] | None:
+    """Return inner `(text, allow_comment)` for a shell substitution token, if any."""
+    if token.startswith("$(") and token.endswith(")"):
+        return token[2:-1], True
+    if token.startswith("${") and token.endswith("}"):
+        return token[2:-1], False
+    if token.startswith("`") and token.endswith("`") and len(token) > 1:
+        return token[1:-1], True
+    return None
+
+
+def _enqueue_token_expansions(token: str, stack: list[tuple[str, bool]]) -> None:
+    """Push inner substitution bodies from a matched shell token onto stack."""
+    inner = _inner_expansion_work(token)
+    if inner is not None:
+        stack.append(inner)
+        return
+    if token.startswith('"'):
+        for idx, sub in enumerate(EXPANSION_SPAN_RE.finditer(token[1:-1])):
+            if idx == MAX_RUN_TOKENS:
+                break
+            sub_inner = _inner_expansion_work(sub.group(0))
+            if sub_inner is not None:
+                stack.append(sub_inner)
+
+
+def _is_open_ansi_quote(segment: str, start: int, token: str) -> bool:
+    """Return True when `$'...'` ends with an odd number of backslashes before `'`."""
+    return (
+        token.startswith("'")
+        and start > 0
+        and segment[start - 1] == "$"
+        and _continues_line(token[:-1])
+    )
+
+
+def _segment_tokens_closed(
+    segment: str, allow_comment: bool, stack: list[tuple[str, bool]]
+) -> bool:
+    """Verify one shell segment has no unclosed token or heredoc using WORKFLOW_BOUNDARY_RE."""
+    prev_end = 0
+    for idx, match in enumerate(WORKFLOW_BOUNDARY_RE.finditer(segment)):
+        if idx == MAX_RUN_TOKENS:
+            return False
+        gap = segment[prev_end : match.start()]
+        if UNCLOSED_SHELL_GAP_RE.search(gap) is not None:
+            return False
+        token = match.group(0)
+        if _is_open_ansi_quote(segment, match.start(), token):
+            return False
+        stop = match["stop"]
+        if stop is not None and stop.startswith("#"):
+            return allow_comment or UNCLOSED_SHELL_GAP_RE.search(stop) is None
+        _enqueue_token_expansions(token, stack)
+        prev_end = match.end()
+    return True
+
+
+def _is_lexically_closed_line(line: str) -> bool:
+    """Return True when logical shell line closes all quotes/expansions and has no heredoc."""
+    stack: list[tuple[str, bool]] = [(line, True)]
+    for _ in range(MAX_EXPANSION_DEPTH):
+        if not stack:
+            return True
+        segment, allow_comment = stack.pop()
+        if not _segment_tokens_closed(segment, allow_comment, stack):
+            return False
+    return not stack
+
+
+def _run_logical_lines(run_node: Any) -> list[tuple[int, str]] | None:
+    """Split a literal-block or single-line plain `run` scalar into `(line_no, text)` pairs."""
+    run_text = str(run_node.value)
+    if not run_text:
+        return []
+    trimmed = run_text[:-1] if run_text.endswith("\n") else run_text
+    raw_lines = trimmed.split("\n")
+    if len(raw_lines) > MAX_RUN_LINES:
+        return None
+    base_line = int(run_node.start_mark.line) + (2 if run_node.style == "|" else 1)
+    logical: list[tuple[int, str]] = []
+    buf: list[str] = []
+    start_line = base_line
+    for idx, raw in enumerate(raw_lines[:MAX_RUN_LINES]):
+        if not buf:
+            start_line = base_line + idx
+        if idx < len(raw_lines) - 1 and _continues_line(raw):
+            buf.append(raw[:-1])
+            continue
+        buf.append(raw)
+        logical.append((start_line, "".join(buf)))
+        buf = []
+    return logical
+
+
+def _ort_run_views(step: WorkflowStep) -> tuple[int, Any, str, str, bool] | None:
+    """Return `(key_line, run_node, norm_view, spaced_view, stable)` when step touches ORT."""
+    for key_line, run_node in step.run_nodes[:MAX_YAML_NODES]:
+        if not isinstance(run_node, yaml.ScalarNode):
+            continue
+        bash_text = _bash_view(str(run_node.value))
+        norm_raw, norm_ok = _strip_expansions(bash_text, "")
+        norm_view = norm_raw.replace("'", "").replace('"', "").replace("\\", "")
+        spaced_view, spaced_ok = _strip_expansions(bash_text, " ")
+        if _has_ort_marker(bash_text) or _has_ort_marker(norm_view):
+            return key_line, run_node, norm_view, spaced_view, norm_ok and spaced_ok
+    return None
+
+
+def _valid_ort_run_style(step: WorkflowStep, run_node: Any) -> bool:
+    """Return True when step uses a single literal-block or one-line plain `run` scalar."""
+    if "run" in step.duplicate_keys or not isinstance(run_node, yaml.ScalarNode):
+        return False
+    if run_node.style == "|":
+        return True
+    return run_node.style is None and int(run_node.start_mark.line) == int(run_node.end_mark.line)
+
+
+def _valid_ort_shell(step: WorkflowStep) -> bool:
+    """Return True when step and enclosing workflow/job defaults run under bash."""
+    if step.has_non_bash_default or "shell" in step.duplicate_keys:
+        return False
+    if step.shell_node is None:
+        return True
+    return (
+        isinstance(step.shell_node, yaml.ScalarNode)
+        and str(step.shell_node.tag) == "tag:yaml.org,2002:str"
+        and str(step.shell_node.value) == "bash"
+    )
+
+
+def _first_unclosed_line(run_node: Any, fallback_line: int) -> int | None:
+    """Return the 1-based physical start line of the first unclosed logical shell line."""
+    logical_lines = _run_logical_lines(run_node)
+    if logical_lines is None:
+        return fallback_line
+    for line_no, logical in logical_lines[:MAX_RUN_LINES]:
+        if not _is_lexically_closed_line(logical):
+            return line_no
+    return None
+
+
+def _ort_step_finding(step: WorkflowStep, path: Path) -> str | None:
+    """Validate ONNX Runtime step allow-list rules a-d in order, returning first finding."""
+    views = _ort_run_views(step)
+    if views is None:
+        return None
+    key_line, run_node, norm_view, spaced_view, stable = views
+    run_line = key_line + 1
+    if not _valid_ort_run_style(step, run_node):
+        return f"{path}:{run_line}: {RUN_STYLE_FINDING}"
+    if not _valid_ort_shell(step):
+        return f"{path}:{run_line}: {SHELL_FINDING}"
+    bad_line = _first_unclosed_line(run_node, run_line)
+    if bad_line is not None:
+        return f"{path}:{bad_line}: {SHELL_LINE_FINDING}"
+    if _has_split_marker(norm_view, spaced_view, stable):
+        return f"{path}:{run_line}: {MARKER_SPLIT_FINDING}"
+    return None
+
+
+def _blocked_ort_steps(model: WorkflowModel, path: Path) -> dict[int, tuple[int, str]]:
+    """Map `step.first_line` to `(step.last_line, finding)` for rejected ORT steps."""
+    blocked: dict[int, tuple[int, str]] = {}
+    for step in model.steps[:MAX_YAML_NODES]:
+        finding = _ort_step_finding(step, path)
+        if finding is None:
+            continue
+        existing = blocked.get(step.first_line)
+        if existing is None:
+            blocked[step.first_line] = (step.last_line, finding)
+        else:
+            blocked[step.first_line] = (max(existing[0], step.last_line), existing[1])
+    return blocked
+
+
+def _check_tracked_tarball_line(
+    lines: list[str],
+    idx: int,
+    path: Path,
+    is_workflow: bool,
+) -> tuple[list[str], tuple[str, str, str, str, Path, int] | None]:
+    """Validate non-ORT tracked tarball pins and verification order on `lines[idx]`."""
+    entry = _match_tracked_entry(lines[idx])
+    if entry is None or entry.name == "ONNX Runtime":
+        return [], None
+    site_line_num = idx + 1
+    start_idx, end_idx = find_block_for_site(lines, idx, is_workflow)
+    block_lines = lines[start_idx : end_idx + 1]
+    sha_val, sha_line_num, sha_findings = _check_sha_pin(
+        entry, block_lines, start_idx, site_line_num, path
+    )
+    findings = [
+        *sha_findings,
+        *_check_verification_order(entry, block_lines, start_idx, site_line_num, path),
+    ]
+    flavour, version = _extract_site_metadata(entry, "\n".join(block_lines))
+    record = (
+        (entry.name, flavour, version, sha_val, path, sha_line_num)
+        if sha_val and HEX_RE.match(sha_val)
+        else None
+    )
+    return findings, record
+
+
+def _prepare_workflow_scan(
+    content: str, path: Path, is_workflow: bool
+) -> tuple[dict[int, tuple[int, str]], list[str] | None]:
+    """Parse workflow YAML and collect rejected ORT step spans, or return error finding."""
+    if not is_workflow:
+        return {}, None
+    model = _workflow_model(content)
+    if model.error_line is not None:
+        return {}, [f"{path}:{model.error_line}: {model.error_message}"]
+    return _blocked_ort_steps(model, path), None
+
+
 def scan_file(
     path: Path,
     packages: dict[str, dict[str, Any]] | None = None,
@@ -967,38 +1435,34 @@ def scan_file(
         raise OSError(f"Cannot read {path}: {err}") from err
 
     lines = content.splitlines()
+    if len(lines) > MAX_RUN_LINES:
+        return [f"{path}:1: file exceeds {MAX_RUN_LINES} lines"], []
     is_workflow = path.suffix in (".yml", ".yaml")
+    blocked_steps, parse_findings = _prepare_workflow_scan(content, path, is_workflow)
+    if parse_findings is not None:
+        return parse_findings, []
+
     findings: list[str] = []
     site_records: list[tuple[str, str, str, str, Path, int]] = []
     workflow_skip_until = -1
+    blocked_until = -1
 
-    for i, line in enumerate(lines):
+    for i in range(min(len(lines), MAX_RUN_LINES)):
         if is_workflow:
+            if i in blocked_steps and i > blocked_until:
+                blocked_until, blocked_finding = blocked_steps[i]
+                findings.append(blocked_finding)
+            if i <= blocked_until:
+                continue
             if i > workflow_skip_until:
                 workflow_skip_until, step_findings = _scan_workflow_line(lines, i, path, packages)
                 findings.extend(step_findings)
         else:
             findings.extend(_scan_container_line(lines, i, path, packages))
-        entry = _match_tracked_entry(line)
-        if entry is None or entry.name == "ONNX Runtime":
-            continue
-
-        site_line_num = i + 1
-        start_idx, end_idx = find_block_for_site(lines, i, is_workflow)
-        block_lines = lines[start_idx : end_idx + 1]
-        block_text = "\n".join(block_lines)
-
-        sha_val, sha_line_num, sha_findings = _check_sha_pin(
-            entry, block_lines, start_idx, site_line_num, path
-        )
-        findings.extend(sha_findings)
-        findings.extend(
-            _check_verification_order(entry, block_lines, start_idx, site_line_num, path)
-        )
-
-        flavour, version = _extract_site_metadata(entry, block_text)
-        if sha_val and HEX_RE.match(sha_val):
-            site_records.append((entry.name, flavour, version, sha_val, path, sha_line_num))
+        tar_findings, record = _check_tracked_tarball_line(lines, i, path, is_workflow)
+        findings.extend(tar_findings)
+        if record is not None:
+            site_records.append(record)
 
     return findings, site_records
 
