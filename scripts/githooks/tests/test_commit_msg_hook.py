@@ -119,17 +119,29 @@ class CommitMsgHookTests(unittest.TestCase):
             timeout_seconds=300,
         )
 
+    @staticmethod
+    def combined_output(result: TextCommandResult) -> str:
+        """Return stdout and stderr concatenated with LF line endings."""
+        return (result.stdout + result.stderr).replace("\r\n", "\n")
+
     def test_non_conventional_subject_is_refused(self) -> None:
+        """Refuse a non-conventional subject and attribute failure to the stand-in hook."""
         self.stage_message("update stuff")
         result = self.run_commit_msg_stage()
-        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        output = self.combined_output(result)
+        self.assertNotEqual(result.returncode, 0, output)
+        self.assertRegex(output, r"(?m)^subject follows Conventional Commits\.+Failed$")
+        self.assertIn("- hook id: subject-convention", output)
         # pre-commit reports the failed hook's output on its own stdout.
-        self.assertIn("not a Conventional Commit subject", result.stdout + result.stderr)
+        self.assertIn("not a Conventional Commit subject", output)
 
     def test_conventional_subject_passes(self) -> None:
+        """Pass a conventional subject and confirm the stand-in hook ran and passed."""
         self.stage_message("ci: add the lefthook commit-msg stage")
         result = self.run_commit_msg_stage()
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        output = self.combined_output(result)
+        self.assertEqual(result.returncode, 0, output)
+        self.assertRegex(output, r"(?m)^subject follows Conventional Commits\.+Passed$")
 
 
 if __name__ == "__main__":

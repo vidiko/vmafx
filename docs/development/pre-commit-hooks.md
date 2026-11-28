@@ -170,6 +170,9 @@ Git never calls the bridge and the bridge cannot report it. Run
 change. `.gitattributes` keeps `hook-args.rc` LF on every platform because
 `/bin/sh` reads a carriage return into the exported value, and the bridge
 refuses a symlinked message file.
+`scripts/githooks/tests/test_commit_msg_hook.py` drives the real `pre-commit`
+framework through `framework-hooks.sh commit-msg` with a planted stand-in hook,
+offline, refusing a non-conventional subject and passing a conventional one.
 
 The Lefthook job allows 300 seconds for the framework, including its first-run
 environment installation. Lefthook fails the job when that time expires.
@@ -682,6 +685,7 @@ bash scripts/ci/tests/test-native-pre-commit.sh
 
 ```bash
 python3 scripts/githooks/tests/test_install.py
+python3 scripts/githooks/tests/test_commit_msg_hook.py
 python3 scripts/git-hooks/test-pre-push-mypy.py
 python3 -m unittest scripts.lib.test_safe_subprocess \
   scripts.ci.tests.test_agent_eligibility_precheck
