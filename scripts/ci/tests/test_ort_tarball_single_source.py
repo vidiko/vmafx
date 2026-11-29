@@ -19,6 +19,7 @@ from scripts.ci import check_ort_tarball_pins as guard
 ROOT = Path(__file__).resolve().parents[3]
 SHAPE_FINDING = "container ort_nuget_install.py instruction violates canonical RUN shape"
 ORT_CI_STEP_NAME = "ONNX Runtime C tarballs have verified sha256 pins (ADR-3334)"
+ORT_GUARD_RUN = '"$RUNNER_TEMP/dist/bin/python" -B scripts/ci/check_ort_tarball_pins.py'
 
 
 def _maintainer_request_item(adr_text: str) -> str | None:
@@ -29,6 +30,12 @@ def _maintainer_request_item(adr_text: str) -> str | None:
         references,
     )
     return match.group(0) if match is not None else None
+
+
+def _runs_ort_guard(run_cmd: str) -> bool:
+    """True when a `run` line, after leading whitespace, starts with the hashed-venv guard call."""
+    lines = run_cmd.splitlines()[: guard.MAX_RUN_LINES]
+    return any(line.lstrip().startswith(ORT_GUARD_RUN) for line in lines)
 
 
 def _ort_ci_venv_problems(workflow_text: str, lock_text: str) -> list[str]:
@@ -55,10 +62,7 @@ def _ort_ci_venv_problems(workflow_text: str, lock_text: str) -> list[str]:
             ort_idx = idx
             if "if" in step:
                 problems.append("ORT pin step must not be conditional")
-            if (
-                '"$RUNNER_TEMP/dist/bin/python" -B scripts/ci/check_ort_tarball_pins.py'
-                not in run_cmd
-            ):
+            if not _runs_ort_guard(run_cmd):
                 problems.append("ORT pin step must run in $RUNNER_TEMP/dist")
     if venv_idx is None or ort_idx is None or venv_idx > ort_idx:
         problems.append("hashed venv must be built before or in the ORT pin step")
@@ -109,6 +113,14 @@ class TestOrtDocumentation(unittest.TestCase):
         )
         self.assertEqual(
             _ort_ci_venv_problems(reverted, lock_text),
+            ["ORT pin step must run in $RUNNER_TEMP/dist"],
+        )
+        commented = workflow_text.replace(
+            f"          {ORT_GUARD_RUN}\n", f"          # {ORT_GUARD_RUN}\n"
+        )
+        self.assertEqual(workflow_text.count(f"          {ORT_GUARD_RUN}\n"), 1)
+        self.assertEqual(
+            _ort_ci_venv_problems(commented, lock_text),
             ["ORT pin step must run in $RUNNER_TEMP/dist"],
         )
 
@@ -2354,6 +2366,29 @@ class TestOrtGuard(unittest.TestCase):
             with self.subTest(case=label, lines=text.count("\n")):
                 workflow.write_text(text, encoding="utf-8")
                 self.assertEqual(guard.check_tarball_pins(files=[workflow]), expected)
+
+    def test_workflow_yaml_depth_cap_boundary(self) -> None:
+        """Accept nesting of exactly MAX_YAML_DEPTH levels; refuse deeper nesting before compose."""
+        workflow = Path(self.temp.name) / "depth_cap.yml"
+        inner = guard.MAX_YAML_DEPTH - 1
+        refused = (1, [f"{workflow}:1: {guard.YAML_DEPTH_FINDING}"])
+        cases: tuple[tuple[str, tuple[int, list[str]]], ...] = (
+            ("x: " + "[" * inner + "]" * inner + "\n", (0, [])),
+            ("x: " + "[" * (inner + 1) + "]" * (inner + 1) + "\n", refused),
+            ("x: " + "[" * 1200 + "]" * 1200 + "\n", refused),
+        )
+        for label, (text, expected) in enumerate(cases[: guard.MAX_COMMAND_LINES]):
+            with self.subTest(case=label):
+                workflow.write_text(text, encoding="utf-8")
+                self.assertEqual(guard.check_tarball_pins(files=[workflow]), expected)
+
+    def test_compose_recursion_limit_becomes_depth_finding(self) -> None:
+        """The compose step turns RecursionError into the depth finding (second barrier)."""
+        deep = "x: " + "[" * 1200 + "]" * 1200 + "\n"
+        self.assertEqual(guard._compose_workflow(deep), (None, 1, guard.YAML_DEPTH_FINDING))
+        root, line, finding = guard._compose_workflow("x: [[1]]\n")
+        self.assertEqual((line, finding), (None, ""))
+        self.assertIsInstance(root, yaml.MappingNode)
 
     def test_workflow_flow_steps_and_nested_reparse_refused(self) -> None:
         """Refuse flow-style ORT steps and multi-step slices during binding resolution."""

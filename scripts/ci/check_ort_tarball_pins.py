@@ -34,6 +34,7 @@ GPU_MARKER_RE = re.compile(r"onnxruntime-[^\s\"'/]*-gpu")
 MAX_COMMAND_LINES = 256
 MAX_STEP_LINES = 10000
 MAX_YAML_NODES = 16_384
+MAX_YAML_DEPTH = 64
 MAX_YAML_EVENT_STEPS = MAX_YAML_NODES * 2 + 8
 MAX_PERCENT_DECODE_ROUNDS = 3
 MAX_RUN_LINES = MAX_STEP_LINES * 2
@@ -60,6 +61,7 @@ GUARDED_COMMENT_MARKERS: tuple[str, ...] = (
 UNPROVABLE_COMMENT_PREFIX_CHARS: frozenset[str] = frozenset({"'", '"', "`", "$", "\\"})
 COMMENT_BOUNDARY_FINDING = "comment boundary before ONNX Runtime marker not provable"
 YAML_PARSE_FINDING = "workflow YAML not parseable"
+YAML_DEPTH_FINDING = f"workflow YAML nests deeper than {MAX_YAML_DEPTH} levels"
 RUN_STYLE_FINDING = (
     "run scalar style not allowed for ONNX Runtime step (use run: | or a one-line run:)"
 )
@@ -414,6 +416,8 @@ def _scan_yaml_event_stream(stream: Any) -> tuple[int | None, str]:
                 return first_bad_line, YAML_ANCHOR_FINDING
             return None, ""
         is_node, forbidden, ort_scalar = _inspect_yaml_event(event, containers)
+        if len(containers) > MAX_YAML_DEPTH:
+            return int(event.start_mark.line) + 1, YAML_DEPTH_FINDING
         node_count += int(is_node)
         if node_count >= MAX_YAML_NODES:
             return 1, f"workflow YAML exceeds {MAX_YAML_NODES} nodes"
@@ -431,16 +435,25 @@ def _check_workflow_yaml_events(text: str) -> tuple[int | None, str]:
         return _yaml_error_line(err), YAML_PARSE_FINDING
 
 
+def _compose_workflow(text: str) -> tuple[Any, int | None, str]:
+    """Compose event-checked workflow YAML; a parse error or the recursion limit is a finding."""
+    try:
+        return yaml.compose(text, Loader=yaml.SafeLoader), None, ""
+    except yaml.YAMLError as err:
+        return None, _yaml_error_line(err), YAML_PARSE_FINDING
+    except RecursionError:
+        return None, 1, YAML_DEPTH_FINDING
+
+
 @lru_cache(maxsize=8)
 def _workflow_model(text: str) -> WorkflowModel:
     """Compose workflow YAML iteratively and cache steps and shell defaults."""
     err_line, err_msg = _check_workflow_yaml_events(text)
     if err_line is not None:
         return WorkflowModel((), None, err_line, err_msg)
-    try:
-        root = yaml.compose(text, Loader=yaml.SafeLoader)
-    except yaml.YAMLError as err:
-        return WorkflowModel((), None, _yaml_error_line(err), YAML_PARSE_FINDING)
+    root, err_line, err_msg = _compose_workflow(text)
+    if err_line is not None:
+        return WorkflowModel((), None, err_line, err_msg)
     if root is None or not isinstance(root, yaml.CollectionNode):
         return WorkflowModel((), root)
     lines = text.splitlines()
