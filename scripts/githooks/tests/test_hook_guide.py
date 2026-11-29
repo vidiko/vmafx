@@ -106,8 +106,11 @@ class HookGuideStageTests(unittest.TestCase):
     # --- negative: planted inputs ---------------------------------------
 
     def test_planted_stage_missing_from_the_paragraph_is_caught(self) -> None:
-        planted = {**self.config, "post-merge": {"commands": {"x": {"run": "true"}}}}
-        missing = lefthook_git_stages(planted) - named_stages(self.shipped_paragraph())
+        # Fixed synthetic inputs: a stage later added to both shipped files leaves this case unchanged.
+        config = {"rc": "x.rc", "pre-commit": {}, "pre-push": {}, "post-merge": {}}
+        paragraph = f"{UPGRADE_LEAD}, run {INSTALL} once to rewrite `pre-commit` and `pre-push`."
+        self.assertEqual(upgrade_paragraph(paragraph), paragraph)
+        missing = lefthook_git_stages(config) - named_stages(paragraph)
         self.assertEqual(missing, frozenset({"post-merge"}))
 
     def test_planted_guide_without_the_paragraph_is_caught(self) -> None:
