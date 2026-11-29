@@ -149,6 +149,7 @@ if [ "$stage" = pre-push ]; then
     exit 2
   fi
 fi
+unset VMAFX_GIT_HOOK_ARG1 VMAFX_GIT_HOOK_ARG2
 
 # Installing hook environments also drops GIT_INDEX_FILE (pre-commit/pre-commit#3609).
 env -u GIT_INDEX_FILE -u GIT_DIR -u GIT_WORK_TREE -u GIT_OBJECT_DIRECTORY "$fw" install-hooks || exit 1

@@ -638,6 +638,9 @@ def replace_lefthook_item(template: str, item: str) -> str:
     return re.sub(r"""(['"])\{1\}\1|\{1\}""", substitute, template)
 
 
+# Lefthook v2.2.2 replacer.go (AddGitArgs, ReplaceAndSplit): {0}, {1}, ... take Git's
+# hook arguments and enter `sh -c` without shell-escaping; only file templates such as
+# {staged_files} are quoted.
 GIT_ARG_PLACEHOLDER = re.compile(r"\{\d+\}")
 
 
@@ -685,7 +688,7 @@ class LefthookBridgeTests(unittest.TestCase):
             with self.subTest(run=value):
                 self.assertFalse(value.startswith(("|", ">")), "a block scalar hides its quotes")
                 self.assertNotIn('"', value)
-        for stage in ("pre-commit\n", "commit-msg\n", "pre-push {1} {2}\n"):
+        for stage in ("pre-commit\n", "commit-msg\n", "pre-push\n"):
             self.assertEqual(
                 lefthook.count(f"run: bash scripts/git-hooks/framework-hooks.sh {stage}"), 1
             )

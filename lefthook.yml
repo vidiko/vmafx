@@ -88,9 +88,13 @@ pre-push:
       # pre-push here (ADR-1249), so it hands that stage the same remote
       # arguments and push-ref stdin the dispatcher would; without them
       # hook-impl cannot compute the pushed range.
+      # Lefthook substitutes git args into sh -c without shell-escaping custom
+      # templates, so the bridge reads the remote name and URL from
+      # VMAFX_GIT_HOOK_ARG1 and VMAFX_GIT_HOOK_ARG2 exported by rc: and no URL
+      # enters shell source.
       # Windows execution and quote-free invocation: ADR-2012.
       use_stdin: true
-      run: bash scripts/git-hooks/framework-hooks.sh pre-push {1} {2}
+      run: bash scripts/git-hooks/framework-hooks.sh pre-push
     security:
       run: if command -v govulncheck >/dev/null 2>&1; then govulncheck ./...; else echo govulncheck is not installed, skipping >&2; fi
     flavor-audit:
