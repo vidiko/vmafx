@@ -43,6 +43,16 @@ def _literal_run(one_line_run: str) -> str:
     return one_line_run.replace("- run: ", "- run: |\n    ", 1)
 
 
+def _shell_workflow(top: str, job: str, step_shell: str) -> str:
+    """Return a one-job ORT workflow under `top` and `job` default blocks, with an optional step shell."""
+    call = 'python3 scripts/ci/ort_nuget_install.py --version "${ORT_VERSION}" --prefix /opt/ort'
+    shell_line = f"        shell: {step_shell}\n" if step_shell else ""
+    return (
+        f"{top}jobs:\n  build:\n{job}    steps:\n      - name: Install ORT\n{shell_line}"
+        f'        env:\n          ORT_VERSION: "1.29.0"\n        run: |\n          {call}\n'
+    )
+
+
 def _ort_ci_venv_problems(workflow_text: str, lock_text: str) -> list[str]:
     """Verify release-script-contract runs the ORT pin guard in an unconditional hashed venv."""
     problems: list[str] = []
@@ -2266,6 +2276,35 @@ class TestOrtGuard(unittest.TestCase):
         for text, expected in cases[: guard.MAX_COMMAND_LINES]:
             with self.subTest(text=text):
                 workflow.write_text(text, encoding="utf-8")
+                self.assertEqual(guard.scan_file(workflow, packages)[0], expected)
+
+    def test_workflow_effective_shell_precedence(self) -> None:
+        """Take the step shell, then the job default, then the workflow default; refuse sh and repeats."""
+        workflow = Path(self.temp.name) / "effective_shell.yml"
+        packages: dict[str, dict[str, Any]] = {"cpu": {"versions": {"1.29.0": {}}}}
+        top_sh = "defaults:\n  run:\n    shell: sh\n"
+        top_bash = "defaults:\n  run:\n    shell: bash\n"
+        job_sh = "    defaults:\n      run:\n        shell: sh\n"
+        job_bash = "    defaults:\n      run:\n        shell: bash\n"
+        job_dir = "    defaults:\n      run:\n        working-directory: ci\n"
+        job_dup = "    defaults:\n      run:\n        shell: bash\n        shell: bash\n"
+        cases = (
+            ("", "", "", True),
+            (top_sh, job_bash, "", True),
+            (top_sh, "", "bash", True),
+            (top_bash, job_sh, "bash", True),
+            (top_bash, job_sh, "", False),
+            (top_sh, job_dir, "", False),
+            (top_bash, job_bash, "sh", False),
+            (top_sh, job_dup, "bash", False),
+            (top_bash + top_bash, "", "", False),
+        )
+        for label, (top, job, step_shell, passes) in enumerate(cases[: guard.MAX_COMMAND_LINES]):
+            with self.subTest(case=label):
+                text = _shell_workflow(top, job, step_shell)
+                workflow.write_text(text, encoding="utf-8")
+                run_line = text[: text.index("        run: |")].count("\n") + 1
+                expected = [] if passes else [f"{workflow}:{run_line}: {guard.SHELL_FINDING}"]
                 self.assertEqual(guard.scan_file(workflow, packages)[0], expected)
 
     def test_workflow_duplicate_shell_key_refused(self) -> None:

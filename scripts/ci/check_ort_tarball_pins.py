@@ -171,7 +171,7 @@ class WorkflowStep:
     env_node: Any
     shell_node: Any
     duplicate_keys: frozenset[str]
-    has_non_bash_default: bool = False
+    default_shell: str = ""
     has_flow_style: bool = False
 
 
@@ -206,11 +206,11 @@ def _percent_decode(text: str) -> tuple[str, bool]:
 
 def _push_child_collections(
     node: Any,
-    non_bash: bool,
-    stack: list[tuple[Any, bool]],
-    seen: set[tuple[int, bool]],
+    default_shell: str,
+    stack: list[tuple[Any, str]],
+    seen: set[tuple[int, str]],
 ) -> None:
-    """Push unvisited `(child, non_bash)` collection nodes onto stack in reverse source order."""
+    """Push unvisited `(child, default_shell)` collection nodes onto stack in reverse source order."""
     children: list[Any] = []
     if isinstance(node, yaml.SequenceNode):
         children = list(node.value[:MAX_YAML_NODES])
@@ -218,10 +218,10 @@ def _push_child_collections(
         for key_node, val_node in node.value[:MAX_YAML_NODES]:
             children.extend((key_node, val_node))
     for child in reversed(children[:MAX_YAML_NODES]):
-        state = (id(child), non_bash)
+        state = (id(child), default_shell)
         if isinstance(child, yaml.CollectionNode) and state not in seen:
             seen.add(state)
-            stack.append((child, non_bash))
+            stack.append((child, default_shell))
 
 
 def _sequence_item_first_line(seq: Any, item: Any, lines: list[str], floor_line: int) -> int:
@@ -267,7 +267,7 @@ def _build_workflow_step(
     mapping: Any,
     lines: list[str],
     first_line: int,
-    has_non_bash_default: bool = False,
+    default_shell: str = "",
     enclosing_flow: bool = False,
 ) -> WorkflowStep | None:
     """Build a WorkflowStep when mapping has a scalar `run` or `uses` key."""
@@ -297,53 +297,61 @@ def _build_workflow_step(
         env_node=first_values.get("env"),
         shell_node=first_values.get("shell"),
         duplicate_keys=frozenset(dupes),
-        has_non_bash_default=has_non_bash_default,
+        default_shell=default_shell,
         has_flow_style=enclosing_flow or bool(mapping.flow_style),
     )
 
 
-def _run_mapping_sets_non_bash(run_map: Any) -> bool:
-    """Return True when a defaults.run mapping sets shell to anything other than bash."""
-    if not isinstance(run_map, yaml.MappingNode):
-        return False
-    shells = [
+def _is_bash_scalar(node: Any) -> bool:
+    """Return True when node is the plain string scalar `bash`."""
+    return (
+        isinstance(node, yaml.ScalarNode)
+        and str(node.tag) == "tag:yaml.org,2002:str"
+        and str(node.value) == "bash"
+    )
+
+
+def _key_values(mapping: Any, key: str) -> list[Any]:
+    """Return the value node of every `key` entry in mapping; [] when mapping is not a mapping."""
+    if not isinstance(mapping, yaml.MappingNode):
+        return []
+    return [
         val
-        for key, val in run_map.value[:MAX_YAML_NODES]
-        if isinstance(key, yaml.ScalarNode) and str(key.value) == "shell"
+        for key_node, val in mapping.value[:MAX_YAML_NODES]
+        if isinstance(key_node, yaml.ScalarNode) and str(key_node.value) == key
     ]
-    if not shells:
-        return False
-    if len(shells) > 1:
-        return True
-    shell_val = shells[0]
-    return not (
-        isinstance(shell_val, yaml.ScalarNode)
-        and str(shell_val.tag) == "tag:yaml.org,2002:str"
-        and str(shell_val.value) == "bash"
+
+
+def _single_shell_state(states: list[str]) -> str:
+    """Return the shell state of one key: `dup` when the key repeats, empty when it is absent."""
+    if len(states) > 1:
+        return "dup"
+    return states[0] if states else ""
+
+
+def _defaults_shell_state(defaults_node: Any) -> str:
+    """Return `bash`, `other`, `dup` or empty for the `run.shell` setting of a `defaults` value."""
+    return _single_shell_state(
+        [
+            _single_shell_state(
+                ["bash" if _is_bash_scalar(node) else "other" for node in _key_values(run, "shell")]
+            )
+            for run in _key_values(defaults_node, "run")
+        ]
     )
 
 
-def _defaults_node_has_non_bash(defaults_node: Any) -> bool:
-    """Return True when a `defaults` value node sets `run.shell` to non-bash."""
-    if not isinstance(defaults_node, yaml.MappingNode):
-        return False
-    return any(
-        isinstance(k, yaml.ScalarNode) and str(k.value) == "run" and _run_mapping_sets_non_bash(v)
-        for k, v in defaults_node.value[:MAX_YAML_NODES]
+def _mapping_default_shell(mapping: Any, inherited: str) -> str:
+    """Return the default shell for mapping's children: its own `defaults.run.shell`, else inherited."""
+    if inherited == "dup":
+        return "dup"
+    own = _single_shell_state(
+        [_defaults_shell_state(node) for node in _key_values(mapping, "defaults")]
     )
+    return own or inherited
 
 
-def _mapping_sets_non_bash_default(mapping: Any) -> bool:
-    """Return True when mapping contains a `defaults.run.shell` other than bash."""
-    return any(
-        isinstance(k, yaml.ScalarNode)
-        and str(k.value) == "defaults"
-        and _defaults_node_has_non_bash(v)
-        for k, v in mapping.value[:MAX_YAML_NODES]
-    )
-
-
-def _sequence_steps(seq: Any, lines: list[str], non_bash_default: bool) -> list[WorkflowStep]:
+def _sequence_steps(seq: Any, lines: list[str], default_shell: str) -> list[WorkflowStep]:
     """Extract WorkflowStep entries from a YAML SequenceNode."""
     steps: list[WorkflowStep] = []
     floor_line = int(seq.start_mark.line)
@@ -352,7 +360,7 @@ def _sequence_steps(seq: Any, lines: list[str], non_bash_default: bool) -> list[
         if not isinstance(item, yaml.MappingNode):
             continue
         first_line = _sequence_item_first_line(seq, item, lines, floor_line)
-        step = _build_workflow_step(item, lines, first_line, non_bash_default, seq_flow)
+        step = _build_workflow_step(item, lines, first_line, default_shell, seq_flow)
         if step is not None:
             steps.append(step)
         floor_line = max(floor_line, _mapping_last_line(item, lines, first_line) + 1)
@@ -462,8 +470,8 @@ def _workflow_model(text: str) -> WorkflowModel:
         return WorkflowModel((), root)
     lines = text.splitlines()
     steps: list[WorkflowStep] = []
-    stack: list[tuple[Any, bool]] = [(root, False)]
-    seen: set[tuple[int, bool]] = {(id(root), False)}
+    stack: list[tuple[Any, str]] = [(root, "")]
+    seen: set[tuple[int, str]] = {(id(root), "")}
     for _ in range(MAX_YAML_NODES):
         if not stack:
             if isinstance(root, yaml.MappingNode) and bool(root.flow_style):
@@ -471,12 +479,12 @@ def _workflow_model(text: str) -> WorkflowModel:
                 if root_step is not None:
                     steps.append(root_step)
             return WorkflowModel(tuple(steps), root)
-        current, non_bash = stack.pop()
+        current, default_shell = stack.pop()
         if isinstance(current, yaml.SequenceNode):
-            steps.extend(_sequence_steps(current, lines, non_bash))
+            steps.extend(_sequence_steps(current, lines, default_shell))
         elif isinstance(current, yaml.MappingNode):
-            non_bash = non_bash or _mapping_sets_non_bash_default(current)
-        _push_child_collections(current, non_bash, stack, seen)
+            default_shell = _mapping_default_shell(current, default_shell)
+        _push_child_collections(current, default_shell, stack, seen)
     return WorkflowModel((), None, 1, f"workflow YAML exceeds {MAX_YAML_NODES} nodes")
 
 
@@ -1659,16 +1667,12 @@ def _valid_ort_run_style(step: WorkflowStep, run_node: Any) -> bool:
 
 
 def _valid_ort_shell(step: WorkflowStep) -> bool:
-    """Return True when step and enclosing workflow/job defaults run under bash."""
-    if step.has_non_bash_default or "shell" in step.duplicate_keys:
+    """Return True when the effective shell is bash: step `shell`, else job, else workflow default."""
+    if step.default_shell == "dup" or "shell" in step.duplicate_keys:
         return False
     if step.shell_node is None:
-        return True
-    return (
-        isinstance(step.shell_node, yaml.ScalarNode)
-        and str(step.shell_node.tag) == "tag:yaml.org,2002:str"
-        and str(step.shell_node.value) == "bash"
-    )
+        return step.default_shell != "other"
+    return _is_bash_scalar(step.shell_node)
 
 
 def _first_unclosed_line(run_node: Any, fallback_line: int) -> int | None:

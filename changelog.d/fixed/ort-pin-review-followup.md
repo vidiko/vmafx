@@ -18,3 +18,8 @@
   The check also refuses ONNX Runtime addresses hidden by percent-encoding,
   dot segments, or mixed NuGet download lines, as well as YAML anchors,
   aliases, merge keys, and flow-style steps in ONNX Runtime workflows.
+  Workflow YAML nested deeper than 64 levels is now refused with a finding
+  instead of a traceback, NuGet path rules apply only to `nuget.org` hosts,
+  quotes or backslashes inside a download address no longer hide it, a YAML
+  comment after a one-line `run:` value is no longer read as shell, and a job's
+  default shell now overrides the workflow default for ONNX Runtime steps.
