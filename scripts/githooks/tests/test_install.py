@@ -638,6 +638,30 @@ def replace_lefthook_item(template: str, item: str) -> str:
     return re.sub(r"""(['"])\{1\}\1|\{1\}""", substitute, template)
 
 
+GIT_ARG_PLACEHOLDER = re.compile(r"\{\d+\}")
+
+
+def lefthook_run_values(config: object) -> list[tuple[str, str]]:
+    """Return every `run:` string in a parsed lefthook config with its key path."""
+    # Explicit stack instead of recursion (HISS-01), bounded walk (HISS-02).
+    found: list[tuple[str, str]] = []
+    stack: list[tuple[str, object]] = [("", config)]
+    for _ in range(100_000):
+        if not stack:
+            return found
+        where, node = stack.pop()
+        if isinstance(node, dict):
+            for key, value in node.items():
+                path = f"{where}.{key}" if where else str(key)
+                if key == "run" and isinstance(value, str):
+                    found.append((path, value))
+                else:
+                    stack.append((path, value))
+        elif isinstance(node, list):
+            stack.extend((f"{where}[{index}]", item) for index, item in enumerate(node))
+    raise AssertionError("lefthook config nests deeper than the walk bound")
+
+
 class LefthookBridgeTests(unittest.TestCase):
     """lefthook.yml hands its framework stages to framework-hooks.sh (ADR-1249, ADR-2012)."""
 

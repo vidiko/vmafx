@@ -16,7 +16,7 @@
 #
 # Usage: framework-hooks.sh pre-commit
 #        framework-hooks.sh commit-msg [MESSAGE_FILE]
-#        framework-hooks.sh pre-push REMOTE URL   (push refs on stdin)
+#        framework-hooks.sh pre-push [REMOTE URL]   (push refs on stdin)
 set -euo pipefail
 
 # Force UTF-8 on Windows where cp1252 is default, avoiding charmap decode errors
@@ -136,7 +136,19 @@ if [ "$stage" = commit-msg ]; then
     exit 2
   fi
 fi
-unset VMAFX_GIT_HOOK_ARG1
+if [ "$stage" = pre-push ]; then
+  if [ "$#" -gt 0 ]; then
+    shift
+  fi
+  if [ "$#" -eq 0 ] && [ -n "${VMAFX_GIT_HOOK_ARG1:-}" ] && [ -n "${VMAFX_GIT_HOOK_ARG2:-}" ]; then
+    # lefthook.yml names no {1}/{2} placeholder (lefthook pastes them into
+    # sh -c unescaped); rc: exported Git's remote name and URL as data.
+    set -- "$VMAFX_GIT_HOOK_ARG1" "$VMAFX_GIT_HOOK_ARG2"
+  elif [ "$#" -ne 2 ]; then
+    echo "framework-hooks.sh: pre-push needs the remote name and URL (set VMAFX_GIT_HOOK_ARG1 and VMAFX_GIT_HOOK_ARG2 via rc: in lefthook.yml, run 'lefthook install' to refresh an older shim, or pass REMOTE URL), got $# arguments" >&2
+    exit 2
+  fi
+fi
 
 # Installing hook environments also drops GIT_INDEX_FILE (pre-commit/pre-commit#3609).
 env -u GIT_INDEX_FILE -u GIT_DIR -u GIT_WORK_TREE -u GIT_OBJECT_DIRECTORY "$fw" install-hooks || exit 1
@@ -150,9 +162,6 @@ case "$stage" in
       --hook-dir "$(git rev-parse --git-path hooks)" -- "$msg_file"
     ;;
   pre-push)
-    if [ "$#" -gt 0 ]; then
-      shift
-    fi
     # hook-impl needs Git's remote arguments and the push-ref stdin to compute
     # the pushed range (ADR-1241); exec keeps stdin attached.
     exec "$fw" hook-impl --config=.pre-commit-config.yaml --hook-type=pre-push \
