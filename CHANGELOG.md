@@ -1953,6 +1953,9 @@ Contributed by luoye-cpu.
 - **The Windows icx-cl and icpx builds no longer print an override warning on every compile.** The strict floating-point line of `intel-llvm-cl` is `/fp:precise /clang:-fno-fast-math /clang:-fcomplex-arithmetic=full /clang:-ffp-contract=off` instead of `/fp:precise /Qfma-`, and the SYCL compiles and device link of the MSVC build take the `-fno-fast-math -fcomplex-arithmetic=full` reset the Linux icpx already has. Same arithmetic: equal compiler front-end arguments apart from the complex-arithmetic token, equal predefined macros, byte-identical objects and device bitcode ([Research-2170](docs/research/2170-windows-strict-fp-spelling-2026-10-07.md), [ADR-2170](docs/adr/2170-warnings-are-errors-per-leg.md)).
 
 
+- **Fix lane briefs now name the changelog directive hook.** `.config/lane-brief.yaml` makes the lane launcher refuse a `task: fix` brief that does not name `changelog-fragment-no-lint-directive`, the pre-commit hook that refuses a `markdownlint` directive in a `changelog.d/` fragment. `scripts/ci/tests/test_lane_brief_config.py` pins the clause and replays planted briefs against the launcher's reader; see [Lane brief requirements](docs/development/agent-reference.md).
+
+
 - **Lane briefs now carry the checks that missed three defects.** `.config/lane-brief.yaml` makes the lane launcher refuse a `task: fix` brief that lacks the isolated `mypy --no-site-packages --disable-error-code=import-not-found` command, and a `task: review` brief that lacks `grep the test tree for each changed literal` or `build-option change: meson setup`. `scripts/ci/tests/test_lane_brief_config.py` pins the lines and replays planted briefs against the launcher's reader; see [Lane brief requirements](docs/development/agent-reference.md).
 
 
@@ -3553,6 +3556,21 @@ Contributed by luoye-cpu.
   intercept and slope.
 
 
+- **Hooks:** run the Conventional Commits `commit-msg` stage from
+  `lefthook.yml` through `scripts/git-hooks/framework-hooks.sh`, so a
+  lefthook-only checkout refuses a non-conventional subject locally
+  (issue 3638). Because lefthook does not shell-escape Git hook arguments in
+  custom templates, `lefthook.yml` omits `{1}` and sources
+  `rc: .config/lefthook/hook-args.rc` from the hook shim to export Git's
+  argument as `VMAFX_GIT_HOOK_ARG1`, which the bridge validates against
+  `COMMIT_EDITMSG` and `MERGE_MSG` in the worktree's Git directory (as for an
+  explicit message-file argument). The job times out after 300 seconds; the rc
+  file checks out with LF everywhere and a symlinked message file is refused;
+  in existing checkouts that installed only some Lefthook hooks, Git has no
+  `commit-msg` shim and never calls the bridge, so run `lefthook install` (or
+  `lefthook install commit-msg`) once after pulling.
+
+
 - Container images: the licence-text fetch of the release images
   (`tools/rc1-tester/image/licensing.py`) asks a host again after an HTTP 429
   or a 502/503/504 answer, up to five attempts, waiting the host's
@@ -3730,6 +3748,34 @@ Contributed by luoye-cpu.
 
 
 - **Dev container:** Install ONNX Runtime from the pinned NuGet helper, avoiding unavailable release archives.
+
+
+- The CI pin check now validates each ONNX Runtime install on a shared shell
+  line, flags ambiguous version assignments, and accepts unrelated NuGet
+  downloads in steps that also define an ONNX Runtime package variable. Dynamic
+  workflow version and NuGet package variables must now come only from the
+  step's own `env:` key, and helper flags are checked against the installer's
+  allow-list. Container helper calls with an inline `ORT_VERSION=` prefix are
+  also refused, and an escaped space before `#` no longer starts a comment.
+  Workflow checks now also require a simple prefix before any `#` comment
+  preceding an ONNX Runtime marker and join backslash continuations before
+  scanning markers; binding sites behind an unprovable comment boundary now
+  count, and a comment on a continued line no longer hides the next line.
+  Workflow files are now parsed as YAML, and a step that installs ONNX Runtime
+  must use a literal `run: |` block or a one-line `run:` under bash, keep every
+  shell line closed, and spell each marker as one shell word. Quoted numeric
+  `--version` literals, per-address NuGet package checks, deeper `run: |`
+  continuation indentation, and single-pass container address counts now work
+  as expected, and the CI gate runs in the hash-locked Python environment.
+  The check also refuses ONNX Runtime addresses hidden by percent-encoding,
+  dot segments, or mixed NuGet download lines, as well as YAML anchors,
+  aliases, merge keys, and flow-style steps in ONNX Runtime workflows.
+  Workflow YAML nested deeper than 64 levels is now refused with a finding
+  instead of a traceback, NuGet path rules apply only to `nuget.org` hosts,
+  quotes or backslashes inside a download address no longer hide it, a YAML
+  comment after a one-line `run:` value is no longer read as shell or counted
+  as an `ORT_VERSION` binding, and a job's default shell now overrides the
+  workflow default for ONNX Runtime steps.
 
 
 - **Traces, metrics and logs leave the services when an OTLP endpoint is
@@ -3930,6 +3976,19 @@ Contributed by luoye-cpu.
   same-repository pull request the release-bot App opened, re-arms auto-merge when the branch is
   already rendered at the master tip, commits a render that adds only new files, and refuses to
   start without `RUNNER_TEMP` (ADR-3373).
+
+
+- **CI:** The `docs-render-pr` pull request opener now requires a non-empty
+  string pull request node ID in merge-queue GraphQL responses, stopping the
+  run before any dequeue call when an answer is malformed.
+
+
+- **CI:** When master has moved and the fresh render differs from the queued
+  one, the `docs-render-pr` workflow now dequeues the queued render pull
+  request, confirms removal and pushes the fresh render. A failed queue query
+  stops the push. When master's render is already current, it closes the stale
+  render pull request instead of pushing an empty commit, dequeuing first on
+  not-due closes too.
 
 
 - **Dependencies:** Renovate groups coupled clang-format pins and Rust workflow toolchain updates with their matching versions.
