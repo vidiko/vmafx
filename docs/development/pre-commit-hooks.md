@@ -171,6 +171,16 @@ change. `.gitattributes` keeps `hook-args.rc` LF on every platform because
 `/bin/sh` reads a carriage return into the exported value, and the bridge
 refuses a symlinked message file.
 
+At `pre-push`, `lefthook.yml` passes no `{1} {2}` placeholders either: a
+remote name or URL containing shell syntax such as `;` or `&` would otherwise
+run as shell code and reach `pre-commit hook-impl` truncated. The same
+`hook-args.rc` exports Git's second hook argument as `VMAFX_GIT_HOOK_ARG2`, and
+the bridge, called without arguments, forwards `VMAFX_GIT_HOOK_ARG1` (remote
+name) and `VMAFX_GIT_HOOK_ARG2` (remote URL); a direct caller still passes
+`REMOTE URL`. `scripts/githooks/tests/test_install.py` refuses any numbered
+placeholder (`{0}`, `{1}`, ...) in a `lefthook.yml` `run:` value; file
+templates such as `{staged_files}` stay allowed because lefthook quotes them.
+
 The Lefthook job allows 300 seconds for the framework, including its first-run
 environment installation. Lefthook fails the job when that time expires.
 
