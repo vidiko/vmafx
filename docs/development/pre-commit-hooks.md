@@ -43,6 +43,15 @@ make install-hooks   # reports "left lefthook's .../pre-commit in place"
 order it stops at the first hook it did not write, for example Git LFS's
 `pre-push`.
 
+After pulling a change to `lefthook.yml`, run `lefthook install` once.
+Lefthook writes one Git hook shim for each stage it manages (`pre-commit`,
+`commit-msg`, `post-commit` and `pre-push`), and every shim sources the `rc:`
+file that `lefthook.yml` names before lefthook starts. Until the shims match
+the new configuration, a new stage may not run, and a stage may start without
+the hook arguments that the `rc:` file exports.
+`scripts/githooks/tests/test_hook_guide.py` fails when `lefthook.yml` declares
+a Git hook stage that this paragraph does not name.
+
 The governance hooks run `praetorctl` at the engine commit pinned as
 `PRAETOR_REF` in `.github/workflows/standards-gate.yml`, and they find it
 themselves. Each one calls `sh .config/lefthook/engine.sh <arguments>`. The
