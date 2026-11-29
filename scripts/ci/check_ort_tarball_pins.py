@@ -110,11 +110,10 @@ CONTAINER_FLAG_VALUE_RE = re.compile(
     r"""|'(?![-\s])[A-Za-z0-9_./:;-]+'"""
     r"""|"(?![-\s])(?:[A-Za-z0-9_./:;-]|\$\{[A-Za-z_][A-Za-z0-9_]*\}|\$[A-Za-z_][A-Za-z0-9_]*)+")$"""
 )
-NUGET_HOST_PATH_RE = re.compile(r"(?<![A-Za-z0-9_-])nuget\.org/([^\s]+)", re.I)
-NUGET_ADDRESS_RE = re.compile(
-    r"(?:api\.nuget\.org/v3-flatcontainer/|nuget\.org/api/v2/package/)([^\s]*)",
-    re.I,
+URL_AUTHORITY_RE = re.compile(
+    r"(?:(?<=://)|(?<![^\s=(`]))(?:[^\s/@?#]*@)?([A-Za-z0-9.-]+)(?::[0-9]+)?(/[^\s]*)"
 )
+NUGET_PACKAGE_PREFIXES = ("/v3-flatcontainer/", "/api/v2/package/")
 STATIC_NUGET_ID_RE = re.compile(r"[A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?")
 ORT_PACKAGE_RE = re.compile(r"microsoft\.ml\.onnxruntime(?:[.a-z0-9_-]*)", re.I)
 
@@ -360,13 +359,18 @@ def _sequence_steps(seq: Any, lines: list[str], non_bash_default: bool) -> list[
     return steps
 
 
+def _unquoted_view(text: str) -> str:
+    """Return text without quotes and backslashes, as Bash quote removal joins a word."""
+    return text.replace("'", "").replace('"', "").replace("\\", "")
+
+
 def _scalar_event_has_ort_marker(event: Any) -> bool:
     """Return True when a YAML ScalarEvent holds an ORT marker after decoding."""
     bash_text = _bash_view(str(event.value))
     if _has_ort_marker(bash_text):
         return True
     norm_raw, _ = _strip_expansions(bash_text, "")
-    norm_view = norm_raw.replace("'", "").replace('"', "").replace("\\", "")
+    norm_view = _unquoted_view(norm_raw)
     if _has_ort_marker(norm_view):
         return True
     if getattr(event, "style", None) in (">", '"', "'"):
@@ -1304,18 +1308,36 @@ def _nuget_path_has_dot_segment(raw_path: str) -> bool:
     )
 
 
-def _extract_nuget_packages(decoded: str) -> tuple[list[str] | None, str]:
-    """Validate NuGet URL paths on decoded and return dynamic package IDs or an error."""
-    host_paths = NUGET_HOST_PATH_RE.findall(decoded)
-    raw_addresses = NUGET_ADDRESS_RE.findall(decoded)
-    if len(raw_addresses) > MAX_COMMAND_LINES or len(host_paths) > MAX_COMMAND_LINES:
+def _nuget_url_paths(text: str) -> list[str] | None:
+    """Return the paths of URLs whose host is nuget.org or a subdomain; None past the limit."""
+    paths: list[str] = []
+    for index, match in enumerate(URL_AUTHORITY_RE.finditer(text)):
+        if index >= MAX_RUN_TOKENS or len(paths) > MAX_COMMAND_LINES:
+            return None
+        host = match[1].lower().rstrip(".")
+        if host == "nuget.org" or host.endswith(".nuget.org"):
+            paths.append(match[2])
+    return paths if len(paths) <= MAX_COMMAND_LINES else None
+
+
+def _nuget_package_id(url_path: str) -> str | None:
+    """Return the package segment after a NuGet download prefix in url_path, else None."""
+    lower = url_path.lower()
+    for prefix in NUGET_PACKAGE_PREFIXES:
+        if lower.startswith(prefix):
+            return url_path[len(prefix) :].split("?", 1)[0].split("#", 1)[0].split("/", 1)[0]
+    return None
+
+
+def _extract_nuget_packages(text: str) -> tuple[list[str] | None, str]:
+    """Validate NuGet-host URL paths on unquoted text and return dynamic package IDs or an error."""
+    paths = _nuget_url_paths(text)
+    if paths is None:
         return None, "NuGet address limit exceeded"
-    if any(_nuget_path_has_dot_segment(hp) for hp in host_paths[:MAX_COMMAND_LINES]):
+    if any(_nuget_path_has_dot_segment(url[1:]) for url in paths[:MAX_COMMAND_LINES]):
         return None, "NuGet download with unresolved package"
-    packages = [
-        addr.split("?", 1)[0].split("#", 1)[0].split("/", 1)[0].replace('"', "").replace("'", "")
-        for addr in raw_addresses[:MAX_COMMAND_LINES]
-    ]
+    found = [_nuget_package_id(url) for url in paths[:MAX_COMMAND_LINES]]
+    packages = [pkg for pkg in found[:MAX_COMMAND_LINES] if pkg is not None]
     dynamic = [
         pkg for pkg in packages[:MAX_COMMAND_LINES] if STATIC_NUGET_ID_RE.fullmatch(pkg) is None
     ]
@@ -1329,12 +1351,13 @@ def _check_nuget_download(
     decoded, resolved = _percent_decode(line)
     if not resolved:
         return [f"{path}:{idx + 1}: {PERCENT_ENCODING_FINDING}"]
-    lower = decoded.lower()
+    unquoted = _unquoted_view(decoded)
+    lower = unquoted.lower()
     if "curl " not in lower and "wget " not in lower and "https://" not in lower:
         return []
-    if ORT_PACKAGE_RE.search(decoded):
+    if ORT_PACKAGE_RE.search(unquoted):
         return [f"{path}:{idx + 1}: ONNX Runtime download must use helper"]
-    dynamic, addr_error = _extract_nuget_packages(decoded)
+    dynamic, addr_error = _extract_nuget_packages(unquoted)
     if addr_error:
         return [f"{path}:{idx + 1}: {addr_error}"]
     if not dynamic:
@@ -1380,6 +1403,21 @@ def _scan_workflow_candidate(
     return findings
 
 
+def _plain_run_value(lines: list[str], idx: int) -> str | None:
+    """Return the parsed one-line plain `run` value when line idx holds it and a YAML comment."""
+    step = _enclosing_workflow_step(lines, idx)
+    if step is None or step.has_flow_style or step.run_key_line != idx:
+        return None
+    node = step.run_node
+    if not _valid_ort_run_style(step, node) or node.style is not None:
+        return None
+    start, end = int(node.start_mark.column), int(node.end_mark.column)
+    value = str(node.value)
+    if lines[idx][start:end] != value or not lines[idx][end:].lstrip().startswith("#"):
+        return None
+    return value
+
+
 def _scan_workflow_line(
     lines: list[str],
     idx: int,
@@ -1390,6 +1428,9 @@ def _scan_workflow_line(
     line = lines[idx]
     if line.lstrip().startswith("#"):
         return idx, []
+    plain_value = _plain_run_value(lines, idx) if "#" in line else None
+    if plain_value is not None:
+        return idx, _scan_workflow_candidate(lines, idx, path, packages, plain_value)
     if not _continues_line(line):
         return idx, _scan_workflow_candidate(lines, idx, path, packages, line, joined=False)
     _, step_end_idx = _find_workflow_block(lines, idx)
@@ -1599,7 +1640,7 @@ def _ort_run_views(step: WorkflowStep) -> tuple[int, Any, str, str, bool] | None
             continue
         bash_text = _bash_view(str(run_node.value))
         norm_raw, norm_ok = _strip_expansions(bash_text, "")
-        norm_view = norm_raw.replace("'", "").replace('"', "").replace("\\", "")
+        norm_view = _unquoted_view(norm_raw)
         spaced_view, spaced_ok = _strip_expansions(bash_text, " ")
         if _has_ort_marker(bash_text) or _has_ort_marker(norm_view):
             return key_line, run_node, norm_view, spaced_view, norm_ok and spaced_ok

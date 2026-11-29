@@ -38,6 +38,11 @@ def _runs_ort_guard(run_cmd: str) -> bool:
     return any(line.lstrip().startswith(ORT_GUARD_RUN) for line in lines)
 
 
+def _literal_run(one_line_run: str) -> str:
+    """Move a `- run: <command>` fixture into a `run: |` block so Bash, not YAML, reads `#`."""
+    return one_line_run.replace("- run: ", "- run: |\n    ", 1)
+
+
 def _ort_ci_venv_problems(workflow_text: str, lock_text: str) -> list[str]:
     """Verify release-script-contract runs the ORT pin guard in an unconditional hashed venv."""
     problems: list[str] = []
@@ -1075,19 +1080,21 @@ class TestOrtGuard(unittest.TestCase):
     def test_workflow_quoted_hash_before_unpinned_call_refused(self) -> None:
         workflow = Path(self.temp.name) / "quoted_hash.yml"
         packages: dict[str, dict[str, Any]] = {"cpu": {"versions": {"1.0": {}}}}
-        workflow.write_text('- run: echo "step #1" && python3 ort_nuget_install.py --version 9.9\n')
+        workflow.write_text(
+            _literal_run('- run: echo "step #1" && python3 ort_nuget_install.py --version 9.9\n')
+        )
         self.assertEqual(
             guard.scan_file(workflow, packages)[0],
-            [f"{workflow}:1: unpinned ORT_VERSION '9.9' for package 'cpu'"],
+            [f"{workflow}:2: unpinned ORT_VERSION '9.9' for package 'cpu'"],
         )
 
     def test_workflow_escaped_space_before_hash_boundary(self) -> None:
         workflow = Path(self.temp.name) / "escaped_space_hash.yml"
         dl = "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/9.9/microsoft.ml.onnxruntime.9.9.nupkg"
-        workflow.write_text(f"- run: echo a\\ #b; curl -L {dl}\n", encoding="utf-8")
+        workflow.write_text(f"- run: |\n    echo a\\ #b; curl -L {dl}\n", encoding="utf-8")
         self.assertEqual(
             guard.check_tarball_pins(files=[workflow]),
-            (1, [f"{workflow}:1: ONNX Runtime download must use helper"]),
+            (1, [f"{workflow}:2: ONNX Runtime download must use helper"]),
         )
         workflow.write_text(
             '- name: install\n  env:\n    ORT_VERSION: "1.30.0"\n  run: |\n'
@@ -1100,10 +1107,10 @@ class TestOrtGuard(unittest.TestCase):
             guard.check_tarball_pins(files=[workflow]),
             (1, [f"{workflow}:6: ambiguous ORT_VERSION in step"]),
         )
-        workflow.write_text(f"- run: echo a\\\\ #b; curl -L {dl}\n", encoding="utf-8")
+        workflow.write_text(f"- run: |\n    echo a\\\\ #b; curl -L {dl}\n", encoding="utf-8")
         self.assertEqual(
             guard.check_tarball_pins(files=[workflow]),
-            (1, [f"{workflow}:1: comment boundary before ONNX Runtime marker not provable"]),
+            (1, [f"{workflow}:2: comment boundary before ONNX Runtime marker not provable"]),
         )
         workflow.write_text(f"- run: echo a #b; curl -L {dl}\n", encoding="utf-8")
         self.assertEqual(guard.check_tarball_pins(files=[workflow]), (0, []))
@@ -1144,8 +1151,8 @@ class TestOrtGuard(unittest.TestCase):
                 "invalid ort_nuget_install.py arguments in step",
             ),
         ):
-            workflow.write_text(line)
-            self.assertEqual(guard.scan_file(workflow, packages)[0], [f"{workflow}:1: {expected}"])
+            workflow.write_text(_literal_run(line))
+            self.assertEqual(guard.scan_file(workflow, packages)[0], [f"{workflow}:2: {expected}"])
 
     def test_workflow_backtick_boundary_refused(self) -> None:
         workflow = Path(self.temp.name) / "backticks.yml"
@@ -1160,8 +1167,8 @@ class TestOrtGuard(unittest.TestCase):
                 "invalid ort_nuget_install.py arguments in step",
             ),
         ):
-            workflow.write_text(line)
-            self.assertEqual(guard.scan_file(workflow, packages)[0], [f"{workflow}:1: {expected}"])
+            workflow.write_text(_literal_run(line))
+            self.assertEqual(guard.scan_file(workflow, packages)[0], [f"{workflow}:2: {expected}"])
 
     def test_workflow_prefix_package_flag_refused(self) -> None:
         workflow = Path(self.temp.name) / "prefix_pkg.yml"
@@ -1230,6 +1237,77 @@ class TestOrtGuard(unittest.TestCase):
                 guard.scan_file(workflow, {})[0],
                 [f"{workflow}:{line_no}: NuGet download with unresolved package"],
             )
+
+    def test_nuget_rules_follow_the_url_host(self) -> None:
+        """Apply NuGet path rules only when the URL host is nuget.org or a subdomain."""
+        workflow = Path(self.temp.name) / "nuget_host.yml"
+        unres = "NuGet download with unresolved package"
+        split = guard.MARKER_SPLIT_FINDING
+        pkg = "v3-flatcontainer/$PKG/1.0/x.nupkg"
+        cases: tuple[tuple[str, str], ...] = (
+            ("https://example.test/docs/nuget.org/../readme", ""),
+            ("https://example.test/api.nuget.org/v3-flatcontainer/$PKG/1.0/x", ""),
+            ("https://evil.test/@api.nuget.org/v3-flatcontainer/$PKG/1.0/x", ""),
+            ("https://api.nuget.org.evil.test/v3-flatcontainer/$PKG/1.0/x", ""),
+            ("https://api.nuget.org/v3-flatcontainer/../x", unres),
+            (f"https://api.nuget.org/{pkg}", unres),
+            (f"https://API.NuGet.org./{pkg}", unres),
+            (f"https://api.nuget.org:443/{pkg}", unres),
+            (f"https://u:p@api.nuget.org/{pkg}", unres),
+            (f"https:\\/\\/api.nuget.org/{pkg}", unres),
+            (f'https://api."nuget".org/{pkg}', split),
+            (f"api.nuget.org/{pkg}", unres),
+            ("https://www.nuget.org/api/v2/package/$PKG/1.0", unres),
+            ("https://mirror.test/microsoft.ml.onnx\\runtime.9.9.nupkg", split),
+        )
+        for label, (url, finding) in enumerate(cases[: guard.MAX_COMMAND_LINES]):
+            with self.subTest(case=label):
+                workflow.write_text(f"- run: curl -fsSLO {url}\n", encoding="utf-8")
+                expected = (1, [f"{workflow}:1: {finding}"]) if finding else (0, [])
+                self.assertEqual(guard.check_tarball_pins(files=[workflow]), expected)
+        container = Path(self.temp.name) / "Containerfile"
+        for url in (
+            "https://mirror.test/microsoft.ml.onnx\\runtime.9.9.nupkg",
+            'https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnx"runtime"/1.0/x',
+        ):
+            with self.subTest(container_url=url):
+                container.write_text(f"RUN curl -fsSLO {url}\n", encoding="utf-8")
+                expected = (1, [f"{container}:1: ONNX Runtime download must use helper"])
+                self.assertEqual(guard.check_tarball_pins(files=[container]), expected)
+
+    def test_nuget_url_path_limit_boundary(self) -> None:
+        """Accept MAX_COMMAND_LINES NuGet URLs on one line and refuse one more."""
+        url = "https://api.nuget.org/v3-flatcontainer/other.pkg/1.0/a.nupkg "
+        at_cap = url * guard.MAX_COMMAND_LINES
+        self.assertEqual(len(guard._nuget_url_paths(at_cap) or []), guard.MAX_COMMAND_LINES)
+        self.assertIsNone(guard._nuget_url_paths(at_cap + url))
+        self.assertEqual(guard._nuget_url_paths("curl https://example.test/x"), [])
+
+    def test_workflow_plain_run_scans_parsed_value(self) -> None:
+        """Scan the parsed one-line plain `run` value, keeping its physical line for findings."""
+        workflow = Path(self.temp.name) / "plain_run_value.yml"
+        head = '- name: install\n  env:\n    ORT_VERSION: "1.30.0"\n  run: '
+        call = (
+            'python3 scripts/ci/ort_nuget_install.py --version "1.30.0" --prefix /opt/onnxruntime'
+        )
+        dl = "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/9.9/microsoft.ml.onnxruntime.9.9.nupkg"
+        cases: tuple[tuple[str, tuple[int, list[str]]], ...] = (
+            (f"{head}{call} # ort_nuget_install.py is pinned here\n", (0, [])),
+            (f"{head}{call}\n", (0, [])),
+            (f"- run: echo a\\ #b; curl -L {dl}\n", (0, [])),
+            (
+                f"{head}curl -L {dl} # note\n",
+                (1, [f"{workflow}:4: ONNX Runtime download must use helper"]),
+            ),
+            (
+                '- {run: echo "a" } # ort_nuget_install.py\n',
+                (1, [f"{workflow}:1: comment boundary before ONNX Runtime marker not provable"]),
+            ),
+        )
+        for label, (text, expected) in enumerate(cases[: guard.MAX_COMMAND_LINES]):
+            with self.subTest(case=label):
+                workflow.write_text(text, encoding="utf-8")
+                self.assertEqual(guard.check_tarball_pins(files=[workflow]), expected)
 
     def test_workflow_helper_continuation_limits(self) -> None:
         workflow = Path(self.temp.name) / "continuation_limit.yml"
@@ -1469,25 +1547,25 @@ class TestOrtGuard(unittest.TestCase):
     def test_workflow_unprovable_comment_boundary_refused(self) -> None:
         workflow = Path(self.temp.name) / "comment_boundary.yml"
         helper = "python3 scripts/ci/ort_nuget_install.py --version 9.9"
+        shell_line = guard.SHELL_LINE_FINDING
+        boundary = guard.COMMENT_BOUNDARY_FINDING
         failure_lines = (
-            f"- run: echo $'a\\' #b' && {helper}\n",
-            f"- run: echo ${{FOO:-'}} #b'}} && {helper}\n",
-            "- run: echo 'x' # https://api.nuget.org/v3-flatcontainer/other/1.0/a\n",
-            '- run: echo "x" # onnxruntime/releases/download/v1.0/a.tgz\n',
-            "- run: echo `true` # MICROSOFT.ML.ONNXRUNTIME\n",
-            "- run: echo $FOO # ort_nuget_install.py\n",
-            "- run: echo a\\\\ # ort_nuget_install.py\n",
+            (f"- run: echo $'a\\' #b' && {helper}\n", shell_line),
+            (f"- run: echo ${{FOO:-'}} #b'}} && {helper}\n", shell_line),
+            ("- run: echo 'x' # https://api.nuget.org/v3-flatcontainer/other/1.0/a\n", boundary),
+            ('- run: echo "x" # onnxruntime/releases/download/v1.0/a.tgz\n', boundary),
+            ("- run: echo `true` # MICROSOFT.ML.ONNXRUNTIME\n", boundary),
+            ("- run: echo $FOO # ort_nuget_install.py\n", boundary),
+            ("- run: echo a\\\\ # ort_nuget_install.py\n", boundary),
         )
-        for line in failure_lines[: guard.MAX_COMMAND_LINES]:
+        for line, finding in failure_lines[: guard.MAX_COMMAND_LINES]:
             with self.subTest(line=line):
-                workflow.write_text(line, encoding="utf-8")
+                workflow.write_text(_literal_run(line), encoding="utf-8")
                 self.assertEqual(
-                    guard.check_tarball_pins(files=[workflow]),
-                    (
-                        1,
-                        [f"{workflow}:1: comment boundary before ONNX Runtime marker not provable"],
-                    ),
+                    guard.check_tarball_pins(files=[workflow]), (1, [f"{workflow}:2: {finding}"])
                 )
+                workflow.write_text(line, encoding="utf-8")
+                self.assertEqual(guard.check_tarball_pins(files=[workflow]), (0, []))
         clean_lines = (
             "- run: echo plain text # ort_nuget_install.py --version 9.9\n",
             '- run: echo "step #1" # plain comment without marker\n',
@@ -2287,8 +2365,9 @@ class TestOrtGuard(unittest.TestCase):
             ),
             (
                 workflow,
-                "- run: echo 'x' # https://mirror.example/microsoft.ml.%6fnnxruntime.1.99.0.nupkg\n",
-                (1, [f"{workflow}:1: {guard.COMMENT_BOUNDARY_FINDING}"]),
+                "- run: |\n"
+                "    echo 'x' # https://mirror.example/microsoft.ml.%6fnnxruntime.1.99.0.nupkg\n",
+                (1, [f"{workflow}:2: {guard.COMMENT_BOUNDARY_FINDING}"]),
             ),
             (
                 workflow,
