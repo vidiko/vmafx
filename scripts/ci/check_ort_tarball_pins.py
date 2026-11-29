@@ -930,6 +930,17 @@ def _run_block_span(step: WorkflowStep | None) -> tuple[int, int] | None:
     return start_line, end_line
 
 
+def _without_plain_run_comment(step: WorkflowStep, block_lines: list[str]) -> list[str]:
+    """Return block_lines with the YAML comment cut from a one-line plain `run` value."""
+    idx = step.run_key_line
+    if idx is None or not 0 <= idx < len(block_lines):
+        return block_lines
+    end = _plain_run_comment_column(step, block_lines[idx])
+    if end is None:
+        return block_lines
+    return [*block_lines[:idx], block_lines[idx][:end], *block_lines[idx + 1 :]]
+
+
 def _count_step_binding_sites(
     block_lines: list[str], site_re: re.Pattern[str], run_span: tuple[int, int] | None
 ) -> tuple[int, int | None]:
@@ -967,7 +978,8 @@ def _resolve_workflow_binding(
     resolved, env_key_line, is_dup = _extract_yaml_env_literal(step, name)
     if is_dup:
         return None, "ambiguous"
-    count, hit_line = _count_step_binding_sites(block_lines, site_re, _run_block_span(step))
+    count_lines = _without_plain_run_comment(step, block_lines)
+    count, hit_line = _count_step_binding_sites(count_lines, site_re, _run_block_span(step))
     if count == 0:
         return None, "missing"
     if count != 1 or resolved is None or hit_line != env_key_line:
@@ -1411,19 +1423,25 @@ def _scan_workflow_candidate(
     return findings
 
 
+def _plain_run_comment_column(step: WorkflowStep, line: str) -> int | None:
+    """Return where a one-line plain `run` value on line ends when a YAML comment follows it."""
+    node = step.run_node
+    if step.has_flow_style or not _valid_ort_run_style(step, node) or node.style is not None:
+        return None
+    start, end = int(node.start_mark.column), int(node.end_mark.column)
+    if line[start:end] != str(node.value) or not line[end:].lstrip().startswith("#"):
+        return None
+    return end
+
+
 def _plain_run_value(lines: list[str], idx: int) -> str | None:
     """Return the parsed one-line plain `run` value when line idx holds it and a YAML comment."""
     step = _enclosing_workflow_step(lines, idx)
-    if step is None or step.has_flow_style or step.run_key_line != idx:
+    if step is None or step.run_key_line != idx:
         return None
-    node = step.run_node
-    if not _valid_ort_run_style(step, node) or node.style is not None:
+    if _plain_run_comment_column(step, lines[idx]) is None:
         return None
-    start, end = int(node.start_mark.column), int(node.end_mark.column)
-    value = str(node.value)
-    if lines[idx][start:end] != value or not lines[idx][end:].lstrip().startswith("#"):
-        return None
-    return value
+    return str(step.run_node.value)
 
 
 def _scan_workflow_line(

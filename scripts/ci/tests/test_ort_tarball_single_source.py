@@ -1319,6 +1319,34 @@ class TestOrtGuard(unittest.TestCase):
                 workflow.write_text(text, encoding="utf-8")
                 self.assertEqual(guard.check_tarball_pins(files=[workflow]), expected)
 
+    def test_workflow_plain_run_comment_holds_no_binding(self) -> None:
+        """Count plain `run` binding sites on the parsed value; script assignments and block comments still count."""
+        workflow = Path(self.temp.name) / "plain_run_binding.yml"
+        head = '- name: install\n  env:\n    ORT_VERSION: "{ver}"\n  run: '
+        call = 'python3 scripts/ci/ort_nuget_install.py --version "$ORT_VERSION" --prefix /opt/ort'
+        note = " # ORT_VERSION comes from env\n"
+        ambiguous = "ambiguous ORT_VERSION in step"
+        cases: tuple[tuple[str, tuple[int, list[str]]], ...] = (
+            (head.format(ver="1.30.0") + call + note, (0, [])),
+            (head.format(ver="1.30.0") + call + " # ORT_VERSION=1.99.0 is not read\n", (0, [])),
+            (
+                head.format(ver="1.99.0") + call + note,
+                (1, [f"{workflow}:4: unpinned ORT_VERSION '1.99.0' for package 'cpu'"]),
+            ),
+            (
+                head.format(ver="1.30.0") + "ORT_VERSION=1.99.0 " + call + note,
+                (1, [f"{workflow}:4: {ambiguous}"]),
+            ),
+            (
+                head.format(ver="1.30.0") + "|\n    " + call + note,
+                (1, [f"{workflow}:5: {ambiguous}"]),
+            ),
+        )
+        for label, (text, expected) in enumerate(cases[: guard.MAX_COMMAND_LINES]):
+            with self.subTest(case=label):
+                workflow.write_text(text, encoding="utf-8")
+                self.assertEqual(guard.check_tarball_pins(files=[workflow]), expected)
+
     def test_workflow_helper_continuation_limits(self) -> None:
         workflow = Path(self.temp.name) / "continuation_limit.yml"
         head = "- run: |\n    python3 scripts/ci/ort_nuget_install.py --version 1.30.0 \\\n"

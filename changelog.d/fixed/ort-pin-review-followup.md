@@ -21,5 +21,6 @@
   Workflow YAML nested deeper than 64 levels is now refused with a finding
   instead of a traceback, NuGet path rules apply only to `nuget.org` hosts,
   quotes or backslashes inside a download address no longer hide it, a YAML
-  comment after a one-line `run:` value is no longer read as shell, and a job's
-  default shell now overrides the workflow default for ONNX Runtime steps.
+  comment after a one-line `run:` value is no longer read as shell or counted
+  as an `ORT_VERSION` binding, and a job's default shell now overrides the
+  workflow default for ONNX Runtime steps.

@@ -115,8 +115,9 @@ download. The NuGet and ONNX Runtime download checks read each line with
 quotes and backslashes removed, as Bash quote removal joins a word, so a quoted
 or escaped character inside an address no longer hides it, in workflow and
 container files alike. A one-line plain `run:` value is scanned as the YAML
-parser returns it, so a YAML comment after the value is not part of the script;
-the `#` comment boundary rule above applies to `run: |` lines. The shell of an
+parser returns it, so a YAML comment after the value is not part of the script
+and an `ORT_VERSION` named in it is not a binding site; the `#` comment
+boundary rule above applies to `run: |` lines. The shell of an
 ONNX Runtime step is the step's `shell`, else the job's `defaults.run.shell`,
 else the workflow's; the step is refused when that shell is not `bash` or when
 a `defaults`, `run` or `shell` key on that path repeats.
