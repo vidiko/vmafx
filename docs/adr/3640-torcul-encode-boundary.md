@@ -97,14 +97,17 @@ vmaf --reference ref.yuv --distorted dis.yuv --width 1920 --height 1080 --pixel_
      torcul picks, and refuses a version it does not know;
    - start failure: an entry that is missing or does not start is an error
      that names the torcul binary;
-   - failed job: a non-zero exit, or an error reply from the local service,
-     is an error that carries the torcul code and the end of its error
-     output; keep-original is a verdict, not an error (torcul issue 61 asks
-     for distinct exit codes for a usage error, a failed job and
-     keep-original);
+   - keep-original: the keep-original exit code, whichever code torcul
+     assigns, is a verdict, not an error (torcul issue 61 asks for distinct
+     exit codes for a usage error, a failed job and keep-original);
+   - failed job: a non-zero exit other than the keep-original code, or an
+     error reply from the local service, is an error that carries the torcul
+     code and the end of its error output;
    - cancellation or timeout: when the command context ends, `auto.go`
-     stops the job (it kills the per-job process or drops the request to the
-     local service) and returns the context error.
+     stops the job and returns the context error. For the per-job process,
+     `auto.go` kills the process. For the local service, `auto.go` closes
+     its connection, and torcul must stop the associated job when the client
+     connection closes (torcul issue 61 states this requirement).
 5. `pkg/tune/auto` retires under the rules of the
    [capability map](../architecture/torcul-capability-map.md) once torcul
    issues 3 and 61 are closed, the entry is in a torcul release, `auto.go` no
