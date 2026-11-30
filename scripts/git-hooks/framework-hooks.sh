@@ -15,6 +15,7 @@
 # value; scripts/githooks/tests/test_install.py enforces that.
 #
 # Usage: framework-hooks.sh pre-commit
+#        framework-hooks.sh commit-msg [MESSAGE_FILE]
 #        framework-hooks.sh pre-push REMOTE URL   (push refs on stdin)
 set -euo pipefail
 
@@ -71,13 +72,82 @@ esac
 # `git -c` settings, which the hooks are meant to see.
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
 
+physical_dir() {
+  # A final marker keeps command substitution from trimming newlines in a path.
+  CDPATH='' cd -P -- "$1" && pwd -P && printf .
+}
+
+resolve_commit_msg_file() {
+  # lefthook cannot pass Git's hook arg through `run:` or `scripts:` safely:
+  # replacer.go:75 joins {0}/{1} unescaped, build_script.go appends git args
+  # unescaped, exec_unix.go runs `sh -c`, exec_windows.go builds `"<sh>" -c
+  # "<run>"` without escaping, and env: values are not templated.
+  # Instead, lefthook's hook.tmpl (lines 11-14 in v2.1.14 and v2.2.2) sources
+  # `rc:` (`.config/lefthook/hook-args.rc`) at top level before invoking
+  # lefthook, where "$1" is Git's actual hook argument as data and Git has set
+  # cwd to the worktree root (githooks(5)). The rc file overwrites and exports
+  # VMAFX_GIT_HOOK_ARG1; every lefthook hook invocation resyncs installed shims
+  # when the lefthook.yml checksum changes.
+  if [ -n "${VMAFX_GIT_HOOK_ARG1:-}" ]; then
+    validate_commit_msg_file "$VMAFX_GIT_HOOK_ARG1"
+    return 0
+  fi
+  echo "framework-hooks.sh: commit-msg needs the message file (set VMAFX_GIT_HOOK_ARG1 via rc: in lefthook.yml; an older shim lacks it, so run 'lefthook install' or let the next hook invocation resync it, or pass MESSAGE_FILE as the argument)" >&2
+  exit 2
+}
+
+validate_commit_msg_file() {
+  local name parent git_output expected received git_dir
+  if [ -z "$1" ]; then
+    echo "framework-hooks.sh: commit-msg needs the message file" >&2
+    exit 2
+  fi
+  # Git writes one of two regular files in this worktree's git dir, so a symlink
+  # is refused. Compare physical directories so a Git for Windows drive path and
+  # its MSYS spelling agree.
+  name=${1##*/}
+  parent=${1%"$name"}
+  if ! git_output=$(git rev-parse --absolute-git-dir 2>/dev/null && printf .) ||
+    ! expected=$(physical_dir "${git_output%$'\n.'}" 2>/dev/null) ||
+    ! received=$(physical_dir "${parent:-.}" 2>/dev/null) ||
+    [[ $received != "$expected" || ! -f $1 || -L $1 ||
+      ($name != COMMIT_EDITMSG && $name != MERGE_MSG) ]]; then
+    git_dir=${git_output%$'\n.'}
+    git_dir=${git_dir:-current worktree git dir (unavailable)}
+    printf 'framework-hooks.sh: invalid commit-msg file "%s", expected COMMIT_EDITMSG or MERGE_MSG in "%s"\n' \
+      "${1//$'\n'/\\n}" "${git_dir//$'\n'/\\n}" >&2
+    exit 2
+  fi
+  msg_file=$1
+}
+
+msg_file=
+stage=${1:-${stage:-}}
+if [ "$stage" = commit-msg ]; then
+  if [ "$#" -gt 0 ]; then
+    shift
+  fi
+  if [ "$#" -eq 0 ]; then
+    resolve_commit_msg_file
+  elif [ "$#" -eq 1 ]; then
+    validate_commit_msg_file "$1"
+  else
+    echo "framework-hooks.sh: commit-msg takes one message file, got $#" >&2
+    exit 2
+  fi
+fi
+unset VMAFX_GIT_HOOK_ARG1
+
 # Installing hook environments also drops GIT_INDEX_FILE (pre-commit/pre-commit#3609).
 env -u GIT_INDEX_FILE -u GIT_DIR -u GIT_WORK_TREE -u GIT_OBJECT_DIRECTORY "$fw" install-hooks || exit 1
 
-stage=${stage:-${1:-}}
 case "$stage" in
   pre-commit)
     exec "$fw" run
+    ;;
+  commit-msg)
+    exec "$fw" hook-impl --config=.pre-commit-config.yaml --hook-type=commit-msg \
+      --hook-dir "$(git rev-parse --git-path hooks)" -- "$msg_file"
     ;;
   pre-push)
     if [ "$#" -gt 0 ]; then
@@ -89,7 +159,7 @@ case "$stage" in
       --hook-dir "$(git rev-parse --git-path hooks)" -- "$@"
     ;;
   *)
-    echo "framework-hooks.sh: unknown stage '$stage'; expected pre-commit or pre-push" >&2
+    echo "framework-hooks.sh: unknown stage '$stage'; expected pre-commit, commit-msg or pre-push" >&2
     exit 2
     ;;
 esac
