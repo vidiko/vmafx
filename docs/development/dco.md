@@ -91,7 +91,11 @@ under [Exemptions](#exemptions)); membership in the
 sign-off exemption list is not required. In pre-push mode, the oldest outgoing
 non-merge author counts as opener only if human or its normalized email matches
 a `BOT_LOGINS` noreply suffix; other bots establish no opener and every
-bot-authored commit in that range is refused. Ownership compares normalized
+bot-authored commit in that range is refused. When that oldest author is exactly
+`renovate[bot]` with `RENOVATE_BOT_EMAIL`, the `dco-bot-opener` and
+`dco-python-lock-refresh` exemptions apply as in PR mode
+([ADR-3641](../adr/3641-prepush-dco-renovate-opener.md)).
+Ownership compares normalized
 author names and emails. This preserves listed bots' branches after signed
 human updates. A human
 sign-off, release exemption, or grandfathered PR cannot bypass bot-author
@@ -192,13 +196,17 @@ the exemption is a second line, not the only one.
 One conditional PR-mode exemption lifts only the
 [bot-opener refusal](../adr/3544-dco-refuse-bot-authored-commits.md)
 (`commit_attribution_reason`, PR-body attribution, and the `Signed-off-by:`
-trailer check in `judge` still run, and `--landed` and pre-push `--merge-base`
-modes keep their existing rules unchanged) when all four conditions hold
+trailer check in `judge` still run, and `--landed` mode keeps its existing
+rules unchanged) when all four conditions hold
 ([ADR-3555](../adr/3555-intel-neo-lock-file.md)):
 
-- Evaluation runs in pull request mode (neither `--landed` nor `--merge-base`).
+- Evaluation runs in pull request mode (not `--landed`), or in pre-push
+  `--merge-base` mode on a range whose oldest outgoing non-merge author is
+  exactly `renovate[bot]` with `RENOVATE_BOT_EMAIL`
+  ([ADR-3641](../adr/3641-prepush-dco-renovate-opener.md)).
 - GitHub reports the pull request opener as `--author renovate[bot]` with
-  `--author-type Bot`.
+  `--author-type Bot`; in that pre-push case the oldest author stands in for
+  the opener, because a push carries no forge metadata.
 - The commit's author name and email, normalized with `normalized_identity`
   (NFKC normalization, `Cf` format-character removal, and lowercasing), equal
   `vmafx-release-bot[bot]` and
@@ -242,6 +250,7 @@ other commit. The line on a commit by another author is still refused unless
 the Renovate exemption above or the Python lock refresh class below applies.
 
 The Python lock refresh class ([ADR-3560](../adr/3560-python-lock-refresh.md))
+applies under the same pull request and Renovate pre-push conditions, and
 permits a signed release-bot commit with the exact refresh subject when every
 changed path has a live entry among the 30 exact paths in
 `.config/lint-exceptions.d/dco-python-lock-refresh.toml`. Each entry is Category

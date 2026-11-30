@@ -299,8 +299,8 @@ class DcoLockRefreshExemptionTest(unittest.TestCase):
         self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
         self.assertIn("MAX_COMMIT_PATHS_BYTES", res.stderr)
 
-    def test_landed_and_pre_push_modes_unchanged(self) -> None:
-        """Landed and pre-push modes keep their exact prior behavior on the lock commit."""
+    def test_landed_and_renovate_pre_push_range_pass(self) -> None:
+        """Landed mode and a Renovate-opened pre-push range accept the lock commit (ADR-3641)."""
         self.repo.git(["checkout", "-q", "-b", "renovate/intel-neo"])
         commit_paths(self.repo, ("build-config.env",), fx.BOT_IDENT)
         sha = commit_paths(self.repo, (LOCK_PATH,), RELEASE_BOT)
@@ -323,9 +323,9 @@ class DcoLockRefreshExemptionTest(unittest.TestCase):
             exc_root=self.exc_root,
             include_range=False,
         )
-        self.assertEqual(pre_push.returncode, 1, pre_push.stdout + pre_push.stderr)
-        self.assertIn(sha[:10], pre_push.stdout)
-        self.assertIn("is not the branch opener", pre_push.stdout)
+        self.assertEqual(pre_push.returncode, 0, pre_push.stdout + pre_push.stderr)
+        self.assertIn("PASS - 2 commit(s)", pre_push.stdout)
+        self.assertNotIn(sha[:10], pre_push.stdout)
 
         commit_paths(self.repo, (LOCK_PATH,), RELEASE_BOT, signoff=False)
         unsigned_landed = run_gate(
@@ -333,6 +333,52 @@ class DcoLockRefreshExemptionTest(unittest.TestCase):
         )
         self.assertEqual(unsigned_landed.returncode, 1)
         self.assertIn("Signed-off-by", unsigned_landed.stdout)
+
+    @staticmethod
+    def open_renovate_branch(repo: fx.Repo, opener: tuple[str, str]) -> str:
+        """Check out a Renovate branch whose first commit is authored by opener."""
+        repo.git(["checkout", "-q", "-b", "renovate/intel-neo"])
+        return commit_paths(repo, ("build-config.env",), opener)
+
+    def test_pre_push_hook_run_follows_the_grant_dates(self) -> None:
+        """The hook's flagless run passes inside the grant window and refuses after it."""
+        self.open_renovate_branch(self.repo, fx.BOT_IDENT)
+        sha = commit_paths(self.repo, (LOCK_PATH,), RELEASE_BOT)
+        for day, expected in ((TODAY, 0), (EXPIRES, 0), ("2027-03-17", 1)):
+            with self.subTest(today=day):
+                res = run_gate(
+                    self.repo,
+                    "--merge-base",
+                    "main",
+                    exc_root=self.exc_root,
+                    today=day,
+                    include_range=False,
+                )
+                self.assertEqual(res.returncode, expected, res.stdout + res.stderr)
+                if expected:
+                    self.assertIn(sha[:10], res.stdout)
+                    self.assertIn("is not the branch opener", res.stdout)
+
+    def test_planted_pre_push_refusals(self) -> None:
+        """Ungranted paths, other openers, and a look-alike Renovate email stay refused."""
+        cases = (
+            (fx.BOT_IDENT, ("other.txt",)),
+            (fx.BOT_IDENT, (LOCK_PATH, "other.txt")),
+            (fx.HUMAN, (LOCK_PATH,)),
+            (DEPENDABOT, (LOCK_PATH,)),
+            ((fx.BOT_LOGIN, "1+renovate[bot]@users.noreply.github.com"), (LOCK_PATH,)),
+        )
+        for opener, paths in cases:  # Bound: five fixed cases.
+            with self.subTest(opener=opener, paths=paths), tempfile.TemporaryDirectory() as tmp:
+                repo = fx.Repo(Path(tmp))
+                self.open_renovate_branch(repo, opener)
+                sha = commit_paths(repo, paths, RELEASE_BOT)
+                res = run_gate(
+                    repo, "--merge-base", "main", exc_root=self.exc_root, include_range=False
+                )
+                self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+                self.assertIn(sha[:10], res.stdout)
+                self.assertIn("is not the branch opener", res.stdout)
 
     def test_repository_wiring_matches_exemption_contract(self) -> None:
         """Checked-in exception list, renovate.json, and workflow agree on identity and path."""
