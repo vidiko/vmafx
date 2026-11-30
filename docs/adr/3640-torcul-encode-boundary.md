@@ -38,9 +38,15 @@ on a 32-thread Linux host with ffmpeg n9.1 and the VMAFx CPU build of the
 | Process start plus a one-frame null encode | 30 | 38.2 ms | |
 | Encode 150 frames of 1080p, libx264 medium, CRF 28, 4 threads | 3 | 2.41 s | 1.81 to 3.82 s |
 | Score the same 150 frames: decode to raw YUV, then `vmaf --threads 4` | 3 | 2.02 s | 1.17 to 2.47 s |
-| One trial (encode plus score) | | 4.43 s | 2.98 to 6.29 s |
+| One trial, derived: encode row plus score row | | 4.43 s | 2.98 to 6.29 s |
 
-One process start is 0.89 % of the median trial and 1.32 % of the fastest.
+The trial row is the sum of the encode and score rows; per-run trial totals
+were not recorded. The median of paired totals need not equal the sum of
+the two medians, so the 0.89 % median share is an estimate that can be off
+in either direction. The sum of the two fastest runs is a lower bound on
+the fastest trial, so 1.32 % is an upper bound for that trial. One process
+start is therefore about 0.89 % of the median trial and at most 1.32 % of
+the fastest.
 `--sample-clip-seconds` defaults to 0, the whole source
 ([`docs/usage/vmaf-tune-auto.md`](../usage/vmaf-tune-auto.md)), so default
 trials run longer and the share is smaller. The host was busy (load 16 to
@@ -100,7 +106,7 @@ vmaf --reference ref.yuv --distorted dis.yuv --width 1920 --height 1080 --pixel_
 | Option | For | Against | Verdict |
 | :--- | :--- | :--- | :--- |
 | cgo binding to a torcul C ABI | Mirrors how torcul calls VMAFx (about 0.05 ms per call, torcul ADR-0001); `pkg/libvmaf` already uses cgo | Reverses the dependency direction ADR-3382 set; every `vmafx-tune` build ships the Rust runtime; both repositories must version one C ABI together; adds a native dependency on macOS and Windows | Rejected; fallback under decision 6 |
-| Process boundary: a torcul command per job or a local service per run | Keeps the ADR-3382 direction, the way `pkg/ffencode` drives `ffmpeg` today; one process start is 0.89 % of a median trial; the two repositories upgrade on their own; no native dependency | Needs a torcul entry that does not exist yet (torcul issue 61); torcul's encoder settings crate emits settings, not command lines, so the entry has to be a job rather than an encode call | Chosen |
+| Process boundary: a torcul command per job or a local service per run | Keeps the ADR-3382 direction, the way `pkg/ffencode` drives `ffmpeg` today; one process start is about 0.89 % of a median trial; the two repositories upgrade on their own; no native dependency | Needs a torcul entry that does not exist yet (torcul issue 61); torcul's encoder settings crate emits settings, not command lines, so the entry has to be a job rather than an encode call | Chosen |
 | Keep the Go packages | No work now | The Go and Rust copies drift (torcul issue 8 adds HDR10+ and Dolby Vision handling that `pkg/hdr` lacks); none of the five packages in the capability map can retire | Rejected |
 
 ## Consequences
@@ -114,8 +120,9 @@ vmaf --reference ref.yuv --distorted dis.yuv --width 1920 --height 1080 --pixel_
   boundary as JSON, so its schema becomes a contract between two
   repositories.
 - **Neutral**: one call covers at least one trial, so with the `ffmpeg` start
-  as the proxy the per-call share is at most 0.89 % of a median trial; the
-  start cost of the torcul entry itself is measured once it exists.
+  as the proxy the per-call share is about 0.89 % of a median trial, a figure
+  derived from the stage medians; the start cost of the torcul entry itself
+  is measured against paired per-run trial totals once the entry exists.
   Issue #3711 (the executor hands the `vmaf` CLI container files it cannot
   read) is fixed in VMAFx on its own, because `--execute` runs through the
   executor until the switch.
