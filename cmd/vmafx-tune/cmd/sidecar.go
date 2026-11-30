@@ -424,7 +424,7 @@ func recordSidecarBatchRows(
 		}
 		features, crf, observed, err := parseCaptureRow(line)
 		if err == nil {
-			// sp.Codec is the validated --codec: buildSideCarPredictor passes
+			// sp.Codec is the validated --codec: buildSidecarPredictor passes
 			// flags.codec to sidecar.ForCodec, which stores it in Codec.
 			err = sp.RecordCapture(features, crf, observed, sp.Codec, false)
 		}
