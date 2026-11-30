@@ -112,8 +112,9 @@ The hooks run in Git for Windows' Bash. Set up a checkout once:
    virtualenv first on `PATH` for the checks, so `reuse` resolves without
    activating it. The lock installs `reuse` with `charset-normalizer`, because
    reuse cannot use `python-magic` on Windows.
-3. Put lefthook v2 on `PATH`
-   (`go install github.com/evilmartians/lefthook/v2@v2.1.14`). The governance
+3. Put lefthook v2 on `PATH`, at the release `LEFTHOOK_VERSION` in
+   `build-config.env` names for CI
+   (`go install github.com/evilmartians/lefthook/v2@<that version>`). The governance
    hooks call the launcher with `sh` and install the pinned engine with Go,
    so both must be on `PATH`. For `make verify-all`, put the pinned
    `praetorctl` first on `PATH`, as above.
@@ -161,9 +162,29 @@ before starting lefthook to export Git's first hook argument as
 `VMAFX_GIT_HOOK_ARG1`. Called without a file argument, the bridge validates
 `VMAFX_GIT_HOOK_ARG1` (`COMMIT_EDITMSG` or `MERGE_MSG` in the current
 worktree's Git directory, as for a direct caller passing one file argument) and
-forwards it to `pre-commit hook-impl`; a shim installed before this change
-misses `rc:` and stops with an error until `lefthook install` or the next hook
-invocation resyncs it. A checkout that installed only some Lefthook hooks (for
+forwards it to `pre-commit hook-impl`.
+
+Without `VMAFX_GIT_HOOK_ARG1`, the bridge reads the file from the lefthook
+process that started it. A direct `lefthook run commit-msg --no-tty FILE`, as
+a landing tool's message judge or an operator's check runs it in a clone, has
+no hook shim. On Linux the bridge walks up to four parent processes (lefthook
+and the `sh -c` it runs `run:` with) and reads lefthook's arguments from
+`/proc/<pid>/cmdline`. Those arguments are NUL-separated data, never shell
+source. It accepts only the `lefthook run` flags of v2.1.14 and v2.2.2 and
+exactly one file after `commit-msg`, and resolves a relative file against
+lefthook's working directory. Any file name works, but the file must be a
+regular file and not a symlink. Every refusal exits `2` with
+`commit-msg needs the message file` and the reason. Elsewhere (macOS, Git for
+Windows) the direct run stops with that error; pass the file to the bridge
+instead (`bash scripts/git-hooks/framework-hooks.sh commit-msg FILE` names
+`COMMIT_EDITMSG` or `MERGE_MSG` in the Git directory). The same path keeps a
+shim installed before `rc:` working on Linux. On other platforms that shim
+stops with the error until `lefthook install` or the next hook invocation
+resyncs it. `scripts/githooks/tests/test_install.py`
+(`direct_commit_msg_run` tests) covers the direct run, including a planted
+non-conventional message that must fail.
+
+A checkout that installed only some Lefthook hooks (for
 example `lefthook install pre-commit`) has no `.git/hooks/commit-msg` shim, so
 Git never calls the bridge and the bridge cannot report it. Run
 `lefthook install` (or `lefthook install commit-msg`) once after pulling this
