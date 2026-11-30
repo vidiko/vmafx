@@ -89,7 +89,22 @@ vmaf --reference ref.yuv --distorted dis.yuv --width 1920 --height 1080 --pixel_
 4. Until the entry ships in a torcul release, `pkg/tune/auto` and
    `pkg/tune/executor` stay as they are. `auto.go` then switches in one pull
    request, behind a seam that lets `auto_test.go` run against a fake entry
-   instead of a torcul binary.
+   instead of a torcul binary. The seam pins how `auto.go` handles the
+   entry, and the fake entry covers each case; torcul still picks the
+   values (decision 3):
+   - version: before it reads any other field, `auto.go` checks a schema
+     version, carried in the JSON or answered by a version query, whichever
+     torcul picks, and refuses a version it does not know;
+   - start failure: an entry that is missing or does not start is an error
+     that names the torcul binary;
+   - failed job: a non-zero exit, or an error reply from the local service,
+     is an error that carries the torcul code and the end of its error
+     output; keep-original is a verdict, not an error (torcul issue 61 asks
+     for distinct exit codes for a usage error, a failed job and
+     keep-original);
+   - cancellation or timeout: when the command context ends, `auto.go`
+     stops the job (it kills the per-job process or drops the request to the
+     local service) and returns the context error.
 5. `pkg/tune/auto` retires under the rules of the
    [capability map](../architecture/torcul-capability-map.md) once torcul
    issues 3 and 61 are closed, the entry is in a torcul release, `auto.go` no
@@ -98,8 +113,13 @@ vmaf --reference ref.yuv --distorted dis.yuv --width 1920 --height 1080 --pixel_
    own tests, so the switch pull request also states whether the executor
    stays.
 6. Revisit this decision if torcul declines the entry, or if the measured
-   cost of one call is above 1 % of the trial time. The local-service form is
-   the first answer to a cost problem; a cgo binding is the fallback.
+   cost of one call is above 1 % of the trial time. The check takes the
+   median start cost of the torcul entry, once it exists, against the median
+   of paired per-run trial totals for a default trial
+   (`--sample-clip-seconds` 0, the whole source). The 1.32 % in the context
+   is an upper bound for the fastest 5 s trial, with `ffmpeg` as the proxy,
+   and is not this check. The local-service form is the first answer to a
+   cost problem; a cgo binding is the fallback.
 
 ## Alternatives considered
 
@@ -118,7 +138,8 @@ vmaf --reference ref.yuv --distorted dis.yuv --width 1920 --height 1080 --pixel_
 - **Negative**: retiring `pkg/tune/auto` waits on torcul issue 61, and until
   then the Go planner and torcul issue 3 overlap. The plan crosses the
   boundary as JSON, so its schema becomes a contract between two
-  repositories.
+  repositories; the version check in decision 4 makes a schema change fail
+  with an error instead of a misread plan.
 - **Neutral**: one call covers at least one trial, so with the `ffmpeg` start
   as the proxy the per-call share is about 0.89 % of a median trial, a figure
   derived from the stage medians; the start cost of the torcul entry itself
