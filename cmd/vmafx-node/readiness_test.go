@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -131,14 +132,24 @@ func startLocalTCPListener(t *testing.T) (string, func()) {
 
 func startUnixSidecarStub(t *testing.T, sockPath string) func() {
 	t.Helper()
+	return startUnixSidecarStubHooked(t, sockPath, nil)
+}
+
+// startUnixSidecarStubHooked runs afterAccept, when non-nil, between Accept and
+// the connection bookkeeping, so a test can run stop inside that window. A
+// connection accepted after stop has run is closed at once: otherwise the
+// client never sees EOF and stays connected.
+func startUnixSidecarStubHooked(t *testing.T, sockPath string, afterAccept func()) func() {
+	t.Helper()
 	lis, err := net.Listen("unix", sockPath)
 	if err != nil {
 		t.Fatalf("listen unix %s: %v", sockPath, err)
 	}
 	var (
-		mu    sync.Mutex
-		conns []net.Conn
-		once  sync.Once
+		mu     sync.Mutex
+		conns  []net.Conn
+		closed bool
+		once   sync.Once
 	)
 	go func() {
 		for range 64 {
@@ -146,7 +157,15 @@ func startUnixSidecarStub(t *testing.T, sockPath string) func() {
 			if acceptErr != nil {
 				return
 			}
+			if afterAccept != nil {
+				afterAccept()
+			}
 			mu.Lock()
+			if closed {
+				mu.Unlock()
+				_ = conn.Close()
+				return
+			}
 			conns = append(conns, conn)
 			mu.Unlock()
 		}
@@ -155,6 +174,7 @@ func startUnixSidecarStub(t *testing.T, sockPath string) func() {
 		once.Do(func() {
 			_ = lis.Close()
 			mu.Lock()
+			closed = true
 			active := conns
 			conns = nil
 			mu.Unlock()
@@ -286,6 +306,40 @@ func TestSidecarReadiness_NotReadyAfterListenerCloses(t *testing.T) {
 	_, vBody := fetchRouterProbe(t, router, "/readyz?verbose=1")
 	if !strings.Contains(vBody, `"sidecar"`) {
 		t.Fatalf("verbose /readyz after close lacks sidecar check: %s", vBody)
+	}
+}
+
+// TestUnixSidecarStubClosesConnAcceptedDuringStop pins the stub race behind
+// the TestSidecarReadiness_NotReadyAfterListenerCloses flake: a connection
+// that Accept returns while stop runs must be closed, so the client reads EOF.
+func TestUnixSidecarStubClosesConnAcceptedDuringStop(t *testing.T) {
+	sockPath := filepath.Join(t.TempDir(), "sidecar.sock")
+	accepted := make(chan struct{})
+	release := make(chan struct{})
+	stop := startUnixSidecarStubHooked(t, sockPath, func() {
+		close(accepted)
+		<-release
+	})
+
+	conn, err := net.DialTimeout("unix", sockPath, time.Second)
+	if err != nil {
+		t.Fatalf("dial stub: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	select {
+	case <-accepted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("stub did not accept the connection within 3s")
+	}
+
+	stop()
+	close(release)
+
+	if err := conn.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatalf("set read deadline: %v", err)
+	}
+	if _, err := conn.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Fatalf("read after stop = %v, want io.EOF: the stub left the accepted connection open", err)
 	}
 }
 
