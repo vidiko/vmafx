@@ -98,8 +98,10 @@ vmaf --reference ref.yuv --distorted dis.yuv --width 1920 --height 1080 --pixel_
    - start failure: an entry that is missing or does not start is an error
      that names the torcul binary;
    - keep-original: the keep-original exit code, whichever code torcul
-     assigns, is a verdict, not an error (torcul issue 61 asks for distinct
-     exit codes for a usage error, a failed job and keep-original);
+     assigns, is a verdict, not an error. It must differ from the success
+     exit code, so a caller can tell a keep-original run from a successful
+     run without parsing stderr (torcul issue 61 asks for distinct exit
+     codes for a usage error, a failed job and keep-original);
    - failed job: a non-zero exit other than the keep-original code, or an
      error reply from the local service, is an error that carries the torcul
      code and the end of its error output;
