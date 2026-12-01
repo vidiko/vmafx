@@ -35,6 +35,14 @@ and the required Standards job therefore invoke `standardsctl dedupe scan .`
 explicitly. A finding is a hard failure; there is no origin, generated-code or
 historical-debt exemption.
 
+The scan reads Go sources only. On the pinned engine,
+`standardsctl dedupe scan --json .` reports `"partial": true` and counts the
+files it skipped per language under `unscanned`, so a duplicate in any other
+language, C, C++, CUDA, Python, Rust and shell included, does not fail the
+gate. A planted pair of identical functions fails the scan in Go and passes it
+in Python and C; the measurement is in
+[issue 1256](https://github.com/vidiko/vmafx/issues/1256#issuecomment-7085415033).
+
 | Topic | Page |
 | --- | --- |
 | Configure a lint build, read receipts, cppcheck models | [Local lint](local-lint.md) |
