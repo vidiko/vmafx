@@ -12,8 +12,10 @@
 [ADR-3382](3382-encode-service-leaves-vmafx.md) moved the encode service to
 its own repository, vidiko/torcul, and kept the `vmafx-tune auto` command in
 VMAFx (decision 2). The name torcul comes from Latin *torcular*, a press, and
-is said TOR-kul. torcul calls VMAFx in process through `libvmafx.so.1`
-(decision 3). The [capability map](../architecture/torcul-capability-map.md)
+is said TOR-kul. ADR-3382 plans for torcul to call VMAFx in process through
+`libvmafx.so.1` (decision 3), by way of the Rust crate that issue #2320
+tracks; until that crate ships, torcul may call the `vmaf` CLI instead. The
+[capability map](../architecture/torcul-capability-map.md)
 lists five Go packages that can retire once their torcul counterparts exist;
 for `pkg/tune/auto` the counterpart is torcul issue 3, an encode job with
 `auto` as its only mode. Issue #3640 asked how VMAFx Go code would call
@@ -126,6 +128,25 @@ vmaf --reference ref.yuv --distorted dis.yuv --width 1920 --height 1080 --pixel_
    and is not this check. The local-service form is the first answer to a
    cost problem; a cgo binding is the fallback.
 
+### Current CLI behaviour the switch keeps or defers
+
+The switch pull request under decision 4 handles each row below in one of
+two ways: through a field of the torcul entry, asked for on torcul issue 61,
+or by keeping that path in Go. It drops none of them, and `pkg/tune/auto`
+does not retire under decision 5 while any row still runs in Go. Source
+lines are as of 2026-12-01.
+
+| Behaviour | Today | After the switch | Owner |
+| :--- | :--- | :--- | :--- |
+| Plan JSON with a bare `NaN` | `EmitPlanJSON` (`pkg/tune/auto/auto.go:1249`) writes `NaN` for an uncalibrated `interval_width`, which a strict JSON parser refuses; `TestAutoNonSmokePlanCarriesNaNIntervalWidth` (`cmd/vmafx-tune/cmd/auto_test.go:236`) pins it | The `plan` reply is strict JSON, with `null` or no field for an uncalibrated width; `auto.go` decodes it strictly, and the switch pull request states what `--output` then writes for that field | torcul issue 61 |
+| `--model` | An optional `predictor_<codec>.onnx` path; without it the planner uses the analytical fallback (`cmd/vmafx-tune/cmd/auto.go:123`) | The request carries the model path, or runs with `--model` stay on the Go planner | torcul issue 61 |
+| `--smoke` without `--src` | Plans with mocked sub-phases and probes nothing, so `--src` may be left out (`cmd/vmafx-tune/cmd/auto.go:85`, `:108`, `:196`) | A source-free `plan` request, or smoke runs stay on the Go planner | torcul issue 61 |
+| Raw YUV source | The `--src` help names raw YUV (`cmd/vmafx-tune/cmd/auto.go:93`), but `--execute` cannot encode one: `DefaultParams` sets `SourceIsContainer` (`pkg/tune/executor/executor.go:532`), `auto.go` keeps it (`cmd/vmafx-tune/cmd/auto.go:232`), there are no geometry flags, and the probe falls back to 1920x1080 (`pkg/tune/auto/auto.go:340` to `:345`) | The request carries width, height, pixel format and frame rate, or `auto.go` refuses a raw source with a usage error | Issue #3732 in VMAFx, then torcul issue 61 |
+| Video-stream selection | The first video stream, `-select_streams v:0` (`pkg/tune/auto/auto.go:362`) | The entry takes the first video stream too; a stream selector can come later as a new field | torcul issue 61 |
+| `--execute-all` | With `--execute`, encodes and scores every plan cell, not only the winner (`cmd/vmafx-tune/cmd/auto.go:120`), through `executor.RunPlan` (`pkg/tune/executor/executor.go:543`) | An entry mode that encodes every cell, or `--execute-all` runs stay on `pkg/tune/executor` | torcul issue 61 |
+| Output verification | The executor reads the encoded size with `os.Stat` (`pkg/tune/executor/executor.go:256`) and scores the output (`RunScore` at `:361`, `scorePlanCell` at `:599`) | `auto.go` checks that the `run` output exists, is not empty and is named in the provenance JSON with its score; anything else is a failed job | The switch pull request (decision 4) |
+| Output locator | `--runs-dir` (default `runs/`, `cmd/vmafx-tune/cmd/auto.go:117`) holds `tune_results.jsonl` (`pkg/tune/executor/executor.go:44`) and outputs named `encode_<cell>_<codec>_<preset>_crf<n>.mkv` (`:671`); `--output` is the plan JSON path (`cmd/vmafx-tune/cmd/auto.go:111`) | The request carries the destination directory, and the reply names the output and provenance paths | torcul issue 61 |
+
 ## Alternatives considered
 
 | Option | For | Against | Verdict |
@@ -150,20 +171,23 @@ vmaf --reference ref.yuv --distorted dis.yuv --width 1920 --height 1080 --pixel_
   derived from the stage medians; the start cost of the torcul entry itself
   is measured against paired per-run trial totals once the entry exists.
   Issue #3711 (the executor hands the `vmaf` CLI container files it cannot
-  read) is fixed in VMAFx on its own, because `--execute` runs through the
-  executor until the switch.
+  read) is open and is to be fixed in VMAFx separately, because `--execute`
+  runs through the executor until the switch. The same holds for issue
+  #3732 (`--execute` cannot encode a raw YUV source).
 
 ## References
 
-- Operator decision 2026-11-29 (paraphrased): `vmafx-tune auto` reaches
+- Source: `req` (the maintainer's decision of 2026-11-29, ledger
+  `vmafx-3640-tune-encode-route`, paraphrased): `vmafx-tune auto` reaches
   torcul across a subprocess or local-service boundary to a one-shot torcul
   encode entry and keeps the ADR-3382 direction; VMAFx drafts this ADR with
   an evidence table and files the entry point as a torcul issue; revisit if
   torcul declines the entry or the per-call cost is above 1 % of trial time.
-  Ledger `vmafx-3640-tune-encode-route`.
+- [Research-3640](../research/3640-torcul-encode-boundary.md), a short
+  pointer digest to the measurements in the context.
 - The option matrix by luoye-cpu on issue #3640 (2026-11-27), which the
   alternatives table follows.
-- Issues #3640 and #3711; torcul issues 3, 8 and 61 in vidiko/torcul.
+- Issues #2320, #3640, #3711 and #3732; torcul issues 3, 8 and 61 in vidiko/torcul.
 - [ADR-3382](3382-encode-service-leaves-vmafx.md);
   [ADR-3378](3378-encode-job-api.md), superseded by ADR-3382.
 - [Encode packages and torcul](../architecture/torcul-capability-map.md).
