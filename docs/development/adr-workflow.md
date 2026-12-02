@@ -177,17 +177,20 @@ adds, in two phases. Phase 1 fails when the pull request base already has an
 ADR with the same number, or when two ADR files the pull request adds share a
 number. Phase 2 reads the heads of the other open pull
 requests and fails when one of them holds an ADR file with a number this pull
-request adds. Phase 2 passes over three kinds of open pull request, because
-none of them makes either side renumber:
+request adds. Phase 2 passes over three cases, because none of them makes
+either side renumber:
 
 | Open pull request | Why phase 2 passes over it |
 | --- | --- |
 | stacked on this one: its base branch chain leads to this branch, or its head descends from this head | its ADR files include this pull request's own |
-| merged into this one: this head contains its head | its ADR files are part of this pull request, and phase 1 compares them with the pull request's other ADR files |
+| merged into this one: this head contains its head, for each of its ADR files this head still holds | the file is part of this pull request, and phase 1 compares it with the pull request's other ADR files |
 | carrying the same ADR file: same path, same mode, same content | the two merge cleanly, whichever lands first |
 
-Against an open pull request that is neither stacked on this one nor merged
-into it, the same file name with other content or another mode, or another file
+An ADR file that a merged-in pull request holds and this pull request removed
+still fails: the merge queue squashes, so if the merged-in pull request lands
+first, its file stays on master next to this pull request's ADR with the same
+number. Against an open pull request that is neither stacked on this one nor
+merged into it, the same file name with other content or another mode, or another file
 with the same number, still fails. Both phases count only top-level
 `docs/adr/NNNN-*.md` files: a stub, a note or a file in a subfolder with a
 number in its name holds no ADR number. `scripts/ci/test_adr_collision_guard_workflow_contract.py`

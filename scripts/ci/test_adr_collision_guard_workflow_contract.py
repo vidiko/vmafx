@@ -27,9 +27,17 @@ GIT = shutil.which("git") or "git"
 BASH = shutil.which("bash") or ""
 CARRIED_ADR = "docs/adr/0900-carried.md"
 OTHER_ADR = "docs/adr/0900-other.md"
+REPLACEMENT_ADR = "docs/adr/0900-replacement.md"
 # The two skips of phase 2 and the duplicate check of phase 1; a planted
 # mutation replaces each with `false`.
 CONTAINS_SKIP = 'git merge-base --is-ancestor "${pr_sha}" "${HEAD_SHA}"'
+# Inside a contained head, phase 2 passes only the ADR files this head still
+# holds; `true` in its place is the skip of the whole pull request before the
+# squash-replacement case.
+HELD_CHECK = '[ -n "$(git ls-tree "${HEAD_SHA}" -- "${other}")" ]'
+CONTAINED = (
+    "PR #2 (pr-2): this head contains its head; only ADR files this head removed can collide"
+)
 SAME_ENTRY_SKIP = '[ "${other}" = "${f}" ]'
 DUPLICATE_CHECK = '[ -n "${num}" ]'
 STACKED_SKIP = '[ "${is_descendant}" = "1" ]'
@@ -488,7 +496,7 @@ class AdrCollisionGuardPhaseTwo(unittest.TestCase):
         head = self.git("rev-parse", "HEAD").strip()
         code, out = self.scan(head, {2: merged})
         self.assertEqual(code, 0, out)
-        self.assertIn("skipping PR #2 (pr-2): this head contains its head", out)
+        self.assertIn(CONTAINED, out)
         code, out = self.check_added(head)
         self.assertEqual(code, 1, out)
         self.assertIn("ADR number collision inside this PR: prefix 0900", out)
@@ -497,7 +505,35 @@ class AdrCollisionGuardPhaseTwo(unittest.TestCase):
         merged, head = self.merged_pair()
         code, out = self.scan(head, {2: merged})
         self.assertEqual(code, 0, out)
-        self.assertIn("skipping PR #2 (pr-2): this head contains its head", out)
+        self.assertIn(CONTAINED, out)
+        self.assertIn(f"this head holds {CARRIED_ADR} of PR #2 (pr-2); not a collision", out)
+        code, out = self.scan(head, {2: merged}, self.mutated(HELD_CHECK))
+        self.assertEqual(code, 1, out)
+        self.assertIn("ADR number collision with open PR #2 (pr-2)", out)
+
+    def test_contained_pr_adr_this_head_removed_fails(self) -> None:
+        """This head merged PR 2, removed its ADR and added another with the number.
+
+        The merge queue squashes: if PR 2 lands first, its ADR stays on master
+        next to the replacement, so phase 2 fails although phase 1 passes.
+        """
+        merged = self.branch("merged", {CARRIED_ADR: "first\n"})
+        self.branch("this", {"notes.md": "this\n"})
+        self.git("merge", "-q", "--no-ff", "--no-edit", merged)
+        self.git("rm", "-q", CARRIED_ADR)
+        self.write(REPLACEMENT_ADR, "replacement\n")
+        head = self.commit("replace the merged ADR")
+        code, out = self.check_added(head)
+        self.assertEqual(code, 0, out)
+        code, out = self.scan(head, {2: merged})
+        self.assertEqual(code, 1, out)
+        self.assertIn(CONTAINED, out)
+        self.assertIn("ADR number collision with open PR #2 (pr-2)", out)
+        self.assertIn(f"Open PR #2 also contains: {CARRIED_ADR}", out)
+        skip_whole_pr = self.script.replace(HELD_CHECK, "true")
+        self.assertEqual(self.script.count(HELD_CHECK), 1, HELD_CHECK)
+        code, out = self.scan(head, {2: merged}, skip_whole_pr)
+        self.assertEqual(code, 0, out)
 
     def test_descendant_pr_is_still_skipped(self) -> None:
         head = self.branch("this", {CARRIED_ADR: "carried\n"})

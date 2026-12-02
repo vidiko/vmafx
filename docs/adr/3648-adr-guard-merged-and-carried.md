@@ -27,14 +27,18 @@ phase 1 read only the base, and phase 2 compared only with other pull requests.
 
 ## Decision
 
-Phase 2 passes over an open pull request whose head the checked head contains,
-because that pull request's ADR files are part of the checked one. It passes an
-ADR file that the open pull request holds with an equal tree entry: same path,
-same mode, same type and same blob. Phase 1 fails when two ADR files the pull
-request adds share a number, which also covers the ADR files of a pull request
-that phase 2 passes over because this head contains it. Against an open pull
-request that phase 2 does not pass over, another file with the same number, or
-the same path with other content or another mode, still fails.
+When the checked head contains an open pull request's head, phase 2 passes
+each ADR file of that pull request that the checked head still holds, because
+that file is part of the checked pull request. An ADR file of that pull request
+that the checked head removed still counts: the merge queue squashes, so if
+that pull request lands first, its file stays on master next to the checked
+pull request's ADR with the same number. Phase 2 also passes an ADR file that
+the open pull request holds with an equal tree entry: same path, same mode,
+same type and same blob. Phase 1 fails when two ADR files the pull request adds
+share a number, which also covers the ADR files that phase 2 passes because
+the checked head holds them. Any other ADR file of an open pull request that
+is not stacked on the checked one fails on the same number, or on the same
+path with other content or another mode.
 `scripts/ci/test_adr_collision_guard_workflow_contract.py` runs both steps
 against planted pull requests and plants a mutation of each skip and of the
 phase 1 comparison.
@@ -43,8 +47,9 @@ phase 1 comparison.
 
 | Option | Carried and merged-in ADR files | Duplicates inside one pull request | Verdict |
 | --- | --- | --- | --- |
-| Skip a contained head; pass an equal tree entry; compare the pull request's own ADR numbers in phase 1 | pass, also after the merged-in ADR file changes | fail | chosen |
-| Compare a contained head's ADR files by tree entry instead of skipping that pull request | pass only while the merged-in file stays unchanged; an edit after the merge fails both pull requests | fail only through phase 2 | rejected: an edit to a merged-in ADR file is a modification that merges cleanly |
+| Pass the ADR files of a contained head that the checked head still holds; pass an equal tree entry; compare the pull request's own ADR numbers in phase 1 | pass, also after the merged-in ADR file changes | fail | chosen |
+| Skip a contained head with all its ADR files | pass, also for an ADR file the checked head removed | fail | rejected: the merge queue squashes, so a contained pull request that lands first keeps the removed file on master next to the checked pull request's ADR with the same number |
+| Compare a contained head's ADR files by tree entry instead of passing the files the checked head holds | pass only while the merged-in file stays unchanged; an edit after the merge fails both pull requests | fail only through phase 2 | rejected: an edit to a merged-in ADR file is a modification that merges cleanly |
 | Compare blobs only, without the mode | pass | not covered | rejected: the same path and blob with another mode is an add/add conflict at merge |
 | Keep the number-only comparison and renumber one of the ADRs | fail until the carrier lands | not covered | rejected: a renumber of a shared ADR breaks every pull request that carries it |
 
@@ -54,7 +59,9 @@ phase 1 comparison.
   pick up its ADR file without a red guard, and an ADR file carried unchanged
   by several pull requests no longer blocks them.
 - **Negative**: phase 1 now reads the head as well as the base, so its failure
-  text covers two causes.
+  text covers two causes. A pull request that merged another open pull request
+  and then replaced that pull request's ADR file with another one of the same
+  number stays red until the other pull request drops the file or closes.
 - **Neutral / follow-ups**: the planted contract tests guard each skip and the
   phase 1 comparison; the
   [ADR workflow page](../development/adr-workflow.md#what-the-ci-gate-counts-as-a-collision)

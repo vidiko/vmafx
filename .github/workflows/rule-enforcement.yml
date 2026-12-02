@@ -872,12 +872,16 @@ jobs:
             fi
 
             # This head contains the open PR's head (that branch was merged into
-            # this one), so the open PR's ADR files are part of this PR, not an
-            # independent claim on their numbers; phase 1 compares them with
-            # the other ADR files this PR adds.
+            # this one), so an ADR file of the open PR that this head still holds
+            # is part of this PR, not an independent claim on its number; phase 1
+            # compares it with the other ADR files this PR adds. An ADR file
+            # this head removed stays the open PR's claim: the merge queue
+            # squashes, so if the open PR lands first, its file stays on master
+            # next to this PR's ADR with the same number.
+            contained=0
             if git merge-base --is-ancestor "${pr_sha}" "${HEAD_SHA}" 2>/dev/null; then
-              echo "ADR-collision-check phase 2: skipping PR #${pr_num} (${pr_branch}): this head contains its head."
-              continue
+              contained=1
+              echo "ADR-collision-check phase 2: PR #${pr_num} (${pr_branch}): this head contains its head; only ADR files this head removed can collide."
             fi
 
             # Check each ADR file added by THIS PR against the open PR's files
@@ -890,6 +894,11 @@ jobs:
                 | keep -E "^docs/adr/${num}-[^/]*\.md$")"
               while IFS= read -r other; do
                 [ -z "${other}" ] && continue
+                if [ "${contained}" = "1" ] \
+                  && [ -n "$(git ls-tree "${HEAD_SHA}" -- "${other}")" ]; then
+                  echo "ADR-collision-check phase 2: this head holds ${other} of PR #${pr_num} (${pr_branch}); not a collision."
+                  continue
+                fi
                 # The same ADR file carried by both PRs merges cleanly whichever
                 # of them lands first. The tree entries must be equal: same path,
                 # mode, type and blob; a mode change alone is an add/add conflict.
