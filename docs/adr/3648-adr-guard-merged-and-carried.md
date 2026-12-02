@@ -32,8 +32,9 @@ because that pull request's ADR files are part of the checked one. It passes an
 ADR file that the open pull request holds with an equal tree entry: same path,
 same mode, same type and same blob. Phase 1 fails when two ADR files the pull
 request adds share a number, which also covers the ADR files of a pull request
-that phase 2 passes over because this head contains it. Another file with the
-same number, or the same path with other content or another mode, still fails.
+that phase 2 passes over because this head contains it. Against an open pull
+request that phase 2 does not pass over, another file with the same number, or
+the same path with other content or another mode, still fails.
 `scripts/ci/test_adr_collision_guard_workflow_contract.py` runs both steps
 against planted pull requests and plants a mutation of each skip and of the
 phase 1 comparison.

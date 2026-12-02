@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 yaml = importlib.import_module("yaml")
 ROOT = Path(__file__).resolve().parents[2]
@@ -257,9 +258,8 @@ class AdrCollisionGuardPhaseTwo(unittest.TestCase):
         self.repo.mkdir()
         stub_dir = self.root / "bin"
         stub_dir.mkdir()
-        stub = stub_dir / "gh"
-        stub.write_text('#!/bin/sh\ncat "$ADR_GUARD_OPEN_PRS"\n', encoding="utf-8")
-        stub.chmod(0o755)
+        self.stub = stub_dir / "gh"
+        self.write_stub()
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         self.env.update(
             GIT_CONFIG_GLOBAL=os.devnull,
@@ -278,6 +278,13 @@ class AdrCollisionGuardPhaseTwo(unittest.TestCase):
         workflow = DEFAULT_WORKFLOW.read_text(encoding="utf-8")
         self.script = step_script(workflow, PHASE_TWO_STEP)
         self.phase_one = step_script(workflow, PHASE_ONE_STEP)
+
+    def write_stub(self) -> None:
+        """Write the stub `gh` that lists the planted open pull requests, with LF newlines."""
+        self.stub.write_text(
+            '#!/bin/sh\ncat "$ADR_GUARD_OPEN_PRS"\n', encoding="utf-8", newline="\n"
+        )
+        self.stub.chmod(0o755)
 
     def git(self, *args: str) -> str:
         return str(
@@ -332,7 +339,7 @@ class AdrCollisionGuardPhaseTwo(unittest.TestCase):
     def run_step(self, script: str, head: str) -> tuple[int, str]:
         """Run one guard step script for pull request 1 at `head`."""
         step = self.root / "step.sh"
-        step.write_text(script, encoding="utf-8")
+        step.write_text(script, encoding="utf-8", newline="\n")
         env = dict(
             self.env,
             BASE_SHA=self.base,
@@ -375,6 +382,28 @@ class AdrCollisionGuardPhaseTwo(unittest.TestCase):
     def test_same_adr_carried_by_a_sibling_pr_passes(self) -> None:
         sibling, head = self.carried_pair()
         code, out = self.scan(head, {2: sibling})
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"PR #2 (pr-2) carries {CARRIED_ADR} unchanged", out)
+
+    def test_shell_files_stay_lf_where_python_writes_crlf(self) -> None:
+        """Native Windows Python writes CRLF unless told otherwise; the stub and step stay LF."""
+        sibling, head = self.carried_pair()
+        write_text = Path.write_text
+
+        def windows_write(
+            path: Path,
+            data: str,
+            encoding: str | None = None,
+            errors: str | None = None,
+            newline: str | None = None,
+        ) -> int:
+            return write_text(path, data, encoding, errors, "\r\n" if newline is None else newline)
+
+        with mock.patch.object(Path, "write_text", windows_write):
+            self.write_stub()
+            code, out = self.scan(head, {2: sibling})
+        self.assertNotIn(b"\r", self.stub.read_bytes())
+        self.assertNotIn(b"\r", (self.root / "step.sh").read_bytes())
         self.assertEqual(code, 0, out)
         self.assertIn(f"PR #2 (pr-2) carries {CARRIED_ADR} unchanged", out)
 
