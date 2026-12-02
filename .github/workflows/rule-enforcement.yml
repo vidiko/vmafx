@@ -657,13 +657,14 @@ jobs:
     # number already claimed by another OPEN PR (ADR-0628).
     #
     # Two-phase check:
-    #   Phase 1 — vs master: catches numbers already merged.
+    #   Phase 1 — vs master: catches numbers already merged, and two ADR
+    #     files this PR adds with one number (ADR-3648).
     #   Phase 2 — vs open PRs: catches in-flight collisions before merge.
     #     For each open PR (excluding this one, descendant stacked PRs and PRs
     #     whose head this head contains), we fetch its HEAD and scan docs/adr/
     #     for NNNN-*.md files.  A file with a number this PR adds fails the
-    #     check, unless it is the same ADR file (same path, same blob) that
-    #     both PRs carry.
+    #     check, unless it is the same ADR file (same path, same mode, same
+    #     blob) that both PRs carry.
     #
     # Phase 2 uses the gh CLI (pre-installed on the hosted image) and is
     # best-effort: if the gh call fails (e.g. rate limit, permissions), the
@@ -715,6 +716,23 @@ jobs:
           fi
 
           fail=0
+
+          # Two ADR files this PR adds must not share a number either. The PR
+          # base has neither of them, and phase 2 passes over an open PR whose
+          # head this head contains, because that PR's ADR files are among the
+          # files this PR adds: this comparison is what checks them.
+          dup_nums="$(for f in "${added_adrs[@]}"; do basename "${f}"; done \
+            | cut -c1-4 | sort | uniq -d)"
+          while IFS= read -r num; do
+            [ -n "${num}" ] || continue
+            same="$(printf '%s\n' "${added_adrs[@]}" \
+              | keep -E "^docs/adr/${num}-" | paste -s -d ' ' -)"
+            echo "::error::ADR number collision inside this PR: prefix ${num} is used by ${same}"
+            echo "  Two ADR files in one PR cannot share a number."
+            echo "  Run 'scripts/adr/next-free.sh --claim <slug>' to get a free number for one of them."
+            fail=1
+          done <<< "${dup_nums}"
+
           for adr_file in "${added_adrs[@]}"; do
             num="$(basename "${adr_file}" | grep -oE '^[0-9]{4}')"
 
@@ -736,12 +754,12 @@ jobs:
 
           if [ "${fail}" -eq 1 ]; then
             echo ""
-            echo "ADR collision check (phase 1: vs PR base) failed — see errors above."
+            echo "ADR collision check (phase 1: vs PR base and inside this PR) failed — see errors above."
             echo "See ADR-0386 (docs/adr/0386-adr-numbering-collision-prevention.md)."
             exit 1
           fi
 
-          echo "ADR-collision-check phase 1: all ${#added_adrs[@]} ADR file(s) have unique prefix(es) on the PR base."
+          echo "ADR-collision-check phase 1: all ${#added_adrs[@]} ADR file(s) have unique prefix(es) on the PR base and inside this PR."
 
       - name: Check frozen ADR bodies
         env:
@@ -851,7 +869,8 @@ jobs:
 
             # This head contains the open PR's head (that branch was merged into
             # this one), so the open PR's ADR files are part of this PR, not an
-            # independent claim on their numbers.
+            # independent claim on their numbers; phase 1 compares them with
+            # the other ADR files this PR adds.
             if git merge-base --is-ancestor "${pr_sha}" "${HEAD_SHA}" 2>/dev/null; then
               echo "ADR-collision-check phase 2: skipping PR #${pr_num} (${pr_branch}): this head contains its head."
               continue
@@ -861,15 +880,16 @@ jobs:
             # with the same number.
             for f in "${added_files[@]}"; do
               num="$(basename "${f}" | grep -oE '^[0-9]{4}')"
-              ours="$(git rev-parse "${HEAD_SHA}:${f}")"
+              ours="$(git ls-tree "${HEAD_SHA}" -- "${f}")"
               others="$(git ls-tree -r --name-only "${pr_sha}" -- docs/adr/ 2>/dev/null \
                 | keep -E "^docs/adr/${num}-")"
               while IFS= read -r other; do
                 [ -z "${other}" ] && continue
-                # The same ADR file (same path, same blob) carried by both PRs
-                # merges cleanly whichever of them lands first.
+                # The same ADR file carried by both PRs merges cleanly whichever
+                # of them lands first. The tree entries must be equal: same path,
+                # mode, type and blob; a mode change alone is an add/add conflict.
                 if [ "${other}" = "${f}" ] \
-                  && [ "$(git rev-parse "${pr_sha}:${other}")" = "${ours}" ]; then
+                  && [ "$(git ls-tree "${pr_sha}" -- "${other}")" = "${ours}" ]; then
                   echo "ADR-collision-check phase 2: PR #${pr_num} (${pr_branch}) carries ${f} unchanged; not a collision."
                   continue
                 fi

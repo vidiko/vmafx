@@ -174,7 +174,8 @@ the CI `adr-collision-check` gate.
 `ADR Collision Guard` (job `adr-collision-check` in
 `.github/workflows/rule-enforcement.yml`) checks every ADR file a pull request
 adds, in two phases. Phase 1 fails when the pull request base already has an
-ADR with the same number. Phase 2 reads the heads of the other open pull
+ADR with the same number, or when two ADR files the pull request adds share a
+number. Phase 2 reads the heads of the other open pull
 requests and fails when one of them holds an ADR file with a number this pull
 request adds. Phase 2 passes over three kinds of open pull request, because
 none of them makes either side renumber:
@@ -182,13 +183,15 @@ none of them makes either side renumber:
 | Open pull request | Why phase 2 passes over it |
 | --- | --- |
 | stacked on this one: its base branch chain leads to this branch, or its head descends from this head | its ADR files include this pull request's own |
-| merged into this one: this head contains its head | its ADR files are part of this pull request |
-| carrying the same ADR file: same path, same content | the two merge cleanly, whichever lands first |
+| merged into this one: this head contains its head | its ADR files are part of this pull request, and phase 1 compares them with the pull request's other ADR files |
+| carrying the same ADR file: same path, same mode, same content | the two merge cleanly, whichever lands first |
 
-The same file name with other content, or another file with the same number,
-still fails. `scripts/ci/test_adr_collision_guard_workflow_contract.py` runs
-phase 2 against a planted pull request for each row and for both failing
-cases.
+The same file name with other content or another mode, or another file with
+the same number, still fails. `scripts/ci/test_adr_collision_guard_workflow_contract.py`
+runs both phases against planted pull requests for each row and each failing
+case, and plants a mutation of each skip and of the phase 1 comparison.
+[ADR-3648](../adr/3648-adr-guard-merged-and-carried.md) records the rules
+and the options it rejected.
 
 ## Generated metadata
 

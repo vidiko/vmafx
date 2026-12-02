@@ -20,13 +20,22 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 run = importlib.import_module("scripts.lib.safe_subprocess").run
 DEFAULT_WORKFLOW = ROOT / ".github" / "workflows" / "rule-enforcement.yml"
+PHASE_ONE_STEP = "Check for ADR number collisions with origin/master"
 PHASE_TWO_STEP = "Check for ADR number collisions with open PRs (ADR-0628)"
 GIT = shutil.which("git") or "git"
 BASH = shutil.which("bash") or ""
 CARRIED_ADR = "docs/adr/0900-carried.md"
-# The two skips of phase 2; a planted mutation replaces each with `false`.
+OTHER_ADR = "docs/adr/0900-other.md"
+# The two skips of phase 2 and the duplicate check of phase 1; a planted
+# mutation replaces each with `false`.
 CONTAINS_SKIP = 'git merge-base --is-ancestor "${pr_sha}" "${HEAD_SHA}"'
-SAME_BLOB_SKIP = '[ "${other}" = "${f}" ]'
+SAME_ENTRY_SKIP = '[ "${other}" = "${f}" ]'
+DUPLICATE_CHECK = '[ -n "${num}" ]'
+# The phase-2 comparison before ADR-3648: blob only, blind to the file mode.
+ENTRY_COMPARISON = {
+    'git ls-tree "${HEAD_SHA}" -- "${f}"': 'git rev-parse "${HEAD_SHA}:${f}"',
+    'git ls-tree "${pr_sha}" -- "${other}"': 'git rev-parse "${pr_sha}:${other}"',
+}
 
 
 def extract_job(workflow_text: str, job_id: str = "adr-collision-check") -> str:
@@ -223,18 +232,18 @@ class AdrCollisionGuardWorkflowContract(unittest.TestCase):
         self.assertIn("fetch-depth: 0", str(ctx.exception))
 
 
-def phase_two_script(workflow_text: str) -> str:
-    """Return the run script of the phase-2 step (the open pull request scan)."""
+def step_script(workflow_text: str, name: str) -> str:
+    """Return the run script of the guard step called `name`."""
     steps = yaml.safe_load(workflow_text)["jobs"]["adr-collision-check"]["steps"]
-    scripts = [str(step["run"]) for step in steps if step.get("name") == PHASE_TWO_STEP]
+    scripts = [str(step["run"]) for step in steps if step.get("name") == name]
     if len(scripts) != 1:
-        raise AssertionError(f"expected one step named {PHASE_TWO_STEP!r}, found {len(scripts)}")
+        raise AssertionError(f"expected one step named {name!r}, found {len(scripts)}")
     return scripts[0]
 
 
-@unittest.skipIf(not BASH, "phase 2 is a bash script and this host has no bash")
+@unittest.skipIf(not BASH, "the guard steps are bash scripts and this host has no bash")
 class AdrCollisionGuardPhaseTwo(unittest.TestCase):
-    """Run the phase-2 step against planted open pull requests in a scratch repository.
+    """Run the phase-1 and phase-2 steps against planted pull requests in a scratch repository.
 
     Pull request 1 is the one under check; the stub `gh` lists it with the
     planted open pull requests, and `origin` is the scratch repository itself.
@@ -266,7 +275,9 @@ class AdrCollisionGuardPhaseTwo(unittest.TestCase):
         self.git("remote", "add", "origin", str(self.repo))
         self.write("docs/adr/0001-base.md", "base\n")
         self.base = self.commit("base")
-        self.script = phase_two_script(DEFAULT_WORKFLOW.read_text(encoding="utf-8"))
+        workflow = DEFAULT_WORKFLOW.read_text(encoding="utf-8")
+        self.script = step_script(workflow, PHASE_TWO_STEP)
+        self.phase_one = step_script(workflow, PHASE_ONE_STEP)
 
     def git(self, *args: str) -> str:
         return str(
@@ -312,8 +323,16 @@ class AdrCollisionGuardPhaseTwo(unittest.TestCase):
             for n, sha in listed.items()
         ]
         (self.root / "open-prs.json").write_text(json.dumps(table), encoding="utf-8")
+        return self.run_step(script or self.script, head)
+
+    def check_added(self, head: str, script: str = "") -> tuple[int, str]:
+        """Run phase 1 for pull request 1 at `head`."""
+        return self.run_step(script or self.phase_one, head)
+
+    def run_step(self, script: str, head: str) -> tuple[int, str]:
+        """Run one guard step script for pull request 1 at `head`."""
         step = self.root / "step.sh"
-        step.write_text(script or self.script, encoding="utf-8")
+        step.write_text(script, encoding="utf-8")
         env = dict(
             self.env,
             BASE_SHA=self.base,
@@ -333,10 +352,11 @@ class AdrCollisionGuardPhaseTwo(unittest.TestCase):
         )
         return int(result.returncode), str(result.stdout) + str(result.stderr)
 
-    def mutated(self, skip: str) -> str:
-        """The phase-2 script with one skip condition replaced by `false`."""
-        self.assertEqual(self.script.count(skip), 1, skip)
-        return self.script.replace(skip, "false")
+    def mutated(self, skip: str, script: str = "") -> str:
+        """A step script (phase 2 by default) with one condition replaced by `false`."""
+        script = script or self.script
+        self.assertEqual(script.count(skip), 1, skip)
+        return script.replace(skip, "false")
 
     def carried_pair(self) -> tuple[str, str]:
         """A sibling PR and this PR that each add the same ADR file, same content."""
@@ -367,11 +387,66 @@ class AdrCollisionGuardPhaseTwo(unittest.TestCase):
         self.assertIn(f"Open PR #2 also contains: {CARRIED_ADR}", out)
 
     def test_other_file_with_the_same_number_fails(self) -> None:
-        sibling = self.branch("sibling", {"docs/adr/0900-other.md": "carried\n"})
+        sibling = self.branch("sibling", {OTHER_ADR: "carried\n"})
         head = self.branch("this", {CARRIED_ADR: "carried\n"})
         code, out = self.scan(head, {2: sibling})
         self.assertEqual(code, 1, out)
-        self.assertIn("Open PR #2 also contains: docs/adr/0900-other.md", out)
+        self.assertIn(f"Open PR #2 also contains: {OTHER_ADR}", out)
+
+    def executable_sibling(self) -> str:
+        """A sibling PR that adds the carried ADR with the same blob, mode 100755."""
+        self.git("checkout", "-q", "-b", "sibling", self.base)
+        self.write(CARRIED_ADR, "carried\n")
+        self.git("add", CARRIED_ADR)
+        self.git("update-index", "--chmod=+x", CARRIED_ADR)
+        self.git("commit", "-q", "-m", "sibling")
+        # The file on disk keeps mode 100644: match it to the commit.
+        self.git("reset", "-q", "--hard")
+        return self.git("rev-parse", "HEAD").strip()
+
+    def test_same_path_and_blob_with_another_mode_fails(self) -> None:
+        sibling = self.executable_sibling()
+        head = self.branch("this", {CARRIED_ADR: "carried\n"})
+        self.assertIn("100755", self.git("ls-tree", sibling, "--", CARRIED_ADR))
+        self.assertIn("100644", self.git("ls-tree", head, "--", CARRIED_ADR))
+        code, out = self.scan(head, {2: sibling})
+        self.assertEqual(code, 1, out)
+        self.assertIn("ADR number collision with open PR #2 (pr-2)", out)
+        script = self.script
+        for new, old in ENTRY_COMPARISON.items():
+            self.assertEqual(script.count(new), 1, new)
+            script = script.replace(new, old)
+        code, out = self.scan(head, {2: sibling}, script)
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"carries {CARRIED_ADR} unchanged", out)
+
+    def test_two_new_adrs_with_one_number_fail(self) -> None:
+        head = self.branch("this", {CARRIED_ADR: "carried\n", OTHER_ADR: "other\n"})
+        code, out = self.check_added(head)
+        self.assertEqual(code, 1, out)
+        self.assertIn(
+            f"ADR number collision inside this PR: prefix 0900 is used by {CARRIED_ADR} {OTHER_ADR}",
+            out,
+        )
+
+    def test_new_adrs_with_distinct_numbers_pass(self) -> None:
+        head = self.branch("this", {CARRIED_ADR: "carried\n", "docs/adr/0901-next.md": "next\n"})
+        code, out = self.check_added(head)
+        self.assertEqual(code, 0, out)
+        self.assertIn("all 2 ADR file(s) have unique prefix(es)", out)
+
+    def test_merged_pr_adr_with_our_number_fails_in_phase_one(self) -> None:
+        """Phase 2 passes over a PR this head contains; phase 1 compares its ADR with ours."""
+        merged = self.branch("merged", {CARRIED_ADR: "first\n"})
+        self.branch("this", {OTHER_ADR: "ours\n"})
+        self.git("merge", "-q", "--no-ff", "--no-edit", merged)
+        head = self.git("rev-parse", "HEAD").strip()
+        code, out = self.scan(head, {2: merged})
+        self.assertEqual(code, 0, out)
+        self.assertIn("skipping PR #2 (pr-2): this head contains its head", out)
+        code, out = self.check_added(head)
+        self.assertEqual(code, 1, out)
+        self.assertIn("ADR number collision inside this PR: prefix 0900", out)
 
     def test_pr_whose_head_this_head_contains_is_skipped(self) -> None:
         merged, head = self.merged_pair()
@@ -396,7 +471,7 @@ class AdrCollisionGuardPhaseTwo(unittest.TestCase):
     def test_planted_mutations_of_the_skips_fail(self) -> None:
         """Each skip is what turns its planted case green: without it the case fails."""
         sibling, head = self.carried_pair()
-        code, out = self.scan(head, {2: sibling}, self.mutated(SAME_BLOB_SKIP))
+        code, out = self.scan(head, {2: sibling}, self.mutated(SAME_ENTRY_SKIP))
         self.assertEqual(code, 1, out)
         self.assertIn("ADR number collision with open PR #2 (pr-2)", out)
         self.git("checkout", "-q", self.base)
@@ -405,6 +480,13 @@ class AdrCollisionGuardPhaseTwo(unittest.TestCase):
         code, out = self.scan(head, {2: merged}, self.mutated(CONTAINS_SKIP))
         self.assertEqual(code, 1, out)
         self.assertIn("ADR number collision with open PR #2 (pr-2)", out)
+
+    def test_planted_mutation_of_the_duplicate_check_passes(self) -> None:
+        """Without the phase-1 comparison, two new ADRs with one number pass."""
+        head = self.branch("this", {CARRIED_ADR: "carried\n", OTHER_ADR: "other\n"})
+        code, out = self.check_added(head, self.mutated(DUPLICATE_CHECK, self.phase_one))
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("inside this PR: prefix", out)
 
 
 if __name__ == "__main__":
