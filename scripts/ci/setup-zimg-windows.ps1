@@ -31,10 +31,76 @@ param(
 
     # Attempts in all, the first one included.
     [ValidateRange(1, 3)]
-    [int]$Attempts = 2
+    [int]$Attempts = 2,
+
+    # After a stop, vcpkg and every process it started have this long to exit;
+    # one still running then fails the step, so no attempt runs next to it.
+    [ValidateRange(1, 600)]
+    [int]$StopSeconds = 60
 )
 
 $ErrorActionPreference = 'Stop'
+
+# The processes $Root started and theirs, from one read of the process table.
+# A walk of at most 64 generations; the snapshot must come before the stop,
+# because a child whose parent is gone names no parent.
+function Get-ProcessTree {
+    param([Parameter(Mandatory = $true)][System.Diagnostics.Process]$Root)
+    $byParent = @{}
+    foreach ($candidate in Get-Process) {
+        $parent = $candidate.Parent
+        if ($null -eq $parent) {
+            continue
+        }
+        if (-not $byParent.ContainsKey($parent.Id)) {
+            $byParent[$parent.Id] = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
+        }
+        $byParent[$parent.Id].Add($candidate)
+    }
+    $tree = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
+    $generation = @($Root.Id)
+    for ($depth = 0; $depth -lt 64 -and $generation.Count -gt 0; $depth++) {
+        $next = @()
+        foreach ($id in $generation) {
+            if ($byParent.ContainsKey($id)) {
+                $tree.AddRange($byParent[$id])
+                $next += $byParent[$id].Id
+            }
+        }
+        $generation = $next
+    }
+    $tree
+}
+
+# Stop $Target with every process it started, then wait for all of them for
+# at most $Seconds in all; throw if one still runs then.
+function Stop-ProcessTree {
+    param(
+        [Parameter(Mandatory = $true)][System.Diagnostics.Process]$Target,
+        [Parameter(Mandatory = $true)][int]$Seconds
+    )
+    $tree = @($Target) + @(Get-ProcessTree -Root $Target)
+    try {
+        # Kill($true) also stops the processes vcpkg started, its downloads included.
+        $Target.Kill($true)
+    }
+    catch [System.ComponentModel.Win32Exception], [System.AggregateException] {
+        # A process that is already exiting, or one the kill could not reach:
+        # the wait below decides whether the attempt is over.
+        Write-Warning "stopping vcpkg (process $($Target.Id)) raised: $($_.Exception.Message)"
+    }
+    $deadline = [DateTime]::UtcNow.AddSeconds($Seconds)
+    $running = @()
+    foreach ($member in $tree) {
+        $left = [Math]::Max(0, [int]($deadline - [DateTime]::UtcNow).TotalMilliseconds)
+        if (-not $member.WaitForExit($left)) {
+            $running += $member.Id
+        }
+    }
+    if ($running.Count -gt 0) {
+        throw "process(es) $($running -join ', ') of vcpkg still ran $Seconds s after the stop"
+    }
+}
 
 # A vcpkg download can hang without end: on 2026-12-02 one stopped at
 # `Downloading msys2-coreutils-8.32-5` until the job's 120-minute limit (job
@@ -56,9 +122,14 @@ for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
         Write-Warning "vcpkg install attempt $attempt of $Attempts for $Triplet exited $($process.ExitCode)"
     }
     else {
-        # Kill($true) also stops the processes vcpkg started, its downloads included.
-        $process.Kill($true)
-        $process.WaitForExit()
+        Stop-ProcessTree -Target $process -Seconds $StopSeconds
+        # vcpkg can exit on its own between the timed wait and the stop. Kill
+        # returns without an error for a process that has exited, and an exit
+        # code of 0 there is a complete install: a stop ends with -1 on Windows.
+        $raced = $process.ExitCode -eq 0
+        if ($raced) {
+            break
+        }
         Write-Warning "vcpkg install attempt $attempt of $Attempts for $Triplet ran past $AttemptSeconds s; stopped it and its child processes"
     }
     if ($attempt -eq $Attempts) {
