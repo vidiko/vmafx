@@ -1261,13 +1261,17 @@ process it started, and a stopped or failed attempt is tried again, up to
 with `vcpkg install failed for <triplet> after 2 attempt(s) of at most 900 s
 each`, about 30 minutes after the step starts instead of at the job's limit.
 
-The script reads the processes `vcpkg` started from the process table before it
-stops them, because a child whose parent is gone names no parent. After the
-stop, `vcpkg` and each of those processes have `-StopSeconds` in all (default
-60) to exit. A process still running then fails the step with its process ID,
-so no attempt runs next to a download of the one before it. An error from the
-stop itself (a process that is already exiting, or one the stop could not
-reach) is printed as a warning, and the wait decides.
+While an attempt runs, the script reads the process table every 2 seconds and
+keeps a handle to every process that `vcpkg` started, directly or through a
+process it started. A process stays on that list after the process that
+started it exits, when it names no parent on Windows (on Linux, it names the
+process that adopted it). At the stop, the script reads the table once more,
+stops `vcpkg` and every process on the list, each with the processes it
+started, and gives them `-StopSeconds` in all (default 60), counted on a
+monotonic clock, to exit. A process still running then fails the step with its
+process ID, so no attempt runs next to a download of the one before it. An
+error from the stop itself (a process that is already exiting, or one the stop
+could not reach) is printed as a warning, and the wait decides.
 `vcpkg` can also finish on its own between the timed wait and the stop. The stop
 returns without an error for a process that has exited, so the script then reads
 the exit code: 0 is a complete install and ends the loop, and a stopped process
@@ -1276,6 +1280,15 @@ reports another code (-1 on Windows, where .NET stops it through
 vcpkg writes each download to a part file named after its process ID and renames
 it only once it is complete, so a stopped attempt leaves nothing that the next
 one reads.
+
+What this leaves open: a process that a descendant of `vcpkg` starts and leaves
+behind within one 2-second interval, before any read sees it, is not stopped.
+The next attempt can then run next to it, or the job ends with it still
+running. One read of the process table took 120 to 135 ms over about 1,360
+processes on a Linux workstation; its cost on a Windows runner is not measured.
+If a job log ever shows a process that escaped the stop, the script should
+start each attempt inside a Windows job object, which holds every process the
+attempt starts from its first instruction on, and stop the job instead.
 
 The default is 1.66 times the slowest healthy install measured, 541 seconds
 (`Windows MSVC+SYCL` in `libvmaf-build-matrix.yml`), over the 31 Windows jobs of
@@ -1302,19 +1315,36 @@ the job's limit, where `build.yml`'s Windows job already caps 61 of its 80
 minutes. The job limits stay the outer bound.
 
 `scripts/ci/tests/test_setup_zimg_windows.py` runs the script under `pwsh` with
-a stand-in `vcpkg` that hangs, fails or installs, call by call, and fails any
-call whose arguments are not `install zimg:<triplet> pkgconf:<triplet>`. A hung
-first attempt is stopped with its child process, which has exited when the
-script goes on, and the second succeeds; two hung attempts fail the step; a
-healthy install runs once and exports `PKG_CONFIG` and `PKG_CONFIG_PATH`; bounds
-outside their range are refused. A stop that raises `Win32Exception` or
-`AggregateException` is a warning, and one that raises any other error fails the
-step. An install that finishes before the stop runs once and counts. Mutants
-are each caught: an attempt without a time limit hangs, a kill of `vcpkg` alone
-fails the step on the child process still running, a stop that ignores the exit
-code tries a finished install again and fails, and an install without the
-triplet on `pkgconf` fails at the stand-in. The
-tests skip on Windows, where the stand-in cannot run, and where `pwsh` is
+a stand-in `vcpkg` that hangs, fails or installs, call by call. The stand-in
+fails any call whose arguments are not
+`install zimg:<triplet> pkgconf:<triplet>`, and any call that finds a process
+of an earlier call still running, so a retry next to a live download fails.
+
+- A hung first attempt is stopped with its child process, and the second
+  succeeds.
+- A child whose parent exits between two reads of the process table is still
+  stopped.
+- Two hung attempts fail the step.
+- A healthy install runs once and exports `PKG_CONFIG` and `PKG_CONFIG_PATH`.
+- Bounds outside their range are refused by parameter name, and bounds at the
+  edge of their range are accepted.
+- A stop that raises `Win32Exception` or `AggregateException` is a warning, one
+  that leaves a process running fails the step naming it, and one that raises
+  any other error fails the step.
+- An install that finishes before the stop runs once and counts.
+
+Each of these mutants is caught:
+
+- an attempt without a time limit hangs;
+- an attempt that reads the processes only at the stop misses the child whose
+  parent exited;
+- a kill of `vcpkg` alone fails the step, naming its three child processes after
+  one shared wait, and one wait for each process takes three times as long;
+- a stop of `vcpkg` alone lets the retry meet its child still running;
+- a stop that ignores the exit code tries a finished install again and fails;
+- an install without the triplet on `pkgconf` fails at the stand-in.
+
+The tests skip on Windows, where the stand-in cannot run, and where `pwsh` is
 missing outside GitHub Actions; on a GitHub-hosted runner a missing `pwsh` fails
 them.
 
