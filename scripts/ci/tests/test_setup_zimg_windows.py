@@ -9,7 +9,6 @@ import os
 import re
 import shutil
 import signal
-import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -81,12 +80,18 @@ def test_the_tester_zip_triplet_follows_the_zip_runtime() -> None:
     assert 'SYCL_OPTIONS = ("-Denable_sycl=true", "-Db_vscrt=md"' in options
 
 
-# A stand-in for vcpkg. Call n reads its mode from line n of $STUB_DIR/modes: `hang` starts a
-# child process that outlives a kill of the stand-in alone and waits for it, `fail` exits 7, and
+# A stand-in for vcpkg. A call with other arguments than `install zimg:<triplet>
+# pkgconf:<triplet>` exits 8. Call n reads its mode from line n of $STUB_DIR/modes: `hang` starts
+# a child process that outlives a kill of the stand-in alone and waits for it, `fail` exits 7, and
 # `ok` installs a pkgconf stand-in and a zimg.pc that names libstdc++.
 VCPKG_STAND_IN = r"""#!/usr/bin/env bash
 n=$(($(cat "$STUB_DIR/calls" 2>/dev/null || echo 0) + 1))
 echo "$n" >"$STUB_DIR/calls"
+if [ "$#" -ne 3 ] || [ "$1" != install ] || [ "$2" != "zimg:$STUB_TRIPLET" ] ||
+    [ "$3" != "pkgconf:$STUB_TRIPLET" ]; then
+    echo "vcpkg stand-in call $n: unexpected arguments: $*"
+    exit 8
+fi
 mode=$(sed -n "${n}p" "$STUB_DIR/modes")
 echo "vcpkg stand-in call $n: $mode"
 case "$mode" in
@@ -99,7 +104,7 @@ fail)
     exit 7
     ;;
 ok)
-    prefix="$VCPKG_INSTALLATION_ROOT/installed/${3#pkgconf:}"
+    prefix="$VCPKG_INSTALLATION_ROOT/installed/$STUB_TRIPLET"
     mkdir -p "$prefix/tools/pkgconf" "$prefix/lib/pkgconfig"
     printf 'Libs.private: -lstdc++\n' >"$prefix/lib/pkgconfig/zimg.pc"
     printf '#!/usr/bin/env bash\ncase "$1" in --static) echo -lzimg ;; --modversion) echo 3.0.6 ;; esac\n' \
@@ -151,14 +156,6 @@ def running(pid: int) -> bool:
     return stat.rsplit(")", 1)[1].split()[0] != "Z"
 
 
-def stopped_within_five_seconds(pid: int) -> bool:
-    for _ in range(100):
-        if not running(pid):
-            return True
-        time.sleep(0.05)
-    return not running(pid)
-
-
 def stop_children(run: ScriptRun) -> None:
     for pid in run.children:
         if running(pid):
@@ -187,6 +184,7 @@ def run_script(
         "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
         "HOME": str(tmp_path),
         "STUB_DIR": str(stub_dir),
+        "STUB_TRIPLET": TRIPLET,
         "VCPKG_INSTALLATION_ROOT": str(tmp_path / "vcpkg"),
         "GITHUB_ENV": str(env_file),
         "POWERSHELL_TELEMETRY_OPTOUT": "1",
@@ -229,7 +227,8 @@ def test_a_hung_attempt_is_stopped_with_its_children_and_tried_again(tmp_path: P
         assert (run.returncode, run.calls, len(run.children)) == (0, 2, 1), run.output
         assert "attempt 1 of 2" in run.output
         assert "ran past 2 s; stopped it and its child processes" in run.output
-        assert stopped_within_five_seconds(run.children[0])
+        # The script waits for the child before it goes on, so it has exited by now.
+        assert not running(run.children[0])
         assert [line.split("=", 1)[0] for line in run.exports] == [
             "PKG_CONFIG",
             "PKG_CONFIG_PATH",
@@ -238,13 +237,50 @@ def test_a_hung_attempt_is_stopped_with_its_children_and_tried_again(tmp_path: P
         stop_children(run)
 
 
+# vcpkg finishes between the timed wait and the stop: the plant makes the wait report a time-out
+# for an install that has exited, so the stop meets a process that is gone.
+RACED_WAIT = (
+    "$process.WaitForExit($AttemptSeconds * 1000)",
+    "$process.WaitForExit($AttemptSeconds * 1000) -and $false",
+)
+
+
+def test_an_install_that_finishes_before_the_stop_counts(tmp_path: Path) -> None:
+    script = mutant(tmp_path, *RACED_WAIT)
+    work = tmp_path / "work"
+    work.mkdir()
+    run = run_script(work, ("ok", "ok"), script=script)
+    assert (run.returncode, run.calls) == (0, 1), run.output
+    assert "ran past" not in run.output
+    assert [line.split("=", 1)[0] for line in run.exports] == [
+        "PKG_CONFIG",
+        "PKG_CONFIG_PATH",
+    ]
+
+
+def test_a_stop_that_ignores_the_exit_code_tries_a_finished_install_again(
+    tmp_path: Path,
+) -> None:
+    script = mutant(tmp_path, *RACED_WAIT)
+    text = script.read_text(encoding="utf-8")
+    check = "$raced = $process.ExitCode -eq 0"
+    assert text.count(check) == 1
+    script.write_text(text.replace(check, "$raced = $false"), encoding="utf-8")
+    work = tmp_path / "work"
+    work.mkdir()
+    run = run_script(work, ("ok", "ok"), script=script)
+    assert (run.calls, run.exports) == (2, ()), run.output
+    assert run.returncode != 0
+    assert f"for {TRIPLET} ran past 900 s" in run.output
+
+
 def test_two_hung_attempts_fail_the_step(tmp_path: Path) -> None:
     run = run_script(tmp_path, ("hang", "hang", "ok"), "-AttemptSeconds", "2")
     try:
         assert (run.calls, len(run.children)) == (2, 2), run.output
         assert run.returncode != 0
         assert f"vcpkg install failed for {TRIPLET} after 2 attempt(s)" in run.output
-        assert all(stopped_within_five_seconds(pid) for pid in run.children)
+        assert not any(running(pid) for pid in run.children)
         assert run.exports == ()
     finally:
         stop_children(run)
@@ -289,6 +325,8 @@ def test_bounds_outside_their_range_are_refused(tmp_path: Path) -> None:
         ("-Attempts", "4"),
         ("-AttemptSeconds", "0"),
         ("-AttemptSeconds", "3601"),
+        ("-StopSeconds", "0"),
+        ("-StopSeconds", "601"),
     ):
         case = tmp_path / f"{name.lstrip('-')}-{value}"
         case.mkdir()
@@ -297,10 +335,11 @@ def test_bounds_outside_their_range_are_refused(tmp_path: Path) -> None:
         assert run.returncode != 0, (name, value)
 
 
-def test_the_defaults_are_two_attempts_of_900_seconds() -> None:
+def test_the_defaults_are_two_attempts_of_900_seconds_and_a_60_second_stop() -> None:
     script = SCRIPT.read_text(encoding="utf-8")
     assert "[int]$AttemptSeconds = 900," in script
-    assert "[int]$Attempts = 2\n" in script
+    assert "[int]$Attempts = 2," in script
+    assert "[int]$StopSeconds = 60\n" in script
 
 
 def test_an_attempt_without_a_time_limit_hangs_the_step(tmp_path: Path) -> None:
@@ -315,13 +354,74 @@ def test_an_attempt_without_a_time_limit_hangs_the_step(tmp_path: Path) -> None:
         run_script(work, ("hang", "ok"), "-AttemptSeconds", "2", script=script, timeout_seconds=10)
 
 
-def test_a_kill_of_vcpkg_alone_leaves_its_children_running(tmp_path: Path) -> None:
-    script = mutant(tmp_path, "$process.Kill($true)", "$process.Kill()")
+def test_a_kill_of_vcpkg_alone_fails_on_the_child_still_running(tmp_path: Path) -> None:
+    script = mutant(tmp_path, "$Target.Kill($true)", "$Target.Kill()")
+    work = tmp_path / "work"
+    work.mkdir()
+    run = run_script(
+        work, ("hang", "ok"), "-AttemptSeconds", "2", "-StopSeconds", "2", script=script
+    )
+    try:
+        assert (run.calls, len(run.children), run.exports) == (1, 1, ()), run.output
+        assert run.returncode != 0
+        assert f"process(es) {run.children[0]} of vcpkg still ran 2 s after the stop" in run.output
+        assert running(run.children[0])
+    finally:
+        stop_children(run)
+
+
+# Each plant runs after the real kill, inside the same try block, and raises from a .NET call
+# as the kill itself would.
+RAISE_WIN32 = '$null = [System.Diagnostics.Process]::Start("/no-such-program-for-the-test")'
+RAISE_AGGREGATE = '[System.Threading.Tasks.Task]::FromException([Exception]::new("planted")).Wait()'
+RAISE_OTHER = "[System.Diagnostics.Process]::new().Kill($true)"
+
+
+def stop_error_is_a_warning(tmp_path: Path, plant: str, message: str) -> None:
+    script = mutant(tmp_path, "$Target.Kill($true)", f"$Target.Kill($true); {plant}")
     work = tmp_path / "work"
     work.mkdir()
     run = run_script(work, ("hang", "ok"), "-AttemptSeconds", "2", script=script)
     try:
         assert (run.returncode, run.calls, len(run.children)) == (0, 2, 1), run.output
-        assert running(run.children[0])
+        assert "stopping vcpkg (process " in run.output
+        assert message in run.output
+        assert not running(run.children[0])
     finally:
         stop_children(run)
+
+
+def test_a_win32_error_of_the_stop_is_a_warning_and_the_wait_decides(tmp_path: Path) -> None:
+    stop_error_is_a_warning(tmp_path, RAISE_WIN32, "An error occurred trying to start process")
+
+
+def test_an_aggregate_error_of_the_stop_is_a_warning_and_the_wait_decides(
+    tmp_path: Path,
+) -> None:
+    stop_error_is_a_warning(tmp_path, RAISE_AGGREGATE, "One or more errors occurred. (planted)")
+
+
+def test_any_other_error_of_the_stop_fails_the_step(tmp_path: Path) -> None:
+    script = mutant(tmp_path, "$Target.Kill($true)", f"$Target.Kill($true); {RAISE_OTHER}")
+    work = tmp_path / "work"
+    work.mkdir()
+    run = run_script(work, ("hang", "ok"), "-AttemptSeconds", "2", script=script)
+    try:
+        assert (run.calls, run.exports) == (1, ()), run.output
+        assert run.returncode != 0
+        # pwsh wraps the error text at the console width, so only its start is matched.
+        assert (
+            'Exception calling "Kill" with "1" argument(s): "No process is associated' in run.output
+        )
+    finally:
+        stop_children(run)
+
+
+def test_an_install_without_the_triplet_on_pkgconf_fails(tmp_path: Path) -> None:
+    script = mutant(tmp_path, '"pkgconf:$Triplet"', "'pkgconf'")
+    work = tmp_path / "work"
+    work.mkdir()
+    run = run_script(work, ("ok", "ok"), script=script)
+    assert (run.calls, run.exports) == (2, ()), run.output
+    assert run.returncode != 0
+    assert f"unexpected arguments: install zimg:{TRIPLET} pkgconf\n" in run.output

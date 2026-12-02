@@ -216,7 +216,8 @@ builds it whenever a change reaches the C library or the patches
    `zimg.pc`, or the static link stops at `LNK1181` on `stdc++.lib`.
    [`scripts/ci/setup-zimg-windows.ps1`](https://github.com/vidiko/vmafx/blob/master/scripts/ci/setup-zimg-windows.ps1)
    performs exactly these steps for CI, and stops a `vcpkg install` that
-   runs past 15 minutes (a hung download) and tries it once more.
+   runs past 15 minutes (a hung download), waits for the processes it
+   started to exit, and tries it once more.
    `-Denable_zimg=false` builds without zimg, and PQ inputs then fail to
    score.
 
