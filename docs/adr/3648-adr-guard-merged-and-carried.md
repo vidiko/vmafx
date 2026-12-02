@@ -38,10 +38,14 @@ same type and same blob. Phase 1 fails when two ADR files the pull request adds
 share a number, which also covers the ADR files that phase 2 passes because
 the checked head holds them. Any other ADR file of an open pull request that
 is not stacked on the checked one fails on the same number, or on the same
-path with other content or another mode.
+path with other content or another mode. A pull request base is a branch of
+this repository, so only a head branch of this repository links a stacked
+chain: a fork head named like the base branch or like a branch in the chain
+marks no pull request as stacked.
 `scripts/ci/test_adr_collision_guard_workflow_contract.py` runs both steps
-against planted pull requests and plants a mutation of each skip and of the
-phase 1 comparison.
+against planted pull requests and plants a mutation of each skip (stacked
+chain, descendant head, contained head, held file, equal tree entry,
+same-repository head) and of the phase 1 comparison.
 
 ## Alternatives considered
 
@@ -49,7 +53,7 @@ phase 1 comparison.
 | --- | --- | --- | --- |
 | Pass the ADR files of a contained head that the checked head still holds; pass an equal tree entry; compare the pull request's own ADR numbers in phase 1 | pass, also after the merged-in ADR file changes | fail | chosen |
 | Skip a contained head with all its ADR files | pass, also for an ADR file the checked head removed | fail | rejected: the merge queue squashes, so a contained pull request that lands first keeps the removed file on master next to the checked pull request's ADR with the same number |
-| Compare a contained head's ADR files by tree entry instead of passing the files the checked head holds | pass only while the merged-in file stays unchanged; an edit after the merge fails both pull requests | fail only through phase 2 | rejected: an edit to a merged-in ADR file is a modification that merges cleanly |
+| Compare a contained head's ADR files by tree entry instead of passing the files the checked head holds, with no phase 1 comparison of the pull request's own ADR files | pass only while the merged-in file stays unchanged; an edit after the merge fails both pull requests | not covered: they fail only when another open pull request holds an ADR file with that number | rejected: an edit to a merged-in ADR file is a modification that merges cleanly, and two new ADR files with one number pass while no other open pull request holds that number |
 | Compare blobs only, without the mode | pass | not covered | rejected: the same path and blob with another mode is an add/add conflict at merge |
 | Keep the number-only comparison and renumber one of the ADRs | fail until the carrier lands | not covered | rejected: a renumber of a shared ADR breaks every pull request that carries it |
 
@@ -58,10 +62,11 @@ phase 1 comparison.
 - **Positive**: a pull request can merge another open pull request's branch to
   pick up its ADR file without a red guard, and an ADR file carried unchanged
   by several pull requests no longer blocks them.
-- **Negative**: phase 1 now reads the head as well as the base, so its failure
-  text covers two causes. A pull request that merged another open pull request
-  and then replaced that pull request's ADR file with another one of the same
-  number stays red until the other pull request drops the file or closes.
+- **Negative**: phase 1 now also compares the head's added ADR files with each
+  other, so its failure text covers two causes. A pull request that merged
+  another open pull request and then replaced that pull request's ADR file
+  with another one of the same number stays red until the other pull request
+  drops the file or closes.
 - **Neutral / follow-ups**: the planted contract tests guard each skip and the
   phase 1 comparison; the
   [ADR workflow page](../development/adr-workflow.md#what-the-ci-gate-counts-as-a-collision)

@@ -187,15 +187,20 @@ either side renumber:
 | carrying the same ADR file: same path, same mode, same content | the two merge cleanly, whichever lands first |
 
 An ADR file that a merged-in pull request holds and this pull request removed
-still fails: the merge queue squashes, so if the merged-in pull request lands
-first, its file stays on master next to this pull request's ADR with the same
-number. Against an open pull request that is neither stacked on this one nor
-merged into it, the same file name with other content or another mode, or another file
-with the same number, still fails. Both phases count only top-level
-`docs/adr/NNNN-*.md` files: a stub, a note or a file in a subfolder with a
-number in its name holds no ADR number. `scripts/ci/test_adr_collision_guard_workflow_contract.py`
-runs both phases against planted pull requests for each row and each failing
-case, and plants a mutation of each skip and of the phase 1 comparison.
+still fails when this pull request adds another ADR file with that number: the
+merge queue squashes, so if the merged-in pull request lands first, its file
+stays on master next to this pull request's ADR with the same number. Against an
+open pull request that is neither stacked on this one nor merged into it, the
+same file name with other content or another mode, or another file with the same
+number, still fails. Both phases count only top-level `docs/adr/NNNN-*.md`
+files: a stub, a note, a directory or a file in a subfolder with a number in its
+name holds no ADR number. A stacked chain runs over head branches of this
+repository only: a pull request from a fork whose head branch is named like the
+base branch, or like a branch in the chain, is not stacked on this one.
+`scripts/ci/test_adr_collision_guard_workflow_contract.py` runs both phases
+against planted pull requests for each row and each failing case, and plants a
+mutation of each skip (stacked chain, descendant head, contained head, held
+file, equal tree entry, same-repository head) and of the phase 1 comparison.
 [ADR-3648](../adr/3648-adr-guard-merged-and-carried.md) records the rules
 and the options it rejected.
 
