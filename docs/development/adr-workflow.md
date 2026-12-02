@@ -188,7 +188,9 @@ none of them makes either side renumber:
 
 Against an open pull request that is neither stacked on this one nor merged
 into it, the same file name with other content or another mode, or another file
-with the same number, still fails. `scripts/ci/test_adr_collision_guard_workflow_contract.py`
+with the same number, still fails. Both phases count only top-level
+`docs/adr/NNNN-*.md` files: a stub, a note or a file in a subfolder with a
+number in its name holds no ADR number. `scripts/ci/test_adr_collision_guard_workflow_contract.py`
 runs both phases against planted pull requests for each row and each failing
 case, and plants a mutation of each skip and of the phase 1 comparison.
 [ADR-3648](../adr/3648-adr-guard-merged-and-carried.md) records the rules

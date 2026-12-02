@@ -32,6 +32,12 @@ OTHER_ADR = "docs/adr/0900-other.md"
 CONTAINS_SKIP = 'git merge-base --is-ancestor "${pr_sha}" "${HEAD_SHA}"'
 SAME_ENTRY_SKIP = '[ "${other}" = "${f}" ]'
 DUPLICATE_CHECK = '[ -n "${num}" ]'
+STACKED_SKIP = '[ "${is_descendant}" = "1" ]'
+# The scans of both phases count top-level ADR Markdown files only; the
+# planted mutation drops the filter and counts every file with the number.
+SCAN_FILTER = '"^docs/adr/${num}-[^/]*\\.md$"'
+UNFILTERED_SCAN = '"^docs/adr/${num}-"'
+NOTES_FILE = "docs/adr/0900-notes.txt"
 # The phase-2 comparison before ADR-3648: blob only, blind to the file mode.
 ENTRY_COMPARISON = {
     'git ls-tree "${HEAD_SHA}" -- "${f}"': 'git rev-parse "${HEAD_SHA}:${f}"',
@@ -317,15 +323,25 @@ class AdrCollisionGuardPhaseTwo(unittest.TestCase):
             self.write(path, content)
         return self.commit(name)
 
-    def scan(self, head: str, open_prs: dict[int, str], script: str = "") -> tuple[int, str]:
-        """Run phase 2 for pull request 1 at `head`; `open_prs` maps number to head."""
+    def scan(
+        self,
+        head: str,
+        open_prs: dict[int, str],
+        script: str = "",
+        bases: dict[int, str] | None = None,
+    ) -> tuple[int, str]:
+        """Run phase 2 for pull request 1 at `head`.
+
+        `open_prs` maps number to head; `bases` maps number to base branch
+        (master by default). Pull request N has the head branch `pr-N`.
+        """
         listed = {1: head, **open_prs}
         table = [
             {
                 "number": n,
                 "headRefName": f"pr-{n}",
                 "headRefOid": sha,
-                "baseRefName": "master",
+                "baseRefName": (bases or {}).get(n, "master"),
             }
             for n, sha in listed.items()
         ]
@@ -497,6 +513,82 @@ class AdrCollisionGuardPhaseTwo(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("no new ADR files, skipping open-PR scan", out)
 
+    def stacked_chain(self) -> tuple[str, str, str]:
+        """This PR and two PRs with our ADR number whose commits do not descend from its head."""
+        head = self.branch("this", {CARRIED_ADR: "ours\n"})
+        child = self.branch("child", {OTHER_ADR: "child\n"})
+        grandchild = self.branch("grandchild", {"docs/adr/0900-grandchild.md": "grandchild\n"})
+        for pr in (child, grandchild):
+            self.assertNotEqual(self.git("merge-base", head, pr).strip(), head)
+        return head, child, grandchild
+
+    def test_stacked_pr_chain_with_divergent_history_is_skipped(self) -> None:
+        """The base branch chain alone marks a stacked PR, whatever its commit ancestry."""
+        head, child, grandchild = self.stacked_chain()
+        code, out = self.scan(head, {2: child, 3: grandchild}, bases={2: "pr-1", 3: "pr-2"})
+        self.assertEqual(code, 0, out)
+        self.assertIn("skipping stacked descendant PR #2 (pr-2)", out)
+        self.assertIn("skipping stacked descendant PR #3 (pr-3)", out)
+
+    def test_pr_on_a_chain_that_leaves_this_branch_fails(self) -> None:
+        """A chain that never reaches this branch is no stack: the collision fails."""
+        head, child, grandchild = self.stacked_chain()
+        code, out = self.scan(head, {2: child, 3: grandchild}, bases={3: "pr-2"})
+        self.assertEqual(code, 1, out)
+        self.assertNotIn("skipping stacked descendant", out)
+        self.assertIn(f"Open PR #2 also contains: {OTHER_ADR}", out)
+        self.assertIn("Open PR #3 also contains: docs/adr/0900-grandchild.md", out)
+
+    def test_base_adr_with_our_number_fails_in_phase_one(self) -> None:
+        head = self.branch("this", {"docs/adr/0001-other.md": "ours\n"})
+        code, out = self.check_added(head)
+        self.assertEqual(code, 1, out)
+        self.assertIn(
+            "ADR number collision: docs/adr/0001-other.md uses prefix 0001, "
+            "but the PR base already has: docs/adr/0001-base.md",
+            out,
+        )
+
+    def non_markdown_base(self) -> str:
+        """A base with a non-Markdown file that carries our ADR number, and our head on it."""
+        self.write(NOTES_FILE, "notes\n")
+        self.write("docs/adr/0900-folder/0900-nested.md", "nested\n")
+        self.base = self.commit("notes with an ADR number")
+        return self.branch("this", {CARRIED_ADR: "ours\n"})
+
+    def test_non_markdown_base_file_with_our_number_passes(self) -> None:
+        head = self.non_markdown_base()
+        code, out = self.check_added(head)
+        self.assertEqual(code, 0, out)
+        self.assertIn("all 1 ADR file(s) have unique prefix(es)", out)
+
+    def test_non_markdown_open_pr_file_with_our_number_passes(self) -> None:
+        sibling = self.branch(
+            "sibling",
+            {NOTES_FILE: "notes\n", "docs/adr/0900-folder/0900-nested.md": "nested\n"},
+        )
+        head = self.branch("this", {CARRIED_ADR: "ours\n"})
+        code, out = self.scan(head, {2: sibling})
+        self.assertEqual(code, 0, out)
+        self.assertIn("no collisions with open PRs", out)
+
+    def test_planted_mutation_of_the_scan_filter_fails(self) -> None:
+        """Without the Markdown filter, a non-Markdown file with our number collides."""
+        sibling = self.branch("sibling", {NOTES_FILE: "notes\n"})
+        head = self.branch("this", {CARRIED_ADR: "ours\n"})
+        self.assertEqual(self.script.count(SCAN_FILTER), 1)
+        code, out = self.scan(head, {2: sibling}, self.script.replace(SCAN_FILTER, UNFILTERED_SCAN))
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"Open PR #2 also contains: {NOTES_FILE}", out)
+        self.git("checkout", "-q", self.base)
+        self.git("branch", "-q", "-D", "this")
+        head = self.non_markdown_base()
+        self.assertEqual(self.phase_one.count(SCAN_FILTER), 1)
+        code, out = self.check_added(head, self.phase_one.replace(SCAN_FILTER, UNFILTERED_SCAN))
+        self.assertEqual(code, 1, out)
+        self.assertIn("but the PR base already has: docs/adr/0900-folder", out)
+        self.assertIn(NOTES_FILE, out)
+
     def test_planted_mutations_of_the_skips_fail(self) -> None:
         """Each skip is what turns its planted case green: without it the case fails."""
         sibling, head = self.carried_pair()
@@ -507,6 +599,12 @@ class AdrCollisionGuardPhaseTwo(unittest.TestCase):
         self.git("branch", "-q", "-D", "this")
         merged, head = self.merged_pair()
         code, out = self.scan(head, {2: merged}, self.mutated(CONTAINS_SKIP))
+        self.assertEqual(code, 1, out)
+        self.assertIn("ADR number collision with open PR #2 (pr-2)", out)
+        self.git("checkout", "-q", self.base)
+        self.git("branch", "-q", "-D", "this")
+        head, child, _ = self.stacked_chain()
+        code, out = self.scan(head, {2: child}, self.mutated(STACKED_SKIP), bases={2: "pr-1"})
         self.assertEqual(code, 1, out)
         self.assertIn("ADR number collision with open PR #2 (pr-2)", out)
 

@@ -700,11 +700,13 @@ jobs:
           git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null \
             || git fetch --no-tags origin "${HEAD_SHA}"
 
-          # Collect every docs/adr/NNNN-*.md file ADDED (status A) or RENAMED to
-          # (status R) in this PR, relative to its merge base.
+          # Collect every top-level docs/adr/NNNN-*.md file ADDED (status A) or
+          # RENAMED to (status R) in this PR, relative to its merge base. Only
+          # these files hold an ADR number: a stub, a note or a file in a
+          # subfolder with a number in its name does not.
           added_list="$(git diff --name-status "${BASE_SHA}".."${HEAD_SHA}" \
             | awk '$1 == "A" || $1 ~ /^R/ { print $NF }' \
-            | keep -E '^docs/adr/[0-9]{4}-.*\.md$')"
+            | keep -E '^docs/adr/[0-9]{4}-[^/]*\.md$')"
           added_adrs=()
           while IFS= read -r f; do
             [ -n "${f}" ] && added_adrs+=("${f}")
@@ -740,9 +742,11 @@ jobs:
             # Use BASE_SHA, not live origin/master: a fast auto-merge can advance
             # origin/master before this job starts, and then the PR falsely
             # collides with its own just-merged ADR file.
+            # Only an ADR Markdown file on the base claims the number, the
+            # same filter as the added list above.
             collision="$(git ls-tree "${BASE_SHA}" "docs/adr/" \
               | awk '{ print $4 }' \
-              | keep -E "^docs/adr/${num}-")"
+              | keep -E "^docs/adr/${num}-[^/]*\.md$")"
 
             if [ -n "${collision}" ]; then
               echo "::error file=${adr_file}::ADR number collision: ${adr_file} uses prefix ${num}, but the PR base already has: ${collision}"
@@ -786,7 +790,7 @@ jobs:
           # Collect ADR files added by THIS PR (same logic as phase 1).
           added_list="$(git diff --name-status "${BASE_SHA}".."${HEAD_SHA}" \
             | awk '$1 == "A" || $1 ~ /^R/ { print $NF }' \
-            | keep -E '^docs/adr/[0-9]{4}-.*\.md$')"
+            | keep -E '^docs/adr/[0-9]{4}-[^/]*\.md$')"
           added_files=()
           while IFS= read -r f; do
             [ -z "${f}" ] && continue
@@ -881,8 +885,9 @@ jobs:
             for f in "${added_files[@]}"; do
               num="$(basename "${f}" | grep -oE '^[0-9]{4}')"
               ours="$(git ls-tree "${HEAD_SHA}" -- "${f}")"
+              # Only a top-level ADR Markdown file claims the number.
               others="$(git ls-tree -r --name-only "${pr_sha}" -- docs/adr/ 2>/dev/null \
-                | keep -E "^docs/adr/${num}-")"
+                | keep -E "^docs/adr/${num}-[^/]*\.md$")"
               while IFS= read -r other; do
                 [ -z "${other}" ] && continue
                 # The same ADR file carried by both PRs merges cleanly whichever
