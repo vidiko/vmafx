@@ -1244,6 +1244,64 @@ runs), and on 2026-10-23 a `Tidy Ratchet` install took 5.2 minutes and hit the
 (`Tidy Changed`, `Tidy Ratchet`, `Tidy SYCL`, `fuzz`, the three sanitizer jobs)
 gained the same 5 minutes; `clang-tidy-full` already had the headroom.
 
+## vcpkg install of zimg on Windows (2026-12-02)
+
+Every Windows job that builds the library installs zimg and pkgconf with
+`scripts/ci/setup-zimg-windows.ps1`
+([ADR-3396](../adr/3396-zimg-on-by-default.md)). On 2026-12-02 one such install
+hung: the `Build and test the zip (Windows x64-cuda)` job in the merge group of
+pull request 3728 printed `Downloading msys2-coreutils-8.32-5` at 12:24:22Z and
+nothing more until GitHub cancelled it at its 120-minute limit (job
+143457007517).
+
+The script now runs each `vcpkg install` attempt as a child process. An attempt
+that runs past `-AttemptSeconds` (default 900) is stopped together with every
+process it started, and a stopped or failed attempt is tried again, up to
+`-Attempts` in all (default 2). When the last attempt fails too, the step fails
+with `vcpkg install failed for <triplet> after 2 attempt(s) of at most 900 s
+each`, about 30 minutes after the step starts instead of at the job's limit.
+vcpkg writes each download to a part file named after its process ID and renames
+it only once it is complete, so a stopped attempt leaves nothing that the next
+one reads.
+
+The default is 1.66 times the slowest healthy install measured, 541 seconds
+(`Windows MSVC+SYCL` in `libvmaf-build-matrix.yml`), over the 31 Windows jobs of
+the last eight successful runs of the four workflows that call the script. One
+stopped attempt and a healthy retry add at most 15 minutes, and every calling
+job's limit holds that:
+
+| Job | Slowest healthy run (min) | Limit (min) |
+| --- | --- | --- |
+| `Build and test the zip (Windows x64-sycl)` | 56.7 | 120 |
+| `FFmpeg Windows MSVC work` | 39.1 | 120 |
+| `Windows MSVC+SYCL` (`libvmaf-build-matrix.yml`) | 34.8 | 60 |
+| `Windows ARM64 MSVC` | 34.5 | 60 |
+| `Build and test the zip (Windows x64-cuda)` | 25.9 | 120 |
+| `Build and test the zip (Windows arm64)` | 15.7 | 120 |
+| `Windows MSVC+CUDA (full) work` (`build.yml`) | 14.0 | 80 |
+| `Windows MSVC+CUDA` (`libvmaf-build-matrix.yml`) | 12.9 | 60 |
+| `Build and test the zip (Windows x64)` | 11.0 | 120 |
+
+The step has no `timeout-minutes` of its own. A step limit stops the step
+without trying again, and under
+[ADR-3367](../adr/3367-job-timeout-covers-step-caps.md) it would count against
+the job's limit, where `build.yml`'s Windows job already caps 61 of its 80
+minutes. The job limits stay the outer bound.
+
+`scripts/ci/tests/test_setup_zimg_windows.py` runs the script under `pwsh` with
+a stand-in `vcpkg` that hangs, fails or installs, call by call. A hung first
+attempt is stopped with its child process and the second succeeds; two hung
+attempts fail the step; a healthy install runs once and exports `PKG_CONFIG` and
+`PKG_CONFIG_PATH`; bounds outside their range are refused. Two mutants (an
+attempt without a time limit, and a kill of `vcpkg` alone) are each caught. The
+tests skip on Windows, where the stand-in cannot run, and where `pwsh` is
+missing outside GitHub Actions; on a GitHub-hosted runner a missing `pwsh` fails
+them.
+
+```bash
+python3 -m pytest -q scripts/ci/tests/test_setup_zimg_windows.py
+```
+
 ## Downloads and timeouts in test jobs (2026-10-10)
 
 Three failures on `master` on 2026-10-10 had one shape: a required job failed
