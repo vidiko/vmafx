@@ -6,14 +6,27 @@
 from __future__ import annotations
 
 import importlib
+import json
 import os
 import re
+import shutil
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 yaml = importlib.import_module("yaml")
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+run = importlib.import_module("scripts.lib.safe_subprocess").run
 DEFAULT_WORKFLOW = ROOT / ".github" / "workflows" / "rule-enforcement.yml"
+PHASE_TWO_STEP = "Check for ADR number collisions with open PRs (ADR-0628)"
+GIT = shutil.which("git") or "git"
+BASH = shutil.which("bash") or ""
+CARRIED_ADR = "docs/adr/0900-carried.md"
+# The two skips of phase 2; a planted mutation replaces each with `false`.
+CONTAINS_SKIP = 'git merge-base --is-ancestor "${pr_sha}" "${HEAD_SHA}"'
+SAME_BLOB_SKIP = '[ "${other}" = "${f}" ]'
 
 
 def extract_job(workflow_text: str, job_id: str = "adr-collision-check") -> str:
@@ -208,6 +221,190 @@ class AdrCollisionGuardWorkflowContract(unittest.TestCase):
         with self.assertRaises(AssertionError) as ctx:
             verify_adr_collision_guard(synthetic_job)
         self.assertIn("fetch-depth: 0", str(ctx.exception))
+
+
+def phase_two_script(workflow_text: str) -> str:
+    """Return the run script of the phase-2 step (the open pull request scan)."""
+    steps = yaml.safe_load(workflow_text)["jobs"]["adr-collision-check"]["steps"]
+    scripts = [str(step["run"]) for step in steps if step.get("name") == PHASE_TWO_STEP]
+    if len(scripts) != 1:
+        raise AssertionError(f"expected one step named {PHASE_TWO_STEP!r}, found {len(scripts)}")
+    return scripts[0]
+
+
+@unittest.skipIf(not BASH, "phase 2 is a bash script and this host has no bash")
+class AdrCollisionGuardPhaseTwo(unittest.TestCase):
+    """Run the phase-2 step against planted open pull requests in a scratch repository.
+
+    Pull request 1 is the one under check; the stub `gh` lists it with the
+    planted open pull requests, and `origin` is the scratch repository itself.
+    """
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.repo = self.root / "repo"
+        self.repo.mkdir()
+        stub_dir = self.root / "bin"
+        stub_dir.mkdir()
+        stub = stub_dir / "gh"
+        stub.write_text('#!/bin/sh\ncat "$ADR_GUARD_OPEN_PRS"\n', encoding="utf-8")
+        stub.chmod(0o755)
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        self.env.update(
+            GIT_CONFIG_GLOBAL=os.devnull,
+            GIT_CONFIG_NOSYSTEM="1",
+            GIT_AUTHOR_NAME="Test",
+            GIT_AUTHOR_EMAIL="test@example.org",
+            GIT_COMMITTER_NAME="Test",
+            GIT_COMMITTER_EMAIL="test@example.org",
+            ADR_GUARD_OPEN_PRS=str(self.root / "open-prs.json"),
+            PATH=str(stub_dir) + os.pathsep + os.environ.get("PATH", ""),
+        )
+        self.git("init", "-q")
+        self.git("remote", "add", "origin", str(self.repo))
+        self.write("docs/adr/0001-base.md", "base\n")
+        self.base = self.commit("base")
+        self.script = phase_two_script(DEFAULT_WORKFLOW.read_text(encoding="utf-8"))
+
+    def git(self, *args: str) -> str:
+        return str(
+            run(
+                [GIT, "-c", "commit.gpgsign=false", *args],
+                allowed_executables=(GIT,),
+                cwd=self.repo,
+                env=self.env,
+                text=True,
+                capture_output=True,
+                check=True,
+                timeout_seconds=30,
+            ).stdout
+        )
+
+    def write(self, name: str, content: str) -> None:
+        path = self.repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+    def commit(self, message: str) -> str:
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", message)
+        return self.git("rev-parse", "HEAD").strip()
+
+    def branch(self, name: str, files: dict[str, str], start: str = "") -> str:
+        """Commit `files` on a new branch from `start` (the base by default); return the head."""
+        self.git("checkout", "-q", "-b", name, start or self.base)
+        for path, content in files.items():
+            self.write(path, content)
+        return self.commit(name)
+
+    def scan(self, head: str, open_prs: dict[int, str], script: str = "") -> tuple[int, str]:
+        """Run phase 2 for pull request 1 at `head`; `open_prs` maps number to head."""
+        listed = {1: head, **open_prs}
+        table = [
+            {
+                "number": n,
+                "headRefName": f"pr-{n}",
+                "headRefOid": sha,
+                "baseRefName": "master",
+            }
+            for n, sha in listed.items()
+        ]
+        (self.root / "open-prs.json").write_text(json.dumps(table), encoding="utf-8")
+        step = self.root / "step.sh"
+        step.write_text(script or self.script, encoding="utf-8")
+        env = dict(
+            self.env,
+            BASE_SHA=self.base,
+            HEAD_SHA=head,
+            THIS_PR="1",
+            THIS_HEAD_REF="pr-1",
+        )
+        result = run(
+            [BASH, "--noprofile", "--norc", "-eo", "pipefail", str(step)],
+            allowed_executables=(BASH,),
+            cwd=self.repo,
+            env=env,
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout_seconds=60,
+        )
+        return int(result.returncode), str(result.stdout) + str(result.stderr)
+
+    def mutated(self, skip: str) -> str:
+        """The phase-2 script with one skip condition replaced by `false`."""
+        self.assertEqual(self.script.count(skip), 1, skip)
+        return self.script.replace(skip, "false")
+
+    def carried_pair(self) -> tuple[str, str]:
+        """A sibling PR and this PR that each add the same ADR file, same content."""
+        sibling = self.branch("sibling", {CARRIED_ADR: "carried\n"})
+        head = self.branch("this", {CARRIED_ADR: "carried\n", "notes.md": "this\n"})
+        return sibling, head
+
+    def merged_pair(self) -> tuple[str, str]:
+        """A PR whose head this PR merged, after which this PR changed the ADR."""
+        merged = self.branch("merged", {CARRIED_ADR: "first\n"})
+        self.branch("this", {"notes.md": "this\n"})
+        self.git("merge", "-q", "--no-ff", "--no-edit", merged)
+        self.write(CARRIED_ADR, "changed\n")
+        return merged, self.commit("change the carried ADR")
+
+    def test_same_adr_carried_by_a_sibling_pr_passes(self) -> None:
+        sibling, head = self.carried_pair()
+        code, out = self.scan(head, {2: sibling})
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"PR #2 (pr-2) carries {CARRIED_ADR} unchanged", out)
+
+    def test_same_name_with_other_content_fails(self) -> None:
+        sibling = self.branch("sibling", {CARRIED_ADR: "theirs\n"})
+        head = self.branch("this", {CARRIED_ADR: "ours\n"})
+        code, out = self.scan(head, {2: sibling})
+        self.assertEqual(code, 1, out)
+        self.assertIn("ADR number collision with open PR #2 (pr-2)", out)
+        self.assertIn(f"Open PR #2 also contains: {CARRIED_ADR}", out)
+
+    def test_other_file_with_the_same_number_fails(self) -> None:
+        sibling = self.branch("sibling", {"docs/adr/0900-other.md": "carried\n"})
+        head = self.branch("this", {CARRIED_ADR: "carried\n"})
+        code, out = self.scan(head, {2: sibling})
+        self.assertEqual(code, 1, out)
+        self.assertIn("Open PR #2 also contains: docs/adr/0900-other.md", out)
+
+    def test_pr_whose_head_this_head_contains_is_skipped(self) -> None:
+        merged, head = self.merged_pair()
+        code, out = self.scan(head, {2: merged})
+        self.assertEqual(code, 0, out)
+        self.assertIn("skipping PR #2 (pr-2): this head contains its head", out)
+
+    def test_descendant_pr_is_still_skipped(self) -> None:
+        head = self.branch("this", {CARRIED_ADR: "carried\n"})
+        child = self.branch("child", {"docs/adr/0900-child.md": "child\n"}, start=head)
+        code, out = self.scan(head, {2: child})
+        self.assertEqual(code, 0, out)
+        self.assertIn("skipping descendant commit PR #2 (pr-2)", out)
+
+    def test_pr_without_new_adr_skips_the_scan(self) -> None:
+        sibling = self.branch("sibling", {CARRIED_ADR: "carried\n"})
+        head = self.branch("this", {"notes.md": "this\n"})
+        code, out = self.scan(head, {2: sibling})
+        self.assertEqual(code, 0, out)
+        self.assertIn("no new ADR files, skipping open-PR scan", out)
+
+    def test_planted_mutations_of_the_skips_fail(self) -> None:
+        """Each skip is what turns its planted case green: without it the case fails."""
+        sibling, head = self.carried_pair()
+        code, out = self.scan(head, {2: sibling}, self.mutated(SAME_BLOB_SKIP))
+        self.assertEqual(code, 1, out)
+        self.assertIn("ADR number collision with open PR #2 (pr-2)", out)
+        self.git("checkout", "-q", self.base)
+        self.git("branch", "-q", "-D", "this")
+        merged, head = self.merged_pair()
+        code, out = self.scan(head, {2: merged}, self.mutated(CONTAINS_SKIP))
+        self.assertEqual(code, 1, out)
+        self.assertIn("ADR number collision with open PR #2 (pr-2)", out)
 
 
 if __name__ == "__main__":

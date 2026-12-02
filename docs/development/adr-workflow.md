@@ -169,6 +169,27 @@ file. This is documented in the root `AGENTS.md` and is hard rule 8 of the
 without calling `--claim` passes the local pre-commit hook but may collide at
 the CI `adr-collision-check` gate.
 
+### What the CI gate counts as a collision
+
+`ADR Collision Guard` (job `adr-collision-check` in
+`.github/workflows/rule-enforcement.yml`) checks every ADR file a pull request
+adds, in two phases. Phase 1 fails when the pull request base already has an
+ADR with the same number. Phase 2 reads the heads of the other open pull
+requests and fails when one of them holds an ADR file with a number this pull
+request adds. Phase 2 passes over three kinds of open pull request, because
+none of them makes either side renumber:
+
+| Open pull request | Why phase 2 passes over it |
+| --- | --- |
+| stacked on this one: its base branch chain leads to this branch, or its head descends from this head | its ADR files include this pull request's own |
+| merged into this one: this head contains its head | its ADR files are part of this pull request |
+| carrying the same ADR file: same path, same content | the two merge cleanly, whichever lands first |
+
+The same file name with other content, or another file with the same number,
+still fails. `scripts/ci/test_adr_collision_guard_workflow_contract.py` runs
+phase 2 against a planted pull request for each row and for both failing
+cases.
+
 ## Generated metadata
 
 Edit ADR files and index fragments as the sources. The README index and the
