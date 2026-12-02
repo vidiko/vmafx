@@ -175,14 +175,17 @@ for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
     # process exits; a process started this way reports no exit code without it.
     $null = $process.Handle
     $seen = @{}
-    if (Wait-Attempt -Process $process -Seen $seen -Milliseconds ($AttemptSeconds * 1000)) {
-        if ($process.ExitCode -eq 0) {
-            break
-        }
+    $exited = Wait-Attempt -Process $process -Seen $seen -Milliseconds ($AttemptSeconds * 1000)
+    if ($exited -and $process.ExitCode -eq 0) {
+        break
+    }
+    if ($exited) {
         Write-Warning "vcpkg install attempt $attempt of $Attempts for $Triplet exited $($process.ExitCode)"
     }
-    else {
-        Stop-ProcessTree -Target $process -Seen $seen -Seconds $StopSeconds
+    # A failed attempt can leave processes it started running, and one past its
+    # limit still runs: both are stopped the same way before the next attempt.
+    Stop-ProcessTree -Target $process -Seen $seen -Seconds $StopSeconds
+    if (-not $exited) {
         # vcpkg can exit on its own between the timed wait and the stop. Kill
         # returns without an error for a process that has exited, and an exit
         # code of 0 there is a complete install: a stop ends with -1 on Windows.

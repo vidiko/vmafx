@@ -28,6 +28,8 @@ Script: `setup-zimg-windows.ps1`. Hang record: job 143457007517 (2026-12-02),
 - Stop order: last read, then `Kill($true)` on vcpkg + every held member, then
   one `-StopSeconds` budget on `Stopwatch` over all. Member still running ->
   throw naming process IDs; no next attempt beside live download.
+- Failed attempt (exit != 0) gets same stop before retry: held member outlives
+  vcpkg exit.
 - `Kill()` without `$true` forbidden: misses processes started since last read.
 - Residual: descendant started + left behind within one poll interval never
   seen -> escapes stop; next attempt or job end meets orphan. Revisit trigger:
@@ -40,10 +42,11 @@ Script: `setup-zimg-windows.ps1`. Hang record: job 143457007517 (2026-12-02),
 - No step `timeout-minutes`: step limit stops without retry and counts against
   job limit (ADR-3367). Defaults change -> recheck job-limit table in `ci.md`.
 - Tests: `scripts/ci/tests/test_setup_zimg_windows.py`, pwsh + bash stand-in
-  vcpkg (`hang` / `hang3` / `orphan` / `fail` / `ok` per call; wrong arguments
-  exit 8; process of earlier call still running exit 10). Mutants pinned:
-  untimed wait, poll dropped, one wait per member, kill of vcpkg alone (step
-  fails naming children; retry meets live child), stop error leaving child
-  running, exit-code check dropped, `pkgconf` without triplet. Bounds refused
-  by parameter name; edges accepted.
+  vcpkg (`hang` / `hang3` / `orphan` / `fail` / `failchild` / `ok` per call;
+  wrong arguments exit 8; process of earlier call still running exit 10).
+  Mutants pinned: untimed wait, poll dropped, one wait per member, kill of
+  vcpkg alone (step fails naming children; retry meets live child), stop
+  skipped after failed attempt, stop error leaving child running, exit-code
+  check dropped, `pkgconf` without triplet. Bounds refused by parameter name;
+  edges accepted.
   Skips on Windows; missing `pwsh` fails on hosted runner.
