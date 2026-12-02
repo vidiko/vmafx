@@ -1256,10 +1256,14 @@ nothing more until GitHub cancelled it at its 120-minute limit (job
 
 The script now runs each `vcpkg install` attempt as a child process. An attempt
 that runs past `-AttemptSeconds` (default 900) is stopped together with every
-process it started, and a stopped or failed attempt is tried again, up to
+process it started. An attempt that fails on its own is stopped the same way,
+since a process it started can still run, and either is tried again, up to
 `-Attempts` in all (default 2). When the last attempt fails too, the step fails
 with `vcpkg install failed for <triplet> after 2 attempt(s) of at most 900 s
-each`, about 30 minutes after the step starts instead of at the job's limit.
+each` instead of at the job's limit: at most about 32 minutes after the step
+starts when both attempts run past their limit (two 15-minute attempts, each
+followed by up to 60 seconds for its stop), and within seconds when both fail
+on their own.
 
 While an attempt runs, the script reads the process table every 2 seconds and
 keeps a handle to every process that `vcpkg` started, directly or through a
@@ -1322,6 +1326,8 @@ of an earlier call still running, so a retry next to a live download fails.
 
 - A hung first attempt is stopped with its child process, and the second
   succeeds.
+- A first attempt that fails and leaves a child process running is stopped
+  with that child, and the second succeeds.
 - A child whose parent exits between two reads of the process table is still
   stopped.
 - Two hung attempts fail the step.
@@ -1341,6 +1347,8 @@ Each of these mutants is caught:
 - a kill of `vcpkg` alone fails the step, naming its three child processes after
   one shared wait, and one wait for each process takes three times as long;
 - a stop of `vcpkg` alone lets the retry meet its child still running;
+- a stop skipped after a failed attempt lets the retry meet the child that
+  attempt left running;
 - a stop that ignores the exit code tries a finished install again and fails;
 - an install without the triplet on `pkgconf` fails at the stand-in.
 

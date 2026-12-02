@@ -86,8 +86,9 @@ def test_the_tester_zip_triplet_follows_the_zip_runtime() -> None:
 # exits 10, so a retry next to the attempt before it fails. Call n reads its mode from line n of
 # $STUB_DIR/modes: `hang` starts a child process that outlives a kill of the stand-in alone and
 # waits for it, `hang3` starts three, `orphan` starts a helper that starts a child process and
-# exits after 4 s, leaving the child to its adopter, and then hangs, `fail` exits 7, and `ok`
-# installs a pkgconf stand-in and a zimg.pc that names libstdc++. $STUB_DIR/child<n> lists the
+# exits after 4 s, leaving the child to its adopter, and then hangs, `fail` exits 7, `failchild`
+# starts a child process, lives 3 s and exits 7 without it, and `ok` installs a pkgconf
+# stand-in and a zimg.pc that names libstdc++. $STUB_DIR/child<n> lists the
 # processes that call n started and that must not outlive the attempt.
 VCPKG_STAND_IN = r"""#!/usr/bin/env bash
 n=$(($(cat "$STUB_DIR/calls" 2>/dev/null || echo 0) + 1))
@@ -131,6 +132,12 @@ orphan)
     wait
     ;;
 fail)
+    exit 7
+    ;;
+failchild)
+    sleep 300 </dev/null >/dev/null 2>&1 &
+    echo "$!" >"$STUB_DIR/child$n"
+    sleep 3
     exit 7
     ;;
 ok)
@@ -378,6 +385,41 @@ def test_a_failed_attempt_is_tried_again(tmp_path: Path) -> None:
     assert "attempt 1 of 2 for x64-windows-static-md exited 7" in run.output
 
 
+STOP_OF_A_FAILED_ATTEMPT = (
+    "Stop-ProcessTree -Target $process -Seen $seen -Seconds $StopSeconds",
+    "if (-not $exited) { Stop-ProcessTree -Target $process -Seen $seen -Seconds $StopSeconds }",
+)
+
+
+def test_a_failed_attempt_is_stopped_with_the_child_it_left_before_the_retry(
+    tmp_path: Path,
+) -> None:
+    run = run_script(tmp_path, ("failchild", "ok"))
+    try:
+        assert (run.returncode, run.calls, len(run.children)) == (0, 2, 1), run.output
+        assert "attempt 1 of 2 for x64-windows-static-md exited 7" in run.output
+        assert "still runs" not in run.output
+        assert not running(run.children[0])
+    finally:
+        stop_children(run)
+
+
+def test_a_retry_next_to_the_child_of_a_failed_attempt_fails(tmp_path: Path) -> None:
+    script = mutant(tmp_path, *STOP_OF_A_FAILED_ATTEMPT)
+    work = tmp_path / "work"
+    work.mkdir()
+    run = run_script(work, ("failchild", "ok"), script=script)
+    try:
+        assert (run.calls, len(run.children), run.exports) == (2, 1, ()), run.output
+        assert run.returncode != 0
+        assert (
+            f"vcpkg stand-in call 2: process {run.children[0]} of an earlier call still runs"
+            in run.output
+        )
+    finally:
+        stop_children(run)
+
+
 def test_a_healthy_install_runs_once_and_exports_pkg_config(tmp_path: Path) -> None:
     run = run_script(tmp_path, ("ok",))
     assert (run.returncode, run.calls) == (0, 1), run.output
@@ -466,8 +508,9 @@ def test_an_attempt_without_a_time_limit_hangs_the_step(tmp_path: Path) -> None:
 
 
 KILL_OF_VCPKG_ALONE = ("$member.Kill($true)", "if ($member -eq $Target) { $member.Kill() }")
-# The stop gives its three children 4 s in all; one wait each would take 12 s.
-SHARED_STOP_SECONDS = 8
+# A 2 s attempt and one 4 s wait shared by its three children take 6 s, plus the start and exit
+# of pwsh. One 4 s wait for each child takes at least 2 + 3 * 4 = 14 s.
+SHARED_STOP_STEP_SECONDS = 11
 ONE_WAIT_EACH = (
     "$left = [Math]::Max(0, $Seconds * 1000 - $clock.ElapsedMilliseconds)",
     "$left = $Seconds * 1000",
@@ -475,25 +518,25 @@ ONE_WAIT_EACH = (
 
 
 def stop_of_three_children(tmp_path: Path, *plants: tuple[str, str]) -> tuple[ScriptRun, float]:
-    """Run a hung attempt whose stop leaves its three children running, and time the stop."""
+    """Run a hung attempt whose stop leaves its three children running, and time the step."""
     script = mutant(tmp_path, *KILL_OF_VCPKG_ALONE, *plants)
     work = tmp_path / "work"
     work.mkdir()
+    started = time.monotonic()
     run = run_script(
         work, ("hang3", "ok"), "-AttemptSeconds", "2", "-StopSeconds", "4", script=script
     )
-    # The children start with the attempt, so the stop began 2 s after their list was written.
-    return run, time.time() - (work / "stub" / "child1").stat().st_mtime - 2
+    return run, time.monotonic() - started
 
 
 def test_a_kill_of_vcpkg_alone_fails_on_its_children_within_one_shared_wait(
     tmp_path: Path,
 ) -> None:
-    run, stop_seconds = stop_of_three_children(tmp_path)
+    run, step_seconds = stop_of_three_children(tmp_path)
     try:
         assert (run.calls, len(run.children), run.exports) == (1, 3, ()), run.output
         assert run.returncode != 0
-        assert stop_seconds < SHARED_STOP_SECONDS, stop_seconds
+        assert step_seconds < SHARED_STOP_STEP_SECONDS, step_seconds
         named = re.search(r"process\(es\) ([0-9, ]+) of vcpkg still ran 4 s", run.output)
         assert named is not None, run.output
         assert sorted(int(pid) for pid in named.group(1).split(", ")) == sorted(run.children)
@@ -503,11 +546,11 @@ def test_a_kill_of_vcpkg_alone_fails_on_its_children_within_one_shared_wait(
 
 
 def test_one_wait_for_each_process_overruns_the_shared_stop_time(tmp_path: Path) -> None:
-    run, stop_seconds = stop_of_three_children(tmp_path, ONE_WAIT_EACH)
+    run, step_seconds = stop_of_three_children(tmp_path, ONE_WAIT_EACH)
     try:
         assert (run.calls, len(run.children), run.exports) == (1, 3, ()), run.output
         assert run.returncode != 0
-        assert stop_seconds >= SHARED_STOP_SECONDS, stop_seconds
+        assert step_seconds >= SHARED_STOP_STEP_SECONDS, step_seconds
     finally:
         stop_children(run)
 
