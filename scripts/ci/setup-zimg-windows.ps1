@@ -21,14 +21,49 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [string]$Triplet
+    [string]$Triplet,
+
+    # One vcpkg install attempt may run this long; then it and every process it
+    # started are stopped. The slowest healthy install measured took 541 s (31
+    # Windows jobs, 2026-12-02), so 900 s keeps a margin of 1.66.
+    [ValidateRange(1, 3600)]
+    [int]$AttemptSeconds = 900,
+
+    # Attempts in all, the first one included.
+    [ValidateRange(1, 3)]
+    [int]$Attempts = 2
 )
 
 $ErrorActionPreference = 'Stop'
 
-& vcpkg install "zimg:$Triplet" "pkgconf:$Triplet"
-if ($LASTEXITCODE -ne 0) {
-    throw "vcpkg install failed for $Triplet (exit $LASTEXITCODE)"
+# A vcpkg download can hang without end: on 2026-12-02 one stopped at
+# `Downloading msys2-coreutils-8.32-5` until the job's 120-minute limit (job
+# 143457007517). Each attempt therefore runs as a child process with a time
+# limit, and a stopped or failed attempt is tried again. vcpkg writes a
+# download to a part file named after its process ID and renames it only when
+# it is complete, so a stopped attempt leaves nothing the next one reads.
+$vcpkg = (Get-Command vcpkg -CommandType Application -TotalCount 1).Source
+$arguments = 'install', "zimg:$Triplet", "pkgconf:$Triplet"
+for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
+    $process = Start-Process -FilePath $vcpkg -ArgumentList $arguments -NoNewWindow -PassThru
+    # Reading the handle once keeps it open, so ExitCode can be read after the
+    # process exits; a process started this way reports no exit code without it.
+    $null = $process.Handle
+    if ($process.WaitForExit($AttemptSeconds * 1000)) {
+        if ($process.ExitCode -eq 0) {
+            break
+        }
+        Write-Warning "vcpkg install attempt $attempt of $Attempts for $Triplet exited $($process.ExitCode)"
+    }
+    else {
+        # Kill($true) also stops the processes vcpkg started, its downloads included.
+        $process.Kill($true)
+        $process.WaitForExit()
+        Write-Warning "vcpkg install attempt $attempt of $Attempts for $Triplet ran past $AttemptSeconds s; stopped it and its child processes"
+    }
+    if ($attempt -eq $Attempts) {
+        throw "vcpkg install failed for $Triplet after $Attempts attempt(s) of at most $AttemptSeconds s each"
+    }
 }
 
 $prefix = "$env:VCPKG_INSTALLATION_ROOT/installed/$Triplet" -replace '\\', '/'
