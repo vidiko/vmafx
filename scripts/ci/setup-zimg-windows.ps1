@@ -57,49 +57,106 @@ function Find-ProcessById {
     }
 }
 
-function Read-ProcessStartTime {
-    param([System.Diagnostics.Process]$Process, [hashtable]$Unidentified, [switch]$HoldHandle)
-    try {
-        if ($HoldHandle) {
-            # On Windows the handle keeps the ID from reuse and the exit code readable.
-            $null = $Process.get_Handle()
-        }
-        $Process.get_StartTime()
+function Read-LinuxProcessRecord {
+    param([int]$Id)
+    $stat = [IO.File]::ReadAllText("/proc/$Id/stat")
+    # comm can contain spaces and parentheses. The suffix starts at field 3.
+    $end = $stat.LastIndexOf([char]41)
+    $fields = $stat.Substring($end + 1).Trim() -split "\s+"
+    if ($end -lt 0 -or $fields.Count -lt 20) {
+        throw "invalid process stat record for $Id"
     }
-    catch {
-        $reason = $_.Exception.Message
+    $startTick = [uint64]$fields[19]
+    @{ ParentId = [int]$fields[1]; StartTime = $startTick; Exited = $fields[0] -in "Z", "X" }
+}
+
+if ($IsWindows) {
+    # Use the PID query behind PowerShell Parent, before its lookup can hide errors.
+    $parentQuery = [Microsoft.PowerShell.ProcessCodeMethods].GetMethod(
+        "GetParentPid", [Reflection.BindingFlags]"NonPublic, Static")
+}
+
+function Register-ProcessReadFailure {
+    param([System.Diagnostics.Process]$Process, [hashtable]$Unidentified, [string]$Reason)
+    try {
         if ($Process.HasExited -eq $true) {
             return
         }
-        try {
-            # The process can disappear after Get-Process returned its object.
-            $current = Find-ProcessById -Id $Process.Id
-            if ($null -eq $current -or $current.HasExited -eq $true) {
-                return
+        $current = Find-ProcessById -Id $Process.Id
+        if ($null -eq $current -or $current.HasExited -eq $true) {
+            return
+        }
+    }
+    catch {
+        $Reason += " | process lookup failed: $($_.Exception.Message)"
+    }
+    $Unidentified[$Process.Id] = $Reason
+}
+
+function Read-ProcessRecord {
+    param([System.Diagnostics.Process]$Process, [hashtable]$Unidentified,
+        [switch]$HoldHandle, [switch]$IncludeParent)
+    try {
+        if (-not $IsWindows) {
+            return Read-LinuxProcessRecord -Id $Process.Id
+        }
+        if ($HoldHandle -or $IncludeParent) {
+            # Hold the Windows process before reading either part of its identity.
+            $null = $Process.get_Handle()
+        }
+        $parentId = 0
+        if ($IncludeParent) {
+            # NtQueryInformationProcess reads the inherited PID through that handle.
+            $parentId = $parentQuery.Invoke($null, @($Process))
+            if ($parentId -eq -1) {
+                throw "NtQueryInformationProcess failed for $($Process.Id)"
             }
         }
-        catch {
-            $reason += " | process lookup failed: $($_.Exception.Message)"
-        }
-        $Unidentified[$Process.Id] = $reason
+        @{ ParentId = $parentId; StartTime = $Process.get_StartTime(); Exited = $Process.HasExited }
+    }
+    catch {
+        Register-ProcessReadFailure -Process $Process -Unidentified $Unidentified -Reason $_.Exception.Message
     }
 }
 
+function Add-AncestryCandidate {
+    param([hashtable]$ByParent, [int]$ParentId, [object]$Candidate)
+    if ($ParentId -le 0) {
+        return
+    }
+    if (-not $ByParent.ContainsKey($ParentId)) {
+        $ByParent[$ParentId] = [System.Collections.Generic.List[object]]::new()
+    }
+    $ByParent[$ParentId].Add($Candidate)
+}
+
 function Read-ProcessAncestry {
+    param([hashtable]$Unidentified)
     $table = @{}
     $byParent = @{}
     foreach ($candidate in Get-Process -ErrorAction Stop) {
-        $table[$candidate.Id] = $candidate
-        $parent = $candidate.Parent
-        if ($null -eq $parent) {
+        if ($IsWindows) {
+            $table[$candidate.Id] = $candidate
             continue
         }
-        # Parent lookup supplies the parent's start time as well as its ID.
-        $key = [ValueTuple[int, datetime]]::new($parent.Id, $parent.StartTime)
-        if (-not $byParent.ContainsKey($key)) {
-            $byParent[$key] = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
+        $record = Read-ProcessRecord -Process $candidate -Unidentified $Unidentified
+        if ($null -eq $record -or $record.Exited) {
+            continue
         }
-        $byParent[$key].Add($candidate)
+        $record.Process = $candidate
+        $table[$candidate.Id] = $record
+        Add-AncestryCandidate -ByParent $byParent -ParentId $record.ParentId -Candidate $record
+    }
+    if ($IsWindows) {
+        # Use the table as a shortlist. Opening full handles on unrelated system
+        # processes can fail. The walk validates each shortlisted child by handle.
+        $hints = Get-CimInstance -ClassName Win32_Process -Property ProcessId,ParentProcessId -OperationTimeoutSec 5
+        foreach ($hint in $hints) {
+            $candidate = $table[[int]$hint.ProcessId]
+            if ($null -ne $candidate) {
+                Add-AncestryCandidate -ByParent $byParent -ParentId $hint.ParentProcessId -Candidate $candidate
+            }
+        }
     }
     @{ Table = $table; ByParent = $byParent }
 }
@@ -111,41 +168,78 @@ function Get-LiveSeeds {
         if ($null -eq $current -or $null -eq $entry.StartTime) {
             continue
         }
-        $liveStart = Read-ProcessStartTime -Process $current -Unidentified $Unidentified
-        if ($null -ne $liveStart -and $liveStart -eq $entry.StartTime) {
-            $entry
+        if ($IsWindows) {
+            # The held process prevents reuse while we read the current object.
+            $current = Read-ProcessRecord -Process $current -Unidentified $Unidentified
+        }
+        $liveStart = $current.StartTime
+        if ($null -ne $liveStart -and $liveStart -eq $entry.StartTime -and -not $current.Exited) {
+            if ($IsWindows -or (Test-LinuxWalkParent -Entry $entry -Unidentified $Unidentified)) {
+                $entry
+            }
         }
     }
 }
 
-# Keep observed descendants after their parent exits. The exited parent cannot
-# lead to an orphan: the orphan names no parent on Windows and names its adopter
-# on Linux. Only identities still in this table read seed the walk.
-#
-# A descendant started and orphaned between reads can escape the stop. See
-# docs/development/ci.md for when to switch to a Windows job object.
+function Test-LinuxWalkParent {
+    param([object]$Entry, [hashtable]$Unidentified)
+    # A parent can recycle while the rest of the snapshot is being read.
+    $record = Read-ProcessRecord -Process $Entry.Process -Unidentified $Unidentified
+    $null -ne $record -and -not $record.Exited -and $record.StartTime -eq $Entry.StartTime
+}
+
+function Read-TreeChild {
+    param([object]$Candidate, [object]$Parent, [hashtable]$Seen, [hashtable]$Unidentified)
+    $child = $Candidate
+    if ($IsWindows) {
+        if ($Seen.ContainsKey($Candidate.Id)) {
+            return
+        }
+        $child = Read-ProcessRecord -Process $Candidate -Unidentified $Unidentified -IncludeParent
+        if ($null -ne $child) {
+            $child.Process = $Candidate
+        }
+    }
+    if ($null -ne $child -and -not $child.Exited -and
+        $child.ParentId -eq $Parent.Process.Id -and $child.StartTime -ge $Parent.StartTime) {
+        return $child
+    }
+    if ($IsWindows) {
+        $Candidate.Dispose()
+    }
+}
+
+# Retain observed descendants when their parent exits. During polling, only
+# live identities seed the walk. During a Windows stop, the held handles also
+# let exited members seed it because their children keep the original PPID.
 function Add-ProcessTree {
-    param([object]$Root, [hashtable]$Seen, [hashtable]$Unidentified)
-    $snapshot = Read-ProcessAncestry
-    $generation = @(Get-LiveSeeds -Table $snapshot.Table -Members (@($Root) + @($Seen.Values)) -Unidentified $Unidentified)
+    param([object]$Root, [hashtable]$Seen, [hashtable]$Unidentified, [switch]$IncludeExitedParents)
+    $snapshot = Read-ProcessAncestry -Unidentified $Unidentified
+    $members = @($Root) + @($Seen.Values)
+    $generation = if ($IncludeExitedParents) {
+        @($members.Where({ $null -ne $_.StartTime }))
+    } else {
+        @(Get-LiveSeeds -Table $snapshot.Table -Members $members -Unidentified $Unidentified)
+    }
     for ($depth = 0; $depth -lt 64 -and $generation.Count -gt 0; $depth++) {
         $next = @()
         foreach ($entry in $generation) {
-            $key = [ValueTuple[int, datetime]]::new($entry.Process.Id, $entry.StartTime)
-            foreach ($child in $snapshot.ByParent[$key]) {
-                if ($child.Id -eq $Root.Process.Id) {
+            foreach ($candidate in $snapshot.ByParent[$entry.Process.Id]) {
+                $child = Read-TreeChild -Candidate $candidate -Parent $entry -Seen $Seen -Unidentified $Unidentified
+                if ($null -eq $child -or $child.Process.Id -eq $Root.Process.Id -or
+                    $child.StartTime -eq $Seen[$child.Process.Id].StartTime) {
                     continue
                 }
-                $startTime = Read-ProcessStartTime -Process $child -Unidentified $Unidentified -HoldHandle
-                if ($null -eq $startTime -or $startTime -eq $Seen[$child.Id].StartTime) {
-                    continue
+                $Seen[$child.Process.Id] = $child
+                if ($IsWindows -or (Test-LinuxWalkParent -Entry $child -Unidentified $Unidentified)) {
+                    $next += $child
                 }
-                $member = [pscustomobject]@{ Process = $child; StartTime = $startTime }
-                $Seen[$child.Id] = $member
-                $next += $member
             }
         }
         $generation = $next
+    }
+    if ($generation.Count -gt 0) {
+        throw "vcpkg process ancestry exceeded 64 levels"
     }
 }
 
@@ -187,65 +281,129 @@ function Test-ProcessIdentity {
     if ($null -eq $current) {
         return $false
     }
-    $startTime = Read-ProcessStartTime -Process $current -Unidentified $Unidentified
-    $null -ne $startTime -and $startTime -eq $Entry.StartTime
+    $record = Read-ProcessRecord -Process $current -Unidentified $Unidentified
+    $null -ne $record -and $record.StartTime -eq $Entry.StartTime
 }
 
 function Wait-StoppedMembers {
-    param([object[]]$Members, [int]$Seconds, [System.Collections.Generic.List[string]]$Errors)
-    $clock = [System.Diagnostics.Stopwatch]::StartNew()
+    param([object[]]$Members, [int]$Seconds, [System.Diagnostics.Stopwatch]$Clock,
+        [hashtable]$Unidentified, [hashtable]$KillFailures,
+        [System.Collections.Generic.List[string]]$Errors)
     $running = @()
-    foreach ($member in $Members) {
+    foreach ($entry in $Members) {
+        $member = $entry.Process
+        $exited = $false
         try {
             $left = [Math]::Max(0, $Seconds * 1000 - $clock.ElapsedMilliseconds)
-            if (-not $member.WaitForExit([int]$left)) {
+            $exited = $member.WaitForExit([int]$left)
+            if (-not $IsWindows) {
+                # The .NET wait tracks a PID. Check the observed identity's exit.
+                $record = Read-ProcessRecord -Process $member -Unidentified $Unidentified
+                $exited = $null -eq $record -or $record.Exited -or $record.StartTime -ne $entry.StartTime
+            }
+            if (-not $exited) {
                 $running += $member.Id
             }
         }
         catch {
             $Errors.Add("could not wait for vcpkg process $($member.Id): $($_.Exception.Message)")
         }
+        if (-not $exited -and $KillFailures.ContainsKey($member)) {
+            $Errors.Add($KillFailures[$member])
+        }
     }
     if ($running.Count -gt 0) {
-        $Errors.Add("process(es) $($running -join ', ') of vcpkg still ran $Seconds s after the stop")
+        $Errors.Add("process(es) $($running -join ", ") of vcpkg still ran $Seconds s after the stop")
     }
+}
+
+function Stop-Members {
+    param([object[]]$Members, [hashtable]$Unidentified, [hashtable]$Stop,
+        [int]$Seconds, [System.Diagnostics.Stopwatch]$Clock)
+    foreach ($entry in $Members) {
+        $member = $entry.Process
+        $key = [ValueTuple[int, object]]::new($member.Id, $entry.StartTime)
+        if (-not $Stop.Checked.Add($key)) {
+            continue
+        }
+        try {
+            if ($IsWindows -and $null -ne $entry.StartTime) {
+                $Stop.Waiting.Add($entry)
+            }
+            if (-not (Test-ProcessIdentity -Entry $entry -Unidentified $Unidentified)) {
+                continue
+            }
+            if (-not $IsWindows) {
+                $Stop.Waiting.Add($entry)
+            }
+            if ($null -ne $Clock -and $Clock.ElapsedMilliseconds -ge $Seconds * 1000) {
+                continue
+            }
+            # Windows holds the native handle. Linux still signals by PID, so
+            # reuse between the recheck and kill is possible. pidfd_open and
+            # pidfd_send_signal would need native interop compiled by Add-Type.
+            # Production runs on Windows, where the handle already blocks reuse.
+            $member.Kill($true)
+        }
+        catch [System.ComponentModel.Win32Exception] {
+            $Stop.KillFailures[$member] = "could not stop vcpkg process $($member.Id): $($_.Exception.Message)"
+        }
+        catch {
+            # AggregateException can describe an unobserved child. Exit of the
+            # process we called Kill on does not verify that child has exited.
+            $Stop.Errors.Add("could not stop vcpkg process $($member.Id): $($_.Exception.Message)")
+        }
+    }
+}
+
+function Stop-NewMembers {
+    param([object]$Root, [hashtable]$Seen, [hashtable]$Unidentified,
+        [int]$Seconds, [System.Diagnostics.Stopwatch]$Clock, [hashtable]$Stop)
+    # Linux Kill(true) makes a best-effort SIGSTOP, lists children, sends
+    # SIGKILL, then recurses through the list. It does not wait for exit.
+    # This scan can find late children of still-live held identities. Orphans
+    # are reparented on Linux and cannot be recovered through their old PPID.
+    for ($pass = 0; $pass -lt 64 -and $Clock.ElapsedMilliseconds -lt $Seconds * 1000; $pass++) {
+        $checked = $Stop.Checked.Count
+        $scanFailed = $false
+        try {
+            Add-ProcessTree -Root $Root -Seen $Seen -Unidentified $Unidentified -IncludeExitedParents:$IsWindows
+        }
+        catch {
+            $Stop.Errors.Add("post-kill process table read failed: $($_.Exception.Message)")
+            $scanFailed = $true
+        }
+        Stop-Members -Members @($Seen.Values) -Unidentified $Unidentified -Stop $Stop -Clock $Clock -Seconds $Seconds
+        if ($scanFailed -or $Stop.Checked.Count -eq $checked) {
+            return
+        }
+    }
+    $Stop.Errors.Add("vcpkg process tree did not settle within the stop scan limit or $Seconds s")
 }
 
 function Stop-ProcessTree {
     param([object]$Root, [hashtable]$Seen, [hashtable]$Unidentified, [int]$Seconds)
-    $errors = [System.Collections.Generic.List[string]]::new()
+    $stop = @{
+        Errors = [System.Collections.Generic.List[string]]::new()
+        Waiting = [System.Collections.Generic.List[object]]::new()
+        Checked = [System.Collections.Generic.HashSet[ValueTuple[int, object]]]::new()
+        KillFailures = @{}
+    }
     try {
-        Add-ProcessTree -Root $Root -Seen $Seen -Unidentified $Unidentified
+        Add-ProcessTree -Root $Root -Seen $Seen -Unidentified $Unidentified -IncludeExitedParents:$IsWindows
     }
     catch {
-        $errors.Add("final process table read failed: $($_.Exception.Message)")
+        $stop.Errors.Add("final process table read failed: $($_.Exception.Message)")
     }
-    $waiting = @()
-    foreach ($entry in @($Root) + @($Seen.Values)) {
-        $member = $entry.Process
-        try {
-            if (-not (Test-ProcessIdentity -Entry $entry -Unidentified $Unidentified)) {
-                continue
-            }
-            $waiting += $member
-            # Kill($true) reaches children started since the read. The held native
-            # handle prevents PID reuse on Windows. Unix can recycle the ID
-            # between the fresh identity check and the kill.
-            $member.Kill($true)
-        }
-        catch [System.ComponentModel.Win32Exception], [System.AggregateException] {
-            Write-Warning "stopping process $($member.Id) of vcpkg raised: $($_.Exception.Message)"
-        }
-        catch {
-            $errors.Add("could not stop vcpkg process $($member.Id): $($_.Exception.Message)")
-        }
-    }
-    Wait-StoppedMembers -Members $waiting -Seconds $Seconds -Errors $errors
+    Stop-Members -Members (@($Root) + @($Seen.Values)) -Unidentified $Unidentified -Stop $stop
+    $clock = [System.Diagnostics.Stopwatch]::StartNew()
+    Stop-NewMembers -Root $Root -Seen $Seen -Unidentified $Unidentified -Seconds $Seconds -Clock $clock -Stop $stop
+    Wait-StoppedMembers -Members $stop.Waiting.ToArray() -Seconds $Seconds -Clock $clock -Unidentified $Unidentified -KillFailures $stop.KillFailures -Errors $stop.Errors
     foreach ($id in $Unidentified.Keys) {
-        $errors.Add("could not verify identity of vcpkg process ${id}: $($Unidentified[$id])")
+        $stop.Errors.Add("could not verify identity of vcpkg process ${id}: $($Unidentified[$id])")
     }
-    if ($errors.Count -gt 0) {
-        throw ($errors -join ' | ')
+    if ($stop.Errors.Count -gt 0) {
+        throw ($stop.Errors -join " | ")
     }
 }
 
@@ -261,8 +419,8 @@ for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
     $process = Start-Process -FilePath $vcpkg -ArgumentList $arguments -NoNewWindow -PassThru
     $seen = @{}
     $unidentified = @{}
-    $rootStart = Read-ProcessStartTime -Process $process -Unidentified $unidentified -HoldHandle
-    $root = [pscustomobject]@{ Process = $process; StartTime = $rootStart }
+    $rootRecord = Read-ProcessRecord -Process $process -Unidentified $unidentified -HoldHandle
+    $root = [pscustomobject]@{ Process = $process; StartTime = $rootRecord.StartTime }
     $exited = $false
     $waitError = $null
     $stopError = $null
@@ -336,7 +494,11 @@ $staticLibs = & $pkgconf --static --libs zimg
 if ($LASTEXITCODE -ne 0 -or "$staticLibs" -match 'stdc\+\+') {
     throw "zimg.pc still asks a static link for libstdc++: $staticLibs"
 }
-Write-Host "zimg $(& $pkgconf --modversion zimg) through $pkgconf"
+$version = & $pkgconf --modversion zimg
+if ($LASTEXITCODE -ne 0) {
+    throw "$pkgconf could not report the zimg version (exit $LASTEXITCODE)"
+}
+Write-Host "zimg $version through $pkgconf"
 
 Add-Content -Path $env:GITHUB_ENV -Value "PKG_CONFIG=$pkgconf"
 Add-Content -Path $env:GITHUB_ENV -Value "PKG_CONFIG_PATH=$searchPath"

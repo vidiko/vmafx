@@ -1265,21 +1265,28 @@ attempts exit promptly and cleanup finishes promptly.
 
 While an attempt runs, the script waits up to 2 seconds between reads of the
 process table. The time between observations also includes the time to read
-and walk the table. The script keeps a handle and a start time for each
-descendant it observes, including those whose parent later exits. Only a
-process with the same ID and start time in the current read can lead the walk
-to more descendants. An orphan names no parent on Windows and names its
-adopter on Linux.
+and walk the table. On Windows, the script holds a process handle before
+reading its parent ID and creation time. `NtQueryInformationProcess` reads
+the parent ID through that handle, which prevents PID reuse. On Linux, one
+`/proc/<pid>/stat` record supplies both the parent ID and the start tick. The
+walk rejects children older than their claimed parent. Polls expand only
+from live identities and retain observed descendants if their parent exits.
 
 The script reads the table once more at the stop and checks each identity
-again before killing the process and its descendants. After issuing the
-kills, it waits up to `-StopSeconds` in all (default 60) on a monotonic clock.
-If a process still runs at the end of that allowance or an identity cannot be
-verified, the step fails with the affected process IDs. A failed poll or final
-read still triggers cleanup of the root and the known descendants, then fails
-the step with the read error. A `Win32Exception` or `AggregateException` from
-a kill is printed as a warning, and the wait determines whether the process
-has exited. Other cleanup errors accompany the attempt's reason.
+again before killing the process and its descendants. After the initial
+kills, it scans up to 64 times for newly visible descendants, stopping again
+when it finds them and retaining each for the wait. Windows children retain
+the parent ID after its process exits, so held parent handles still anchor
+the scan. The scans, additional kills, and waits use one monotonic
+`-StopSeconds` allowance (default 60).
+
+A failed poll or final read still triggers cleanup of known processes.
+Scan errors, unverified identities, and processes still running after the
+allowance fail the step without retrying. The step reports affected process
+IDs where available. A `Win32Exception` fails cleanup if the target's exit
+cannot be confirmed. An `AggregateException` can include a child the script
+never observed, so the step fails even if the original target exits. Other
+cleanup errors accompany the attempt's reason.
 
 `vcpkg` can finish on its own between the timed wait and the stop. After
 cleanup, exit code 0 counts as a complete install. A stopped process reports
@@ -1288,12 +1295,15 @@ vcpkg writes each download to a part file named after its process ID and renames
 it only once it is complete, so a stopped attempt leaves nothing that the next
 one reads.
 
-A descendant started and orphaned between two observations can escape the
-stop. The retry can then run alongside it, or the job can end with it still
-running. Unix also allows PID reuse between the final identity check and the
-kill. On Windows, the held native handle keeps the ID from reuse.
-One read of the process table took 120 to 135 ms over about 1,360 processes
-on a Linux workstation. Its cost on a Windows runner is unmeasured.
+On Linux, .NET's tree kill requests a best-effort `SIGSTOP`, lists children,
+sends `SIGKILL`, and repeats for the listed children without waiting for
+exit. The post-kill scan can find late children of members that are still
+live. It cannot trace an orphan back through the old parent ID after the
+kernel reparents it. Linux still signals by PID, so the ID can be reused
+between the fresh identity check and the kill. The `pidfd_open` and
+`pidfd_send_signal` calls would require runtime native interop through
+`Add-Type`. Production runs on Windows, where the handle blocks reuse.
+Scan cost for the revised implementation is unmeasured on Windows.
 
 The default is 1.66 times the slowest healthy install measured, 541 seconds
 (`Windows MSVC+SYCL` in `libvmaf-build-matrix.yml`), over the 31 Windows jobs of
@@ -1321,9 +1331,10 @@ minutes. The job limits stay the outer bound.
 
 ### When to use a Windows job object
 
-If a job log shows a process that escaped the stop, start each attempt inside
-a Windows job object and stop the job. The job object tracks descendants from
-the start of the attempt.
+A descendant can escape if it starts and loses an unobserved parent between
+scans. If a job log shows an escaped process, start each attempt in a Windows
+job object and stop the job. The job object tracks descendants from the start
+of the attempt.
 
 ### Tests for the attempt limit
 
@@ -1343,9 +1354,8 @@ of an earlier call still running, so a retry next to a live download fails.
 - A healthy install runs once and exports `PKG_CONFIG` and `PKG_CONFIG_PATH`.
 - Bounds outside their range are refused by parameter name, and bounds at the
   edge of their range are accepted.
-- A stop that raises `Win32Exception` or `AggregateException` is a warning, one
-  that leaves a process running fails the step naming it, and one that raises
-  any other error fails the step.
+- A stop that raises `Win32Exception` permits a retry after the target exits.
+  An incomplete tree kill or a process still running fails the step.
 - An install that finishes before the stop runs once and counts.
 
 Each of these mutants is caught:
@@ -1361,6 +1371,11 @@ Each of these mutants is caught:
 - a stop that ignores the exit code tries a finished install again and fails;
 - an install without the triplet on `pkgconf` fails at the stand-in;
 - a recycled PID used to seed ancestry causes the stop to reach an unrelated child;
+- a split candidate read joins an old parent ID to a replacement's start tick;
+- dropping a parent lookup error lets the attempt retry;
+- dropping the post-kill scan omits a late child from the wait;
+- treating an aggregate tree kill error as a warning lets the attempt retry;
+- ignoring the pkgconf version command status exports paths on failure;
 - a missing identity check before a kill allows it to reach a replacement process;
 - aborting on a process-table read error leaves the root and its children running;
 - forgetting an unidentified descendant allows a retry;
