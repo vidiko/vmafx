@@ -62,6 +62,51 @@ def run_git_with_trace2_defaults(
     return result
 
 
+class Latin1FilesystemEncoder:
+    """Simulate Latin-1 encoding for the checker while forwarding other OS calls."""
+
+    @staticmethod
+    def fsencode(name: str) -> bytes:
+        """Encode a checker path using Latin-1 instead of the host filesystem encoding."""
+        return name.encode("latin-1", "surrogateescape")
+
+    def __getattr__(self, name: str) -> Any:
+        """Forward other attributes to the host OS module."""
+        return getattr(os, name)
+
+
+class TrackedPathTests(unittest.TestCase):
+    def test_windows_ambiguous_tracked_paths_are_refused(self) -> None:
+        """Check Git index spellings without creating host-dependent filenames."""
+        checker = load_checker()
+        for raw_path, expected in (
+            (b"core/src/a\\b.c", None),
+            (b"c:core/a.c", None),
+            (b"core/a.c:s", None),
+            (b"core/a.c.", None),
+            (b"core/a.c ", None),
+            (b"core/nul.c", None),
+            (b"core/src/a.c", "core/src/a.c"),
+        ):
+            result = subprocess.CompletedProcess(
+                ["git", "ls-files", "-z"], 0, stdout=raw_path + b"\0", stderr=b""
+            )
+            with (
+                self.subTest(raw_path=raw_path),
+                patch.object(checker, "git_result", return_value=result),
+            ):
+                if expected is not None:
+                    self.assertEqual(checker.tracked_paths(ROOT), [expected])
+                    continue
+                with self.assertRaises(checker.GateError) as raised:
+                    checker.tracked_paths(ROOT)
+                self.assertEqual(
+                    str(raised.exception),
+                    "git ls-files -z returned a tracked path that Windows would read as "
+                    f"a different path: {raw_path!r}",
+                )
+
+
 class SourceAdrCitationTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -207,11 +252,13 @@ class SourceAdrCitationTests(unittest.TestCase):
         self.write(os.fsdecode(raw_path), "/* fixture */\n")
         self.run_git("add", ".")
         checker = load_checker()
+        original_fsencode = os.fsencode
         with (
             patch.dict(os.environ, fixture_git_env(), clear=True),
-            patch.object(os, "fsencode", lambda name: name.encode("latin-1", "surrogateescape")),
+            patch.object(checker, "os", Latin1FilesystemEncoder()),
             self.assertRaises(checker.GateError) as raised,
         ):
+            self.assertIs(os.fsencode, original_fsencode)
             checker.tracked_paths(self.repo)
 
         self.assertEqual(

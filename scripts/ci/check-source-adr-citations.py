@@ -19,13 +19,14 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import ntpath
 import os
 import re
 import shutil
 import sys
 import tempfile
 from collections import Counter, defaultdict
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Iterable, Literal, overload
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -169,6 +170,16 @@ def run_git(root: Path, args: list[str]) -> str:
     return proc.stdout
 
 
+def is_ambiguous_on_windows(value: str, posix_path: PurePosixPath) -> bool:
+    """Whether Windows can interpret the tracked name as a different path or device."""
+    windows_path = PureWindowsPath(value)
+    return (
+        windows_path.parts != posix_path.parts
+        or windows_path.anchor != ""
+        or ntpath.isreserved(value)
+    )
+
+
 def tracked_paths(root: Path) -> list[str]:
     """Return normalized UTF-8 tracked paths from Git, rejecting unsafe names."""
     args = ["ls-files", "-z"]
@@ -188,6 +199,11 @@ def tracked_paths(root: Path) -> list[str]:
         path = PurePosixPath(value)
         if path.is_absolute() or ".." in path.parts:
             raise GateError(f"git returned unsafe tracked path: {value!r}")
+        if is_ambiguous_on_windows(value, path):
+            raise GateError(
+                "git ls-files -z returned a tracked path that Windows would read as "
+                f"a different path: {raw_path!r}"
+            )
         encoding_error: UnicodeEncodeError | None = None
         try:
             matches_filesystem = os.fsencode(value) == raw_path
