@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import errno
 import importlib.util
 import json
 import os
@@ -168,6 +169,38 @@ class SourceAdrCitationTests(unittest.TestCase):
         result = self.run_checker()
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("ADR-0099", result.stdout)
+
+    def assert_invalid_utf8_tracked_path_is_refused(self, *, decoy: bool) -> None:
+        """Track an invalid UTF-8 name and require a diagnostic naming its bytes."""
+        if sys.getfilesystemencodeerrors() != "surrogateescape":
+            self.skipTest("filesystem encoding cannot address a filename containing byte 0xff")
+        relative = b"core/src/x\xff.c"
+        try:
+            self.write(os.fsdecode(relative), f"/* see ADR-{1:04d} */\n")
+        except OSError as exc:
+            if exc.errno not in {errno.EILSEQ, errno.EINVAL}:
+                raise
+            self.skipTest(f"filesystem refused filename {relative!r}: {exc.strerror}")
+        self.write_adr("0002-decoy.md")
+        self.registry()
+        if decoy:
+            self.write("core/src/x\ufffd.c", f"/* see ADR-{2:04d} */\n")
+
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual(
+            result.stdout,
+            "check-source-adr-citations: ERROR: git ls-files -z returned a tracked path "
+            f"that is not valid UTF-8: {relative!r}\n",
+        )
+
+    def test_invalid_utf8_tracked_path_is_refused(self) -> None:
+        """An invalid name produces the gate's error even without a similarly named file."""
+        self.assert_invalid_utf8_tracked_path_is_refused(decoy=False)
+
+    def test_invalid_utf8_tracked_path_is_refused_with_untracked_decoy(self) -> None:
+        """An untracked replacement-character name cannot supply a valid citation."""
+        self.assert_invalid_utf8_tracked_path_is_refused(decoy=True)
 
     def test_governed_superseded_identity_passes(self) -> None:
         self.write_adr("0043-successor.md")

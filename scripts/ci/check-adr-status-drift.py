@@ -97,7 +97,7 @@ def git_diagnostic(stderr: str | bytes | None) -> str:
 
 
 def run_git(repo: Path, *args: str) -> str:
-    """Return the output of one git command in repo, without a caller's repository variables."""
+    """Return UTF-8 output on success and preserve Git failure diagnostics."""
     env = {k: v for k, v in os.environ.items() if k not in FOREIGN_GIT_ENV}
     operation = f"git {' '.join(args)}"
     try:
@@ -106,8 +106,6 @@ def run_git(repo: Path, *args: str) -> str:
             allowed_executables=("git",),
             env=env,
             capture_output=True,
-            text=True,
-            encoding="utf-8",
             check=True,
             timeout_seconds=GIT_TIMEOUT_S,
             max_output_bytes=GIT_MAX_OUTPUT_BYTES,
@@ -127,7 +125,10 @@ def run_git(repo: Path, *args: str) -> str:
         ) from exc
     except (CommandValidationError, OSError, UnicodeError) as exc:
         raise GitOperationError(f"{operation} failed: {git_diagnostic(str(exc))}") from exc
-    return result.stdout
+    try:
+        return result.stdout.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise GitOperationError(f"{operation} returned non-UTF-8 output: {exc}") from exc
 
 
 def require_full_history(repo: Path) -> None:

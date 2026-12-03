@@ -265,6 +265,40 @@ class StatusDriftTests(unittest.TestCase):
             "fatal: ambiguous argument 'missing-ref'",
         )
 
+    @unittest.skipUnless(
+        sys.getfilesystemencodeerrors() == "surrogateescape",
+        "requires surrogateescape to pass an invalid UTF-8 byte in argv",
+    )
+    def test_git_failure_keeps_exit_status_with_invalid_utf8(self) -> None:
+        """Invalid bytes in a real Git failure leave the exit status visible."""
+        self.commit("chore: one commit", 20)
+        with self.assertRaises(CHECKER.GitOperationError) as caught:
+            CHECKER.run_git(self.repo, "show", "\udcff")
+        message = str(caught.exception)
+        self.assertTrue(message.startswith("git show \udcff failed (exit 128): "), repr(message))
+        self.assertIn("\ufffd", message)
+
+    def test_invalid_utf8_in_successful_git_output_is_refused(self) -> None:
+        """Reject non-UTF-8 stdout from a successful Git operation before parsing."""
+        (self.repo / "payload.txt").write_bytes(b"\xff")
+        self.git("add", "payload.txt")
+        with self.assertRaisesRegex(
+            CHECKER.GitOperationError, "git show :payload.txt returned non-UTF-8 output"
+        ):
+            CHECKER.run_git(self.repo, "show", ":payload.txt")
+
+    def test_git_output_limit_survives_truncated_utf8(self) -> None:
+        """A capture limit inside a UTF-8 character still reports the limit."""
+        (self.repo / "payload.txt").write_bytes("é".encode("utf-8"))
+        self.git("add", "payload.txt")
+        with (
+            patch.object(CHECKER, "GIT_MAX_OUTPUT_BYTES", 1),
+            self.assertRaisesRegex(
+                CHECKER.GitOperationError, "git show :payload.txt exceeded 1 captured bytes"
+            ),
+        ):
+            CHECKER.run_git(self.repo, "show", ":payload.txt")
+
     def test_non_repository_reports_git_diagnostic(self) -> None:
         """A directory outside Git fails while checking for shallow history."""
         holder = tempfile.TemporaryDirectory()

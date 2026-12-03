@@ -26,13 +26,15 @@ import sys
 import tempfile
 from collections import Counter, defaultdict
 from pathlib import Path, PurePosixPath
-from typing import Any, Iterable
+from typing import Any, Iterable, Literal, overload
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from scripts.lib.safe_subprocess import (  # noqa: E402
+    BinaryCommandResult,
     CommandOutputLimitExceeded,
+    CommandResult,
     CommandTimedOut,
     CommandValidationError,
     TextCommandResult,
@@ -115,7 +117,15 @@ def git_diagnostic(output: str | bytes | None) -> str:
     return " ".join(detail.split()) or "no diagnostic"
 
 
-def git_result(root: Path, args: list[str]) -> TextCommandResult:
+@overload
+def git_result(root: Path, args: list[str], *, text: Literal[True] = True) -> TextCommandResult: ...
+
+
+@overload
+def git_result(root: Path, args: list[str], *, text: Literal[False]) -> BinaryCommandResult: ...
+
+
+def git_result(root: Path, args: list[str], *, text: bool = True) -> CommandResult:
     """Run Git with the alias guard, dropping trace variables and disabling Trace2 targets."""
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_TRACE")}
     env.update(GIT_TRACE2="0", GIT_TRACE2_EVENT="0", GIT_TRACE2_PERF="0")
@@ -127,7 +137,7 @@ def git_result(root: Path, args: list[str]) -> TextCommandResult:
             cwd=root,
             env=env,
             capture_output=True,
-            text=True,
+            text=text,
             encoding="utf-8",
             errors="replace",
             check=False,
@@ -145,7 +155,7 @@ def git_result(root: Path, args: list[str]) -> TextCommandResult:
         raise GateError(f"{operation} failed: {exc}") from exc
 
 
-def git_failure(args: list[str], proc: TextCommandResult) -> GateError:
+def git_failure(args: list[str], proc: CommandResult) -> GateError:
     """Describe a failed Git operation using its captured diagnostic."""
     detail = git_diagnostic(proc.stderr if proc.stderr.strip() else proc.stdout)
     return GateError(f"git {' '.join(args)} failed (exit {proc.returncode}): {detail}")
@@ -160,12 +170,21 @@ def run_git(root: Path, args: list[str]) -> str:
 
 
 def tracked_paths(root: Path) -> list[str]:
-    """Return normalized tracked paths from Git, rejecting unsafe names."""
-    raw = run_git(root, ["ls-files", "-z"])
+    """Return normalized UTF-8 tracked paths from Git, rejecting unsafe names."""
+    args = ["ls-files", "-z"]
+    proc = git_result(root, args, text=False)
+    if proc.returncode != 0:
+        raise git_failure(args, proc)
     paths: list[str] = []
-    for value in raw.split("\0"):
-        if not value:
+    for raw_path in proc.stdout.split(b"\0"):
+        if not raw_path:
             continue
+        try:
+            value = raw_path.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise GateError(
+                f"git ls-files -z returned a tracked path that is not valid UTF-8: {raw_path!r}"
+            ) from exc
         path = PurePosixPath(value)
         if path.is_absolute() or ".." in path.parts:
             raise GateError(f"git returned unsafe tracked path: {value!r}")
