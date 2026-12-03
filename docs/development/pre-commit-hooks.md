@@ -208,10 +208,12 @@ hooks with no configured or manifest stages run at every stage. Besides
 `mixed-line-ending`, `detect-private-key` and `check-old-org-refs` on the
 message file. `check-merge-conflict` reports markers only during a merge or
 rebase. With `--fix=lf`, `mixed-line-ending` rewrites CRLF or CR endings to LF
-and fails that invocation, stopping the commit once. The rewritten message
-passes this check on retry. `scripts/githooks/tests/test_commit_msg_stage.py`
-pins the inventory and keeps `check-adr-status-drift` and
-`check-source-adr-citations` off `commit-msg`.
+in the message file Git passed to the hook and fails that invocation. Git
+aborts without committing the rewritten message. A retry with `git commit -F`
+reads the unchanged source file and fails again. Convert the source file to LF
+first, for example with `sed -i 's/\r$//' <file>`.
+`scripts/githooks/tests/test_commit_msg_stage.py` pins the inventory and keeps
+`check-adr-status-drift` and `check-source-adr-citations` off `commit-msg`.
 
 The drift check refuses every shallow clone before reading any commits. This
 includes the depth-1 clone in which a squash judge runs

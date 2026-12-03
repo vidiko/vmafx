@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import os
 import re
 import shutil
 import sys
@@ -95,19 +96,31 @@ MIN_RETIREMENT_REASON_LENGTH = 20
 MIN_FIXTURE_REASON_LENGTH = 12
 GIT = shutil.which("git") or "/usr/bin/git"
 GIT_TIMEOUT_S = 60
+GIT_DIAGNOSTIC_LIMIT = 2_000
 
 
 class GateError(RuntimeError):
     """A deterministic repository or registry contract failure."""
 
 
+def git_diagnostic(output: str | bytes | None) -> str:
+    """Return a bounded, single-line Git diagnostic."""
+    detail = (output or "")[:GIT_DIAGNOSTIC_LIMIT]
+    if isinstance(detail, bytes):
+        detail = detail.decode("utf-8", errors="replace")
+    return " ".join(detail.split()) or "no diagnostic"
+
+
 def git_result(root: Path, args: list[str]) -> TextCommandResult:
-    """Run the fixed Git binary with the alias guard and capture its result."""
+    """Run Git with the alias guard and keep caller traces out of its diagnostics."""
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_TRACE")}
+    operation = f"git {' '.join(args)}"
     try:
         return run_command(
             [GIT, "-c", "alias.ls-files=", *args],
             allowed_executables=(GIT,),
             cwd=root,
+            env=env,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -115,14 +128,20 @@ def git_result(root: Path, args: list[str]) -> TextCommandResult:
             timeout_seconds=GIT_TIMEOUT_S,
         )
     except CommandTimedOut as exc:
-        raise GateError(f"git {' '.join(args)} timed out after {GIT_TIMEOUT_S}s") from exc
-    except (CommandOutputLimitExceeded, CommandValidationError, OSError, UnicodeError) as exc:
-        raise GateError(f"git {' '.join(args)} failed: {exc}") from exc
+        raise GateError(
+            f"{operation} timed out after {exc.timeout_seconds:g}s: {git_diagnostic(exc.stderr)}"
+        ) from exc
+    except CommandOutputLimitExceeded as exc:
+        raise GateError(
+            f"{operation} exceeded {exc.max_output_bytes} captured bytes: {git_diagnostic(exc.stderr)}"
+        ) from exc
+    except (CommandValidationError, OSError, UnicodeError) as exc:
+        raise GateError(f"{operation} failed: {exc}") from exc
 
 
 def git_failure(args: list[str], proc: TextCommandResult) -> GateError:
     """Describe a failed Git operation using its captured diagnostic."""
-    detail = proc.stderr.strip() or proc.stdout.strip() or "no diagnostic"
+    detail = git_diagnostic(proc.stderr if proc.stderr.strip() else proc.stdout)
     return GateError(f"git {' '.join(args)} failed (exit {proc.returncode}): {detail}")
 
 

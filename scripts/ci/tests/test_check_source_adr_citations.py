@@ -19,7 +19,11 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from scripts.lib.safe_subprocess import CommandTimedOut, TextCommandResult
+from scripts.lib.safe_subprocess import (
+    CommandOutputLimitExceeded,
+    CommandTimedOut,
+    TextCommandResult,
+)
 from scripts.lib.safe_subprocess import run as run_command
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -204,19 +208,72 @@ class SourceAdrCitationTests(unittest.TestCase):
         self.assertNotIn("fatal:", result.stdout)
         self.assertNotIn("--unshallow", result.stdout)
 
+    def test_retirement_lookup_finds_commit_with_git_tracing_enabled(self) -> None:
+        """Caller tracing does not interfere with a successful Git lookup."""
+        checker = load_checker()
+        commit = self.commit()
+        env = {**fixture_git_env(), "GIT_TRACE": "1", "GIT_TRACE2_EVENT": "1"}
+        with patch.dict(os.environ, env, clear=True):
+            self.assertEqual(
+                checker.validate_retirement_commits(self.repo, [commit], RETIREMENT_LABEL),
+                [commit],
+            )
+
+    def test_retirement_lookup_reports_absent_commit_with_git_tracing_enabled(self) -> None:
+        """Caller tracing does not mask an absent commit in full history."""
+        checker = load_checker()
+        self.commit()
+        env = {**fixture_git_env(), "GIT_TRACE": "1", "GIT_TRACE2_EVENT": "1"}
+        with (
+            patch.dict(os.environ, env, clear=True),
+            self.assertRaisesRegex(checker.GateError, "which the full history does not hold"),
+        ):
+            checker.validate_retirement_commits(self.repo, ["1" * 40], RETIREMENT_LABEL)
+
     def test_retirement_lookup_failure_keeps_git_diagnostic(self) -> None:
-        """A diagnostic or timeout from Git is a lookup error even in a shallow clone."""
+        """A Git failure reports the operation and its bounded, one-line diagnostic."""
         checker = load_checker()
         commit = "1" * 40
         argv = (GIT,)
         shallow = TextCommandResult(argv, 0, "true\n", "")
-        for failure, diagnostic in (
-            (TextCommandResult(argv, 128, "", "fatal: broken object store"), "exit 128"),
-            (TextCommandResult(argv, 1, "", "error: broken object store"), "exit 1"),
-            (TextCommandResult(argv, 0, commit, "error: broken object store"), "exit 0"),
-            (CommandTimedOut(argv, GIT_TIMEOUT_S, None, None), "timed out"),
+        for failure, status, diagnostic in (
+            (
+                TextCommandResult(argv, 128, "", "fatal: broken object store"),
+                "failed (exit 128)",
+                "fatal: broken object store",
+            ),
+            (
+                TextCommandResult(argv, 1, "", "error: broken object store"),
+                "failed (exit 1)",
+                "error: broken object store",
+            ),
+            (
+                TextCommandResult(argv, 0, commit, "error: broken object store"),
+                "failed (exit 0)",
+                "error: broken object store",
+            ),
+            (
+                CommandTimedOut(argv, 3, None, "fatal: stalled\n  reading objects"),
+                "timed out after 3s",
+                "fatal: stalled reading objects",
+            ),
+            (
+                CommandOutputLimitExceeded(argv, 4096, None, b"fatal: \xff\n too much output"),
+                "exceeded 4096 captured bytes",
+                "fatal: \ufffd too much output",
+            ),
+            (
+                CommandOutputLimitExceeded(argv, 4096, None, b"x" * 2001),
+                "exceeded 4096 captured bytes",
+                "x" * 2000,
+            ),
+            (
+                CommandTimedOut(argv, GIT_TIMEOUT_S, None, None),
+                f"timed out after {GIT_TIMEOUT_S}s",
+                "no diagnostic",
+            ),
         ):
-            with self.subTest(diagnostic=diagnostic):
+            with self.subTest(status=status, diagnostic=diagnostic[:50]):
                 with (
                     patch.object(checker, "run_command", side_effect=[failure, shallow]) as run,
                     self.assertRaises(checker.GateError) as caught,
@@ -225,9 +282,7 @@ class SourceAdrCitationTests(unittest.TestCase):
                 message = str(caught.exception)
                 self.assertIn(f"{RETIREMENT_LABEL} cites commit {commit}", message)
                 self.assertIn(f"git rev-parse --verify --quiet {commit}^{{commit}}", message)
-                self.assertIn(diagnostic, message)
-                if isinstance(failure, TextCommandResult):
-                    self.assertIn(failure.stderr, message)
+                self.assertTrue(message.endswith(f"{status}: {diagnostic}"), message)
                 self.assertNotIn("does not hold", message)
                 self.assertNotIn("--unshallow", message)
                 run.assert_called_once()

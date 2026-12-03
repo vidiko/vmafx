@@ -65,6 +65,9 @@ class StatusDriftTests(unittest.TestCase):
             GIT_COMMITTER_NAME="t",
             GIT_COMMITTER_EMAIL="t@example.invalid",
         )
+        fixture_environment = patch.dict(os.environ, self.env, clear=True)
+        fixture_environment.start()
+        self.addCleanup(fixture_environment.stop)
         self.git("init", "-q", "-b", "master")
         (self.repo / "docs" / "adr").mkdir(parents=True)
 
@@ -217,30 +220,26 @@ class StatusDriftTests(unittest.TestCase):
         return implementing_commit
 
     def test_shallow_clone_is_refused_by_name(self) -> None:
-        with patch.dict(os.environ, self.env, clear=True):
-            implementing_commit = self.tracked_drifted_history()
-            path = self.exceptions(self.entry(8))
-            self.assertEqual(self.problems(path), [])
-            shallow = self.shallow_clone()
-            self.assertIn(
-                "**Status**: Proposed", (shallow / "docs/adr/0008-t.md").read_text("utf-8")
-            )
-            missing = self.git("cat-file", "-e", implementing_commit, repo=shallow, check=False)
-            self.assertNotEqual(missing.returncode, 0)
-            with self.assertRaisesRegex(CHECKER.ShallowHistoryError, "shallow clone"):
-                CHECKER.evaluate(shallow, "HEAD", 14, path, TODAY, now=NOW)
-            argv = ["--repo", str(shallow), "--ref", "HEAD", "--exceptions", str(path)]
-            out = io.StringIO()
-            with contextlib.redirect_stdout(out):
-                self.assertEqual(CHECKER.main([*argv, "--today", "2026-10-05"]), 1)
-            self.assertIn("git fetch --unshallow", out.getvalue())
-            self.assertNotIn("exception is stale", out.getvalue())
+        implementing_commit = self.tracked_drifted_history()
+        path = self.exceptions(self.entry(8))
+        self.assertEqual(self.problems(path), [])
+        shallow = self.shallow_clone()
+        self.assertIn("**Status**: Proposed", (shallow / "docs/adr/0008-t.md").read_text("utf-8"))
+        missing = self.git("cat-file", "-e", implementing_commit, repo=shallow, check=False)
+        self.assertNotEqual(missing.returncode, 0)
+        with self.assertRaisesRegex(CHECKER.ShallowHistoryError, "shallow clone"):
+            CHECKER.evaluate(shallow, "HEAD", 14, path, TODAY, now=NOW)
+        argv = ["--repo", str(shallow), "--ref", "HEAD", "--exceptions", str(path)]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(CHECKER.main([*argv, "--today", "2026-10-05"]), 1)
+        self.assertIn("git fetch --unshallow", out.getvalue())
+        self.assertNotIn("exception is stale", out.getvalue())
 
     def test_full_history_is_not_refused(self) -> None:
         self.tracked_drifted_history()
         self.git("ls-files", "--error-unmatch", "docs/adr/0008-t.md")
-        with patch.dict(os.environ, self.env, clear=True):
-            self.assertEqual(self.run_drift(), [8])
+        self.assertEqual(self.run_drift(), [8])
 
     def assert_git_error(self, argv: list[str], operation: str, diagnostic: str) -> None:
         """Require a one-line Git failure from the CLI instead of a traceback."""
