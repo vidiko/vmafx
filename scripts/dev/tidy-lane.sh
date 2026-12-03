@@ -50,6 +50,11 @@ CLANG_TIDY_MAJOR=22
 CLANG_TIDY_BIN_PATH="${TIDY_LANE_CLANG_TIDY:-/usr/bin/clang-tidy-${CLANG_TIDY_MAJOR}}"
 APT_ETC="${TIDY_LANE_APT_ETC:-/etc/apt}"
 LLVM_APT_LIST="$APT_ETC/sources.list.d/llvm-tidy.list"
+LLVM_APT_READY=0
+# Pin APT 3.1.12's 30 s default (methods/basehttp.cc, methods/http.cc) so apt.conf.d cannot raise it.
+# Each connect and read gets its own deadline, so a download can take longer.
+# Keep retries literal at each call because the ADR-3537 checks in scripts/ci/test_fail_closed_ci.py and scripts/ci/tests/test_fetch_connect_retry.py read the command line.
+APT_TIMEOUT_OPTIONS=(-o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
 # apt.llvm.org's archive key. A changed key fails the run instead of trusting
 # whatever the server returns.
 LLVM_APT_SIGNER_URL="https://apt.llvm.org/llvm-snapshot.gpg.key"
@@ -69,6 +74,7 @@ ZIMG_PACKAGES="libzimg-dev"
 # The rust lane's toolchain: rustup from the image's own distribution, and the
 # toolchain build-config.env pins (RUST_VERSION) under this prefix.
 RUST_PREFIX=/opt/vmafx-rust
+RUST_INSTALL_TIMEOUT_S=900
 WORK="${TIDY_LANE_WORK:-/tmp/vmafx-tidy}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -208,7 +214,7 @@ refresh_apt_list() {
   local repository="$1" list="$2"
   [ -f "$list" ] && [ -s "$list" ] ||
     die "$repository package list $list is missing or empty; refusing to install from stale package lists"
-  DEBIAN_FRONTEND=noninteractive apt-get --error-on=any -o Acquire::Retries=3 \
+  DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 "${APT_TIMEOUT_OPTIONS[@]}" --error-on=any \
     -o "Dir::Etc::sourcelist=$list" -o Dir::Etc::sourceparts=- \
     -o APT::Get::List-Cleanup=0 update -qq ||
     die "$repository package list refresh failed ($list); refusing to install from stale package lists"
@@ -252,6 +258,15 @@ write_llvm_apt_list() {
     die "could not write $LLVM_APT_LIST; refusing to install"
 }
 
+prepare_llvm_apt_lists() {
+  [ "$LLVM_APT_READY" -eq 1 ] && return 0
+  write_llvm_apt_list
+  refresh_apt_list apt.llvm.org "$LLVM_APT_LIST"
+  # LLVM dependencies come from the distribution archive.
+  refresh_distro_apt_list
+  LLVM_APT_READY=1
+}
+
 # clang-tidy from apt.llvm.org's llvm-toolchain-<codename>-22: the package the
 # hosted job installs through llvm.sh. An image that already carries it skips
 # the download.
@@ -259,30 +274,24 @@ ensure_clang_tidy() {
   if "$CLANG_TIDY_BIN_PATH" --version 2>/dev/null | grep -qF "LLVM version ${CLANG_TIDY_MAJOR}."; then
     return 0
   fi
-  write_llvm_apt_list
-  refresh_apt_list apt.llvm.org "$LLVM_APT_LIST"
-  # clang-tidy's dependencies come from the distribution archive. Leave the
-  # image's other sources alone so a mirror mid-sync cannot stop this lane.
-  refresh_distro_apt_list
-  DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends \
+  prepare_llvm_apt_lists
+  DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 "${APT_TIMEOUT_OPTIONS[@]}" install -y -qq --no-install-recommends \
     "clang-tidy-${CLANG_TIDY_MAJOR}" >/dev/null ||
     die "clang-tidy ${CLANG_TIDY_MAJOR} did not install"
   "$CLANG_TIDY_BIN_PATH" --version | grep -qF "LLVM version ${CLANG_TIDY_MAJOR}." ||
     die "clang-tidy ${CLANG_TIDY_MAJOR} did not install"
 }
 
-# The clang lane sets up the same LLVM archive independently when it needs
-# clang or the libFuzzer runtime from libclang-rt-22-dev. An image that
-# carries both skips the download.
+# The clang lane reuses LLVM setup done earlier in this container when it needs
+# clang or the libFuzzer runtime from libclang-rt-22-dev. An image that carries
+# both skips the download.
 ensure_clang_compiler() {
   if command -v "clang-${CLANG_TIDY_MAJOR}" >/dev/null &&
     ls /usr/lib/llvm-${CLANG_TIDY_MAJOR}/lib/clang/*/lib/linux/libclang_rt.fuzzer-*.a >/dev/null 2>&1; then
     return 0
   fi
-  write_llvm_apt_list
-  refresh_apt_list apt.llvm.org "$LLVM_APT_LIST"
-  refresh_distro_apt_list
-  DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends \
+  prepare_llvm_apt_lists
+  DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 "${APT_TIMEOUT_OPTIONS[@]}" install -y -qq --no-install-recommends \
     "clang-${CLANG_TIDY_MAJOR}" "libclang-rt-${CLANG_TIDY_MAJOR}-dev" >/dev/null ||
     die "clang-${CLANG_TIDY_MAJOR} did not install"
   command -v "clang-${CLANG_TIDY_MAJOR}" >/dev/null ||
@@ -299,7 +308,7 @@ ensure_cross_toolchain() {
   have_cross_toolchain && return 0
   refresh_distro_apt_list
   # shellcheck disable=SC2086  # a fixed list of package names
-  DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends \
+  DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 "${APT_TIMEOUT_OPTIONS[@]}" install -y -qq --no-install-recommends \
     $CROSS_PACKAGES >/dev/null ||
     die "the aarch64 cross toolchain did not install"
   have_cross_toolchain || die "the aarch64 cross toolchain did not install"
@@ -317,7 +326,7 @@ ensure_gstreamer_dev() {
   have_gstreamer_dev && return 0
   refresh_distro_apt_list
   # shellcheck disable=SC2086  # a fixed list of package names
-  DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends \
+  DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 "${APT_TIMEOUT_OPTIONS[@]}" install -y -qq --no-install-recommends \
     $GSTREAMER_PACKAGES >/dev/null ||
     die "the GStreamer development files did not install"
   have_gstreamer_dev || die "the GStreamer development files did not install"
@@ -330,7 +339,7 @@ ensure_zimg_dev() {
   pkg-config --exists 'zimg >= 2.7' && return 0
   refresh_distro_apt_list
   # shellcheck disable=SC2086  # a fixed list of package names
-  DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends \
+  DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 "${APT_TIMEOUT_OPTIONS[@]}" install -y -qq --no-install-recommends \
     $ZIMG_PACKAGES >/dev/null ||
     die "zimg's development files did not install"
   pkg-config --exists 'zimg >= 2.7' || die "zimg's development files did not install"
@@ -352,7 +361,7 @@ have_rust_toolchain() {
 # comes from the image's distribution and installs the pinned toolchain; an
 # image that already carries that toolchain skips the download.
 ensure_rust_toolchain() {
-  local version
+  local version status
   version="$(pinned_rust_version)"
   [ -n "$version" ] || die "build-config.env names no RUST_VERSION"
   export RUSTUP_HOME="$RUST_PREFIX/rustup" CARGO_HOME="$RUST_PREFIX/cargo"
@@ -360,12 +369,18 @@ ensure_rust_toolchain() {
   have_rust_toolchain "$version" && return 0
   if ! command -v rustup >/dev/null; then
     refresh_distro_apt_list
-    DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends \
+    DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 "${APT_TIMEOUT_OPTIONS[@]}" install -y -qq --no-install-recommends \
       rustup >/dev/null ||
       die "rustup did not install"
   fi
-  rustup toolchain install "$version" --profile minimal >/dev/null ||
+  timeout --kill-after=5s "${RUST_INSTALL_TIMEOUT_S}s" \
+    rustup toolchain install "$version" --profile minimal >/dev/null || {
+    status=$?
+    if [ "$status" -eq 124 ]; then
+      die "the Rust $version toolchain did not install within ${RUST_INSTALL_TIMEOUT_S}s"
+    fi
     die "the Rust $version toolchain did not install"
+  }
   have_rust_toolchain "$version" || die "the Rust $version toolchain did not install"
 }
 
