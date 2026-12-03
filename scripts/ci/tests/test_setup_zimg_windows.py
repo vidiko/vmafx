@@ -544,6 +544,38 @@ def test_a_failed_attempt_is_stopped_with_the_child_it_left_before_the_retry(
         stop_children(run)
 
 
+def test_a_terminating_warning_follows_cleanup(tmp_path: Path) -> None:
+    """Stop a failed attempt's live child before honoring the warning preference."""
+    warning = (
+        '        Write-Warning "vcpkg install attempt $attempt of $Attempts '
+        'for $Triplet exited $detail"'
+    )
+    stop = f"    try {{\n        {ATTEMPT_STOP}"
+    for warn_before_stop in (False, True):
+        case = tmp_path / str(warn_before_stop)
+        case.mkdir()
+        script = (
+            mutant(
+                case,
+                f"    if ($exited) {{\n{warning}\n    }}\n",
+                "",
+                (f"        }}\n    }}\n{stop}", f"        }}\n{warning}\n    }}\n{stop}"),
+            )
+            if warn_before_stop
+            else SCRIPT
+        )
+        run = run_script(
+            case, ("failchild",), "-Attempts", "1", "-WarningAction", "Stop", script=script
+        )
+        try:
+            assert (run.calls, len(run.children)) == (1, 1), run.output
+            assert run.returncode != 0, run.output
+            expected_survivors = run.children if warn_before_stop else ()
+            assert still_running_after_stop(run.children) == expected_survivors, run.output
+        finally:
+            stop_children(run)
+
+
 def test_a_retry_next_to_the_child_of_a_failed_attempt_fails(tmp_path: Path) -> None:
     script = mutant(tmp_path, *STOP_OF_A_FAILED_ATTEMPT)
     work = tmp_path / "work"
@@ -1148,6 +1180,34 @@ def test_an_unknown_pre_stop_status_still_cleans_up_and_retries(tmp_path: Path) 
             stop_children(run)
 
 
+def test_the_terminal_error_keeps_a_recovered_pre_stop_status_error(tmp_path: Path) -> None:
+    """The last attempt's reason includes the failed read and the recovered zero exit code."""
+    fault = status_getter_fault(EXIT_CODE_GETTER, "ExitCode")
+    pre_error = "    $preStatusError = if ($exited) { $preStatus.Error }"
+    read_error = "No process is associated with this object"
+    for preserve_error in (True, False):
+        case = tmp_path / str(preserve_error)
+        case.mkdir()
+        changes = () if preserve_error else ((pre_error, "    $preStatusError = $null"),)
+        script = mutant(
+            case,
+            READ_PRE_STOP_STATUS,
+            status_read_with_fault(READ_PRE_STOP_STATUS),
+            fault,
+            *changes,
+        )
+        run = run_script(case, ("ok",), "-Attempts", "1", script=script)
+        assert (run.returncode, run.calls) == (1, 1), run.output
+        terminal = run.diagnostic.partition("Last attempt ")[2].partition("\n")[0]
+        assert (read_error in terminal) is preserve_error, run.output
+        if preserve_error:
+            assert terminal.startswith("exited with unknown status"), terminal
+            assert "could not read vcpkg exit status:" in terminal, terminal
+            assert "read after the stop: exit code 0" in terminal, terminal
+        else:
+            assert terminal == "exited 0", terminal
+
+
 def test_an_unknown_post_stop_status_is_not_read_again(tmp_path: Path) -> None:
     """A second getter at the race check hides the original post-stop status error."""
     fault = status_getter_fault(HAS_EXITED_GETTER, "HasExited")
@@ -1170,8 +1230,7 @@ def test_an_unknown_post_stop_status_is_not_read_again(tmp_path: Path) -> None:
         try:
             assert (run.returncode, run.calls) == (1, 1), run.output
             assert ("could not read vcpkg exit status" in run.diagnostic) is not raw, run.output
-            raw_error = 'mutant.ps1: Exception calling "get_ExitCode"'
-            assert (raw_error in run.output) is raw, run.output
+            assert ("get_ExitCode" in run.output) is raw, run.output
         finally:
             stop_children(run)
 

@@ -535,7 +535,6 @@ for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
         } else {
             "with unknown status"
         }
-        Write-Warning "vcpkg install attempt $attempt of $Attempts for $Triplet exited $detail"
     }
     try {
         Stop-ProcessTree -Root $root -Seen $seen -Unidentified $unidentified -Seconds $StopSeconds
@@ -543,11 +542,23 @@ for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
     catch {
         $stopError = $_.Exception.Message
     }
+    if ($exited) {
+        Write-Warning "vcpkg install attempt $attempt of $Attempts for $Triplet exited $detail"
+    }
     $postStatus = Read-ExitStatus -Process $process
     $exitCode = $postStatus.ExitCode
     $statusReadError = $postStatus.Error
+    $preStatusError = if ($exited) { $preStatus.Error }
     $reason = if ($null -ne $waitError) {
         "wait failed: $waitError"
+    } elseif ($null -ne $preStatusError) {
+        $statusDetail = "could not read vcpkg exit status: $preStatusError"
+        if ($null -ne $exitCode) {
+            $statusDetail += "; read after the stop: exit code $exitCode"
+        } elseif ($null -ne $statusReadError) {
+            $statusDetail += "; read after the stop failed: $statusReadError"
+        }
+        "exited with unknown status ($statusDetail)"
     } elseif ($exited -and $null -ne $exitCode) {
         "exited $exitCode"
     } elseif ($exited) {
@@ -558,7 +569,7 @@ for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
     if (-not $exited -and $null -ne $exitCode) {
         $reason += " (exit code $exitCode)"
     }
-    if ($null -ne $statusReadError) {
+    if ($null -eq $preStatusError -and $null -ne $statusReadError) {
         $reason += " (could not read vcpkg exit status: $statusReadError)"
     }
     $failure = "vcpkg install failed for $Triplet after $attempt attempt(s). Last attempt $reason"
