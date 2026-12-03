@@ -569,7 +569,18 @@ class ContainerSide(unittest.TestCase):
         (self.source_parts / "cuda.list").write_text("BROKEN\n", encoding="utf-8")
         self._write_stub("pkg-config", '#!/bin/sh\n[ -f "$FAKE_APT_INSTALLED" ]\n')
         result = self._run("cpu")
+        apt_calls = self._apt_calls()
+        updates = [call for call in apt_calls if "update" in call.split()]
+        for update in updates:
+            self.assertRegex(update, r"(?:^| )-o Dir::Etc::sourceparts=-(?: |$)")
+            self.assertRegex(update, r"(?:^| )-o Dir::Etc::sourcelist=\S+")
+            self.assertNotIn("cuda.list", update)
+        self.assertNotIn("cuda.list", result.stdout + result.stderr)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(
+            apt_calls[-1:],
+            ["-o Acquire::Retries=3 install -y -qq --no-install-recommends libzimg-dev"],
+        )
         self._assert_apt_refreshes(self.ubuntu, package="libzimg-dev")
 
     def test_clang_tidy_refresh_ignores_broken_cuda_source(self) -> None:
@@ -578,7 +589,18 @@ class ContainerSide(unittest.TestCase):
         self._write_stub("curl", FAKE_CURL)
         self._stub("sha256sum", 0)
         result = self._run("cpu", install_tidy=True)
+        apt_calls = self._apt_calls()
+        updates = [call for call in apt_calls if "update" in call.split()]
+        for update in updates:
+            self.assertRegex(update, r"(?:^| )-o Dir::Etc::sourceparts=-(?: |$)")
+            self.assertRegex(update, r"(?:^| )-o Dir::Etc::sourcelist=\S+")
+            self.assertNotIn("cuda.list", update)
+        self.assertNotIn("cuda.list", result.stdout + result.stderr)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(
+            apt_calls[-1:],
+            ["-o Acquire::Retries=3 install -y -qq --no-install-recommends clang-tidy-22"],
+        )
         self._assert_apt_refreshes(self.llvm, self.ubuntu, package="clang-tidy-22")
 
     def _stub_clang_compiler_setup(self) -> None:
