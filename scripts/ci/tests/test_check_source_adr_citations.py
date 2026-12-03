@@ -90,6 +90,19 @@ class ZeroFileIdOs:
         return getattr(os, name)
 
 
+class FailingFstatOs:
+    """Simulate a descriptor metadata failure."""
+
+    @staticmethod
+    def fstat(fd: int) -> os.stat_result:
+        """Raise a file metadata error without a filename."""
+        raise OSError(errno.EIO, "planted fstat failure")
+
+    def __getattr__(self, name: str) -> Any:
+        """Forward other attributes to the host OS module."""
+        return getattr(os, name)
+
+
 class TrackedPathTests(unittest.TestCase):
     def test_windows_ambiguous_tracked_paths_are_refused(self) -> None:
         """Check Git index spellings without creating host-dependent filenames."""
@@ -190,10 +203,39 @@ class TrackedPathTests(unittest.TestCase):
                         checker.discover_sites(root, paths)
                     self.assertEqual(
                         str(raised.exception),
-                        "tracked paths 'core/a.c' and 'core/b.c' are one file in this checkout, "
-                        "so their citations would be counted twice; a case-insensitive or "
-                        "normalizing filesystem stores them as one file",
+                        "tracked paths 'core/a.c' and 'core/b.c' are one file in this checkout "
+                        "(same device and file ID), so their citations would be counted twice",
                     )
+
+    def test_a_failed_file_read_names_the_tracked_path(self) -> None:
+        """Keep the tracked name and original cause for descriptor and open failures."""
+        checker = load_checker()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "core").mkdir()
+            (root / "core/a.c").write_text("/* fixture */\n", encoding="utf-8")
+
+            with self.subTest(operation="fstat"), patch.object(checker, "os", FailingFstatOs()):
+                with self.assertRaises(checker.GateError) as raised:
+                    checker.discover_sites(root, ["core/a.c"])
+                self.assertEqual(
+                    str(raised.exception),
+                    "cannot open, stat or read tracked path 'core/a.c': [Errno 5] "
+                    "planted fstat failure",
+                )
+                cause = raised.exception.__cause__
+                assert isinstance(cause, OSError)
+                self.assertEqual(cause.errno, errno.EIO)
+
+            with self.subTest(operation="open"):
+                with self.assertRaises(checker.GateError) as raised:
+                    checker.discover_sites(root, ["core/missing.c"])
+                self.assertTrue(
+                    str(raised.exception).startswith(
+                        "cannot open, stat or read tracked path 'core/missing.c': "
+                    )
+                )
+                self.assertIsInstance(raised.exception.__cause__, FileNotFoundError)
 
     def test_file_id_zero_is_refused(self) -> None:
         """Reject a scanned file whose file ID cannot distinguish it from others."""

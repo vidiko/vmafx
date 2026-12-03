@@ -251,9 +251,12 @@ def is_source_path(relative: str) -> bool:
 
 def read_tracked_source(path: Path, relative: str, owners: dict[tuple[int, int], str]) -> bytes:
     """Read one tracked file and refuse a second tracked name for the same file."""
-    with path.open("rb") as handle:
-        info = os.fstat(handle.fileno())
-        data = handle.read()
+    try:
+        with path.open("rb") as handle:
+            info = os.fstat(handle.fileno())
+            data = handle.read()
+    except OSError as exc:
+        raise GateError(f"cannot open, stat or read tracked path {relative!r}: {exc}") from exc
     if info.st_ino == 0:
         raise GateError(
             f"cannot tell tracked path {relative!r} apart from other files: "
@@ -262,9 +265,8 @@ def read_tracked_source(path: Path, relative: str, owners: dict[tuple[int, int],
     first = owners.setdefault((info.st_dev, info.st_ino), relative)
     if first != relative:
         raise GateError(
-            f"tracked paths {first!r} and {relative!r} are one file in this checkout, "
-            "so their citations would be counted twice; a case-insensitive or "
-            "normalizing filesystem stores them as one file"
+            f"tracked paths {first!r} and {relative!r} are one file in this checkout "
+            "(same device and file ID), so their citations would be counted twice"
         )
     return data
 
