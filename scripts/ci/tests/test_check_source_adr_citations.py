@@ -75,6 +75,21 @@ class Latin1FilesystemEncoder:
         return getattr(os, name)
 
 
+class ZeroFileIdOs:
+    """Simulate a filesystem that reports file ID zero."""
+
+    @staticmethod
+    def fstat(fd: int) -> os.stat_result:
+        """Return the host file metadata with its inode field set to zero."""
+        fields = list(os.fstat(fd))
+        fields[1] = 0
+        return os.stat_result(fields)
+
+    def __getattr__(self, name: str) -> Any:
+        """Forward other attributes to the host OS module."""
+        return getattr(os, name)
+
+
 class TrackedPathTests(unittest.TestCase):
     def test_windows_ambiguous_tracked_paths_are_refused(self) -> None:
         """Check Git index spellings without creating host-dependent filenames."""
@@ -107,39 +122,96 @@ class TrackedPathTests(unittest.TestCase):
                     f"a different path: {raw_path!r}",
                 )
 
-    def test_windows_case_aliases_are_refused(self) -> None:
-        """Refuse distinct aliases and keep distinct files or repeated index stages."""
+    def test_ascii_case_aliases_are_refused(self) -> None:
+        """Check ASCII folding independently of the host filesystem encoding."""
         checker = load_checker()
-        cases: tuple[tuple[bytes, tuple[bytes, bytes] | list[str]], ...] = (
-            (b"core/src/A.c\0core/src/a.c\0", (b"core/src/A.c", b"core/src/a.c")),
-            (b"Core/a.c\0core/a.c\0", (b"Core/a.c", b"core/a.c")),
-            (
-                b"core/\xc3\x89.c\0core/\xc3\xa9.c\0",
-                (b"core/\xc3\x89.c", b"core/\xc3\xa9.c"),
-            ),
-            (b"core/a.c\0core/b.c\0", ["core/a.c", "core/b.c"]),
-            (b"core/stra\xc3\x9fe.c\0core/strasse.c\0", ["core/strasse.c", "core/straße.c"]),
-            (b"core/a.c\0core/a.c\0", ["core/a.c", "core/a.c"]),
+        message = (
+            "git ls-files -z returned tracked paths that differ only in ASCII letter "
+            "case, which a case-insensitive checkout stores as one file: "
         )
-        for listing, expected in cases:
-            result = subprocess.CompletedProcess(
-                ["git", "ls-files", "-z"], 0, stdout=listing, stderr=b""
-            )
-            with (
-                self.subTest(listing=listing),
-                patch.object(checker, "git_result", return_value=result),
-            ):
-                if isinstance(expected, list):
-                    self.assertEqual(checker.tracked_paths(ROOT), expected)
+        for first, second, refused in (
+            ("core/src/A.c", "core/src/a.c", True),
+            ("Core/a.c", "core/a.c", True),
+            ("core/É/A.c", "core/É/a.c", True),
+            ("core/É.c", "core/é.c", False),
+            ("core/a\u03a3-.c", "core/a\u03c3-.c", False),
+            ("core/a.c", "core/b.c", False),
+            ("core/a.c", "core/a.c", False),
+        ):
+            with self.subTest(first=first, second=second):
+                if not refused:
+                    self.assertIsNone(checker.refuse_ascii_case_aliases([first, second]))
                     continue
-                first, second = expected
                 with self.assertRaises(checker.GateError) as raised:
-                    checker.tracked_paths(ROOT)
+                    checker.refuse_ascii_case_aliases([first, second])
                 self.assertEqual(
                     str(raised.exception),
-                    "git ls-files -z returned tracked paths that Windows would read as one path: "
-                    f"{first!r} and {second!r}",
+                    message + f"{first.encode('utf-8')!r} and {second.encode('utf-8')!r}",
                 )
+
+        listing = b"core/src/A.c\0core/src/a.c\0"
+        result = subprocess.CompletedProcess(
+            ["git", "ls-files", "-z"], 0, stdout=listing, stderr=b""
+        )
+        with (
+            self.subTest(listing=listing),
+            patch.object(checker, "git_result", return_value=result),
+        ):
+            with self.assertRaises(checker.GateError) as raised:
+                checker.tracked_paths(ROOT)
+            self.assertEqual(
+                str(raised.exception),
+                message + "b'core/src/A.c' and b'core/src/a.c'",
+            )
+
+    def test_one_file_under_two_tracked_names_is_refused(self) -> None:
+        """Refuse a hard-link alias and allow repeat reads under the same name."""
+        checker = load_checker()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "core").mkdir()
+            for name in ("core/a.c", "core/c.c"):
+                (root / name).write_text("/* see ADR-0042 */\n", encoding="utf-8")
+            try:
+                os.link(root / "core/a.c", root / "core/b.c")
+            except OSError as exc:
+                self.skipTest(f"cannot create hard link: {exc}")
+
+            for paths, expected in (
+                (["core/a.c", "core/b.c"], None),
+                (["core/a.c", "core/a.c"], ({"0042": {"core/a.c": 1}}, 2)),
+                (["core/a.c", "core/c.c"], ({"0042": {"core/a.c": 1, "core/c.c": 1}}, 2)),
+            ):
+                with self.subTest(paths=paths):
+                    if expected is not None:
+                        self.assertEqual(checker.discover_sites(root, paths), expected)
+                        continue
+                    with self.assertRaises(checker.GateError) as raised:
+                        checker.discover_sites(root, paths)
+                    self.assertEqual(
+                        str(raised.exception),
+                        "tracked paths 'core/a.c' and 'core/b.c' are one file in this checkout, "
+                        "so their citations would be counted twice; a case-insensitive or "
+                        "normalizing filesystem stores them as one file",
+                    )
+
+    def test_file_id_zero_is_refused(self) -> None:
+        """Reject a scanned file whose file ID cannot distinguish it from others."""
+        checker = load_checker()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "core").mkdir()
+            (root / "core/a.c").write_text("/* fixture */\n", encoding="utf-8")
+            with (
+                patch.object(checker, "os", ZeroFileIdOs()),
+                self.assertRaises(checker.GateError) as raised,
+            ):
+                checker.discover_sites(root, ["core/a.c"])
+            self.assertEqual(
+                str(raised.exception),
+                "cannot tell tracked path 'core/a.c' apart from other files: "
+                "the filesystem reports file ID 0",
+            )
 
 
 class SourceAdrCitationTests(unittest.TestCase):

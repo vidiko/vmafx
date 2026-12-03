@@ -180,15 +180,17 @@ def is_ambiguous_on_windows(value: str, posix_path: PurePosixPath) -> bool:
     )
 
 
-def refuse_windows_case_aliases(paths: Iterable[str]) -> None:
-    """Refuse two tracked names that a case-insensitive Windows checkout stores as one file."""
-    seen: dict[str, str] = {}
+def refuse_ascii_case_aliases(paths: Iterable[str]) -> None:
+    """Refuse two tracked names that differ only in ASCII letter case."""
+    seen: dict[bytes, str] = {}
     for value in paths:
-        first = seen.setdefault(ntpath.normcase(value), value)
+        # bytes.lower() changes only A-Z, where every case-insensitive filesystem agrees.
+        first = seen.setdefault(value.encode("utf-8").lower(), value)
         if first != value:
             raise GateError(
-                "git ls-files -z returned tracked paths that Windows would read as one "
-                f"path: {first.encode('utf-8')!r} and {value.encode('utf-8')!r}"
+                "git ls-files -z returned tracked paths that differ only in ASCII letter "
+                "case, which a case-insensitive checkout stores as one file: "
+                f"{first.encode('utf-8')!r} and {value.encode('utf-8')!r}"
             )
 
 
@@ -228,7 +230,7 @@ def tracked_paths(root: Path) -> list[str]:
                 f"the filesystem encoding ({sys.getfilesystemencoding()}): {raw_path!r}"
             ) from encoding_error
         paths.append(path.as_posix())
-    refuse_windows_case_aliases(paths)
+    refuse_ascii_case_aliases(paths)
     return sorted(paths)
 
 
@@ -247,9 +249,30 @@ def is_source_path(relative: str) -> bool:
     )
 
 
+def read_tracked_source(path: Path, relative: str, owners: dict[tuple[int, int], str]) -> bytes:
+    """Read one tracked file and refuse a second tracked name for the same file."""
+    with path.open("rb") as handle:
+        info = os.fstat(handle.fileno())
+        data = handle.read()
+    if info.st_ino == 0:
+        raise GateError(
+            f"cannot tell tracked path {relative!r} apart from other files: "
+            "the filesystem reports file ID 0"
+        )
+    first = owners.setdefault((info.st_dev, info.st_ino), relative)
+    if first != relative:
+        raise GateError(
+            f"tracked paths {first!r} and {relative!r} are one file in this checkout, "
+            "so their citations would be counted twice; a case-insensitive or "
+            "normalizing filesystem stores them as one file"
+        )
+    return data
+
+
 def discover_sites(root: Path, paths: Iterable[str]) -> tuple[dict[str, dict[str, int]], int]:
     """Collect every citation count by number and source path."""
     sites: dict[str, dict[str, int]] = defaultdict(dict)
+    owners: dict[tuple[int, int], str] = {}
     scanned = 0
     for relative in paths:
         if not is_source_path(relative):
@@ -259,7 +282,10 @@ def discover_sites(root: Path, paths: Iterable[str]) -> tuple[dict[str, dict[str
         # The inherited MATLAB corpus contains Windows-1252 comments. ADR
         # tokens are ASCII, so byte scanning covers it without decoding
         # unrelated prose or silently dropping invalid bytes.
-        counts = Counter(value.decode("ascii") for value in TOKEN_BYTES.findall(path.read_bytes()))
+        counts = Counter(
+            value.decode("ascii")
+            for value in TOKEN_BYTES.findall(read_tracked_source(path, relative, owners))
+        )
         for number, count in sorted(counts.items()):
             sites[number][relative] = count
     return {
