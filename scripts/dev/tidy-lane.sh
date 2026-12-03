@@ -46,9 +46,10 @@ export LC_ALL=C
 # The clang-tidy major the hosted job installs (`llvm.sh 22`); a contract test
 # keeps this, the workflow and the Makefile on the same number.
 CLANG_TIDY_MAJOR=22
-# TIDY_LANE_CLANG_TIDY and TIDY_LANE_WORK exist for the script's own tests,
-# which drive the container side against stand-ins.
+# The TIDY_LANE_* path overrides let tests drive the container side against stand-ins.
 CLANG_TIDY_BIN_PATH="${TIDY_LANE_CLANG_TIDY:-/usr/bin/clang-tidy-${CLANG_TIDY_MAJOR}}"
+APT_ETC="${TIDY_LANE_APT_ETC:-/etc/apt}"
+LLVM_APT_LIST="$APT_ETC/sources.list.d/llvm-tidy.list"
 # apt.llvm.org's archive key. A changed key fails the run instead of trusting
 # whatever the server returns.
 LLVM_APT_SIGNER_URL="https://apt.llvm.org/llvm-snapshot.gpg.key"
@@ -203,16 +204,42 @@ run_on_host() {
 
 # ------------------------------------------------------------- container side
 
-# clang-tidy from apt.llvm.org's llvm-toolchain-<codename>-22: the package the
-# hosted job installs through llvm.sh. An image that already carries it skips
-# the download.
-ensure_clang_tidy() {
-  if "$CLANG_TIDY_BIN_PATH" --version 2>/dev/null | grep -qF "LLVM version ${CLANG_TIDY_MAJOR}."; then
-    return 0
+refresh_apt_list() {
+  local repository="$1" list="$2"
+  [ -f "$list" ] && [ -s "$list" ] ||
+    die "$repository package list $list is missing or empty; refusing to install from stale package lists"
+  DEBIAN_FRONTEND=noninteractive apt-get --error-on=any -o Acquire::Retries=3 \
+    -o "Dir::Etc::sourcelist=$list" -o Dir::Etc::sourceparts=- \
+    -o APT::Get::List-Cleanup=0 update -qq ||
+    die "$repository package list refresh failed ($list); refusing to install from stale package lists"
+}
+
+distro_apt_list() {
+  local ubuntu="$APT_ETC/sources.list.d/ubuntu.sources"
+  local debian="$APT_ETC/sources.list.d/debian.sources"
+  local legacy="$APT_ETC/sources.list"
+  if [ -f "$ubuntu" ] && [ -s "$ubuntu" ]; then
+    printf '%s\n' "$ubuntu"
+  elif [ -f "$debian" ] && [ -s "$debian" ]; then
+    printf '%s\n' "$debian"
+  elif [ -f "$legacy" ] && [ -s "$legacy" ]; then
+    printf '%s\n' "$legacy"
+  else
+    die "no distribution archive package list found (expected a nonempty file at $ubuntu, $debian or $legacy)"
   fi
-  local key=/etc/apt/trusted.gpg.d/apt.llvm.org.asc codename
+}
+
+refresh_distro_apt_list() {
+  local list
+  list="$(distro_apt_list)" || exit 1
+  refresh_apt_list "the distribution archive" "$list"
+}
+
+write_llvm_apt_list() {
+  local key="$APT_ETC/trusted.gpg.d/apt.llvm.org.asc" codename
   # shellcheck disable=SC1091  # the image's own os-release
-  codename="$(. /etc/os-release && printf '%s' "$VERSION_CODENAME")"
+  codename="$(. /etc/os-release && printf '%s' "$VERSION_CODENAME")" ||
+    die "could not read the distribution codename; refusing to install from apt.llvm.org"
   # A GitHub runner's measured connection refusal outlasted the old 7 s window.
   # Constant 15 s delays spread eight retries over ~2 min; exhaustion still dies.
   curl -fsSL --retry 8 --retry-delay 15 --retry-all-errors --connect-timeout 20 --max-time 60 \
@@ -221,9 +248,22 @@ ensure_clang_tidy() {
   printf '%s  %s\n' "$LLVM_APT_SIGNER_SHA256" "$key" | sha256sum --check --status ||
     die "apt.llvm.org key does not match the pinned SHA-256; refusing to install"
   printf 'deb [signed-by=%s] https://apt.llvm.org/%s/ llvm-toolchain-%s-%s main\n' \
-    "$key" "$codename" "$codename" "$CLANG_TIDY_MAJOR" >/etc/apt/sources.list.d/llvm-tidy.list
-  DEBIAN_FRONTEND=noninteractive apt-get --error-on=any -o Acquire::Retries=3 update -qq ||
-    die "apt.llvm.org package list refresh failed; refusing to install from stale package lists"
+    "$key" "$codename" "$codename" "$CLANG_TIDY_MAJOR" >"$LLVM_APT_LIST" ||
+    die "could not write $LLVM_APT_LIST; refusing to install"
+}
+
+# clang-tidy from apt.llvm.org's llvm-toolchain-<codename>-22: the package the
+# hosted job installs through llvm.sh. An image that already carries it skips
+# the download.
+ensure_clang_tidy() {
+  if "$CLANG_TIDY_BIN_PATH" --version 2>/dev/null | grep -qF "LLVM version ${CLANG_TIDY_MAJOR}."; then
+    return 0
+  fi
+  write_llvm_apt_list
+  refresh_apt_list apt.llvm.org "$LLVM_APT_LIST"
+  # clang-tidy's dependencies come from the distribution archive. Leave the
+  # image's other sources alone so a mirror mid-sync cannot stop this lane.
+  refresh_distro_apt_list
   DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends \
     "clang-tidy-${CLANG_TIDY_MAJOR}" >/dev/null ||
     die "clang-tidy ${CLANG_TIDY_MAJOR} did not install"
@@ -231,17 +271,17 @@ ensure_clang_tidy() {
     die "clang-tidy ${CLANG_TIDY_MAJOR} did not install"
 }
 
-# The clang lane builds with the clang of the llvm-toolchain-<codename>-22
-# archive that ensure_clang_tidy() set up (it parses the same sources with the
-# compiler libFuzzer belongs to); the libFuzzer runtime comes with
-# libclang-rt-22-dev. An image that carries both skips the download.
+# The clang lane sets up the same LLVM archive independently when it needs
+# clang or the libFuzzer runtime from libclang-rt-22-dev. An image that
+# carries both skips the download.
 ensure_clang_compiler() {
   if command -v "clang-${CLANG_TIDY_MAJOR}" >/dev/null &&
     ls /usr/lib/llvm-${CLANG_TIDY_MAJOR}/lib/clang/*/lib/linux/libclang_rt.fuzzer-*.a >/dev/null 2>&1; then
     return 0
   fi
-  DEBIAN_FRONTEND=noninteractive apt-get --error-on=any -o Acquire::Retries=3 update -qq ||
-    die "clang-${CLANG_TIDY_MAJOR} package list refresh failed; refusing to install from stale package lists"
+  write_llvm_apt_list
+  refresh_apt_list apt.llvm.org "$LLVM_APT_LIST"
+  refresh_distro_apt_list
   DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends \
     "clang-${CLANG_TIDY_MAJOR}" "libclang-rt-${CLANG_TIDY_MAJOR}-dev" >/dev/null ||
     die "clang-${CLANG_TIDY_MAJOR} did not install"
@@ -257,8 +297,7 @@ have_cross_toolchain() {
 # skips the download.
 ensure_cross_toolchain() {
   have_cross_toolchain && return 0
-  DEBIAN_FRONTEND=noninteractive apt-get --error-on=any -o Acquire::Retries=3 update -qq ||
-    die "aarch64 cross toolchain package list refresh failed; refusing to install from stale package lists"
+  refresh_distro_apt_list
   # shellcheck disable=SC2086  # a fixed list of package names
   DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends \
     $CROSS_PACKAGES >/dev/null ||
@@ -276,8 +315,7 @@ have_gstreamer_dev() {
 # image that carries them skips the download.
 ensure_gstreamer_dev() {
   have_gstreamer_dev && return 0
-  DEBIAN_FRONTEND=noninteractive apt-get --error-on=any -o Acquire::Retries=3 update -qq ||
-    die "GStreamer package list refresh failed; refusing to install from stale package lists"
+  refresh_distro_apt_list
   # shellcheck disable=SC2086  # a fixed list of package names
   DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends \
     $GSTREAMER_PACKAGES >/dev/null ||
@@ -290,8 +328,7 @@ ensure_gstreamer_dev() {
 # its cross sysroot has no arm64 zimg.
 ensure_zimg_dev() {
   pkg-config --exists 'zimg >= 2.7' && return 0
-  DEBIAN_FRONTEND=noninteractive apt-get --error-on=any -o Acquire::Retries=3 update -qq ||
-    die "zimg package list refresh failed; refusing to install from stale package lists"
+  refresh_distro_apt_list
   # shellcheck disable=SC2086  # a fixed list of package names
   DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends \
     $ZIMG_PACKAGES >/dev/null ||
@@ -322,13 +359,13 @@ ensure_rust_toolchain() {
   export PATH="$CARGO_HOME/bin:$PATH" RUSTUP_TOOLCHAIN="$version"
   have_rust_toolchain "$version" && return 0
   if ! command -v rustup >/dev/null; then
-    DEBIAN_FRONTEND=noninteractive apt-get --error-on=any -o Acquire::Retries=3 update -qq ||
-      die "rustup package list refresh failed; refusing to install from stale package lists"
+    refresh_distro_apt_list
     DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends \
       rustup >/dev/null ||
       die "rustup did not install"
   fi
-  rustup toolchain install "$version" --profile minimal >/dev/null
+  rustup toolchain install "$version" --profile minimal >/dev/null ||
+    die "the Rust $version toolchain did not install"
   have_rust_toolchain "$version" || die "the Rust $version toolchain did not install"
 }
 

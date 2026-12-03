@@ -132,7 +132,11 @@ and clang-tidy 22 from the hosted job's source.
 3. installs clang-tidy 22 from apt.llvm.org's `llvm-toolchain-<codename>-22`,
    the package the hosted job installs, unless the image already has it. The
    archive key is checked against a pinned SHA-256 (the dev image has no
-   `lsb_release`, which the helper's `llvm.sh` path needs);
+   `lsb_release`, which the helper's `llvm.sh` path needs). Before installing,
+   the container refreshes only the apt.llvm.org and distribution archive
+   lists. This skips the image's CUDA, oneAPI, and ROCm sources. A missing or
+   empty list or a failed refresh stops the lane and names the repository and
+   list file;
 4. runs `make tidy-ratchet-build LANE=<lane>`: `meson setup` with the lane's
    configuration, then a full build, which leaves `compile_commands.json` and
    the generated headers;
@@ -204,7 +208,11 @@ One definition, in the `Makefile`: `TIDY_RATCHET_COMPILERS_<lane>` and
   those files only (`--select`, a path prefix of `scripts/ci/tidy-ratchet.py`),
   so a file the other lanes own is not counted twice. The container installs
   `clang-22` and `libclang-rt-22-dev` from the same apt.llvm.org archive as
-  clang-tidy.
+  clang-tidy. Before installing, the clang lane writes its own apt.llvm.org
+  list even when the image already has clang-tidy. It refreshes only the
+  apt.llvm.org and distribution archive lists, skipping the image's CUDA,
+  oneAPI, and ROCm sources. A missing or empty list or a failed refresh stops
+  the lane and names the repository and list file.
 - `cpu` configures the embedded MCP server (`-Denable_mcp=true` and its three
   transports), so `core/src/mcp/` and `core/test/test_mcp_*.c` are read.
 - `cpu` builds `core/tools/vmaf_vpl_core.c` and its test when the `vpl`
