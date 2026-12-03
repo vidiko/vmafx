@@ -183,13 +183,14 @@ either side renumber:
 | Open pull request | Why phase 2 passes over it |
 | --- | --- |
 | stacked on this one: its base branch chain leads to this branch, or its head descends from this head | its ADR files include this pull request's own |
-| merged into this one: this head contains its head, for each of its ADR files this head still holds | the file is part of this pull request, and phase 1 compares it with the pull request's other ADR files |
+| merged into this one: this head contains its head, for each of its ADR files this head still holds as a file | the file is part of this pull request, and phase 1 compares it with the pull request's other ADR files |
 | carrying the same ADR file: same path, same mode, same content | the two merge cleanly, whichever lands first |
 
 An ADR file that a merged-in pull request holds and this pull request removed
 still fails when this pull request adds another ADR file with that number: the
 merge queue squashes, so if the merged-in pull request lands first, its file
-stays on master next to this pull request's ADR with the same number. Against an
+stays on master next to this pull request's ADR with the same number.
+Replacing that file with a directory also counts as removing it. Against an
 open pull request that is neither stacked on this one nor merged into it, the
 same file name with other content or another mode, or another file with the same
 number, still fails. Both phases count only top-level `docs/adr/NNNN-*.md`

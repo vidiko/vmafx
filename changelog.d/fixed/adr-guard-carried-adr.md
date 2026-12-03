@@ -1,8 +1,9 @@
 - **CI:** `ADR Collision Guard` no longer fails a pull request on an ADR file
   that another open pull request carries unchanged (same path, mode and
   content), or on the ADR files of an open pull request whose branch was merged
-  into it, as long as it still holds them. An ADR file of a merged-in pull
-  request that the checked one removed still fails when the checked one adds
+  into it, as long as it still holds them as files. A directory put in place of
+  such a file counts as a removal. An ADR file of a merged-in pull request
+  that the checked one removed still fails when the checked one adds
   another ADR file with that number, because a squash landing of the merged-in
   pull request would keep it next to the replacement. Two ADR files in one pull
   request with the same number now fail. Against an open pull request that is

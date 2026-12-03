@@ -32,10 +32,12 @@ REPLACEMENT_ADR = "docs/adr/0900-replacement.md"
 # mutation replaces each with `false`.
 CONTAINS_SKIP = 'git merge-base --is-ancestor "${pr_sha}" "${HEAD_SHA}"'
 DESCENDANT_SKIP = 'git merge-base --is-ancestor "${HEAD_SHA}" "${pr_sha}"'
-# Inside a contained head, phase 2 passes only the ADR files this head still
-# holds; `true` in its place is the skip of the whole pull request before the
+# Inside a contained head, phase 2 passes only ADR paths this head holds as
+# blobs; `true` in its place is the skip of the whole pull request before the
 # squash-replacement case.
-HELD_CHECK = '[ -n "${held}" ]'
+HELD_CHECK = '[ "${held}" = "blob" ]'
+# The check before the blob test also passes a directory at the path.
+OLD_HELD_CHECK = '[ -n "${held}" ]'
 CONTAINED = (
     "PR #2 (pr-2): this head contains its head; only ADR files this head removed can collide"
 )
@@ -600,6 +602,32 @@ class AdrCollisionGuardPhaseTwo(unittest.TestCase):
         code, out = self.scan(head, {2: merged}, skip_whole_pr)
         self.assertEqual(code, 0, out)
 
+    def test_contained_pr_adr_replaced_by_a_directory_fails(self) -> None:
+        """This head merged PR 2, replaced its ADR with a directory and added another ADR
+        with the same number.
+
+        A directory is no ADR file, so the removed file still collides.
+        """
+        merged = self.branch("merged", {CARRIED_ADR: "first\n"})
+        self.branch("this", {"notes.md": "this\n"})
+        self.git("merge", "-q", "--no-ff", "--no-edit", merged)
+        self.git("rm", "-q", CARRIED_ADR)
+        self.write(CARRIED_ADR + "/inner.txt", "inner\n")
+        self.write(REPLACEMENT_ADR, "replacement\n")
+        head = self.commit("replace the merged ADR file with a directory")
+        code, out = self.check_added(head)
+        self.assertEqual(code, 0, out)
+        code, out = self.scan(head, {2: merged})
+        self.assertEqual(code, 1, out)
+        self.assertIn(CONTAINED, out)
+        self.assertIn("ADR number collision with open PR #2 (pr-2)", out)
+        self.assertIn(f"Open PR #2 also contains: {CARRIED_ADR}", out)
+        self.assertNotIn(f"this head holds {CARRIED_ADR}", out)
+        self.assertEqual(self.script.count(HELD_CHECK), 1, HELD_CHECK)
+        code, out = self.scan(head, {2: merged}, self.script.replace(HELD_CHECK, OLD_HELD_CHECK))
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"this head holds {CARRIED_ADR} of PR #2 (pr-2); not a collision", out)
+
     def test_descendant_pr_is_still_skipped(self) -> None:
         head = self.branch("this", {CARRIED_ADR: "carried\n"})
         child = self.branch("child", {"docs/adr/0900-child.md": "child\n"}, start=head)
@@ -803,7 +831,7 @@ class AdrCollisionGuardPhaseTwo(unittest.TestCase):
         code, out = self.scan(head, {2: merged})
         self.assertEqual(code, 0, out)
         self.assertIn(f"this head holds {OTHER_ADR} of PR #2 (pr-2)", out)
-        failing = self.failing_git(f"ls-tree {head} -- {OTHER_ADR}")
+        failing = self.failing_git(f"ls-tree --format=%(objecttype) {head} -- {OTHER_ADR}")
         code, out = self.scan(head, {2: merged}, env=failing)
         self.assertEqual(code, 128, out)
         self.assertIn("planted lookup failure", out)

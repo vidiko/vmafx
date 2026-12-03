@@ -98,8 +98,8 @@ side-pointer.
 ADR file a pull request adds, in two phases. Phase 1 compares them with the
 pull request base and with each other. Phase 2 compares them with the heads of
 the other open pull requests. It passes over a pull request stacked on this
-one, the ADR files of a pull request merged into it that this one still holds,
-and an ADR file carried unchanged. Phase 2 is
+one, the ADR files of a pull request merged into it that this one still holds
+as files, and an ADR file carried unchanged. Phase 2 is
 **best-effort**: if the `gh` call fails (rate-limit, token scope), it emits a
 warning but does not block the PR.
 
