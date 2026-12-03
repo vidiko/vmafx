@@ -450,6 +450,10 @@ for arg in "$@"; do
 done
 case "$operation" in
   install)
+    if [ -f "${FAKE_APT_FAIL_INSTALL_ONCE:-}" ]; then
+      rm -- "$FAKE_APT_FAIL_INSTALL_ONCE"
+      exit 100
+    fi
     while [ "$1" != install ]; do shift; done
     shift
     for arg in "$@"; do
@@ -655,10 +659,10 @@ class ContainerSide(unittest.TestCase):
         self._write_stub("curl", FAKE_CURL)
         self._stub("sha256sum", 0)
 
-    def _assert_shared_llvm_setup(self, **env: str) -> None:
+    def _assert_shared_llvm_setup(self) -> None:
         """Verify both installs share the key download and the two scoped refreshes."""
         self._stub_clang_compiler_setup()
-        result = self._run("clang", install_tidy=True, **env)
+        result = self._run("clang", install_tidy=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         downloads = self.curl_log.read_text(encoding="utf-8").splitlines()
         self.assertEqual(len(downloads), 1, "expected one LLVM key download")
@@ -673,9 +677,26 @@ class ContainerSide(unittest.TestCase):
         """Installing clang-tidy and the compiler uses a single LLVM setup."""
         self._assert_shared_llvm_setup()
 
-    def test_clang_lane_ignores_inherited_llvm_apt_ready(self) -> None:
-        """An inherited readiness flag cannot skip APT setup in a fresh container."""
-        self._assert_shared_llvm_setup(LLVM_APT_READY="1")
+    def test_clang_lane_ignores_stale_llvm_apt_ready_marker(self) -> None:
+        """A leftover marker cannot skip LLVM setup on a new run."""
+        (self.work / "llvm-apt-ready").touch()
+        self._assert_shared_llvm_setup()
+
+    def test_clang_lanes_reuse_llvm_setup_after_failed_install(self) -> None:
+        """With clang-tidy preinstalled, a second clang lane reuses both refreshes."""
+        self._stub_clang_compiler_setup()
+        fail_once = self.tmp / "apt-fail-install-once"
+        fail_once.touch()
+        result = self._run("clang", "clang", FAKE_APT_FAIL_INSTALL_ONCE=str(fail_once))
+        self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
+        lane_exits = re.findall(r"^== tidy lane clang: exit (\d+)$", result.stdout, re.M)
+        self.assertEqual(lane_exits, ["4", "0"], result.stdout)
+        downloads = self.curl_log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(downloads), 1, "expected one LLVM key download across clang lanes")
+        packages = "clang-22 libclang-rt-22-dev"
+        self._assert_apt_refreshes(
+            self.llvm, self.ubuntu, package=packages, additional_packages=(packages,)
+        )
 
     def _run_with_llvm_list_contents(self, content: str) -> subprocess.CompletedProcess[str]:
         """Run clang with a fixture override for the LLVM list contents."""
@@ -721,7 +742,7 @@ class ContainerSide(unittest.TestCase):
         self.assertIn(" update ", refresh)
 
     def _run_rust_install(self, rustup_body: str) -> subprocess.CompletedProcess[str]:
-        """Run the extracted Rust setup with a one-second limit and version stubs."""
+        """Run the extracted Rust setup with a one-second deadline and grace period."""
         (self.work / "src/build-config.env").write_text(
             f'RUST_VERSION="{RUST_TEST_VERSION}"\n', encoding="utf-8"
         )
@@ -742,7 +763,10 @@ class ContainerSide(unittest.TestCase):
                 "ensure_rust_toolchain",
             )
         )
-        harness = f"set -euo pipefail\nRUST_INSTALL_TIMEOUT_S=1\n{functions}\nensure_rust_toolchain"
+        harness = (
+            "set -euo pipefail\nRUST_INSTALL_TIMEOUT_S=1\nRUST_INSTALL_KILL_AFTER_S=1\n"
+            f"{functions}\nensure_rust_toolchain"
+        )
         bash = shutil.which("bash", path=os.defpath)
         assert bash is not None, "bash is required for the Linux tidy lane"
         return subprocess.run(  # noqa: S603  # nosec B603 -- fixed bash harness, no shell
@@ -765,6 +789,17 @@ class ContainerSide(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn(
             f"the Rust {RUST_TEST_VERSION} toolchain did not install within 1s", result.stderr
+        )
+        self.assertFalse((self.tmp / "rust-installed").exists())
+
+    def test_rust_install_reports_forced_kill_with_version_and_bound(self) -> None:
+        """A rustup that ignores TERM is killed and both time bounds are reported."""
+        result = self._run_rust_install("trap '' TERM\nsleep 30\n: >\"$FAKE_RUST_INSTALLED\"")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(
+            f"the Rust {RUST_TEST_VERSION} toolchain did not install: rustup was killed "
+            "(exit 137) 1s after the 1s TERM deadline, or by another process",
+            result.stderr,
         )
         self.assertFalse((self.tmp / "rust-installed").exists())
 

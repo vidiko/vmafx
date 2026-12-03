@@ -50,7 +50,6 @@ CLANG_TIDY_MAJOR=22
 CLANG_TIDY_BIN_PATH="${TIDY_LANE_CLANG_TIDY:-/usr/bin/clang-tidy-${CLANG_TIDY_MAJOR}}"
 APT_ETC="${TIDY_LANE_APT_ETC:-/etc/apt}"
 LLVM_APT_LIST="$APT_ETC/sources.list.d/llvm-tidy.list"
-LLVM_APT_READY=0
 # Pin APT 3.1.12's 30 s default (methods/basehttp.cc, methods/http.cc) so apt.conf.d cannot raise it.
 # Each connect and read gets its own deadline, so a download can take longer.
 # Keep retries literal at each call because the ADR-3537 checks in scripts/ci/test_fail_closed_ci.py and scripts/ci/tests/test_fetch_connect_retry.py read the command line.
@@ -75,7 +74,9 @@ ZIMG_PACKAGES="libzimg-dev"
 # toolchain build-config.env pins (RUST_VERSION) under this prefix.
 RUST_PREFIX=/opt/vmafx-rust
 RUST_INSTALL_TIMEOUT_S=900
+RUST_INSTALL_KILL_AFTER_S=5
 WORK="${TIDY_LANE_WORK:-/tmp/vmafx-tidy}"
+LLVM_APT_READY_MARKER="$WORK/llvm-apt-ready"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
@@ -258,13 +259,14 @@ write_llvm_apt_list() {
     die "could not write $LLVM_APT_LIST; refusing to install"
 }
 
+# Share completed LLVM setup across the container's lane subshells.
 prepare_llvm_apt_lists() {
-  [ "$LLVM_APT_READY" -eq 1 ] && return 0
+  [ -f "$LLVM_APT_READY_MARKER" ] && return 0
   write_llvm_apt_list
   refresh_apt_list apt.llvm.org "$LLVM_APT_LIST"
   # LLVM dependencies come from the distribution archive.
   refresh_distro_apt_list
-  LLVM_APT_READY=1
+  : >"$LLVM_APT_READY_MARKER" || die "could not write LLVM APT readiness marker $LLVM_APT_READY_MARKER"
 }
 
 # clang-tidy from apt.llvm.org's llvm-toolchain-<codename>-22: the package the
@@ -282,9 +284,8 @@ ensure_clang_tidy() {
     die "clang-tidy ${CLANG_TIDY_MAJOR} did not install"
 }
 
-# The clang lane reuses LLVM setup done earlier in this container when it needs
-# clang or the libFuzzer runtime from libclang-rt-22-dev. An image that carries
-# both skips the download.
+# When clang or the libFuzzer runtime is missing, reuse LLVM setup marked by
+# clang-tidy setup or an earlier lane subshell in this container.
 ensure_clang_compiler() {
   if command -v "clang-${CLANG_TIDY_MAJOR}" >/dev/null &&
     ls /usr/lib/llvm-${CLANG_TIDY_MAJOR}/lib/clang/*/lib/linux/libclang_rt.fuzzer-*.a >/dev/null 2>&1; then
@@ -373,11 +374,14 @@ ensure_rust_toolchain() {
       rustup >/dev/null ||
       die "rustup did not install"
   fi
-  timeout --kill-after=5s "${RUST_INSTALL_TIMEOUT_S}s" \
+  timeout --kill-after="${RUST_INSTALL_KILL_AFTER_S}s" "${RUST_INSTALL_TIMEOUT_S}s" \
     rustup toolchain install "$version" --profile minimal >/dev/null || {
     status=$?
     if [ "$status" -eq 124 ]; then
       die "the Rust $version toolchain did not install within ${RUST_INSTALL_TIMEOUT_S}s"
+    fi
+    if [ "$status" -eq 137 ]; then
+      die "the Rust $version toolchain did not install: rustup was killed (exit 137) ${RUST_INSTALL_KILL_AFTER_S}s after the ${RUST_INSTALL_TIMEOUT_S}s TERM deadline, or by another process"
     fi
     die "the Rust $version toolchain did not install"
   }
@@ -472,6 +476,7 @@ run_in_container() {
     echo "note: could not lower the priority of the lane run" >&2
   fi
   mkdir -p "$WORK/out"
+  rm -f -- "$LLVM_APT_READY_MARKER" || die "could not remove LLVM APT readiness marker $LLVM_APT_READY_MARKER"
   cd "$WORK/src"
   ensure_clang_tidy
   local lane rc worst=0 version

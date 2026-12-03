@@ -137,7 +137,9 @@ and clang-tidy 22 from the hosted job's source.
    lists. This skips the image's CUDA, oneAPI, and ROCm sources. A missing or
    empty list or a failed refresh stops the lane and names the repository and
    list file. All APT calls use a 30 s connect and read timeout with three
-   retries. The Rust toolchain install stops after 900 s;
+   retries. The Rust toolchain install receives TERM at 900 s and KILL 5 s
+   later if it is still running. A timeout failure names the version and the
+   time limit.
 4. runs `make tidy-ratchet-build LANE=<lane>`: `meson setup` with the lane's
    configuration, then a full build, which leaves `compile_commands.json` and
    the generated headers;
@@ -209,8 +211,9 @@ One definition, in the `Makefile`: `TIDY_RATCHET_COMPILERS_<lane>` and
   those files only (`--select`, a path prefix of `scripts/ci/tidy-ratchet.py`),
   so a file the other lanes own is not counted twice. The container installs
   `clang-22` and `libclang-rt-22-dev` from the same apt.llvm.org archive as
-  clang-tidy. A container that needs LLVM packages downloads the key and
-  refreshes the LLVM and distribution archive lists once for those installs.
+  clang-tidy. When a lane needs LLVM packages, the container downloads the
+  key and refreshes the LLVM and distribution archive lists. That setup
+  happens once per container, even across multiple lanes.
   When the image already has clang-tidy, the clang lane still writes its own
   apt.llvm.org list if it needs the compiler or runtime. It refreshes only the
   apt.llvm.org and distribution archive lists, skipping the image's CUDA,
