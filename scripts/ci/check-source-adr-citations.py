@@ -21,12 +21,22 @@ import contextlib
 import json
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 from collections import Counter, defaultdict
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterable
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from scripts.lib.safe_subprocess import (  # noqa: E402
+    CommandOutputLimitExceeded,
+    CommandTimedOut,
+    CommandValidationError,
+    TextCommandResult,
+)
+from scripts.lib.safe_subprocess import run as run_command  # noqa: E402
 
 TOKEN_BYTES = re.compile(rb"\bADR-([0-9]{4})\b")
 NUMBER = re.compile(r"[0-9]{4}")
@@ -91,23 +101,36 @@ class GateError(RuntimeError):
     """A deterministic repository or registry contract failure."""
 
 
-def run_git(root: Path, args: list[str]) -> str:
-    """Run Git without consulting caller aliases; any failure is fatal."""
+def git_result(root: Path, args: list[str]) -> TextCommandResult:
+    """Run the fixed Git binary with the alias guard and capture its result."""
     try:
-        proc = subprocess.run(  # noqa: S603 -- fixed Git binary; validated internal argv only
+        return run_command(
             [GIT, "-c", "alias.ls-files=", *args],
+            allowed_executables=(GIT,),
             cwd=root,
-            check=False,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
             text=True,
-            timeout=GIT_TIMEOUT_S,
+            encoding="utf-8",
+            check=False,
+            timeout_seconds=GIT_TIMEOUT_S,
         )
-    except subprocess.TimeoutExpired as exc:
+    except CommandTimedOut as exc:
         raise GateError(f"git {' '.join(args)} timed out after {GIT_TIMEOUT_S}s") from exc
+    except (CommandOutputLimitExceeded, CommandValidationError, OSError, UnicodeError) as exc:
+        raise GateError(f"git {' '.join(args)} failed: {exc}") from exc
+
+
+def git_failure(args: list[str], proc: TextCommandResult) -> GateError:
+    """Describe a failed Git operation using its captured diagnostic."""
+    detail = proc.stderr.strip() or proc.stdout.strip() or "no diagnostic"
+    return GateError(f"git {' '.join(args)} failed (exit {proc.returncode}): {detail}")
+
+
+def run_git(root: Path, args: list[str]) -> str:
+    """Return Git output or raise on a nonzero exit status."""
+    proc = git_result(root, args)
     if proc.returncode != 0:
-        detail = proc.stderr.strip() or proc.stdout.strip() or "no diagnostic"
-        raise GateError(f"git {' '.join(args)} failed: {detail}")
+        raise git_failure(args, proc)
     return proc.stdout
 
 
@@ -256,25 +279,38 @@ def validate_retirement_evidence(value: Any, label: str, tracked: set[str]) -> l
     return value
 
 
+def require_retirement_commit(root: Path, commit: str, label: str) -> None:
+    """Distinguish a missing retirement commit from a failed Git lookup."""
+    citation = f"{label} cites commit {commit}"
+    lookup = ["rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}"]
+    try:
+        result = git_result(root, lookup)
+        if result.returncode == 0 and result.stdout and not result.stderr:
+            return
+        if result.returncode != 1 or result.stdout or result.stderr:
+            raise git_failure(lookup, result)
+        shallow = run_git(root, ["rev-parse", "--is-shallow-repository"]).strip()
+    except GateError as exc:
+        raise GateError(f"{citation}, but the lookup failed: {exc}") from exc
+    if shallow == "true":
+        raise GateError(
+            f"{citation}, which this shallow clone does not hold "
+            "(git rev-parse --is-shallow-repository: true); fetch the full "
+            "history (git fetch --unshallow) and run the check again"
+        )
+    if shallow == "false":
+        raise GateError(f"{citation}, which the full history does not hold")
+    raise GateError(f"{citation}, but git rev-parse --is-shallow-repository printed {shallow!r}")
+
+
 def validate_retirement_commits(root: Path, value: Any, label: str) -> list[str]:
+    """Validate the list and require every retirement commit to be readable."""
     if not isinstance(value, list) or not value:
         raise GateError(f"{label}.git_commits must be a non-empty list")
     for commit in value:
         if not isinstance(commit, str) or not COMMIT.fullmatch(commit):
             raise GateError(f"{label} has invalid full commit id {commit!r}")
-        try:
-            run_git(root, ["cat-file", "-e", f"{commit}^{{commit}}"])
-        except GateError as exc:
-            # A shallow clone lacks every commit below its cut, so a record
-            # that holds in the full history would read as a missing commit.
-            shallow = run_git(root, ["rev-parse", "--is-shallow-repository"]).strip()
-            if shallow != "false":
-                raise GateError(
-                    f"{label} cites commit {commit}, which this shallow clone does not hold "
-                    f"(git rev-parse --is-shallow-repository: {shallow}); fetch the full "
-                    "history (git fetch --unshallow) and run the check again"
-                ) from exc
-            raise GateError(f"{label} cites commit {commit}, which cannot be read: {exc}") from exc
+        require_retirement_commit(root, commit, label)
     return value
 
 

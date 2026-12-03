@@ -43,6 +43,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
+from scripts.lib.safe_subprocess import (  # noqa: E402
+    CommandFailed,
+    CommandOutputLimitExceeded,
+    CommandTimedOut,
+    CommandValidationError,
+)
 from scripts.lib.safe_subprocess import run as run_command  # noqa: E402
 
 RULE = "proposed-with-implementing-commit"
@@ -55,6 +61,7 @@ STATUS_SCAN_LINES = 15
 GIT_TIMEOUT_S = 120
 # One subject line per commit of the whole history (0.6 MB on 2026-12-03).
 GIT_MAX_OUTPUT_BYTES = 32 * 1_048_576
+GIT_DIAGNOSTIC_LIMIT = 2_000
 # A hook or a worktree exports these; they would point `git -C <repo>` at another repository.
 FOREIGN_GIT_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR")
 
@@ -77,20 +84,49 @@ class ShallowHistoryError(RuntimeError):
     """The clone's history is cut, so commits below the cut cannot be read."""
 
 
+class GitOperationError(RuntimeError):
+    """A Git operation failed while gathering repository history."""
+
+
+def git_diagnostic(stderr: str | bytes | None) -> str:
+    """Return a bounded, single-line Git diagnostic."""
+    detail = (stderr or "")[:GIT_DIAGNOSTIC_LIMIT]
+    if isinstance(detail, bytes):
+        detail = detail.decode("utf-8", errors="replace")
+    return " ".join(detail.split()) or "no diagnostic"
+
+
 def run_git(repo: Path, *args: str) -> str:
     """Return the output of one git command in repo, without a caller's repository variables."""
     env = {k: v for k, v in os.environ.items() if k not in FOREIGN_GIT_ENV}
-    result = run_command(
-        ["git", "-C", str(repo), *args],
-        allowed_executables=("git",),
-        env=env,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=True,
-        timeout_seconds=GIT_TIMEOUT_S,
-        max_output_bytes=GIT_MAX_OUTPUT_BYTES,
-    )
+    operation = f"git {' '.join(args)}"
+    try:
+        result = run_command(
+            ["git", "-C", str(repo), *args],
+            allowed_executables=("git",),
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+            timeout_seconds=GIT_TIMEOUT_S,
+            max_output_bytes=GIT_MAX_OUTPUT_BYTES,
+        )
+    except CommandFailed as exc:
+        status = exc.result.returncode
+        raise GitOperationError(
+            f"{operation} failed (exit {status}): {git_diagnostic(exc.result.stderr)}"
+        ) from exc
+    except CommandTimedOut as exc:
+        raise GitOperationError(
+            f"{operation} timed out after {exc.timeout_seconds:g}s: {git_diagnostic(exc.stderr)}"
+        ) from exc
+    except CommandOutputLimitExceeded as exc:
+        raise GitOperationError(
+            f"{operation} exceeded {exc.max_output_bytes} captured bytes: {git_diagnostic(exc.stderr)}"
+        ) from exc
+    except (CommandValidationError, OSError, UnicodeError) as exc:
+        raise GitOperationError(f"{operation} failed: {git_diagnostic(str(exc))}") from exc
     return result.stdout
 
 
@@ -203,7 +239,7 @@ def main(argv: list[str] | None = None) -> int:
     today = args.today or datetime.now(timezone.utc).date()
     try:
         problems, rows = evaluate(args.repo, args.ref, args.min_age_days, args.exceptions, today)
-    except ShallowHistoryError as exc:
+    except (ShallowHistoryError, GitOperationError) as exc:
         print(f"check-adr-status-drift: ERROR: {exc}")
         return 1
     for message in problems:

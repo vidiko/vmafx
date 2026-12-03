@@ -1,43 +1,25 @@
 # Copyright 2026 Lusoris
 # SPDX-License-Identifier: EUPL-1.2
-"""Pin which hooks of .pre-commit-config.yaml run at the commit-msg stage.
+"""Pin the commit-msg inventory and preserve the other configured stages.
 
-pre-commit gives a hook without `stages` the config's `default_stages`, and
-every stage when that key is absent (pre_commit/repository.py, `_hook`). The
-squash judge runs `git hook run commit-msg` in a depth-1 clone, so a history
-check that reaches this stage refuses every message there. Only the hooks that
-read the message file run at commit-msg.
+The squash judge runs `git hook run commit-msg` in a depth-1 clone, so putting
+a history check in that stage prevents it from validating the message. The
+offline manifest snapshot is keyed by repository and hook id. A revision bump
+that changes a manifest's `stages` is not detected by this test.
 """
 
 from __future__ import annotations
 
-import sys
 import unittest
 from pathlib import Path
 from typing import Any
 
-import yaml  # type: ignore[import-untyped]
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from pre_commit.clientlib import LOCAL, STAGES, load_config
+from pre_commit.constants import DEFAULT
+from pre_commit.repository import _hook
 
 ROOT = Path(__file__).resolve().parents[3]
 CONFIG = ROOT / ".pre-commit-config.yaml"
-
-# Every stage pre-commit knows (pre_commit/clientlib.py, STAGES): the stages a
-# hook gets when neither the hook nor the config names any.
-ALL_STAGES = (
-    "commit-msg",
-    "post-checkout",
-    "post-commit",
-    "post-merge",
-    "post-rewrite",
-    "pre-commit",
-    "pre-merge-commit",
-    "pre-push",
-    "pre-rebase",
-    "prepare-commit-msg",
-    "manual",
-)
 
 # conventional-pre-commit validates the message. The other four receive the
 # message file as their file argument at commit-msg and check it like any
@@ -57,64 +39,150 @@ HISTORY_HOOKS = ("check-adr-status-drift", "check-source-adr-citations")
 
 MAX_REPOS = 500
 MAX_HOOKS = 500
+DEFAULT_STAGES = ("pre-commit", "pre-push", "manual")
+HookStages = tuple[str, str, tuple[str, ...]]
+
+PRE_COMMIT_HOOKS = "https://github.com/pre-commit/pre-commit-hooks"
+CLANG_FORMAT = "https://github.com/pre-commit/mirrors-clang-format"
+SHFMT = "https://github.com/scop/pre-commit-shfmt"
+REMOTE_MANIFEST_STAGES: dict[tuple[str, str], tuple[str, ...]] = {
+    # pre-commit/pre-commit-hooks v6.0.0, .pre-commit-hooks.yaml
+    (PRE_COMMIT_HOOKS, "check-added-large-files"): ("pre-commit", "pre-push", "manual"),
+    (PRE_COMMIT_HOOKS, "end-of-file-fixer"): ("pre-commit", "pre-push", "manual"),
+    (PRE_COMMIT_HOOKS, "trailing-whitespace"): ("pre-commit", "pre-push", "manual"),
+    (PRE_COMMIT_HOOKS, "check-merge-conflict"): (),
+    (PRE_COMMIT_HOOKS, "check-yaml"): (),
+    (PRE_COMMIT_HOOKS, "check-json"): (),
+    (PRE_COMMIT_HOOKS, "check-toml"): (),
+    (PRE_COMMIT_HOOKS, "mixed-line-ending"): (),
+    (PRE_COMMIT_HOOKS, "detect-private-key"): (),
+    (PRE_COMMIT_HOOKS, "forbid-new-submodules"): (),
+    # pre-commit/mirrors-clang-format v23.1.3, .pre-commit-hooks.yaml
+    (CLANG_FORMAT, "clang-format"): (),
+    # psf/black 26.10.1, .pre-commit-hooks.yaml
+    ("https://github.com/psf/black", "black"): (),
+    # astral-sh/ruff-pre-commit v0.17.6, .pre-commit-hooks.yaml
+    ("https://github.com/astral-sh/ruff-pre-commit", "ruff-check"): (),
+    # scop/pre-commit-shfmt v3.13.1-1, .pre-commit-hooks.yaml
+    (SHFMT, "shfmt-src"): ("pre-commit", "pre-merge-commit", "pre-push", "manual"),
+    # shellcheck-py/shellcheck-py v0.11.0.1, .pre-commit-hooks.yaml
+    ("https://github.com/shellcheck-py/shellcheck-py", "shellcheck"): (),
+    # DavidAnson/markdownlint-cli2 v0.24.2, .pre-commit-hooks.yaml
+    ("https://github.com/DavidAnson/markdownlint-cli2", "markdownlint-cli2"): (),
+    # rhysd/actionlint v1.7.12, .pre-commit-hooks.yaml
+    ("https://github.com/rhysd/actionlint", "actionlint"): (),
+    # python-jsonschema/check-jsonschema 0.39.0, .pre-commit-hooks.yaml
+    ("https://github.com/python-jsonschema/check-jsonschema", "check-github-actions"): (),
+    # gitleaks/gitleaks v8.30.1, .pre-commit-hooks.yaml
+    ("https://github.com/gitleaks/gitleaks", "gitleaks"): (),
+    # compilerla/conventional-pre-commit v4.5.0, .pre-commit-hooks.yaml
+    ("https://github.com/compilerla/conventional-pre-commit", "conventional-pre-commit"): (
+        "commit-msg",
+    ),
+}
 
 
-def load_config(text: str) -> dict[str, Any]:
-    raw = yaml.safe_load(text)
-    if not isinstance(raw, dict):
-        raise AssertionError(".pre-commit-config.yaml is not a mapping")
-    return raw
+def manifest_stages(repository: str, hook_id: str) -> tuple[str, ...]:
+    """Require a manifest snapshot entry for every configured remote hook."""
+    if repository == LOCAL:
+        return ()
+    try:
+        return REMOTE_MANIFEST_STAGES[repository, hook_id]
+    except KeyError as exc:
+        raise AssertionError(f"read the manifest stages for {repository} hook {hook_id}") from exc
 
 
-def effective_stages(config: dict[str, Any]) -> dict[str, tuple[str, ...]]:
-    """Map each hook id to the stages pre-commit runs it at."""
-    default = config.get("default_stages") or ALL_STAGES
-    stages: dict[str, tuple[str, ...]] = {}
-    for repo in config.get("repos", [])[:MAX_REPOS]:
-        for hook in repo.get("hooks", [])[:MAX_HOOKS]:
-            stages[hook["id"]] = tuple(hook.get("stages") or default)
-    return stages
+def effective_stages(config: dict[str, Any]) -> list[HookStages]:
+    """Return the stages for each hook in configuration order."""
+    root_config = {**config, "default_stages": config.get("default_stages", STAGES)}
+    repos = config["repos"]
+    if len(repos) > MAX_REPOS:
+        raise AssertionError(f"stage inventory exceeds {MAX_REPOS} repositories")
+    # _hook also resolves language settings. Use an environment-free language
+    # for the stage-only inputs, so the v4.7.0 merge needs no hook installation.
+    stage_only = {
+        "language": "unsupported",
+        "language_version": DEFAULT,
+        "additional_dependencies": [],
+    }
+    entries: list[HookStages] = []
+    for repo in repos:
+        repository, hooks = repo["repo"], repo["hooks"]
+        if len(hooks) > MAX_HOOKS:
+            raise AssertionError(f"stage inventory for {repository} exceeds {MAX_HOOKS} hooks")
+        for hook in hooks:
+            hook_id = hook["id"]
+            manifest = {**stage_only, "stages": manifest_stages(repository, hook_id)}
+            override = {"stages": hook["stages"]} if "stages" in hook else {}
+            merged = _hook(manifest, override, root_config=root_config)
+            entries.append((repository, hook_id, tuple(merged["stages"])))
+    return entries
 
 
-def commit_msg_hooks(config: dict[str, Any]) -> frozenset[str]:
-    return frozenset(
-        hook_id for hook_id, stages in effective_stages(config).items() if "commit-msg" in stages
-    )
+def stage_hooks(entries: list[HookStages], stage: str) -> list[tuple[str, str]]:
+    """Return the repository and id of each hook at the given stage."""
+    return [(repo, hook_id) for repo, hook_id, stages in entries if stage in stages]
 
 
 class CommitMsgStageTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.config = load_config(CONFIG.read_text(encoding="utf-8"))
+        self.config: dict[str, Any] = load_config(str(CONFIG))
 
     def test_default_stages_leave_out_commit_msg(self) -> None:
-        self.assertEqual(self.config.get("default_stages"), ["pre-commit", "pre-push", "manual"])
+        self.assertEqual(self.config["default_stages"], list(DEFAULT_STAGES))
 
     def test_only_message_hooks_run_at_commit_msg(self) -> None:
-        self.assertEqual(commit_msg_hooks(self.config), MESSAGE_HOOKS)
+        hooks = stage_hooks(effective_stages(self.config), "commit-msg")
+        self.assertCountEqual([hook_id for _, hook_id in hooks], MESSAGE_HOOKS)
 
     def test_history_hooks_stay_off_commit_msg(self) -> None:
-        stages = effective_stages(self.config)
+        entries = effective_stages(self.config)
+        commit_msg = [hook_id for _, hook_id in stage_hooks(entries, "commit-msg")]
+        pre_commit = [hook_id for _, hook_id in stage_hooks(entries, "pre-commit")]
         for hook_id in HISTORY_HOOKS:
             with self.subTest(hook=hook_id):
-                self.assertIn(hook_id, stages)
-                self.assertNotIn("commit-msg", stages[hook_id])
-                self.assertIn("pre-commit", stages[hook_id])
+                self.assertNotIn(hook_id, commit_msg)
+                self.assertIn(hook_id, pre_commit)
 
     def test_message_hooks_keep_their_other_stages(self) -> None:
-        stages = effective_stages(self.config)
-        for hook_id in sorted(MESSAGE_HOOKS - {"conventional-pre-commit"}):
-            with self.subTest(hook=hook_id):
-                self.assertEqual(
-                    stages[hook_id], ("pre-commit", "pre-push", "commit-msg", "manual")
-                )
+        entries = effective_stages(self.config)
+        for stage in DEFAULT_STAGES:
+            with self.subTest(stage=stage):
+                ids = {hook_id for _, hook_id in stage_hooks(entries, stage)}
+                self.assertLessEqual(MESSAGE_HOOKS - {"conventional-pre-commit"}, ids)
+
+    def test_stage_inventories_preserve_manifest_stages_and_duplicate_entries(self) -> None:
+        """Dropping the project default preserves the three regular stage inventories."""
+        config = dict(self.config)
+        del config["default_stages"]
+        baseline = effective_stages(config)
+        entries = effective_stages(self.config)
+        for stage in DEFAULT_STAGES:
+            with self.subTest(stage=stage):
+                hooks = stage_hooks(entries, stage)
+                self.assertCountEqual(hooks, stage_hooks(baseline, stage))
+                self.assertEqual(hooks.count((CLANG_FORMAT, "clang-format")), 2)
+        with self.subTest(stage="pre-merge-commit"):
+            self.assertIn(
+                (SHFMT, "shfmt-src"),
+                stage_hooks(entries, "pre-merge-commit"),
+            )
+
+    def test_new_remote_hook_requires_manifest_stages(self) -> None:
+        """An unrecorded remote hook forces a manifest read before updating the snapshot."""
+        repos = [{"repo": PRE_COMMIT_HOOKS, "hooks": [{"id": "new-remote-hook"}]}]
+        config = {**self.config, "repos": repos}
+        with self.assertRaisesRegex(AssertionError, "new-remote-hook"):
+            effective_stages(config)
 
     def test_without_default_stages_every_stage_less_hook_runs_at_commit_msg(self) -> None:
-        """Boundary: the resolver above reads default_stages, as pre-commit does."""
+        """Hooks with neither source of stages fall back to all stages."""
         config = dict(self.config)
-        config.pop("default_stages", None)
-        hooks = commit_msg_hooks(config)
+        del config["default_stages"]
+        hooks = [hook_id for _, hook_id in stage_hooks(effective_stages(config), "commit-msg")]
         for hook_id in HISTORY_HOOKS:
             self.assertIn(hook_id, hooks)
+        self.assertNotIn("check-added-large-files", hooks)
         self.assertGreater(len(hooks), len(MESSAGE_HOOKS))
 
 

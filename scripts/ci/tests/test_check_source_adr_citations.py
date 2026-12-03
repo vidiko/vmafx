@@ -13,12 +13,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from scripts.lib.safe_subprocess import TextCommandResult
+from scripts.lib.safe_subprocess import CommandTimedOut, TextCommandResult
 from scripts.lib.safe_subprocess import run as run_command
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -27,6 +28,7 @@ GIT = shutil.which("git") or "/usr/bin/git"
 PYTHON = sys.executable
 GIT_TIMEOUT_S = 60
 SCRIPT_TIMEOUT_S = 60
+RETIREMENT_LABEL = "retired ADR" + "-0042"
 
 
 def fixture_git_env() -> dict[str, str]:
@@ -34,6 +36,15 @@ def fixture_git_env() -> dict[str, str]:
     environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     environment.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
     return environment
+
+
+def load_checker() -> ModuleType:
+    """Load the checker for tests that intercept its Git subprocess or file writes."""
+    spec = importlib.util.spec_from_file_location("check_source_adr_citations", CHECKER)
+    assert spec is not None and spec.loader is not None
+    checker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(checker)
+    return checker
 
 
 class SourceAdrCitationTests(unittest.TestCase):
@@ -186,8 +197,40 @@ class SourceAdrCitationTests(unittest.TestCase):
         self.registry(retired=self.retired_at(absent))
         result = self.run_checker()
         self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn(f"cites commit {absent}, which cannot be read", result.stdout)
-        self.assertNotIn("shallow", result.stdout)
+        self.assertIn(
+            f"{RETIREMENT_LABEL} cites commit {absent}, which the full history does not hold",
+            result.stdout,
+        )
+        self.assertNotIn("fatal:", result.stdout)
+        self.assertNotIn("--unshallow", result.stdout)
+
+    def test_retirement_lookup_failure_keeps_git_diagnostic(self) -> None:
+        """A diagnostic or timeout from Git is a lookup error even in a shallow clone."""
+        checker = load_checker()
+        commit = "1" * 40
+        argv = (GIT,)
+        shallow = TextCommandResult(argv, 0, "true\n", "")
+        for failure, diagnostic in (
+            (TextCommandResult(argv, 128, "", "fatal: broken object store"), "exit 128"),
+            (TextCommandResult(argv, 1, "", "error: broken object store"), "exit 1"),
+            (TextCommandResult(argv, 0, commit, "error: broken object store"), "exit 0"),
+            (CommandTimedOut(argv, GIT_TIMEOUT_S, None, None), "timed out"),
+        ):
+            with self.subTest(diagnostic=diagnostic):
+                with (
+                    patch.object(checker, "run_command", side_effect=[failure, shallow]) as run,
+                    self.assertRaises(checker.GateError) as caught,
+                ):
+                    checker.validate_retirement_commits(self.repo, [commit], RETIREMENT_LABEL)
+                message = str(caught.exception)
+                self.assertIn(f"{RETIREMENT_LABEL} cites commit {commit}", message)
+                self.assertIn(f"git rev-parse --verify --quiet {commit}^{{commit}}", message)
+                self.assertIn(diagnostic, message)
+                if isinstance(failure, TextCommandResult):
+                    self.assertIn(failure.stderr, message)
+                self.assertNotIn("does not hold", message)
+                self.assertNotIn("--unshallow", message)
+                run.assert_called_once()
 
     def test_a_shallow_clone_is_refused_by_name(self) -> None:
         """A commit below the cut of a depth-1 clone is not reported as missing."""
@@ -366,10 +409,7 @@ class SourceAdrCitationTests(unittest.TestCase):
             b"{\n" b'  "fixtures": {},\n' b'  "retired": {},\n' b'  "schema_version": 2\n' b"}\n"
         )
 
-        spec = importlib.util.spec_from_file_location("check_source_adr_citations", CHECKER)
-        assert spec is not None and spec.loader is not None
-        checker_mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(checker_mod)
+        checker_mod = load_checker()
 
         real_named_temp = tempfile.NamedTemporaryFile
 
@@ -413,10 +453,7 @@ class SourceAdrCitationTests(unittest.TestCase):
         self.registry()
         registry_file = self.repo / "source-adr-citations.json"
 
-        spec = importlib.util.spec_from_file_location("check_source_adr_citations", CHECKER)
-        assert spec is not None and spec.loader is not None
-        checker_mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(checker_mod)
+        checker_mod = load_checker()
 
         def failing_replace(*args: Any, **kwargs: Any) -> Any:
             raise OSError("simulated disk error during atomic replace")
@@ -434,10 +471,7 @@ class SourceAdrCitationTests(unittest.TestCase):
         self.registry()
         registry_file = self.repo / "source-adr-citations.json"
 
-        spec = importlib.util.spec_from_file_location("check_source_adr_citations", CHECKER)
-        assert spec is not None and spec.loader is not None
-        checker_mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(checker_mod)
+        checker_mod = load_checker()
 
         original_atomic_write = checker_mod.atomic_write_json
 

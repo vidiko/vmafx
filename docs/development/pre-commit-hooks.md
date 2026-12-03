@@ -200,14 +200,17 @@ multi-line messages missing the blank separator line, and Git's default
 `Merge remote-tracking branch ...` and `Merge tag ...`,
 `conventional_pre_commit/format.py:74-82`).
 
-Five hooks run at `commit-msg`. `default_stages: [pre-commit, pre-push, manual]`
-in `.pre-commit-config.yaml` gives every hook that names no `stages` those
-three; without that key pre-commit runs such a hook at every stage, `commit-msg`
-included. Besides `conventional-pre-commit`, four checks list `commit-msg` in
-their own `stages` because they read the message file like any staged text
-file: `check-merge-conflict`, `mixed-line-ending`, `detect-private-key` and
-`check-old-org-refs`. `scripts/githooks/tests/test_commit_msg_stage.py` pins
-that set and keeps the history checks `check-adr-status-drift` and
+Five hooks run at `commit-msg`. Pre-commit uses a hook's `stages` from
+`.pre-commit-config.yaml` first, then its manifest `stages`, then the project's
+`default_stages: [pre-commit, pre-push, manual]`. Without `default_stages`,
+hooks with no configured or manifest stages run at every stage. Besides
+`conventional-pre-commit`, the stage runs `check-merge-conflict`,
+`mixed-line-ending`, `detect-private-key` and `check-old-org-refs` on the
+message file. `check-merge-conflict` reports markers only during a merge or
+rebase. With `--fix=lf`, `mixed-line-ending` rewrites CRLF or CR endings to LF
+and fails that invocation, stopping the commit once. The rewritten message
+passes this check on retry. `scripts/githooks/tests/test_commit_msg_stage.py`
+pins the inventory and keeps `check-adr-status-drift` and
 `check-source-adr-citations` off `commit-msg`.
 
 Those two history checks read commits that a shallow clone does not hold. In

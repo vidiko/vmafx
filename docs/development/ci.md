@@ -966,10 +966,12 @@ retired number that has a file again, and on a fixture number cited outside its
 recorded paths.
 
 A retirement record names the commit that retired its ADR, and the gate reads
-that commit with `git cat-file -e`. A commit the full history lacks fails as
-`retired ADR-NNNN cites commit <sha>, which cannot be read`; in a shallow clone
-the gate fails naming the clone (`which this shallow clone does not hold`) and
-asks for `git fetch --unshallow`.
+that commit with `git rev-parse --verify --quiet <sha>^{commit}`. In a full
+clone, an absent commit gives `retired ADR-NNNN cites commit <sha>, which the
+full history does not hold`. In a shallow clone, an absent commit gives
+`which this shallow clone does not hold` and advice to run
+`git fetch --unshallow`. A failed lookup names the operation and includes
+Git's diagnostic when available.
 
 ### ADR status drift
 
