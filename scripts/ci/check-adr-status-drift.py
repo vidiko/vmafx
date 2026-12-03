@@ -21,8 +21,11 @@ reason naming the missing part, and an expiry date. The check fails on
 
   * a drifted ADR without an exception,
   * an exception past its expiry date (valid through the date itself),
-  * an exception that no longer matches a drifted ADR (stale; delete it), and
-  * a malformed or duplicate entry.
+  * an exception that no longer matches a drifted ADR (stale; delete it),
+  * a malformed or duplicate entry, and
+  * a shallow clone: its history stops at the cut, so an implementing commit
+    below it cannot be read, and a drifted ADR would pass and a live exception
+    would read as stale. The check refuses it by name instead.
 
 Exit 0 only when none of those hold.
 """
@@ -33,13 +36,15 @@ import argparse
 import json
 import os
 import re
-import shutil
-import subprocess
 import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from scripts.lib.safe_subprocess import run as run_command  # noqa: E402
+
 RULE = "proposed-with-implementing-commit"
 EXCEPTIONS_FILE = ROOT / "scripts" / "ci" / "adr-status-exceptions.json"
 IMPLEMENTING = {"feat", "fix", "perf", "refactor", "build", "ci", "test"}
@@ -48,6 +53,8 @@ SUBJECT_TYPE_RE = re.compile(r"^(\w+)(?:\([^)]*\))?!?:")
 CITE_RE = re.compile(r"ADR-0*(\d+)\b")
 STATUS_SCAN_LINES = 15
 GIT_TIMEOUT_S = 120
+# One subject line per commit of the whole history (0.6 MB on 2026-12-03).
+GIT_MAX_OUTPUT_BYTES = 32 * 1_048_576
 # A hook or a worktree exports these; they would point `git -C <repo>` at another repository.
 FOREIGN_GIT_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR")
 
@@ -66,22 +73,45 @@ def proposed_adrs(adr_dir: Path) -> dict[int, Path]:
     return found
 
 
+class ShallowHistoryError(RuntimeError):
+    """The clone's history is cut, so commits below the cut cannot be read."""
+
+
+def run_git(repo: Path, *args: str) -> str:
+    """Return the output of one git command in repo, without a caller's repository variables."""
+    env = {k: v for k, v in os.environ.items() if k not in FOREIGN_GIT_ENV}
+    result = run_command(
+        ["git", "-C", str(repo), *args],
+        allowed_executables=("git",),
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+        timeout_seconds=GIT_TIMEOUT_S,
+        max_output_bytes=GIT_MAX_OUTPUT_BYTES,
+    )
+    return result.stdout
+
+
+def require_full_history(repo: Path) -> None:
+    """Raise ShallowHistoryError unless git reports the history of repo as complete."""
+    answer = run_git(repo, "rev-parse", "--is-shallow-repository").strip()
+    if answer != "false":
+        raise ShallowHistoryError(
+            f"{repo} is a shallow clone (git rev-parse --is-shallow-repository: {answer}): "
+            "commits below its cut cannot be read, so drifted ADRs and stale exceptions "
+            "cannot be told apart; fetch the full history (git fetch --unshallow) and run "
+            "the check again"
+        )
+
+
 def implementing_citations(
     repo: Path, ref: str, cutoff: datetime
 ) -> dict[int, list[tuple[str, str]]]:
     """Map ADR number to (short sha, subject) of old implementing commits citing it."""
-    git = shutil.which("git")
-    if git is None:
-        raise RuntimeError("git is not on PATH")
-    env = {k: v for k, v in os.environ.items() if k not in FOREIGN_GIT_ENV}
-    out = subprocess.run(  # noqa: S603 - fixed argv; ref comes from the operator's own command line
-        [git, "-C", str(repo), "log", ref, "--format=%h%x01%ct%x01%s"],
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=GIT_TIMEOUT_S,
-        env=env,
-    ).stdout
+    require_full_history(repo)
+    out = run_git(repo, "log", ref, "--format=%h%x01%ct%x01%s")
     cites: dict[int, list[tuple[str, str]]] = {}
     for row in out.splitlines():
         sha, stamp, subject = row.split("\x01", 2)
@@ -171,7 +201,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--today", type=date.fromisoformat, default=None, help="YYYY-MM-DD")
     args = parser.parse_args(argv)
     today = args.today or datetime.now(timezone.utc).date()
-    problems, rows = evaluate(args.repo, args.ref, args.min_age_days, args.exceptions, today)
+    try:
+        problems, rows = evaluate(args.repo, args.ref, args.min_age_days, args.exceptions, today)
+    except ShallowHistoryError as exc:
+        print(f"check-adr-status-drift: ERROR: {exc}")
+        return 1
     for message in problems:
         print(f"check-adr-status-drift: {message}")
     print(

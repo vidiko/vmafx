@@ -262,7 +262,19 @@ def validate_retirement_commits(root: Path, value: Any, label: str) -> list[str]
     for commit in value:
         if not isinstance(commit, str) or not COMMIT.fullmatch(commit):
             raise GateError(f"{label} has invalid full commit id {commit!r}")
-        run_git(root, ["cat-file", "-e", f"{commit}^{{commit}}"])
+        try:
+            run_git(root, ["cat-file", "-e", f"{commit}^{{commit}}"])
+        except GateError as exc:
+            # A shallow clone lacks every commit below its cut, so a record
+            # that holds in the full history would read as a missing commit.
+            shallow = run_git(root, ["rev-parse", "--is-shallow-repository"]).strip()
+            if shallow != "false":
+                raise GateError(
+                    f"{label} cites commit {commit}, which this shallow clone does not hold "
+                    f"(git rev-parse --is-shallow-repository: {shallow}); fetch the full "
+                    "history (git fetch --unshallow) and run the check again"
+                ) from exc
+            raise GateError(f"{label} cites commit {commit}, which cannot be read: {exc}") from exc
     return value
 
 

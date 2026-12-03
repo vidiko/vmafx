@@ -98,7 +98,7 @@ class SourceAdrCitationTests(unittest.TestCase):
         self.write("source-adr-citations.json", json.dumps(body, indent=2, sort_keys=True) + "\n")
         self.run_git("add", ".")
 
-    def run_checker(self, *extra: str) -> TextCommandResult:
+    def run_checker(self, *extra: str, root: Path | None = None) -> TextCommandResult:
         """Run scripts/ci/check-source-adr-citations.py against the fixture repository.
 
         ADR-2200: validates source citations against the registry file.
@@ -108,7 +108,7 @@ class SourceAdrCitationTests(unittest.TestCase):
                 PYTHON,
                 str(CHECKER),
                 "--root",
-                str(self.repo),
+                str(root or self.repo),
                 "--registry",
                 "source-adr-citations.json",
                 *extra,
@@ -163,6 +163,50 @@ class SourceAdrCitationTests(unittest.TestCase):
         )
         result = self.run_checker()
         self.assertEqual(result.returncode, 0, result.stdout)
+
+    def retired_at(self, commit: str) -> dict[str, Any]:
+        """Return a retirement record for ADR 0042 that cites one commit."""
+        return {
+            "0042": {
+                "status": "superseded",
+                "reason": "The historical decision is named to explain its replacement.",
+                "evidence": ["evidence.txt"],
+                "git_commits": [commit],
+                "successor": "0043-successor.md",
+                "related": [],
+                "sites": {"core/example.c": 1},
+            }
+        }
+
+    def test_a_retirement_commit_absent_from_full_history_is_named(self) -> None:
+        self.write_adr("0043-successor.md")
+        self.write("core/example.c", "/* Supersedes ADR-0042. */\n")
+        self.commit()
+        absent = "1" * 40
+        self.registry(retired=self.retired_at(absent))
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn(f"cites commit {absent}, which cannot be read", result.stdout)
+        self.assertNotIn("shallow", result.stdout)
+
+    def test_a_shallow_clone_is_refused_by_name(self) -> None:
+        """A commit below the cut of a depth-1 clone is not reported as missing."""
+        self.write_adr("0043-successor.md")
+        self.write("core/example.c", "/* Supersedes ADR-0042. */\n")
+        history = self.commit()
+        self.registry(retired=self.retired_at(history))
+        self.commit()
+        self.assertEqual(self.run_checker().returncode, 0)
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        shallow = Path(holder.name) / "shallow"
+        self.run_git("clone", "-q", "--depth", "1", self.repo.as_uri(), str(shallow))
+        result = self.run_checker(root=shallow)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn(
+            f"cites commit {history}, which this shallow clone does not hold", result.stdout
+        )
+        self.assertIn("git fetch --unshallow", result.stdout)
 
     def test_retired_number_must_not_be_reallocated(self) -> None:
         self.write_adr("0042-reused-number.md")

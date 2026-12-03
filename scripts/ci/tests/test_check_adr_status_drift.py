@@ -4,7 +4,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -181,6 +183,33 @@ class StatusDriftTests(unittest.TestCase):
         self.assertTrue(self.problems(wrong_file))
         twice = self.exceptions(self.entry(8), self.entry(8))
         self.assertTrue(self.problems(twice))
+
+    def shallow_clone(self) -> Path:
+        """Clone the fixture at depth 1, so its first commit lies below the cut."""
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        shallow = Path(holder.name) / "shallow"
+        self.git("clone", "-q", "--depth", "1", self.repo.as_uri(), str(shallow))
+        return shallow
+
+    def test_shallow_clone_is_refused_by_name(self) -> None:
+        self.drifted(8)
+        self.commit("chore: a later commit", 20)
+        path = self.exceptions(self.entry(8))
+        self.assertEqual(self.problems(path), [])
+        shallow = self.shallow_clone()
+        with self.assertRaisesRegex(CHECKER.ShallowHistoryError, "shallow clone"):
+            CHECKER.evaluate(shallow, "HEAD", 14, path, TODAY, now=NOW)
+        argv = ["--repo", str(shallow), "--ref", "HEAD", "--exceptions", str(path)]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(CHECKER.main([*argv, "--today", "2026-10-05"]), 1)
+        self.assertIn("git fetch --unshallow", out.getvalue())
+        self.assertNotIn("exception is stale", out.getvalue())
+
+    def test_full_history_is_not_refused(self) -> None:
+        self.commit("chore: one commit", 20)
+        CHECKER.require_full_history(self.repo)
 
     def test_repository_exception_list_is_valid(self) -> None:
         entries, problems = CHECKER.load_exceptions(CHECKER.EXCEPTIONS_FILE, ROOT)

@@ -965,6 +965,27 @@ retirement record (file the ADR, or audit and record the retirement), on a
 retired number that has a file again, and on a fixture number cited outside its
 recorded paths.
 
+A retirement record names the commit that retired its ADR, and the gate reads
+that commit with `git cat-file -e`. A commit the full history lacks fails as
+`retired ADR-NNNN cites commit <sha>, which cannot be read`; in a shallow clone
+the gate fails naming the clone (`which this shallow clone does not hold`) and
+asks for `git fetch --unshallow`.
+
+### ADR status drift
+
+`scripts/ci/check-adr-status-drift.py` (pre-commit hook
+`check-adr-status-drift`) fails on an ADR whose status is still `Proposed`
+while a commit at least 14 days old cites it in an implementing Conventional
+Commit subject (`feat`, `fix`, `perf`, `refactor`, `build`, `ci`, `test`).
+Accept or supersede the ADR, or add one entry to
+`scripts/ci/adr-status-exceptions.json` (ADR number, file, rule, a reason
+naming the missing part, an expiry date). An expired entry fails, and so does
+one whose ADR no longer drifts (`exception is stale (ADR no longer drifts);
+delete it`). The check reads the whole history, so a shallow clone fails by
+name (`is a shallow clone`, then `git fetch --unshallow`) instead of reporting
+every live exception as stale. Tests:
+`scripts/ci/tests/test_check_adr_status_drift.py`.
+
 ### Local lint build profile and receipts
 
 `make lint` against a configured build, its receipt directory and the cppcheck

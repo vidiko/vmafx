@@ -143,7 +143,7 @@ change; see `T-HOOKS-WINDOWS-POSIX-FIXTURES-2026-09-30` in
 | Git event | Lefthook (`lefthook.yml`) | Dispatcher (`Framework` mode, default) | Dispatcher (`Native` mode) |
 | --- | --- | --- | --- |
 | `pre-commit` | `framework-hooks.sh pre-commit` plus governance checks | Configured formatters and checks | Three native formatters |
-| `commit-msg` | `framework-hooks.sh commit-msg` (Conventional Commits) | Configured Conventional Commits validation | Same framework check |
+| `commit-msg` | `framework-hooks.sh commit-msg` (Conventional Commits) | Conventional Commits validation and four checks of the message file | Same framework checks |
 | `pre-push` | `framework-hooks.sh pre-push {1} {2}` plus governance checks | All configured push checks | Same framework checks |
 | `pre-rebase` | Not declared (`make install-hooks` owns it) | Agent worktree drift guard | Same guard |
 
@@ -199,6 +199,26 @@ multi-line messages missing the blank separator line, and Git's default
 `Merge branch ...` (along with `Merge pull request ...`,
 `Merge remote-tracking branch ...` and `Merge tag ...`,
 `conventional_pre_commit/format.py:74-82`).
+
+Five hooks run at `commit-msg`. `default_stages: [pre-commit, pre-push, manual]`
+in `.pre-commit-config.yaml` gives every hook that names no `stages` those
+three; without that key pre-commit runs such a hook at every stage, `commit-msg`
+included. Besides `conventional-pre-commit`, four checks list `commit-msg` in
+their own `stages` because they read the message file like any staged text
+file: `check-merge-conflict`, `mixed-line-ending`, `detect-private-key` and
+`check-old-org-refs`. `scripts/githooks/tests/test_commit_msg_stage.py` pins
+that set and keeps the history checks `check-adr-status-drift` and
+`check-source-adr-citations` off `commit-msg`.
+
+Those two history checks read commits that a shallow clone does not hold. In
+one, such as the depth-1 clone in which a squash judge runs
+`git hook run commit-msg`, they fail and name the clone instead of reporting a
+stale exception or a raw `git cat-file` error: the drift check prints
+`<path> is a shallow clone (git rev-parse --is-shallow-repository: true)` and
+the citation check prints `retired ADR-NNNN cites commit <sha>, which this
+shallow clone does not hold`, both ending with
+`fetch the full history (git fetch --unshallow) and run the check again`.
+Run `git fetch --unshallow`, then the check.
 
 Push checks include assertion density,
 twin drift, mypy, bounded-process regressions, FFmpeg patch replay, PR

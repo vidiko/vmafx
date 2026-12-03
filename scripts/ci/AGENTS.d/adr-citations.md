@@ -20,13 +20,17 @@ Live bindings derive from `git ls-files` and `docs/adr/` on every run
 `source-adr-citations.json` = schema 2, holds only `retired` and `fixtures`;
 `live` key = error; no `--write`. Keep refusals: number with no ADR file and
 no retirement record; retired number with ADR file again; fixture number cited
-outside its recorded paths or with other counts. Never auto-invent
+outside recorded paths or with other counts. Never auto-invent
 retirement, broaden fixture exemption, or accept reused retired number.
-Markdown links remain separate `check-adr-links.py` contract. `mkdocs.yml` is
-prose navigation, not source, and stays outside this gate so its full ADR
-index cannot masquerade as 1,000+ implementation citations.
-Disposable test repositories must strip every inherited `GIT_*` variable,
+Markdown links remain separate `check-adr-links.py` contract. `mkdocs.yml` =
+prose navigation, not source; stays outside gate so full ADR index never
+counts as 1,000+ implementation citations.
+Disposable test repositories strip every inherited `GIT_*` variable,
 disable caller system/global configuration, hooks, and signing for both direct
 Git calls and checker subprocesses. regression poisons `GIT_INDEX_FILE`,
 `GIT_DIR`, `GIT_WORK_TREE`, and `GIT_PREFIX` and byte-checks caller index
-and repository configuration; do not weaken it to clean-shell-only test.
+and repository configuration; never weaken to clean-shell-only test.
+Retirement commit read via `git cat-file -e`. Shallow clone -> refuse naming
+clone + `git fetch --unshallow`, never raw cat-file error; commit absent from
+full history -> refuse naming commit. Hook stays off `commit-msg`
+(`default_stages`; `scripts/githooks/tests/test_commit_msg_stage.py`).
