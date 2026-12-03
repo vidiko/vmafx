@@ -31,9 +31,13 @@ if spec is None or spec.loader is None:
     raise RuntimeError(f"cannot load checker: {CHECKER}")
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
-DAY = datetime.date(2026, 11, 30)
+DAY = datetime.date(2026, 12, 11)
 NEXT_DAY = DAY + datetime.timedelta(days=1)
 OLD_ORG = "VMA" "Fx"
+NOTICE = (
+    f"> Moved from `{OLD_ORG}/vmafx` on 2026-11-20; the old organisation keeps a rename notice."
+)
+OLD_PAGES = f"{OLD_ORG.lower()}.github.io"
 OLD_TOOL_ORG = "cordana" "LLM"
 OLD_DEPS_ORG = "go" "lusoris"
 OLD_HOST = "github" ".com"
@@ -44,6 +48,7 @@ LEGACY_IMAGE = f"{OLD_REGISTRY}/{OLD_ORG.lower()}/vmafx"
 WORKFLOW = ".github/workflows/example.yml"
 ADR_HEADER = "docs/adr/_index_fragments/_header.md"
 K8S_VALUES = "deploy/helm/vmafx/values.yaml"
+PELORUS_GUIDE = "docs/api/pelorus-interop.md"
 TEXT_LIMIT = 8 * 1_048_576
 
 
@@ -103,7 +108,10 @@ class OldOrgTests(unittest.TestCase):
         ):
             with self.subTest(value=value):
                 self.assertEqual([], self.hits(value))
-        self.assertEqual([], self.hits(f"{OLD_ORG}/repo # {INLINE_MARKER}", "AGENTS.md"))
+        marked = f"{OLD_ORG}/repo # {INLINE_MARKER}"
+        self.assertEqual([], self.hits(marked, PELORUS_GUIDE))
+        finding = self.hits(marked, PELORUS_GUIDE, NEXT_DAY)[0]
+        self.assertIn("expired exception: " + INLINE_MARKER, finding)
         self.assertEqual([], self.hits(f"module {OLD_MODULE}", "go.mod"))
         self.assertEqual([], self.hits(f'\t"{OLD_MODULE}/pkg/score"', "score.go"))
         self.assertTrue(self.hits(f"http://{OLD_HOST}/{OLD_ORG}/x"))
@@ -149,12 +157,15 @@ class OldOrgTests(unittest.TestCase):
             ("tools/markdownlint/package.json", f"{OLD_ORG}/x"),
             ("tools/markdownlint/package-lock.json", f"{OLD_ORG}/x"),
             (K8S_VALUES, f"{LEGACY_IMAGE}-operator"),
-            ("AGENTS.md", f"{OLD_ORG}/x # {INLINE_MARKER}"),
         ]
         for path, line in entries:
             with self.subTest(path=path):
                 self.assertEqual([], self.hits(line, path))
                 self.assertIn("expired exception", self.hits(line, path, NEXT_DAY)[0])
+        marked = f"{OLD_ORG}/x # {INLINE_MARKER}"
+        self.assertEqual([], self.hits(marked, PELORUS_GUIDE))
+        finding = self.hits(marked, PELORUS_GUIDE, NEXT_DAY)[0]
+        self.assertIn("expired exception: " + INLINE_MARKER, finding)
         with self.subTest(path="example.txt"):
             line = f"{OLD_ORG}/x # {INLINE_MARKER}"
             self.assertIn("(a)", self.hits(line, "example.txt")[0])
@@ -173,6 +184,86 @@ class OldOrgTests(unittest.TestCase):
         self.assertIn("MEL D, 2026-11-20 to 2027-03-20", finding)
         self.assertTrue(self.hits(f"{LEGACY_IMAGE}:<VERSION>-tester", path))
         self.assertTrue(self.hits(line))
+
+    def test_renewed_category_c_window(self) -> None:
+        self.assertEqual(datetime.date(2026, 12, 1), module.ENTRY)
+        self.assertEqual(datetime.date(2026, 12, 11), module.EXPIRY)
+        window = "MEL C, 2026-12-01 to 2026-12-11"
+        for path, line in (
+            ("lua/standards.lua", f"{OLD_ORG}/x"),
+            (PELORUS_GUIDE, f"{OLD_ORG}/x # {INLINE_MARKER}"),
+        ):
+            with self.subTest(path=path):
+                self.assertEqual([], self.hits(line, path))
+                findings = self.hits(line, path, NEXT_DAY)
+                self.assertEqual(1, len(findings))
+                self.assertIn(window, findings[0])
+                if path == PELORUS_GUIDE:
+                    self.assertIn("expired exception: " + INLINE_MARKER, findings[0])
+        content = f"{OLD_ORG}/x # {INLINE_MARKER}\n"
+        self.assertEqual([], module.permanent_findings("CHANGELOG.md", DAY, content))
+        findings = module.permanent_findings("CHANGELOG.md", NEXT_DAY, content)
+        self.assertEqual(1, len(findings))
+        self.assertIn(window, findings[0])
+
+    def test_rename_notice_is_permanent(self) -> None:
+        paths = (
+            ".codex/rules.md",
+            ".cursor/rules/hiss-invariants.mdc",
+            ".gemini/GEMINI.md",
+            ".github/copilot-instructions.md",
+            ".windsurfrules",
+            "AGENTS.md",
+            "AGENTS.readonly.md",
+            "CLAUDE.md",
+        )
+        for path in paths:
+            for day in (DAY, NEXT_DAY, datetime.date(2030, 1, 1)):
+                with self.subTest(path=path, day=day):
+                    self.assertEqual([], self.hits(NOTICE, path, day), "exact rename notice")
+        self.assertTrue(self.hits(NOTICE, "README.md"), "notice outside agent instructions")
+        self.assertTrue(
+            self.hits(NOTICE + f" <!-- {INLINE_MARKER} -->", "AGENTS.md"),
+            "marked rename notice must be reported",
+        )
+        self.assertTrue(self.hits(f"- repo `{OLD_ORG}/vmafx`", "AGENTS.md"))
+        other_repo = NOTICE.replace(f"{OLD_ORG}/vmafx", f"{OLD_ORG}/other")
+        self.assertTrue(self.hits(other_repo, "AGENTS.md"))
+        self.assertTrue(self.hits(NOTICE.replace("2026-11-20", "2026-11-21"), "AGENTS.md"))
+
+    def test_state_pages_host_history(self) -> None:
+        row = f"| **T-X** | site_url https://{OLD_PAGES}/vmafx/ | closed |"
+        updated = f"_Updated: 2026-10-09 ({OLD_PAGES}/vmafx/)._"
+        schemeless_row = row.replace("https://", "")
+        for line in (row, schemeless_row, updated):
+            for day in (NEXT_DAY, datetime.date(2030, 1, 1)):
+                with self.subTest(line=line, day=day):
+                    self.assertEqual(
+                        [], self.hits(line, "docs/state.md", day), "dated Pages history"
+                    )
+        self.assertTrue(self.hits(f"- site {OLD_PAGES}/vmafx/", "docs/state.md"))
+        self.assertTrue(self.hits(schemeless_row, "docs/index.md"))
+
+    def test_provenance_files_are_clean(self) -> None:
+        for path in (
+            "scripts/ci/check-issue-reference-provenance.py",
+            "scripts/ci/tests/test_issue_reference_provenance.py",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual([], module.scan(str(ROOT / path), NEXT_DAY))
+
+    def test_planted_day_after_renewal_fails(self) -> None:
+        env = git_fixture_env()
+        with tempfile.TemporaryDirectory() as tmp:
+            planted = Path(tmp) / "lua" / "standards.lua"
+            planted.parent.mkdir()
+            planted.write_text(f"-- {OLD_ORG}/x\n")
+            env["OLD_ORG_REFS_TODAY"] = "2026-12-11"
+            self.assertEqual(0, run_checker(tmp, env, "lua/standards.lua").returncode)
+            env["OLD_ORG_REFS_TODAY"] = "2026-12-12"
+            result = run_checker(tmp, env, "lua/standards.lua")
+            self.assertEqual(1, result.returncode)
+            self.assertIn("MEL C, 2026-12-01 to 2026-12-11", result.stdout)
 
     def test_obsolete_forms_in_context(self) -> None:
         cases = (

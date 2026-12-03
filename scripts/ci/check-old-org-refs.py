@@ -36,8 +36,10 @@ MAX_TEXT_BYTES = 8 * 1_048_576
 BINARY_SAMPLE_BYTES = 8192
 
 
-EXPIRY = dt.date(2026, 11, 30)
-ENTRY = dt.date(2026, 11, 20)
+# MEL category C (10 days). First entered 2026-11-20, renewed on 2026-12-01;
+# revisit when the vidiko image tags publish.
+EXPIRY = dt.date(2026, 12, 11)
+ENTRY = dt.date(2026, 12, 1)
 INLINE_MARKER = "old-org-" "ok"
 
 
@@ -70,6 +72,7 @@ PERMANENT = (
 )
 REPO_SUFFIX = r"""(?:[a-z0-9_.-][^\s`"'<>)]*)?"""
 GHCR_REF = re.compile(r"\bghcr\.io/vmafx/" + REPO_SUFFIX, re.I)
+STATE_HISTORY_REF = re.compile(GHCR_REF.pattern + r"|vmafx\.github\.io$", re.I)
 EXCEPTIONS = (
     ExceptionRule(
         (
@@ -122,6 +125,7 @@ EXCEPTIONS = (
         ),
         match_pattern=GHCR_REF,
         expiry=dt.date(2027, 3, 20),
+        entry=dt.date(2026, 11, 20),
         mel="D",
     ),
     ExceptionRule(
@@ -165,27 +169,33 @@ EXCEPTIONS = (
     ),
     ExceptionRule(
         ("docs/state.md",),
-        "the dated state ledger records historical image names used in prior runs",
+        "the dated state ledger records historical image names and the former Pages host",
         line_pattern=re.compile(r"^(?:\| \*\*T-|_Updated: )"),
-        match_pattern=GHCR_REF,
+        match_pattern=STATE_HISTORY_REF,
+        expiry=None,
+    ),
+    ExceptionRule(
+        (
+            ".codex/rules.md",
+            ".cursor/rules/hiss-invariants.mdc",
+            ".gemini/GEMINI.md",
+            ".github/copilot-instructions.md",
+            ".windsurfrules",
+            "AGENTS.md",
+            "AGENTS.readonly.md",
+            "CLAUDE.md",
+        ),
+        "the rename notice names the former organisation; "
+        "renamed organisations keep a short rename notice",
+        line_pattern=re.compile(
+            r"^> Moved from `[A-Za-z]+/vmafx` on 2026-11-20; "
+            r"the old organisation keeps a rename notice\.$"
+        ),
         expiry=None,
     ),
 )
 MARKER_RULE = ExceptionRule(
-    (
-        ".codex/rules.md",
-        ".cursor/rules/hiss-invariants.mdc",
-        ".gemini/GEMINI.md",
-        ".github/copilot-instructions.md",
-        ".windsurfrules",
-        "AGENTS.md",
-        "AGENTS.readonly.md",
-        "CLAUDE.md",
-        "docs/api/pelorus-interop.md",
-        "docs/state.md",
-        "scripts/ci/check-issue-reference-provenance.py",
-        "scripts/ci/tests/test_issue_reference_provenance.py",
-    ),
+    ("docs/api/pelorus-interop.md",),
     INLINE_MARKER,
     expiry=EXPIRY,
     entry=ENTRY,
