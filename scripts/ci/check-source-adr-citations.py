@@ -180,6 +180,18 @@ def is_ambiguous_on_windows(value: str, posix_path: PurePosixPath) -> bool:
     )
 
 
+def refuse_windows_case_aliases(paths: Iterable[str]) -> None:
+    """Refuse two tracked names that a case-insensitive Windows checkout stores as one file."""
+    seen: dict[str, str] = {}
+    for value in paths:
+        first = seen.setdefault(ntpath.normcase(value), value)
+        if first != value:
+            raise GateError(
+                "git ls-files -z returned tracked paths that Windows would read as one "
+                f"path: {first.encode('utf-8')!r} and {value.encode('utf-8')!r}"
+            )
+
+
 def tracked_paths(root: Path) -> list[str]:
     """Return normalized UTF-8 tracked paths from Git, rejecting unsafe names."""
     args = ["ls-files", "-z"]
@@ -216,6 +228,7 @@ def tracked_paths(root: Path) -> list[str]:
                 f"the filesystem encoding ({sys.getfilesystemencoding()}): {raw_path!r}"
             ) from encoding_error
         paths.append(path.as_posix())
+    refuse_windows_case_aliases(paths)
     return sorted(paths)
 
 

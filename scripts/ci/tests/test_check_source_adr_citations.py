@@ -107,6 +107,40 @@ class TrackedPathTests(unittest.TestCase):
                     f"a different path: {raw_path!r}",
                 )
 
+    def test_windows_case_aliases_are_refused(self) -> None:
+        """Refuse distinct aliases and keep distinct files or repeated index stages."""
+        checker = load_checker()
+        cases: tuple[tuple[bytes, tuple[bytes, bytes] | list[str]], ...] = (
+            (b"core/src/A.c\0core/src/a.c\0", (b"core/src/A.c", b"core/src/a.c")),
+            (b"Core/a.c\0core/a.c\0", (b"Core/a.c", b"core/a.c")),
+            (
+                b"core/\xc3\x89.c\0core/\xc3\xa9.c\0",
+                (b"core/\xc3\x89.c", b"core/\xc3\xa9.c"),
+            ),
+            (b"core/a.c\0core/b.c\0", ["core/a.c", "core/b.c"]),
+            (b"core/stra\xc3\x9fe.c\0core/strasse.c\0", ["core/strasse.c", "core/straße.c"]),
+            (b"core/a.c\0core/a.c\0", ["core/a.c", "core/a.c"]),
+        )
+        for listing, expected in cases:
+            result = subprocess.CompletedProcess(
+                ["git", "ls-files", "-z"], 0, stdout=listing, stderr=b""
+            )
+            with (
+                self.subTest(listing=listing),
+                patch.object(checker, "git_result", return_value=result),
+            ):
+                if isinstance(expected, list):
+                    self.assertEqual(checker.tracked_paths(ROOT), expected)
+                    continue
+                first, second = expected
+                with self.assertRaises(checker.GateError) as raised:
+                    checker.tracked_paths(ROOT)
+                self.assertEqual(
+                    str(raised.exception),
+                    "git ls-files -z returned tracked paths that Windows would read as one path: "
+                    f"{first!r} and {second!r}",
+                )
+
 
 class SourceAdrCitationTests(unittest.TestCase):
     def setUp(self) -> None:
