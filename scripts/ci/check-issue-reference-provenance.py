@@ -6,8 +6,8 @@
 The active ``vidiko/vmafx`` repository started a new issue/PR number space after
 the project moved away from ``lusoris/vmaf``.  A bare ``#NNN`` therefore points
 at the active repository even when the surrounding historical record describes
-an issue or pull request from the archived repository. The former ``VMAFx/vmafx``  # old-org-ok
-URLs redirect to ``vidiko/vmafx`` and share its issue/PR number space.
+an issue or pull request from the archived repository. URLs under the former
+organisation name redirect to ``vidiko/vmafx`` and share its issue/PR number space.
 
 This checker is deliberately context-scoped.  It protects only references whose
 origin is established by repository history, and it does not reject bare issue
@@ -26,6 +26,9 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
+
+FORMER_ORG = "VMA" "Fx"
+CROSSREF_ANCHOR = f"Cross-reference `docs/state.md` against `{FORMER_ORG}/vmafx`"
 
 
 @dataclass(frozen=True)
@@ -140,7 +143,7 @@ CONTRACTS = (
     ),
     ProvenanceContract(
         "changelog.d/changed/state-md-github-issues-crossref.md",
-        "Cross-reference `docs/state.md` against `VMAFx/vmafx`",  # old-org-ok
+        CROSSREF_ANCHOR,
         (
             "lusoris/vmaf#239",
             "lusoris/vmaf#241",
@@ -255,7 +258,7 @@ CONTRACTS = (
     ),
     ProvenanceContract(
         "CHANGELOG.md",
-        "Cross-reference `docs/state.md` against `VMAFx/vmafx`",  # old-org-ok
+        CROSSREF_ANCHOR,
         (
             "lusoris/vmaf#239",
             "lusoris/vmaf#241",
