@@ -76,16 +76,44 @@ if ($IsWindows) {
         "GetParentPid", [Reflection.BindingFlags]"NonPublic, Static")
 }
 
+function Read-ExitStatus {
+    param([System.Diagnostics.Process]$Process)
+    try {
+        $hasExited = $Process.get_HasExited()
+        $exitCode = if ($hasExited) { $Process.get_ExitCode() }
+        @{ Exited = $hasExited; ExitCode = $exitCode; Error = $null }
+    }
+    catch {
+        @{ Exited = $null; ExitCode = $null; Error = $_.Exception.Message }
+    }
+}
+
+function Add-UnidentifiedReason {
+    param([hashtable]$Unidentified, [int]$Id, [string]$Reason)
+    if (-not $Unidentified.ContainsKey($Id)) {
+        $Unidentified[$Id] = @{ Reasons = [System.Collections.Generic.List[string]]::new(); More = 0 }
+    }
+    $failure = $Unidentified[$Id]
+    if ($failure.Reasons.Contains($Reason)) {
+        return
+    }
+    if ($failure.Reasons.Count -lt 4) {
+        $failure.Reasons.Add($Reason)
+    } else {
+        $failure.More++
+    }
+}
+
 function Register-ProcessReadFailure {
     param([System.Diagnostics.Process]$Process, [hashtable]$Unidentified, [string]$Reason,
         [switch]$PreserveFailure)
     if (-not $PreserveFailure) {
         try {
-            if ($Process.HasExited -eq $true) {
+            if ($Process.get_HasExited()) {
                 return
             }
             $current = Find-ProcessById -Id $Process.Id
-            if ($null -eq $current -or $current.HasExited -eq $true) {
+            if ($null -eq $current -or $current.get_HasExited()) {
                 return
             }
         }
@@ -93,7 +121,7 @@ function Register-ProcessReadFailure {
             $Reason += " | process lookup failed: $($_.Exception.Message)"
         }
     }
-    $Unidentified[$Process.Id] = $Reason
+    Add-UnidentifiedReason -Unidentified $Unidentified -Id $Process.Id -Reason $Reason
 }
 
 function Read-ProcessRecord {
@@ -115,19 +143,28 @@ function Read-ProcessRecord {
                 throw "NtQueryInformationProcess failed for $($Process.Id)"
             }
         }
-        @{ ParentId = $parentId; StartTime = $Process.get_StartTime(); Exited = $Process.HasExited }
+        @{ ParentId = $parentId; StartTime = $Process.get_StartTime(); Exited = $Process.get_HasExited() }
     }
     catch {
+        $reason = $_.Exception.Message
         if (-not $IsWindows -and $HoldHandle) {
             foreach ($cause in @($_.Exception, $_.Exception.InnerException)) {
-                if (($cause -is [IO.DirectoryNotFoundException] -or
-                        $cause -is [IO.FileNotFoundException]) -and $Process.HasExited -eq $true) {
+                if ($cause -isnot [IO.DirectoryNotFoundException] -and
+                    $cause -isnot [IO.FileNotFoundException]) {
+                    continue
+                }
+                $status = Read-ExitStatus -Process $Process
+                if ($status.Exited -eq $true) {
                     # A reaped root has no stat record and cannot seed the Linux walk.
                     return
                 }
+                if ($null -ne $status.Error) {
+                    $reason += " | could not read vcpkg exit status: $($status.Error)"
+                }
+                break
             }
         }
-        Register-ProcessReadFailure -Process $Process -Unidentified $Unidentified -Reason $_.Exception.Message -PreserveFailure:$HoldHandle
+        Register-ProcessReadFailure -Process $Process -Unidentified $Unidentified -Reason $reason -PreserveFailure:$HoldHandle
     }
 }
 
@@ -300,7 +337,7 @@ function Test-ProcessIdentity {
         $current = Find-ProcessById -Id $Entry.Process.Id
     }
     catch {
-        $Unidentified[$Entry.Process.Id] = $_.Exception.Message
+        Add-UnidentifiedReason -Unidentified $Unidentified -Id $Entry.Process.Id -Reason $_.Exception.Message
         return $false
     }
     if ($null -eq $current) {
@@ -360,7 +397,7 @@ function Stop-Members {
             if (-not $useLaunchObject -and -not (Test-ProcessIdentity -Entry $entry -Unidentified $Unidentified)) {
                 continue
             }
-            if ($useLaunchObject -and $member.HasExited) {
+            if ($useLaunchObject -and $member.get_HasExited()) {
                 continue
             }
             if (-not $IsWindows -and -not $useLaunchObject) {
@@ -451,7 +488,12 @@ function Stop-ProcessTree {
     Stop-Members -Members (@($Root) + @($Seen.Values)) -Root $Root -Unidentified $Unidentified -Stop $stop
     Stop-NewMembers -Root $Root -Seen $Seen -Unidentified $Unidentified -Seconds $Seconds -Clock $clock -Stop $stop
     foreach ($id in $Unidentified.Keys) {
-        $stop.Errors.Add("could not verify identity of vcpkg process ${id}: $($Unidentified[$id])")
+        $failure = $Unidentified[$id]
+        $reason = $failure.Reasons -join " | "
+        if ($failure.More -gt 0) {
+            $reason += " (+$($failure.More) more)"
+        }
+        $stop.Errors.Add("could not verify identity of vcpkg process ${id}: $reason")
     }
     if ($stop.Errors.Count -gt 0) {
         throw ($stop.Errors -join " | ")
@@ -481,11 +523,19 @@ for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
     catch {
         $waitError = $_.Exception.Message
     }
-    if ($exited -and $process.ExitCode -eq 0 -and $unidentified.Count -eq 0) {
-        break
-    }
     if ($exited) {
-        Write-Warning "vcpkg install attempt $attempt of $Attempts for $Triplet exited $($process.ExitCode)"
+        $preStatus = Read-ExitStatus -Process $process
+        if ($preStatus.Exited -and $preStatus.ExitCode -eq 0 -and $unidentified.Count -eq 0) {
+            break
+        }
+        $detail = if ($preStatus.Exited) {
+            $preStatus.ExitCode
+        } elseif ($null -ne $preStatus.Error) {
+            "with unknown status: $($preStatus.Error)"
+        } else {
+            "with unknown status"
+        }
+        Write-Warning "vcpkg install attempt $attempt of $Attempts for $Triplet exited $detail"
     }
     try {
         Stop-ProcessTree -Root $root -Seen $seen -Unidentified $unidentified -Seconds $StopSeconds
@@ -493,14 +543,9 @@ for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
     catch {
         $stopError = $_.Exception.Message
     }
-    $exitCode = $null
-    $statusReadError = $null
-    try {
-        $exitCode = if ($process.HasExited) { $process.ExitCode }
-    }
-    catch {
-        $statusReadError = $_.Exception.Message
-    }
+    $postStatus = Read-ExitStatus -Process $process
+    $exitCode = $postStatus.ExitCode
+    $statusReadError = $postStatus.Error
     $reason = if ($null -ne $waitError) {
         "wait failed: $waitError"
     } elseif ($exited -and $null -ne $exitCode) {
@@ -525,7 +570,7 @@ for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
     }
     if (-not $exited) {
         # vcpkg can exit 0 on its own between the timed wait and the stop.
-        $raced = $process.ExitCode -eq 0
+        $raced = $exitCode -eq 0
         if ($raced) {
             break
         }

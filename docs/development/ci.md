@@ -1255,9 +1255,10 @@ nothing more until GitHub cancelled it at its 120-minute limit (job
 143457007517).
 
 The script runs each `vcpkg install` attempt as a child process. An attempt
-that runs past `-AttemptSeconds` (default 900) or exits with an error goes
-through the same cleanup before the next attempt, up to `-Attempts` in all
-(default 2). The error for the last attempt gives its reason and any available
+that runs past `-AttemptSeconds` (default 900) or exits with an error or
+unreadable status goes through the same cleanup before the next attempt, up
+to `-Attempts` in all (default 2). The error for the last attempt gives its
+reason and any available
 exit code. With the defaults, a hung attempt takes about 16 minutes before the
 retry, and two hung attempts take about 32 minutes, plus time to read the
 process table and issue the stops. The step can fail within seconds if both
