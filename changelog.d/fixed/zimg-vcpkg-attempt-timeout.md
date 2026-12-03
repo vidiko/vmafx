@@ -1,5 +1,6 @@
 - **CI:** A hung or failed `vcpkg install` gets one retry on Windows after
-  verified cleanup. The script waits up to 15 minutes (900 seconds) per
+  verified cleanup. An unreadable exit status also triggers cleanup as a
+  failed attempt. The script waits up to 15 minutes (900 seconds) per
   attempt and shares one 60-second cleanup budget across process scans and
   waits. Windows rescans after held processes exit and bounds its CIM query
   to the whole seconds left, with a minimum of one and a maximum of five.
