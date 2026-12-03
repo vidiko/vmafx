@@ -240,7 +240,7 @@ jobs:
               open("deploy/helm/vmafx/Chart.yaml", encoding="utf-8")
           )
           expected_image = (
-              "ghcr.io/vmafx/vmafx-operator:v"
+              "ghcr.io/vidiko/vmafx-operator:v"
               + str(chart["appVersion"]).removeprefix("v")
           )
           if container["image"] != expected_image:
@@ -285,8 +285,8 @@ jobs:
           )
           tag = "v" + str(chart["appVersion"]).removeprefix("v")
           expected = (
-              "ghcr.io/vmafx/vmafx-server:" + tag,
-              "ghcr.io/vmafx/vmafx-node:" + tag,
+              "ghcr.io/vidiko/vmafx-server:" + tag,
+              "ghcr.io/vidiko/vmafx-node:" + tag,
           )
           for path, expected_image in zip(sys.argv[1:], expected, strict=True):
               manifests = yaml.safe_load_all(open(path, encoding="utf-8"))

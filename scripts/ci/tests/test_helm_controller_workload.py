@@ -91,7 +91,7 @@ class HelmControllerWorkloadTest(unittest.TestCase):
         labels = deploy["spec"]["selector"]["matchLabels"]
         self.assertEqual(labels["app.kubernetes.io/component"], "controller")
         c = container(deploy)
-        self.assertEqual(c["image"], f"ghcr.io/vmafx/vmafx-controller:{self.release_tag}")
+        self.assertEqual(c["image"], f"ghcr.io/vidiko/vmafx-controller:{self.release_tag}")
         self.assertEqual(
             {p["name"]: p["containerPort"] for p in c["ports"]}, {"http": 8080, "grpc": 9090}
         )
