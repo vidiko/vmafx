@@ -835,8 +835,9 @@ prove every rule in every language. Existing exceptions remain explicit in
   check native program failures. Windows workflow blocks follow this policy.
 - **Gate command:**
   `python3 -m pytest scripts/ci/tests/test_setup_zimg_windows.py` runs
-  `scripts/ci/setup-zimg-windows.ps1` under `pwsh` on Linux and macOS with a
-  stand-in `vcpkg`, and checks its attempt limit, stop, retry and exports
+  `scripts/ci/setup-zimg-windows.ps1` under `pwsh` on Linux with a stand-in
+  `vcpkg`, and checks its attempt limit, stop, retry and exports. The stand-in
+  needs `/proc/<pid>/stat`. Missing `pwsh` fails Linux GitHub Actions runs
   ([CI page](development/ci.md#vcpkg-install-of-zimg-on-windows-2026-12-02)).
   Windows build workflows exercise selected installers. **No gate yet** for
   general PowerShell lint or formatting, or for the other `.ps1` scripts; a

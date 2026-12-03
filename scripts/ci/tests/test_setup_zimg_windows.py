@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import signal
+import sys
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -145,11 +146,19 @@ failchild)
     sleep 3
     exit 7
     ;;
-late)
+rootonly)
+    echo "$$" >"$STUB_DIR/root$n"
+    exec sleep 300
+    ;;
+late|late-exit)
     echo "$$" >"$STUB_DIR/root$n"
     for ((i=0; i<400; i++)); do
         if [ -f "$STUB_DIR/spawn-late" ]; then
             sleep 30 </dev/null >/dev/null 2>&1 &
+            if [ "$mode" = late-exit ]; then
+                echo "$!" >"$STUB_DIR/child$n"
+                exit 7
+            fi
             echo "$!" >"$STUB_DIR/rootlate"
             touch "$STUB_DIR/late-ready"
             wait
@@ -196,15 +205,41 @@ class ScriptRun:
 
 
 def pwsh_or_skip() -> str:
-    """Require the Unix PowerShell fixture on GitHub Actions."""
+    """Run the /proc-based stand-in on Linux and require pwsh in its CI."""
+    if sys.platform != "linux":
+        pytest.skip("the vcpkg stand-in needs Linux /proc/<pid>/stat")
     pwsh = shutil.which("pwsh")
-    if os.name == "nt" or pwsh is None:
-        reason = "the vcpkg stand-in needs a Unix runner with pwsh"
+    if pwsh is None:
+        reason = "the Linux vcpkg stand-in needs pwsh"
         if os.environ.get("GITHUB_ACTIONS") == "true":
             pytest.fail(reason)
         pytest.skip(reason)
     assert pwsh is not None
     return pwsh
+
+
+def test_stand_in_skips_without_linux_proc(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Exercise platform selection even when Actions provides pwsh."""
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setattr(shutil, "which", lambda _: "pwsh")
+    for platform in ("darwin", "win32"):
+        monkeypatch.setattr(sys, "platform", platform)
+        with pytest.raises(pytest.skip.Exception, match=r"Linux /proc/<pid>/stat"):
+            pwsh_or_skip()
+
+
+def test_linux_stand_in_requires_pwsh_in_actions(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Linux runs with pwsh and fails only on Actions when pwsh is absent."""
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setattr(shutil, "which", lambda _: "pwsh")
+    assert pwsh_or_skip() == "pwsh"
+    monkeypatch.setattr(shutil, "which", lambda _: None)
+    with pytest.raises(pytest.fail.Exception, match="the Linux vcpkg stand-in needs pwsh"):
+        pwsh_or_skip()
+    monkeypatch.delenv("GITHUB_ACTIONS")
+    with pytest.raises(pytest.skip.Exception, match="the Linux vcpkg stand-in needs pwsh"):
+        pwsh_or_skip()
 
 
 def running(pid: int) -> bool:
@@ -675,20 +710,31 @@ RAISE_AGGREGATE = '[System.Threading.Tasks.Task]::FromException([Exception]::new
 RAISE_OTHER = "[System.Diagnostics.Process]::new().Kill($true)"
 
 
-def test_a_win32_stop_error_allows_retry_after_the_target_exits(tmp_path: Path) -> None:
-    script = mutant(tmp_path, "$member.Kill($true)", f"$member.Kill($true); {RAISE_WIN32}")
-    run = run_mutant_attempt(tmp_path, script, "-AttemptSeconds", "2")
-    try:
-        assert (run.returncode, run.calls, len(run.children)) == (0, 2, 1), run.output
-        assert not running(run.children[0])
-    finally:
-        stop_children(run)
-
-
 WARN_ON_TREE_ERROR = (
     '            $Stop.Errors.Add("could not stop vcpkg process $($member.Id): $($_.Exception.Message)")',
     "            Write-Warning $_.Exception.Message",
 )
+
+
+def test_a_win32_stop_error_withholds_retry_after_the_target_exits(tmp_path: Path) -> None:
+    """Demoting the planted error after a real kill lets the retry run."""
+    for discard_after_exit in (False, True):
+        case = tmp_path / str(discard_after_exit)
+        case.mkdir()
+        bypass = (WARN_ON_TREE_ERROR,) if discard_after_exit else ()
+        script = mutant(case, "$member.Kill($true)", f"$member.Kill($true); {RAISE_WIN32}", *bypass)
+        run = run_mutant_attempt(case, script, "-AttemptSeconds", "2", mode="hang3")
+        try:
+            assert (run.returncode, run.calls) == (
+                (0, 2) if discard_after_exit else (1, 1)
+            ), run.output
+            assert (len(run.roots), len(run.children)) == (1, 3), run.output
+            assert not any(running(pid) for pid in (*run.roots, *run.children))
+            if not discard_after_exit:
+                assert f"could not stop vcpkg process {run.roots[0]}" in run.diagnostic
+                assert "An error occurred trying to start process" in run.diagnostic
+        finally:
+            stop_children(run)
 
 
 def test_an_aggregate_stop_error_withholds_retry_even_after_the_root_exits(tmp_path: Path) -> None:
@@ -712,10 +758,7 @@ STOP_RESCAN = (
     "    Stop-NewMembers -Root $Root -Seen $Seen -Unidentified $Unidentified "
     "-Seconds $Seconds -Clock $clock -Stop $stop"
 )
-WINDOWS_STOP_SCAN = (
-    "            Add-ProcessTree -Root $Root -Seen $Seen -Unidentified $Unidentified "
-    "-IncludeExitedParents:$IsWindows"
-)
+WINDOWS_STOP_SCAN = ("-IncludeExitedParents:$IsWindows", "-IncludeExitedParents:$true")
 STAT_PARENT = "ParentId = [int]$fields[1]"
 LATE_PARENT = (
     STAT_PARENT,
@@ -747,7 +790,7 @@ def assert_late_child_outcome(tmp_path: Path, stop: str) -> None:
         "$member.Kill($true)",
         kill,
         LATE_PARENT,
-        (WINDOWS_STOP_SCAN, WINDOWS_STOP_SCAN.replace(":$IsWindows", ":$true")),
+        WINDOWS_STOP_SCAN,
         *skip,
     )
     run = run_mutant_attempt(tmp_path, script, "-AttemptSeconds", "2", mode="late")
@@ -771,6 +814,148 @@ def test_a_child_discovered_after_the_kills_joins_the_wait(tmp_path: Path) -> No
         assert_late_child_outcome(case, stop)
 
 
+WAIT_MEMBER = "            $exited = $member.WaitForExit([int]$left)"
+ALLOW_LATE_EXIT = (
+    WAIT_MEMBER,
+    """            if ($member -eq $Root.Process) {
+                New-Item -ItemType File -Path (Join-Path $env:STUB_DIR 'spawn-late') | Out-Null
+            }
+"""
+    + WAIT_MEMBER
+    + """
+            if ($member -eq $Root.Process -and $exited) {
+                $script:LatePid = [int](Get-Content (Join-Path $env:STUB_DIR 'child1'))
+            }""",
+)
+WINDOWS_SETTLE = "if (-not $scanned -or -not $allExited -or -not $IsWindows)"
+
+
+def test_a_parent_that_fails_to_stop_starts_a_child_during_the_wait(tmp_path: Path) -> None:
+    """Removing the post-exit pass leaves the late child alive beside a failed step."""
+    for settle_after_exit in (True, False):
+        case = tmp_path / str(settle_after_exit)
+        case.mkdir()
+        # Real Linux processes and waits, with Windows PPID retention and settling
+        # enabled by the plants. Only the wait releases the parent to spawn and exit.
+        settle = (
+            WINDOWS_SETTLE,
+            WINDOWS_SETTLE.replace("-not $IsWindows", "$false" if settle_after_exit else "$true"),
+        )
+        script = mutant(
+            case,
+            "$member.Kill($true)",
+            f"if ($member -eq $Root.Process) {{ {RAISE_WIN32} }} else {{ $member.Kill($true) }}",
+            WINDOWS_STOP_SCAN,
+            LATE_PARENT,
+            ALLOW_LATE_EXIT,
+            settle,
+        )
+        run = run_mutant_attempt(case, script, "-AttemptSeconds", "2", mode="late-exit")
+        try:
+            assert (run.returncode, run.calls, run.exports) == (1, 1, ()), run.output
+            assert len(run.roots) == len(run.children) == 1, run.output
+            assert f"could not stop vcpkg process {run.roots[0]}" in run.diagnostic
+            assert not running(run.roots[0])
+            assert running(run.children[0]) is not settle_after_exit
+        finally:
+            stop_children(run)
+
+
+STOP_SCAN = (
+    "        Add-ProcessTree -Root $Root -Seen $Seen -Unidentified $Unidentified "
+    "-IncludeExitedParents:$IsWindows -Seconds $Seconds -Clock $Clock"
+)
+FINAL_SCAN = "    $null = Read-StopTree -Root"
+
+
+def test_linux_stop_scans_do_not_compute_a_cim_timeout(tmp_path: Path) -> None:
+    """Restoring the unconditional timeout call blocks cleanup and retry."""
+    restore_call = (
+        STOP_SCAN,
+        "        $null = Get-StopScanTimeout -Seconds $Seconds -Clock $Clock\n" + STOP_SCAN,
+    )
+    for call_cim_timeout in (False, True):
+        case = tmp_path / str(call_cim_timeout)
+        case.mkdir()
+        plant = (restore_call,) if call_cim_timeout else ()
+        script = mutant(
+            case,
+            "    if ($null -eq $Clock) {",
+            '    throw "planted CIM timeout call on Linux"\n    if ($null -eq $Clock) {',
+            (FINAL_SCAN, "    $clock = [System.Diagnostics.Stopwatch]::new()\n" + FINAL_SCAN),
+            *plant,
+        )
+        run = run_mutant_attempt(case, script, mode="fail")
+        assert (run.returncode, run.calls) == ((1, 1) if call_cim_timeout else (0, 2)), run.output
+        if call_cim_timeout:
+            assert "post-kill process table read failed: planted CIM timeout call" in run.diagnostic
+
+
+CIM_SCAN = "    if ($IsWindows) {\n        # Use the table as a shortlist."
+ATTEMPT_LOOP = "for ($attempt = 1; $attempt -le $Attempts; $attempt++) {"
+CIM_TIMEOUT_CASES = """function Get-Process {}
+function Get-CimInstance {
+    param($ClassName, $Property, [uint32]$OperationTimeoutSec)
+    Write-Host "CIM timeout $OperationTimeoutSec"
+}
+foreach ($seconds in 1, 3, 7) {
+    $clock = [System.Diagnostics.Stopwatch]::new()
+    $null = Read-ProcessAncestry -Unidentified @{} -Seconds $seconds -Clock $clock
+}
+exit 0
+"""
+
+
+def test_windows_cim_timeout_uses_whole_seconds_between_one_and_five(tmp_path: Path) -> None:
+    """Removing either clamp or rounding instead of flooring changes the CIM argument."""
+    whole_seconds = "[Math]::Floor($left / 1000)"
+    clamped = f"[Math]::Max(1, [Math]::Min(5, {whole_seconds}))"
+    for name, expression, expected in (
+        ("bounded", clamped, (1, 2, 5)),
+        ("no-minimum", f"[Math]::Min(5, {whole_seconds})", (0, 2, 5)),
+        ("rounded", clamped.replace("::Floor", "::Round"), (1, 3, 5)),
+        ("no-maximum", f"[Math]::Max(1, {whole_seconds})", (1, 2, 6)),
+    ):
+        case = tmp_path / name
+        case.mkdir()
+        # Fixed 250 ms elapsed yields 0.75, 2.75 and 6.75 seconds remaining.
+        plant = () if name == "bounded" else ((clamped, expression),)
+        script = mutant(
+            case,
+            CIM_SCAN,
+            CIM_SCAN.replace("$IsWindows", "$true"),
+            (
+                "$left = $Seconds * 1000 - $Clock.ElapsedMilliseconds",
+                "$left = $Seconds * 1000 - 250",
+            ),
+            (ATTEMPT_LOOP, CIM_TIMEOUT_CASES + ATTEMPT_LOOP),
+            *plant,
+        )
+        run = run_script(case, (), script=script)
+        assert (run.returncode, run.calls) == (0, 0), run.output
+        assert run.output.splitlines() == [f"CIM timeout {value}" for value in expected]
+
+
+SCAN_DEADLINE = "        if ($Clock.ElapsedMilliseconds -ge $Seconds * 1000) {"
+LATE_SCAN = (
+    SCAN_DEADLINE,
+    '        if ($Phase -eq "post-kill") { Start-Sleep -Milliseconds 2100 }\n' + SCAN_DEADLINE,
+)
+
+
+def test_a_scan_that_returns_after_the_stop_deadline_withholds_retry(tmp_path: Path) -> None:
+    """Removing the return-time check accepts an empty scan after the deadline."""
+    for check_deadline in (True, False):
+        case = tmp_path / str(check_deadline)
+        case.mkdir()
+        bypass = () if check_deadline else ((SCAN_DEADLINE, "        if ($false) {"),)
+        script = mutant(case, *LATE_SCAN, *bypass)
+        run = run_mutant_attempt(case, script, mode="fail")
+        assert (run.returncode, run.calls) == ((1, 1) if check_deadline else (0, 2)), run.output
+        if check_deadline:
+            assert "post-kill process table read failed: scan exceeded the 2 s" in run.diagnostic
+
+
 def test_a_stop_error_that_leaves_a_process_running_fails_the_step(
     tmp_path: Path,
 ) -> None:
@@ -789,7 +974,7 @@ def test_a_stop_error_that_leaves_a_process_running_fails_the_step(
     try:
         assert (run.calls, len(run.children), run.exports) == (1, 1, ()), run.output
         assert run.returncode != 0
-        assert "An error occurred trying to start process" in run.output
+        assert "An error occurred trying to start process" in run.diagnostic
         named = re.search(r"process\(es\) ([0-9, ]+) of vcpkg still ran 2 s", run.diagnostic)
         assert named is not None, run.output
         assert named.group(1) == str(run.children[0])
@@ -886,7 +1071,7 @@ PID_ONLY_SEED = """        if ($null -ne $liveStart) {
             [pscustomobject]@{ Process = $current.Process; StartTime = $liveStart }
         }"""
 STOP_MEMBERS = "    Stop-Members -Members (@($Root) + @($Seen.Values))"
-KILL_IDENTITY_CHECK = """            if (-not (Test-ProcessIdentity -Entry $entry -Unidentified $Unidentified)) {
+KILL_IDENTITY_CHECK = """            if (-not $useLaunchObject -and -not (Test-ProcessIdentity -Entry $entry -Unidentified $Unidentified)) {
                 continue
             }"""
 BASELINE_GENERATION = "    $generation = @($Root.Id) + @($Seen.Keys)"
@@ -1028,19 +1213,19 @@ READ_COUNTER = (
 )
 POLL_ABORTS = ("        $waitError = $_.Exception.Message", "        throw")
 STOP_ABORTS = (
-    '        $stop.Errors.Add("final process table read failed: $($_.Exception.Message)")',
-    '        throw "final process table read failed: $($_.Exception.Message)"',
+    '        $Stop.Errors.Add("$Phase process table read failed: $($_.Exception.Message)")',
+    '        throw "$Phase process table read failed: $($_.Exception.Message)"',
+)
+DETACH_OUTPUT = (
+    " -NoNewWindow -PassThru",
+    " -PassThru -RedirectStandardOutput (Join-Path $env:STUB_DIR 'vcpkg-out')"
+    " -RedirectStandardError (Join-Path $env:STUB_DIR 'vcpkg-err')",
 )
 
 
 def test_process_table_read_failure_still_stops_the_tree(tmp_path: Path) -> None:
     # A plant that aborts cleanup leaves vcpkg live. Keep its pipes separate
     # so the harness can observe the step's error and then tear down the stand-in.
-    redirect = (
-        " -NoNewWindow -PassThru",
-        " -PassThru -RedirectStandardOutput (Join-Path $env:STUB_DIR 'vcpkg-out')"
-        " -RedirectStandardError (Join-Path $env:STUB_DIR 'vcpkg-err')",
-    )
     for phase, seconds, abort in (("poll", "5", POLL_ABORTS), ("final", "2", STOP_ABORTS)):
         for cleanup in (True, False):
             case = tmp_path / f"{phase}-{cleanup}"
@@ -1051,7 +1236,9 @@ def test_process_table_read_failure_still_stops_the_tree(tmp_path: Path) -> None
                 "$member.Kill($true)",
                 "if ($member -eq $Root.Process) { $member.Kill() } else { $member.Kill($true) }",
             )
-            script = mutant(case, *SECOND_READ_THROWS, READ_COUNTER, root_only, redirect, *plant)
+            script = mutant(
+                case, *SECOND_READ_THROWS, READ_COUNTER, root_only, DETACH_OUTPUT, *plant
+            )
             run = run_mutant_attempt(case, script, "-AttemptSeconds", seconds, mode="hang3")
             try:
                 assert (run.calls, len(run.roots), len(run.children)) == (1, 1, 3), run.output
@@ -1090,8 +1277,57 @@ def test_terminal_error_names_the_last_attempt(tmp_path: Path) -> None:
 
 
 LINUX_READ = "            return Read-LinuxProcessRecord -Id $Process.Id"
-FIXTURE_CHILD = """            $childFile = Join-Path $env:STUB_DIR "child1"
-            $isFixtureChild = (Test-Path $childFile) -and $Process.Id -in [int[]]@(Get-Content $childFile)
+ROOT_IDENTITY_FAILURE = (
+    LINUX_READ,
+    """            if ($HoldHandle -and !$Process.HasExited) {
+                throw "planted launched root start time read error"
+            }
+""" + LINUX_READ,
+)
+
+
+def test_the_launched_root_is_stopped_when_its_start_time_read_fails(tmp_path: Path) -> None:
+    """Requiring the missing identity for the root's stop leaves it running."""
+    for use_launch_object in (True, False):
+        case = tmp_path / str(use_launch_object)
+        case.mkdir()
+        bypass = (
+            ()
+            if use_launch_object
+            else (
+                (
+                    "$useLaunchObject = $entry -eq $Root -and $null -eq $entry.StartTime",
+                    "$useLaunchObject = $false",
+                ),
+            )
+        )
+        script = mutant(case, *ROOT_IDENTITY_FAILURE, DETACH_OUTPUT, *bypass)
+        run = run_mutant_attempt(case, script, "-AttemptSeconds", "2", mode="rootonly")
+        try:
+            assert (run.returncode, run.calls, run.exports) == (1, 1, ()), run.output
+            assert len(run.roots) == 1, run.output
+            assert f"could not verify identity of vcpkg process {run.roots[0]}" in run.diagnostic
+            assert "planted launched root start time read error" in run.diagnostic
+            assert running(run.roots[0]) is not use_launch_object
+        finally:
+            stop_children(run)
+
+
+FIXTURE_CHILD = """            if ($null -eq $script:FixtureChildFile) {
+                $script:FixtureChildFile = [IO.FileInfo]::new(
+                    [IO.Path]::Combine($env:STUB_DIR, "child1"))
+            }
+            # The stand-in can append PIDs during a scan.
+            $script:FixtureChildFile.Refresh()
+            if (-not $script:FixtureChildFile.Exists) {
+                $script:FixtureChildLength = $null
+                $script:FixtureChildIds = $null
+            } elseif ($script:FixtureChildLength -ne $script:FixtureChildFile.Length) {
+                $script:FixtureChildIds = [int[]][IO.File]::ReadAllLines(
+                    $script:FixtureChildFile.FullName)
+                $script:FixtureChildLength = $script:FixtureChildFile.Length
+            }
+            $isFixtureChild = $Process.Id -in $script:FixtureChildIds
 """
 IDENTITY_FAILURE = (
     LINUX_READ,

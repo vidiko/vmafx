@@ -1273,20 +1273,30 @@ walk rejects children older than their claimed parent. Polls expand only
 from live identities and retain observed descendants if their parent exits.
 
 The script reads the table once more at the stop and checks each identity
-again before killing the process and its descendants. After the initial
-kills, it scans up to 64 times for newly visible descendants, stopping again
-when it finds them and retaining each for the wait. Windows children retain
-the parent ID after its process exits, so held parent handles still anchor
-the scan. The scans, additional kills, and waits use one monotonic
-`-StopSeconds` allowance (default 60).
+again before killing the process and its descendants. If the launched root's
+first start-time read fails while it is running, the script still kills it
+and waits through the original launch object. Windows holds its handle from
+before resume. On Linux, the launch object's wait state tracks its own
+child. The identity error still prevents a retry.
+
+After the initial kills, the script makes up to 64 scans for newly visible
+descendants, killing them and holding them for the wait. Windows children
+retain their original parent ID after the parent exits, so held parent
+handles still anchor the scan. After all held Windows handles signal exit,
+the script scans again, kills and waits for any new members, and repeats
+until a post-exit scan finds no new members. Every cleanup scan and wait
+uses the same monotonic `-StopSeconds` allowance (default 60). The Windows CIM
+query uses the whole seconds left, with a minimum of one and a maximum of
+five. With less than one second left, the query still runs with a one-second
+timeout. On every platform, the script rejects scan results that return at
+or after the deadline.
 
 A failed poll or final read still triggers cleanup of known processes.
 Scan errors, unverified identities, and processes still running after the
-allowance fail the step without retrying. The step reports affected process
-IDs where available. A `Win32Exception` fails cleanup if the target's exit
-cannot be confirmed. An `AggregateException` can include a child the script
-never observed, so the step fails even if the original target exits. Other
-cleanup errors accompany the attempt's reason.
+allowance fail the step without retrying. Every kill error prevents retry,
+even if the target later exits. An `AggregateException` can include a child
+the script never observed. The step reports kill errors with the process ID
+and the error message alongside the attempt's reason.
 
 `vcpkg` can finish on its own between the timed wait and the stop. After
 cleanup, exit code 0 counts as a complete install. A stopped process reports
@@ -1297,10 +1307,10 @@ one reads.
 
 On Linux, .NET's tree kill requests a best-effort `SIGSTOP`, lists children,
 sends `SIGKILL`, and repeats for the listed children without waiting for
-exit. The post-kill scan can find late children of members that are still
-live. It cannot trace an orphan back through the old parent ID after the
-kernel reparents it. Linux still signals by PID, so the ID can be reused
-between the fresh identity check and the kill. The `pidfd_open` and
+exit. The parent can still run until `SIGSTOP` takes effect. The post-kill
+scan can find late children of members that are still live. Linux signals
+non-child processes by PID, which can be reused between the fresh identity
+check and the kill. The `pidfd_open` and
 `pidfd_send_signal` calls would require runtime native interop through
 `Add-Type`. Production runs on Windows, where the handle blocks reuse.
 Scan cost for the revised implementation is unmeasured on Windows.
@@ -1332,14 +1342,16 @@ minutes. The job limits stay the outer bound.
 ### When to use a Windows job object
 
 A descendant can escape if it starts and loses an unobserved parent between
-scans. If a job log shows an escaped process, start each attempt in a Windows
-job object and stop the job. The job object tracks descendants from the start
-of the attempt.
+scans. On Linux, a child born after .NET lists its parent's children can
+escape if the kernel reparents it before the rescan can find it through its
+old parent ID. If a job log shows an escaped process, start each attempt
+in a Windows job object and stop the job. The job object tracks descendants
+from the start of the attempt.
 
 ### Tests for the attempt limit
 
-`scripts/ci/tests/test_setup_zimg_windows.py` runs the script under `pwsh` with
-a stand-in `vcpkg` that hangs, fails or installs, call by call. The stand-in
+`scripts/ci/tests/test_setup_zimg_windows.py` runs the script under `pwsh` on
+Linux with a stand-in `vcpkg` that hangs, fails or installs, call by call. It
 fails any call whose arguments are not
 `install zimg:<triplet> pkgconf:<triplet>`, and any call that finds a process
 of an earlier call still running, so a retry next to a live download fails.
@@ -1354,8 +1366,11 @@ of an earlier call still running, so a retry next to a live download fails.
 - A healthy install runs once and exports `PKG_CONFIG` and `PKG_CONFIG_PATH`.
 - Bounds outside their range are refused by parameter name, and bounds at the
   edge of their range are accepted.
-- A stop that raises `Win32Exception` permits a retry after the target exits.
-  An incomplete tree kill or a process still running fails the step.
+- A stop that raises any kill error fails the step even after the target
+  exits. A stand-in that spawns a child during the wait exercises the Windows
+  post-exit scan logic with simulated parent IDs.
+- The launch object stops the root even when its first start-time read fails.
+- A post-kill scan that overran the stop deadline prevents retry.
 - An install that finishes before the stop runs once and counts.
 
 Each of these mutants is caught:
@@ -1373,8 +1388,11 @@ Each of these mutants is caught:
 - a recycled PID used to seed ancestry causes the stop to reach an unrelated child;
 - a split candidate read joins an old parent ID to a replacement's start tick;
 - dropping a parent lookup error lets the attempt retry;
-- dropping the post-kill scan omits a late child from the wait;
-- treating an aggregate tree kill error as a warning lets the attempt retry;
+- dropping the early or post-exit scan leaves a late child running;
+- demoting a kill error to a warning lets the attempt retry;
+- requiring a start time to kill the launched root leaves it running after
+  its identity read fails;
+- accepting a scan that returns after the deadline lets the attempt retry;
 - ignoring the pkgconf version command status exports paths on failure;
 - a missing identity check before a kill allows it to reach a replacement process;
 - aborting on a process-table read error leaves the root and its children running;
@@ -1382,8 +1400,8 @@ Each of these mutants is caught:
 - dropping the last attempt's reason leaves the terminal error without the
   timeout or exit.
 
-The stand-in tests require Unix and `pwsh` on GitHub Actions. Outside GitHub
-Actions they skip if either prerequisite is missing.
+The stand-in tests need Linux `/proc/<pid>/stat` and skip on other platforms.
+On Linux, missing `pwsh` fails the tests on GitHub Actions and skips them locally.
 
 ```bash
 python3 -m pytest -q scripts/ci/tests/test_setup_zimg_windows.py

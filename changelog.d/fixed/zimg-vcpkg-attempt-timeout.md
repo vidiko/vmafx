@@ -1,12 +1,16 @@
 - **CI:** A hung or failed `vcpkg install` gets one retry on Windows after
   verified cleanup. The script waits up to 15 minutes (900 seconds) per
-  attempt and shares 60 seconds across rescans, additional kills, and waits
-  after issuing the initial kills. Allow about 16 minutes before
-  retrying a hung attempt or 32 minutes for two hangs, plus time to read the
-  process table and issue the kills. Two attempts can fail within seconds when
-  both exit and cleanup finishes promptly. The script reports the last
-  attempt's reason and any available exit code. Scan errors and unverified
-  exits prevent a retry. The process walk holds Windows handles and reads
-  Linux parent IDs and start ticks together. A descendant that starts and
-  loses an unobserved parent between scans can escape.
+  attempt and shares one 60-second cleanup budget across process scans and
+  waits. Windows rescans after held processes exit and bounds its CIM query
+  to the whole seconds left, with a minimum of one and a maximum of five.
+  Allow about 16 minutes before retrying a hung attempt or 32 minutes for two
+  hangs, plus time for polling and issuing kills. Two attempts can fail
+  within seconds when both exit and cleanup finishes promptly. The script
+  reports the last attempt's reason and any available exit code. Kill errors,
+  late or failed scans, and unverified exits prevent a retry. If the first
+  start-time read fails, cleanup still uses the original launch object to stop
+  the root.
+  A descendant can escape if it starts and loses an unobserved parent
+  between scans. In Linux stand-in tests, a child born after .NET lists its
+  parent's children can also escape if it is reparented before the rescan.
   [Details](https://vmafx.dev/development/ci/#when-to-use-a-windows-job-object).
