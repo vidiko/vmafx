@@ -82,6 +82,7 @@ class TrackedPathTests(unittest.TestCase):
         for raw_path, expected in (
             (b"core/src/a\\b.c", None),
             (b"c:core/a.c", None),
+            (b"c:", None),
             (b"core/a.c:s", None),
             (b"core/a.c.", None),
             (b"core/a.c ", None),
