@@ -1292,8 +1292,11 @@ timeout. On every platform, the script rejects scan results that return at
 or after the deadline.
 
 A failed poll or final read still triggers cleanup of known processes.
-Scan errors, unverified identities, and processes still running after the
-allowance fail the step without retrying. Every kill error prevents retry,
+Scan errors, unverified identities (including a failed first read of the
+launched root even after it exits), and processes still running after the
+allowance fail the step without retrying. On Linux, a missing stat record
+for the launched root counts as an exit if the original launch object
+confirms it. Every kill error prevents retry,
 even if the target later exits. An `AggregateException` can include a child
 the script never observed. The step reports kill errors with the process ID
 and the error message alongside the attempt's reason.

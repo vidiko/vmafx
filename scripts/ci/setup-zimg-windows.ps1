@@ -77,18 +77,21 @@ if ($IsWindows) {
 }
 
 function Register-ProcessReadFailure {
-    param([System.Diagnostics.Process]$Process, [hashtable]$Unidentified, [string]$Reason)
-    try {
-        if ($Process.HasExited -eq $true) {
-            return
+    param([System.Diagnostics.Process]$Process, [hashtable]$Unidentified, [string]$Reason,
+        [switch]$PreserveFailure)
+    if (-not $PreserveFailure) {
+        try {
+            if ($Process.HasExited -eq $true) {
+                return
+            }
+            $current = Find-ProcessById -Id $Process.Id
+            if ($null -eq $current -or $current.HasExited -eq $true) {
+                return
+            }
         }
-        $current = Find-ProcessById -Id $Process.Id
-        if ($null -eq $current -or $current.HasExited -eq $true) {
-            return
+        catch {
+            $Reason += " | process lookup failed: $($_.Exception.Message)"
         }
-    }
-    catch {
-        $Reason += " | process lookup failed: $($_.Exception.Message)"
     }
     $Unidentified[$Process.Id] = $Reason
 }
@@ -115,7 +118,16 @@ function Read-ProcessRecord {
         @{ ParentId = $parentId; StartTime = $Process.get_StartTime(); Exited = $Process.HasExited }
     }
     catch {
-        Register-ProcessReadFailure -Process $Process -Unidentified $Unidentified -Reason $_.Exception.Message
+        if (-not $IsWindows -and $HoldHandle) {
+            foreach ($cause in @($_.Exception, $_.Exception.InnerException)) {
+                if (($cause -is [IO.DirectoryNotFoundException] -or
+                        $cause -is [IO.FileNotFoundException]) -and $Process.HasExited -eq $true) {
+                    # A reaped root has no stat record and cannot seed the Linux walk.
+                    return
+                }
+            }
+        }
+        Register-ProcessReadFailure -Process $Process -Unidentified $Unidentified -Reason $_.Exception.Message -PreserveFailure:$HoldHandle
     }
 }
 
@@ -397,7 +409,13 @@ function Stop-NewMembers {
     # A descendant that starts and loses an unobserved parent between scans
     # can escape on either platform.
     $afterExit = $false
+    $deadline = $Seconds * 1000
     for ($pass = 0; $pass -lt 64; $pass++) {
+        if ($Clock.ElapsedMilliseconds -ge $deadline) {
+            $Stop.Errors.Add("post-kill pass skipped: the ${Seconds} s stop budget is spent")
+            $null = Wait-StoppedMembers -Stop $Stop -Seconds $Seconds -Clock $Clock -Unidentified $Unidentified
+            return
+        }
         $checked = $Stop.Checked.Count
         $scanned = Read-StopTree -Root $Root -Seen $Seen -Unidentified $Unidentified -Phase post-kill -Seconds $Seconds -Clock $Clock -Stop $Stop
         Stop-Members -Members @($Seen.Values) -Root $Root -Unidentified $Unidentified -Stop $Stop -Clock $Clock -Seconds $Seconds
@@ -475,16 +493,28 @@ for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
     catch {
         $stopError = $_.Exception.Message
     }
-    $exitCode = if ($process.HasExited) { $process.ExitCode }
+    $exitCode = $null
+    $statusReadError = $null
+    try {
+        $exitCode = if ($process.HasExited) { $process.ExitCode }
+    }
+    catch {
+        $statusReadError = $_.Exception.Message
+    }
     $reason = if ($null -ne $waitError) {
         "wait failed: $waitError"
-    } elseif ($exited) {
+    } elseif ($exited -and $null -ne $exitCode) {
         "exited $exitCode"
+    } elseif ($exited) {
+        "exited with unknown status"
     } else {
         "ran past $AttemptSeconds s"
     }
     if (-not $exited -and $null -ne $exitCode) {
         $reason += " (exit code $exitCode)"
+    }
+    if ($null -ne $statusReadError) {
+        $reason += " (could not read vcpkg exit status: $statusReadError)"
     }
     $failure = "vcpkg install failed for $Triplet after $attempt attempt(s). Last attempt $reason"
     if ($null -ne $stopError) {
