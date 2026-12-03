@@ -213,15 +213,14 @@ passes this check on retry. `scripts/githooks/tests/test_commit_msg_stage.py`
 pins the inventory and keeps `check-adr-status-drift` and
 `check-source-adr-citations` off `commit-msg`.
 
-Those two history checks read commits that a shallow clone does not hold. In
-one, such as the depth-1 clone in which a squash judge runs
-`git hook run commit-msg`, they fail and name the clone instead of reporting a
-stale exception or a raw `git cat-file` error: the drift check prints
-`<path> is a shallow clone (git rev-parse --is-shallow-repository: true)` and
-the citation check prints `retired ADR-NNNN cites commit <sha>, which this
-shallow clone does not hold`, both ending with
-`fetch the full history (git fetch --unshallow) and run the check again`.
-Run `git fetch --unshallow`, then the check.
+The drift check refuses every shallow clone before reading any commits. This
+includes the depth-1 clone in which a squash judge runs
+`git hook run commit-msg`. The drift check names the clone and advises running
+`git fetch --unshallow` before retrying. The citation check accepts a cited
+commit that is present in either kind of clone. If a commit cited by a retired
+ADR is absent, the check fails and names the ADR and commit. It adds
+`git fetch --unshallow` advice only for a shallow clone. Git refuses
+`--unshallow` in a complete repository.
 
 Push checks include assertion density,
 twin drift, mypy, bounded-process regressions, FFmpeg patch replay, PR

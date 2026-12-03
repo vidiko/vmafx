@@ -4,8 +4,8 @@
 
 The squash judge runs `git hook run commit-msg` in a depth-1 clone, so putting
 a history check in that stage prevents it from validating the message. The
-offline manifest snapshot is keyed by repository and hook id. A revision bump
-that changes a manifest's `stages` is not detected by this test.
+offline manifest snapshot is keyed by repository, revision and hook id.
+A revision bump requires recording the new manifest's `stages`.
 """
 
 from __future__ import annotations
@@ -45,51 +45,45 @@ HookStages = tuple[str, str, tuple[str, ...]]
 PRE_COMMIT_HOOKS = "https://github.com/pre-commit/pre-commit-hooks"
 CLANG_FORMAT = "https://github.com/pre-commit/mirrors-clang-format"
 SHFMT = "https://github.com/scop/pre-commit-shfmt"
-REMOTE_MANIFEST_STAGES: dict[tuple[str, str], tuple[str, ...]] = {
-    # pre-commit/pre-commit-hooks v6.0.0, .pre-commit-hooks.yaml
-    (PRE_COMMIT_HOOKS, "check-added-large-files"): ("pre-commit", "pre-push", "manual"),
-    (PRE_COMMIT_HOOKS, "end-of-file-fixer"): ("pre-commit", "pre-push", "manual"),
-    (PRE_COMMIT_HOOKS, "trailing-whitespace"): ("pre-commit", "pre-push", "manual"),
-    (PRE_COMMIT_HOOKS, "check-merge-conflict"): (),
-    (PRE_COMMIT_HOOKS, "check-yaml"): (),
-    (PRE_COMMIT_HOOKS, "check-json"): (),
-    (PRE_COMMIT_HOOKS, "check-toml"): (),
-    (PRE_COMMIT_HOOKS, "mixed-line-ending"): (),
-    (PRE_COMMIT_HOOKS, "detect-private-key"): (),
-    (PRE_COMMIT_HOOKS, "forbid-new-submodules"): (),
-    # pre-commit/mirrors-clang-format v23.1.3, .pre-commit-hooks.yaml
-    (CLANG_FORMAT, "clang-format"): (),
-    # psf/black 26.10.1, .pre-commit-hooks.yaml
-    ("https://github.com/psf/black", "black"): (),
-    # astral-sh/ruff-pre-commit v0.17.6, .pre-commit-hooks.yaml
-    ("https://github.com/astral-sh/ruff-pre-commit", "ruff-check"): (),
-    # scop/pre-commit-shfmt v3.13.1-1, .pre-commit-hooks.yaml
-    (SHFMT, "shfmt-src"): ("pre-commit", "pre-merge-commit", "pre-push", "manual"),
-    # shellcheck-py/shellcheck-py v0.11.0.1, .pre-commit-hooks.yaml
-    ("https://github.com/shellcheck-py/shellcheck-py", "shellcheck"): (),
-    # DavidAnson/markdownlint-cli2 v0.24.2, .pre-commit-hooks.yaml
-    ("https://github.com/DavidAnson/markdownlint-cli2", "markdownlint-cli2"): (),
-    # rhysd/actionlint v1.7.12, .pre-commit-hooks.yaml
-    ("https://github.com/rhysd/actionlint", "actionlint"): (),
-    # python-jsonschema/check-jsonschema 0.39.0, .pre-commit-hooks.yaml
-    ("https://github.com/python-jsonschema/check-jsonschema", "check-github-actions"): (),
-    # gitleaks/gitleaks v8.30.1, .pre-commit-hooks.yaml
-    ("https://github.com/gitleaks/gitleaks", "gitleaks"): (),
-    # compilerla/conventional-pre-commit v4.5.0, .pre-commit-hooks.yaml
-    ("https://github.com/compilerla/conventional-pre-commit", "conventional-pre-commit"): (
-        "commit-msg",
-    ),
+# Stages from each revision's .pre-commit-hooks.yaml.
+REMOTE_MANIFEST_STAGES: dict[tuple[str, str, str], tuple[str, ...]] = {
+    (PRE_COMMIT_HOOKS, "v6.0.0", "check-added-large-files"): ("pre-commit", "pre-push", "manual"),
+    (PRE_COMMIT_HOOKS, "v6.0.0", "end-of-file-fixer"): ("pre-commit", "pre-push", "manual"),
+    (PRE_COMMIT_HOOKS, "v6.0.0", "trailing-whitespace"): ("pre-commit", "pre-push", "manual"),
+    (PRE_COMMIT_HOOKS, "v6.0.0", "check-merge-conflict"): (),
+    (PRE_COMMIT_HOOKS, "v6.0.0", "check-yaml"): (),
+    (PRE_COMMIT_HOOKS, "v6.0.0", "check-json"): (),
+    (PRE_COMMIT_HOOKS, "v6.0.0", "check-toml"): (),
+    (PRE_COMMIT_HOOKS, "v6.0.0", "mixed-line-ending"): (),
+    (PRE_COMMIT_HOOKS, "v6.0.0", "detect-private-key"): (),
+    (PRE_COMMIT_HOOKS, "v6.0.0", "forbid-new-submodules"): (),
+    (CLANG_FORMAT, "v23.1.3", "clang-format"): (),
+    ("https://github.com/psf/black", "26.10.1", "black"): (),
+    ("https://github.com/astral-sh/ruff-pre-commit", "v0.17.6", "ruff-check"): (),
+    (SHFMT, "v3.13.1-1", "shfmt-src"): ("pre-commit", "pre-merge-commit", "pre-push", "manual"),
+    ("https://github.com/shellcheck-py/shellcheck-py", "v0.11.0.1", "shellcheck"): (),
+    ("https://github.com/DavidAnson/markdownlint-cli2", "v0.24.2", "markdownlint-cli2"): (),
+    ("https://github.com/rhysd/actionlint", "v1.7.12", "actionlint"): (),
+    ("https://github.com/python-jsonschema/check-jsonschema", "0.39.0", "check-github-actions"): (),
+    ("https://github.com/gitleaks/gitleaks", "v8.30.1", "gitleaks"): (),
+    (
+        "https://github.com/compilerla/conventional-pre-commit",
+        "v4.5.0",
+        "conventional-pre-commit",
+    ): ("commit-msg",),
 }
 
 
-def manifest_stages(repository: str, hook_id: str) -> tuple[str, ...]:
-    """Require a manifest snapshot entry for every configured remote hook."""
+def manifest_stages(repository: str, revision: str, hook_id: str) -> tuple[str, ...]:
+    """Require a snapshot entry for the configured revision of each remote hook."""
     if repository == LOCAL:
         return ()
     try:
-        return REMOTE_MANIFEST_STAGES[repository, hook_id]
+        return REMOTE_MANIFEST_STAGES[repository, revision, hook_id]
     except KeyError as exc:
-        raise AssertionError(f"read the manifest stages for {repository} hook {hook_id}") from exc
+        raise AssertionError(
+            f"read the manifest stages for {repository} revision {revision} hook {hook_id}"
+        ) from exc
 
 
 def effective_stages(config: dict[str, Any]) -> list[HookStages]:
@@ -108,11 +102,12 @@ def effective_stages(config: dict[str, Any]) -> list[HookStages]:
     entries: list[HookStages] = []
     for repo in repos:
         repository, hooks = repo["repo"], repo["hooks"]
+        revision = repo.get("rev", "")
         if len(hooks) > MAX_HOOKS:
             raise AssertionError(f"stage inventory for {repository} exceeds {MAX_HOOKS} hooks")
         for hook in hooks:
             hook_id = hook["id"]
-            manifest = {**stage_only, "stages": manifest_stages(repository, hook_id)}
+            manifest = {**stage_only, "stages": manifest_stages(repository, revision, hook_id)}
             override = {"stages": hook["stages"]} if "stages" in hook else {}
             merged = _hook(manifest, override, root_config=root_config)
             entries.append((repository, hook_id, tuple(merged["stages"])))
@@ -170,10 +165,23 @@ class CommitMsgStageTests(unittest.TestCase):
 
     def test_new_remote_hook_requires_manifest_stages(self) -> None:
         """An unrecorded remote hook forces a manifest read before updating the snapshot."""
-        repos = [{"repo": PRE_COMMIT_HOOKS, "hooks": [{"id": "new-remote-hook"}]}]
+        repos = [{"repo": PRE_COMMIT_HOOKS, "rev": "v6.0.0", "hooks": [{"id": "new-remote-hook"}]}]
         config = {**self.config, "repos": repos}
         with self.assertRaisesRegex(AssertionError, "new-remote-hook"):
             effective_stages(config)
+
+    def test_new_remote_revision_requires_manifest_stages(self) -> None:
+        """A revision bump requires a snapshot for the newly pinned manifest."""
+        revision = "v99.0.0"
+        hook_id = "check-merge-conflict"
+        repos = [{"repo": PRE_COMMIT_HOOKS, "rev": revision, "hooks": [{"id": hook_id}]}]
+        config = {**self.config, "repos": repos}
+        with self.assertRaises(AssertionError) as error:
+            effective_stages(config)
+        message = str(error.exception)
+        self.assertIn(PRE_COMMIT_HOOKS, message)
+        self.assertIn(revision, message)
+        self.assertIn(hook_id, message)
 
     def test_without_default_stages_every_stage_less_hook_runs_at_commit_msg(self) -> None:
         """Hooks with neither source of stages fall back to all stages."""

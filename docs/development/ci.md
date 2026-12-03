@@ -965,13 +965,14 @@ retirement record (file the ADR, or audit and record the retirement), on a
 retired number that has a file again, and on a fixture number cited outside its
 recorded paths.
 
-A retirement record names the commit that retired its ADR, and the gate reads
-that commit with `git rev-parse --verify --quiet <sha>^{commit}`. In a full
-clone, an absent commit gives `retired ADR-NNNN cites commit <sha>, which the
-full history does not hold`. In a shallow clone, an absent commit gives
-`which this shallow clone does not hold` and advice to run
-`git fetch --unshallow`. A failed lookup names the operation and includes
-Git's diagnostic when available.
+A retirement record names the commit that retired its ADR. The gate verifies
+that commit with `git rev-parse --verify --quiet <sha>^{commit}` and accepts a
+successful lookup in either kind of clone. In a complete clone, an absent
+commit gives `retired ADR-NNNN cites commit <sha>, which the full history does
+not hold`. In a shallow clone, an absent commit gives `which this shallow clone
+does not hold` and advice to run `git fetch --unshallow`. Git refuses
+`--unshallow` in a complete repository. A failed lookup names the operation
+and includes Git's diagnostic when available.
 
 ### ADR status drift
 
@@ -983,9 +984,9 @@ Accept or supersede the ADR, or add one entry to
 `scripts/ci/adr-status-exceptions.json` (ADR number, file, rule, a reason
 naming the missing part, an expiry date). An expired entry fails, and so does
 one whose ADR no longer drifts (`exception is stale (ADR no longer drifts);
-delete it`). The check reads the whole history, so a shallow clone fails by
-name (`is a shallow clone`, then `git fetch --unshallow`) instead of reporting
-every live exception as stale. Tests:
+delete it`). The check refuses every shallow clone before reading any
+commits. It names the clone and advises `git fetch --unshallow` because commits
+below the shallow boundary may explain otherwise stale exceptions. Tests:
 `scripts/ci/tests/test_check_adr_status_drift.py`.
 
 ### Local lint build profile and receipts

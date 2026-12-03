@@ -31,7 +31,12 @@ Git calls and checker subprocesses. regression poisons `GIT_INDEX_FILE`,
 `GIT_DIR`, `GIT_WORK_TREE`, and `GIT_PREFIX` and byte-checks caller index
 and repository configuration; never weaken to clean-shell-only test.
 Retirement commit checked via `git rev-parse --verify --quiet <sha>^{commit}`.
-Clean absence -> cite label and full SHA, then `which the full history does not
-hold` or, for a shallow clone, `git fetch --unshallow` advice. Lookup failure
--> cite label, SHA, Git operation and diagnostic. Hook stays off `commit-msg`
-(`default_stages`; `scripts/githooks/tests/test_commit_msg_stage.py`).
+Commit present -> lookup passes in either clone.
+Commit absent -> fail with ADR label and full SHA.
+Absent in complete clone -> `which the full history does not hold`.
+Absent in shallow clone only -> `git fetch --unshallow` advice.
+Complete repository -> Git refuses `--unshallow`.
+Lookup failure -> cite label, SHA, Git operation and diagnostic.
+ADR status drift -> refuses every shallow clone before reading commits.
+Hook stays off `commit-msg` (`default_stages`,
+`scripts/githooks/tests/test_commit_msg_stage.py`).
