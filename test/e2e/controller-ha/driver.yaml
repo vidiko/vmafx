@@ -71,7 +71,7 @@ items:
               type: RuntimeDefault
           containers:
             - name: driver
-              image: ghcr.io/vmafx/vmafx-e2e-driver:e2e-test
+              image: ghcr.io/vidiko/vmafx-e2e-driver:e2e-test
               imagePullPolicy: Never
               args: [-deadline=12m]
               ports:

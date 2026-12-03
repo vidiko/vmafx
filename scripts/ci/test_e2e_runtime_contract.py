@@ -48,11 +48,11 @@ CHART_TEMPLATES = REPO_ROOT / "deploy" / "helm" / "vmafx" / "templates"
 NODE_BUILD_STEP = "Build vmafx-node image (cpu variant, e2e tag)"
 SERVER_BUILD_STEP = "Build vmafx-server image (cpu variant, e2e tag)"
 IMAGE_NAMES = (
-    "ghcr.io/vmafx/vmafx-operator:e2e-test",
-    "ghcr.io/vmafx/vmafx-node:e2e-test",
-    "ghcr.io/vmafx/vmafx-server:e2e-test",
-    "ghcr.io/vmafx/vmafx-controller:e2e-test",
-    "ghcr.io/vmafx/vmafx-e2e-driver:e2e-test",
+    "ghcr.io/vidiko/vmafx-operator:e2e-test",
+    "ghcr.io/vidiko/vmafx-node:e2e-test",
+    "ghcr.io/vidiko/vmafx-server:e2e-test",
+    "ghcr.io/vidiko/vmafx-controller:e2e-test",
+    "ghcr.io/vidiko/vmafx-e2e-driver:e2e-test",
 )
 
 
@@ -511,7 +511,7 @@ class E2ERuntimeContractTest(unittest.TestCase):
         )
         self.assertRegex(manifest, r"(?m)^          port: 8080$")
         self.assertRegex(manifest, r"(?m)^      backoffLimit: 0$")
-        self.assertIn("image: ghcr.io/vmafx/vmafx-e2e-driver:e2e-test", manifest)
+        self.assertIn("image: ghcr.io/vidiko/vmafx-e2e-driver:e2e-test", manifest)
         self.assertIn("imagePullPolicy: Never", manifest)
 
     def test_database_operator_is_pinned_and_checked(self) -> None:
