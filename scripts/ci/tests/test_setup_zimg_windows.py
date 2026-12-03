@@ -1208,6 +1208,25 @@ def test_the_terminal_error_keeps_a_recovered_pre_stop_status_error(tmp_path: Pa
             assert terminal == "exited 0", terminal
 
 
+def test_the_terminal_reason_reports_both_status_read_errors_once(tmp_path: Path) -> None:
+    """The last attempt's reason names each failed exit-status read once."""
+    script = mutant(
+        tmp_path,
+        READ_PRE_STOP_STATUS,
+        status_read_with_fault(READ_PRE_STOP_STATUS),
+        (READ_POST_STOP_STATUS, status_read_with_fault(READ_POST_STOP_STATUS)),
+        status_getter_fault(EXIT_CODE_GETTER, "ExitCode"),
+    )
+    run = run_script(tmp_path, ("ok",), "-Attempts", "1", script=script)
+    assert (run.returncode, run.calls) == (1, 1), run.output
+    terminal = run.diagnostic.partition("Last attempt ")[2].partition("\n")[0]
+    assert terminal.startswith("exited with unknown status"), terminal
+    assert "read after the stop failed:" in terminal, terminal
+    read_error = "No process is associated with this object"
+    expected_error_count = 2
+    assert terminal.count(read_error) == expected_error_count, terminal
+
+
 def test_an_unknown_post_stop_status_is_not_read_again(tmp_path: Path) -> None:
     """A second getter at the race check hides the original post-stop status error."""
     fault = status_getter_fault(HAS_EXITED_GETTER, "HasExited")
