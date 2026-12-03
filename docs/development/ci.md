@@ -1254,51 +1254,52 @@ pull request 3728 printed `Downloading msys2-coreutils-8.32-5` at 12:24:22Z and
 nothing more until GitHub cancelled it at its 120-minute limit (job
 143457007517).
 
-The script now runs each `vcpkg install` attempt as a child process. An attempt
-that runs past `-AttemptSeconds` (default 900) is stopped together with every
-process it started. An attempt that fails on its own is stopped the same way,
-since a process it started can still run, and either is tried again, up to
-`-Attempts` in all (default 2). When the last attempt fails too, the step fails
-with `vcpkg install failed for <triplet> after 2 attempt(s) of at most 900 s
-each` instead of at the job's limit: at most about 32 minutes after the step
-starts when both attempts run past their limit (two 15-minute attempts, each
-followed by up to 60 seconds for its stop), and within seconds when both fail
-on their own.
+The script runs each `vcpkg install` attempt as a child process. An attempt
+that runs past `-AttemptSeconds` (default 900) or exits with an error goes
+through the same cleanup before the next attempt, up to `-Attempts` in all
+(default 2). The error for the last attempt gives its reason and any available
+exit code. With the defaults, a hung attempt takes about 16 minutes before the
+retry, and two hung attempts take about 32 minutes, plus time to read the
+process table and issue the stops. The step can fail within seconds if both
+attempts exit promptly and cleanup finishes promptly.
 
-While an attempt runs, the script reads the process table every 2 seconds and
-keeps a handle to every process that `vcpkg` started, directly or through a
-process it started. A process stays on that list after the process that
-started it exits, when it names no parent on Windows (on Linux, it names the
-process that adopted it). At the stop, the script reads the table once more,
-stops `vcpkg` and every process on the list, each with the processes it
-started, and gives them `-StopSeconds` in all (default 60), counted on a
-monotonic clock, to exit. A process still running then fails the step with its
-process ID, so no attempt runs next to a download of the one before it. An
-error from the stop itself (a process that is already exiting, or one the stop
-could not reach) is printed as a warning, and the wait decides.
-`vcpkg` can also finish on its own between the timed wait and the stop. The stop
-returns without an error for a process that has exited, so the script then reads
-the exit code: 0 is a complete install and ends the loop, and a stopped process
-reports another code (-1 on Windows, where .NET stops it through
-`TerminateProcess`).
+While an attempt runs, the script waits up to 2 seconds between reads of the
+process table. The time between observations also includes the time to read
+and walk the table. The script keeps a handle and a start time for each
+descendant it observes, including those whose parent later exits. Only a
+process with the same ID and start time in the current read can lead the walk
+to more descendants. An orphan names no parent on Windows and names its
+adopter on Linux.
+
+The script reads the table once more at the stop and checks each identity
+again before killing the process and its descendants. After issuing the
+kills, it waits up to `-StopSeconds` in all (default 60) on a monotonic clock.
+If a process still runs at the end of that allowance or an identity cannot be
+verified, the step fails with the affected process IDs. A failed poll or final
+read still triggers cleanup of the root and the known descendants, then fails
+the step with the read error. A `Win32Exception` or `AggregateException` from
+a kill is printed as a warning, and the wait determines whether the process
+has exited. Other cleanup errors accompany the attempt's reason.
+
+`vcpkg` can finish on its own between the timed wait and the stop. After
+cleanup, exit code 0 counts as a complete install. A stopped process reports
+another code (-1 on Windows, where .NET stops it through `TerminateProcess`).
 vcpkg writes each download to a part file named after its process ID and renames
 it only once it is complete, so a stopped attempt leaves nothing that the next
 one reads.
 
-What this leaves open: a process that a descendant of `vcpkg` starts and leaves
-behind within one 2-second interval, before any read sees it, is not stopped.
-The next attempt can then run next to it, or the job ends with it still
-running. One read of the process table took 120 to 135 ms over about 1,360
-processes on a Linux workstation; its cost on a Windows runner is not measured.
-If a job log ever shows a process that escaped the stop, the script should
-start each attempt inside a Windows job object, which holds every process the
-attempt starts from its first instruction on, and stop the job instead.
+A descendant started and orphaned between two observations can escape the
+stop. The retry can then run alongside it, or the job can end with it still
+running. Unix also allows PID reuse between the final identity check and the
+kill. On Windows, the held native handle keeps the ID from reuse.
+One read of the process table took 120 to 135 ms over about 1,360 processes
+on a Linux workstation. Its cost on a Windows runner is unmeasured.
 
 The default is 1.66 times the slowest healthy install measured, 541 seconds
 (`Windows MSVC+SYCL` in `libvmaf-build-matrix.yml`), over the 31 Windows jobs of
 the last eight successful runs of the four workflows that call the script. One
-stopped attempt, the wait for its processes and a healthy retry add at most 16
-minutes, and every calling job's limit holds that:
+stopped attempt adds about 16 minutes to a healthy retry, plus time to read
+the process table and issue the kills. The calling jobs have these limits:
 
 | Job | Slowest healthy run (min) | Limit (min) |
 | --- | --- | --- |
@@ -1317,6 +1318,14 @@ without trying again, and under
 [ADR-3367](../adr/3367-job-timeout-covers-step-caps.md) it would count against
 the job's limit, where `build.yml`'s Windows job already caps 61 of its 80
 minutes. The job limits stay the outer bound.
+
+### When to use a Windows job object
+
+If a job log shows a process that escaped the stop, start each attempt inside
+a Windows job object and stop the job. The job object tracks descendants from
+the start of the attempt.
+
+### Tests for the attempt limit
 
 `scripts/ci/tests/test_setup_zimg_windows.py` runs the script under `pwsh` with
 a stand-in `vcpkg` that hangs, fails or installs, call by call. The stand-in
@@ -1350,11 +1359,16 @@ Each of these mutants is caught:
 - a stop skipped after a failed attempt lets the retry meet the child that
   attempt left running;
 - a stop that ignores the exit code tries a finished install again and fails;
-- an install without the triplet on `pkgconf` fails at the stand-in.
+- an install without the triplet on `pkgconf` fails at the stand-in;
+- a recycled PID used to seed ancestry causes the stop to reach an unrelated child;
+- a missing identity check before a kill allows it to reach a replacement process;
+- aborting on a process-table read error leaves the root and its children running;
+- forgetting an unidentified descendant allows a retry;
+- dropping the last attempt's reason leaves the terminal error without the
+  timeout or exit.
 
-The tests skip on Windows, where the stand-in cannot run, and where `pwsh` is
-missing outside GitHub Actions; on a GitHub-hosted runner a missing `pwsh` fails
-them.
+The stand-in tests require Unix and `pwsh` on GitHub Actions. Outside GitHub
+Actions they skip if either prerequisite is missing.
 
 ```bash
 python3 -m pytest -q scripts/ci/tests/test_setup_zimg_windows.py

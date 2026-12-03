@@ -1,13 +1,11 @@
-- **CI:** A hung `vcpkg install` no longer holds a Windows job until its time
-  limit. `scripts/ci/setup-zimg-windows.ps1` gives each install attempt up to
-  15 minutes (900 seconds), then stops it with every process it started,
-  allows those processes a separate 60 seconds to exit, and tries once more.
-  A hung download (job 143457007517 on 2026-12-02 waited 120 minutes) now
-  holds the job for at most about 16 minutes before the second attempt, and
-  two hung attempts fail the step after at most about 32 minutes. An attempt
-  that fails on its own is stopped the same way, with any process it left
-  running, and tried again at once, so the step can also fail within seconds;
-  a process still running 60 seconds after a stop fails it without a second
-  attempt. The script reads the processes an attempt started
-  every 2 seconds, so a process started and left behind within one such
-  interval escapes the stop.
+- **CI:** A hung `vcpkg install` gets one retry on Windows. The script waits
+  up to 15 minutes (900 seconds) per attempt and gives the processes a shared
+  60 seconds to exit after issuing the kills. Allow about 16 minutes before
+  retrying a hung attempt or 32 minutes for two hangs, plus time to read the
+  process table and issue the kills. Two attempts can fail within seconds when
+  both exit and cleanup finishes promptly. The script reports the last
+  attempt's reason and any available exit code. A read or verification
+  failure stops the retry after cleanup. The script waits up to 2 seconds
+  between process-table reads, plus the time to read and walk the table.
+  A descendant started and orphaned between observations can escape the stop.
+  See [when to use a Windows job object](https://vmafx.dev/development/ci/#when-to-use-a-windows-job-object).
