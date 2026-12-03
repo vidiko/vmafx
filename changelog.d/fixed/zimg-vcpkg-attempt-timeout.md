@@ -7,9 +7,11 @@
   hangs, plus time for polling and issuing kills. Two attempts can fail
   within seconds when both exit and cleanup finishes promptly. The script
   reports the last attempt's reason and any available exit code. Kill errors,
-  late or failed scans, and unverified exits prevent a retry. If the first
-  start-time read fails, cleanup still uses the original launch object to stop
-  the root.
+  late or failed scans, unverified exits, and a failed first identity read of
+  the launched root (even after it exits) prevent a retry. In the Linux
+  stand-in, a missing stat record is treated as an exit when the launch object
+  confirms the root has exited. If the first start-time read fails, cleanup
+  still uses the original launch object to stop the root.
   A descendant can escape if it starts and loses an unobserved parent
   between scans. In Linux stand-in tests, a child born after .NET lists its
   parent's children can also escape if it is reparented before the rescan.
