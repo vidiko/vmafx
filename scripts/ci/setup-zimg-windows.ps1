@@ -41,123 +41,211 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-# How often a running attempt reads the processes vcpkg started.
+# Maximum wait between process-table reads, excluding the time spent reading.
 $PollMilliseconds = 2000
 
-# Add to $Seen, keyed by process ID, every process that $Root or a process
-# already in $Seen started, from one read of the process table; a walk of at
-# most 64 generations. A process stays in $Seen after its parent exits, so the
-# stop still reaches it: from then on it names no parent on Windows, and on
-# Linux it names the process that adopted it.
-#
-# What this leaves open: a process that a descendant starts and leaves behind
-# within one $PollMilliseconds interval, before any read sees it, is never
-# stopped, and the step can then fail on it running next to the retry or end
-# with it still running. A Windows job object would close that window; see
-# docs/development/ci.md for when to switch.
-function Add-ProcessTree {
-    param(
-        [Parameter(Mandatory = $true)][System.Diagnostics.Process]$Root,
-        [Parameter(Mandatory = $true)][hashtable]$Seen
-    )
+# Get-Process distinguishes an absent PID from other lookup errors.
+function Find-ProcessById {
+    param([int]$Id)
+    try {
+        Get-Process -Id $Id -ErrorAction Stop
+    }
+    catch {
+        if ($_.FullyQualifiedErrorId -notlike 'NoProcessFoundForGivenId,*') {
+            throw
+        }
+    }
+}
+
+function Read-ProcessStartTime {
+    param([System.Diagnostics.Process]$Process, [hashtable]$Unidentified, [switch]$HoldHandle)
+    try {
+        if ($HoldHandle) {
+            # On Windows the handle keeps the ID from reuse and the exit code readable.
+            $null = $Process.get_Handle()
+        }
+        $Process.get_StartTime()
+    }
+    catch {
+        $reason = $_.Exception.Message
+        if ($Process.HasExited -eq $true) {
+            return
+        }
+        try {
+            # The process can disappear after Get-Process returned its object.
+            $current = Find-ProcessById -Id $Process.Id
+            if ($null -eq $current -or $current.HasExited -eq $true) {
+                return
+            }
+        }
+        catch {
+            $reason += " | process lookup failed: $($_.Exception.Message)"
+        }
+        $Unidentified[$Process.Id] = $reason
+    }
+}
+
+function Read-ProcessAncestry {
+    $table = @{}
     $byParent = @{}
-    foreach ($candidate in Get-Process) {
+    foreach ($candidate in Get-Process -ErrorAction Stop) {
+        $table[$candidate.Id] = $candidate
         $parent = $candidate.Parent
         if ($null -eq $parent) {
             continue
         }
-        if (-not $byParent.ContainsKey($parent.Id)) {
-            $byParent[$parent.Id] = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
+        # Parent lookup supplies the parent's start time as well as its ID.
+        $key = [ValueTuple[int, datetime]]::new($parent.Id, $parent.StartTime)
+        if (-not $byParent.ContainsKey($key)) {
+            $byParent[$key] = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
         }
-        $byParent[$parent.Id].Add($candidate)
+        $byParent[$key].Add($candidate)
     }
-    $generation = @($Root.Id) + @($Seen.Keys)
+    @{ Table = $table; ByParent = $byParent }
+}
+
+function Get-LiveSeeds {
+    param([hashtable]$Table, [object[]]$Members, [hashtable]$Unidentified)
+    foreach ($entry in $Members) {
+        $current = $Table[$entry.Process.Id]
+        if ($null -eq $current -or $null -eq $entry.StartTime) {
+            continue
+        }
+        $liveStart = Read-ProcessStartTime -Process $current -Unidentified $Unidentified
+        if ($null -ne $liveStart -and $liveStart -eq $entry.StartTime) {
+            $entry
+        }
+    }
+}
+
+# Keep observed descendants after their parent exits. The exited parent cannot
+# lead to an orphan: the orphan names no parent on Windows and names its adopter
+# on Linux. Only identities still in this table read seed the walk.
+#
+# A descendant started and orphaned between reads can escape the stop. See
+# docs/development/ci.md for when to switch to a Windows job object.
+function Add-ProcessTree {
+    param([object]$Root, [hashtable]$Seen, [hashtable]$Unidentified)
+    $snapshot = Read-ProcessAncestry
+    $generation = @(Get-LiveSeeds -Table $snapshot.Table -Members (@($Root) + @($Seen.Values)) -Unidentified $Unidentified)
     for ($depth = 0; $depth -lt 64 -and $generation.Count -gt 0; $depth++) {
         $next = @()
-        foreach ($id in $generation) {
-            if (-not $byParent.ContainsKey($id)) {
-                continue
-            }
-            foreach ($child in $byParent[$id]) {
-                if ($child.Id -eq $Root.Id -or $Seen.ContainsKey($child.Id)) {
+        foreach ($entry in $generation) {
+            $key = [ValueTuple[int, datetime]]::new($entry.Process.Id, $entry.StartTime)
+            foreach ($child in $snapshot.ByParent[$key]) {
+                if ($child.Id -eq $Root.Process.Id) {
                     continue
                 }
-                $next += $child.Id
-                try {
-                    # An open handle keeps the process ID from reuse on Windows,
-                    # and the exit readable after the process has gone.
-                    $null = $child.Handle
-                }
-                catch [System.ComponentModel.Win32Exception], [System.InvalidOperationException] {
-                    # Exited since the read, or not ours to open: nothing to stop.
+                $startTime = Read-ProcessStartTime -Process $child -Unidentified $Unidentified -HoldHandle
+                if ($null -eq $startTime -or $startTime -eq $Seen[$child.Id].StartTime) {
                     continue
                 }
-                $Seen[$child.Id] = $child
+                $member = [pscustomobject]@{ Process = $child; StartTime = $startTime }
+                $Seen[$child.Id] = $member
+                $next += $member
             }
         }
         $generation = $next
     }
 }
 
-# Wait for $Process for at most $Milliseconds on a monotonic clock, and read the
-# processes it started into $Seen every $PollMilliseconds meanwhile. True when
-# it exited in time.
+# Wait up to $PollMilliseconds per pass, then read the process table.
 function Wait-Attempt {
-    param(
-        [Parameter(Mandatory = $true)][System.Diagnostics.Process]$Process,
-        [Parameter(Mandatory = $true)][hashtable]$Seen,
-        [Parameter(Mandatory = $true)][int]$Milliseconds
-    )
+    param([object]$Root, [hashtable]$Seen, [hashtable]$Unidentified, [int]$Milliseconds)
     $clock = [System.Diagnostics.Stopwatch]::StartNew()
-    # Every pass but the last waits a whole interval, so this bound is enough.
     $passes = [int][Math]::Ceiling($Milliseconds / $PollMilliseconds)
     for ($pass = 0; $pass -lt $passes; $pass++) {
         $left = $Milliseconds - $clock.ElapsedMilliseconds
         if ($left -le 0) {
             break
         }
-        if ($Process.WaitForExit([int][Math]::Min($PollMilliseconds, $left))) {
+        if ($Root.Process.WaitForExit([int][Math]::Min($PollMilliseconds, $left))) {
             return $true
         }
-        Add-ProcessTree -Root $Process -Seen $Seen
+        try {
+            Add-ProcessTree -Root $Root -Seen $Seen -Unidentified $Unidentified
+        }
+        catch {
+            throw "poll process table read failed: $($_.Exception.Message)"
+        }
     }
     $false
 }
 
-# Stop $Target and every process in $Seen, each with the processes it started,
-# then wait for all of them for at most $Seconds in all; throw if one still
-# runs then.
-function Stop-ProcessTree {
-    param(
-        [Parameter(Mandatory = $true)][System.Diagnostics.Process]$Target,
-        [Parameter(Mandatory = $true)][hashtable]$Seen,
-        [Parameter(Mandatory = $true)][int]$Seconds
-    )
-    # A last read right before the stop.
-    Add-ProcessTree -Root $Target -Seen $Seen
-    $members = @($Target) + @($Seen.Values)
-    foreach ($member in $members) {
-        try {
-            # Kill($true) also stops what the process started since the last read.
-            $member.Kill($true)
-        }
-        catch [System.ComponentModel.Win32Exception], [System.AggregateException] {
-            # A process that is already exiting, or one the kill could not reach:
-            # the wait below decides whether the attempt is over.
-            Write-Warning "stopping process $($member.Id) of vcpkg raised: $($_.Exception.Message)"
-        }
+function Test-ProcessIdentity {
+    param([object]$Entry, [hashtable]$Unidentified)
+    if ($null -eq $Entry.StartTime) {
+        return $false
     }
-    # One budget for all of them, on a monotonic clock.
+    try {
+        $current = Find-ProcessById -Id $Entry.Process.Id
+    }
+    catch {
+        $Unidentified[$Entry.Process.Id] = $_.Exception.Message
+        return $false
+    }
+    if ($null -eq $current) {
+        return $false
+    }
+    $startTime = Read-ProcessStartTime -Process $current -Unidentified $Unidentified
+    $null -ne $startTime -and $startTime -eq $Entry.StartTime
+}
+
+function Wait-StoppedMembers {
+    param([object[]]$Members, [int]$Seconds, [System.Collections.Generic.List[string]]$Errors)
     $clock = [System.Diagnostics.Stopwatch]::StartNew()
     $running = @()
-    foreach ($member in $members) {
-        $left = [Math]::Max(0, $Seconds * 1000 - $clock.ElapsedMilliseconds)
-        if (-not $member.WaitForExit([int]$left)) {
-            $running += $member.Id
+    foreach ($member in $Members) {
+        try {
+            $left = [Math]::Max(0, $Seconds * 1000 - $clock.ElapsedMilliseconds)
+            if (-not $member.WaitForExit([int]$left)) {
+                $running += $member.Id
+            }
+        }
+        catch {
+            $Errors.Add("could not wait for vcpkg process $($member.Id): $($_.Exception.Message)")
         }
     }
     if ($running.Count -gt 0) {
-        throw "process(es) $($running -join ', ') of vcpkg still ran $Seconds s after the stop"
+        $Errors.Add("process(es) $($running -join ', ') of vcpkg still ran $Seconds s after the stop")
+    }
+}
+
+function Stop-ProcessTree {
+    param([object]$Root, [hashtable]$Seen, [hashtable]$Unidentified, [int]$Seconds)
+    $errors = [System.Collections.Generic.List[string]]::new()
+    try {
+        Add-ProcessTree -Root $Root -Seen $Seen -Unidentified $Unidentified
+    }
+    catch {
+        $errors.Add("final process table read failed: $($_.Exception.Message)")
+    }
+    $waiting = @()
+    foreach ($entry in @($Root) + @($Seen.Values)) {
+        $member = $entry.Process
+        try {
+            if (-not (Test-ProcessIdentity -Entry $entry -Unidentified $Unidentified)) {
+                continue
+            }
+            $waiting += $member
+            # Kill($true) reaches children started since the read. The held native
+            # handle prevents PID reuse on Windows. Unix can recycle the ID
+            # between the fresh identity check and the kill.
+            $member.Kill($true)
+        }
+        catch [System.ComponentModel.Win32Exception], [System.AggregateException] {
+            Write-Warning "stopping process $($member.Id) of vcpkg raised: $($_.Exception.Message)"
+        }
+        catch {
+            $errors.Add("could not stop vcpkg process $($member.Id): $($_.Exception.Message)")
+        }
+    }
+    Wait-StoppedMembers -Members $waiting -Seconds $Seconds -Errors $errors
+    foreach ($id in $Unidentified.Keys) {
+        $errors.Add("could not verify identity of vcpkg process ${id}: $($Unidentified[$id])")
+    }
+    if ($errors.Count -gt 0) {
+        throw ($errors -join ' | ')
     }
 }
 
@@ -171,24 +259,51 @@ $vcpkg = (Get-Command vcpkg -CommandType Application -TotalCount 1).Source
 $arguments = 'install', "zimg:$Triplet", "pkgconf:$Triplet"
 for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
     $process = Start-Process -FilePath $vcpkg -ArgumentList $arguments -NoNewWindow -PassThru
-    # Reading the handle once keeps it open, so ExitCode can be read after the
-    # process exits; a process started this way reports no exit code without it.
-    $null = $process.Handle
     $seen = @{}
-    $exited = Wait-Attempt -Process $process -Seen $seen -Milliseconds ($AttemptSeconds * 1000)
-    if ($exited -and $process.ExitCode -eq 0) {
+    $unidentified = @{}
+    $rootStart = Read-ProcessStartTime -Process $process -Unidentified $unidentified -HoldHandle
+    $root = [pscustomobject]@{ Process = $process; StartTime = $rootStart }
+    $exited = $false
+    $waitError = $null
+    $stopError = $null
+    try {
+        $exited = Wait-Attempt -Root $root -Seen $seen -Unidentified $unidentified -Milliseconds ($AttemptSeconds * 1000)
+    }
+    catch {
+        $waitError = $_.Exception.Message
+    }
+    if ($exited -and $process.ExitCode -eq 0 -and $unidentified.Count -eq 0) {
         break
     }
     if ($exited) {
         Write-Warning "vcpkg install attempt $attempt of $Attempts for $Triplet exited $($process.ExitCode)"
     }
-    # A failed attempt can leave processes it started running, and one past its
-    # limit still runs: both are stopped the same way before the next attempt.
-    Stop-ProcessTree -Target $process -Seen $seen -Seconds $StopSeconds
+    try {
+        Stop-ProcessTree -Root $root -Seen $seen -Unidentified $unidentified -Seconds $StopSeconds
+    }
+    catch {
+        $stopError = $_.Exception.Message
+    }
+    $exitCode = $process.ExitCode
+    $reason = if ($null -ne $waitError) {
+        "wait failed: $waitError"
+    } elseif ($exited) {
+        "exited $exitCode"
+    } else {
+        "ran past $AttemptSeconds s"
+    }
+    if (-not $exited -and $null -ne $exitCode) {
+        $reason += " (exit code $exitCode)"
+    }
+    $failure = "vcpkg install failed for $Triplet after $attempt attempt(s). Last attempt $reason"
+    if ($null -ne $stopError) {
+        throw "$failure. Cleanup failed: $stopError"
+    }
+    if ($null -ne $waitError) {
+        throw $failure
+    }
     if (-not $exited) {
-        # vcpkg can exit on its own between the timed wait and the stop. Kill
-        # returns without an error for a process that has exited, and an exit
-        # code of 0 there is a complete install: a stop ends with -1 on Windows.
+        # vcpkg can exit 0 on its own between the timed wait and the stop.
         $raced = $process.ExitCode -eq 0
         if ($raced) {
             break
@@ -196,7 +311,7 @@ for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
         Write-Warning "vcpkg install attempt $attempt of $Attempts for $Triplet ran past $AttemptSeconds s; stopped it and its child processes"
     }
     if ($attempt -eq $Attempts) {
-        throw "vcpkg install failed for $Triplet after $Attempts attempt(s) of at most $AttemptSeconds s each"
+        throw $failure
     }
 }
 
