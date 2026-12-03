@@ -474,7 +474,14 @@ case "$operation" in
     done
     exit 0
     ;;
-  update) ;;
+  update)
+    if [ -f "${FAKE_APT_FAIL_UPDATE_ONCE:-}" ] &&
+      [ "$(cat -- "$FAKE_APT_FAIL_UPDATE_ONCE")" = "$sourcelist" ]; then
+      rm -- "$FAKE_APT_FAIL_UPDATE_ONCE"
+      printf "E: Failed to fetch %s\\n" "$sourcelist" >&2
+      exit 100
+    fi
+    ;;
   *) exit 2 ;;
 esac
 if [ -n "$sourcelist" ] && [ "$sourceparts" = - ]; then
@@ -698,6 +705,25 @@ class ContainerSide(unittest.TestCase):
             self.llvm, self.ubuntu, package=packages, additional_packages=(packages,)
         )
 
+    def test_clang_lanes_repeat_llvm_setup_after_failed_distribution_refresh(self) -> None:
+        """Retry both lists before installing after an incomplete LLVM setup."""
+        self._stub_clang_compiler_setup()
+        fail_once = self.tmp / "apt-fail-update-once"
+        fail_once.write_text(f"{self.ubuntu}\n", encoding="utf-8")
+        result = self._run("clang", "clang", FAKE_APT_FAIL_UPDATE_ONCE=str(fail_once))
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 4, output)
+        self.assertIn(
+            f"the distribution archive package list refresh failed ({self.ubuntu})", output
+        )
+        lane_exits = re.findall(r"^== tidy lane clang: exit (\d+)$", result.stdout, re.M)
+        self.assertEqual(lane_exits, ["4", "0"], result.stdout)
+        downloads = self.curl_log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(downloads), 2, "expected a new LLVM key download after refresh failed")
+        self._assert_apt_refreshes(
+            self.llvm, self.ubuntu, self.llvm, self.ubuntu, package="clang-22 libclang-rt-22-dev"
+        )
+
     def _run_with_llvm_list_contents(self, content: str) -> subprocess.CompletedProcess[str]:
         """Run clang with a fixture override for the LLVM list contents."""
         bash_env = self.tmp / "llvm-list-write"
@@ -741,8 +767,10 @@ class ContainerSide(unittest.TestCase):
         (refresh,) = self._apt_calls()
         self.assertIn(" update ", refresh)
 
-    def _run_rust_install(self, rustup_body: str) -> subprocess.CompletedProcess[str]:
-        """Run the extracted Rust setup with a one-second deadline and grace period."""
+    def _run_rust_install(
+        self, rustup_body: str, *, production_bounds: bool = False, **env: str
+    ) -> subprocess.CompletedProcess[str]:
+        """Run the extracted Rust setup with production or one-second bounds."""
         (self.work / "src/build-config.env").write_text(
             f'RUST_VERSION="{RUST_TEST_VERSION}"\n', encoding="utf-8"
         )
@@ -763,10 +791,15 @@ class ContainerSide(unittest.TestCase):
                 "ensure_rust_toolchain",
             )
         )
-        harness = (
-            "set -euo pipefail\nRUST_INSTALL_TIMEOUT_S=1\nRUST_INSTALL_KILL_AFTER_S=1\n"
-            f"{functions}\nensure_rust_toolchain"
-        )
+        bounds = []
+        for name in ("RUST_INSTALL_TIMEOUT_S", "RUST_INSTALL_KILL_AFTER_S"):
+            if production_bounds:
+                assignments = re.findall(rf"^{name}=.*$", script_text, re.M)
+                self.assertEqual(len(assignments), 1, f"expected one line starting with {name}=")
+                bounds.extend(assignments)
+            else:
+                bounds.append(f"{name}=1")
+        harness = "\n".join(("set -euo pipefail", *bounds, functions, "ensure_rust_toolchain"))
         bash = shutil.which("bash", path=os.defpath)
         assert bash is not None, "bash is required for the Linux tidy lane"
         return subprocess.run(  # noqa: S603  # nosec B603 -- fixed bash harness, no shell
@@ -778,9 +811,36 @@ class ContainerSide(unittest.TestCase):
                 "WORK": str(self.work),
                 "RUST_PREFIX": str(self.tmp / "rust"),
                 "FAKE_RUST_INSTALLED": str(self.tmp / "rust-installed"),
+                **env,
             },
             check=False,
             timeout=15,
+        )
+
+    def test_rust_install_uses_production_timeout_bounds(self) -> None:
+        """Pin the deadline, kill grace period and argument order passed to timeout."""
+        timeout_log = self.tmp / "timeout.log"
+        self._write_stub(
+            "timeout",
+            '#!/bin/sh\nset -eu\nprintf "%s\\n" "$@" >>"$FAKE_TIMEOUT_LOG"\n'
+            ': >"$FAKE_RUST_INSTALLED"\nexit 0\n',
+        )
+        result = self._run_rust_install(
+            "exit 0", production_bounds=True, FAKE_TIMEOUT_LOG=str(timeout_log)
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            timeout_log.read_text(encoding="utf-8").splitlines(),
+            [
+                "--kill-after=5s",
+                "900s",
+                "rustup",
+                "toolchain",
+                "install",
+                RUST_TEST_VERSION,
+                "--profile",
+                "minimal",
+            ],
         )
 
     def test_rust_install_times_out_with_version_and_bound(self) -> None:
@@ -796,9 +856,10 @@ class ContainerSide(unittest.TestCase):
         """A rustup that ignores TERM is killed and both time bounds are reported."""
         result = self._run_rust_install("trap '' TERM\nsleep 30\n: >\"$FAKE_RUST_INSTALLED\"")
         self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertNotIn("rustup was killed", result.stderr)
         self.assertIn(
-            f"the Rust {RUST_TEST_VERSION} toolchain did not install: rustup was killed "
-            "(exit 137) 1s after the 1s TERM deadline, or by another process",
+            f"the Rust {RUST_TEST_VERSION} toolchain did not install: timeout exited 137 "
+            "after a KILL (TERM at 1s, KILL 1s later, or a KILL from outside the lane)",
             result.stderr,
         )
         self.assertFalse((self.tmp / "rust-installed").exists())

@@ -381,7 +381,7 @@ ensure_rust_toolchain() {
       die "the Rust $version toolchain did not install within ${RUST_INSTALL_TIMEOUT_S}s"
     fi
     if [ "$status" -eq 137 ]; then
-      die "the Rust $version toolchain did not install: rustup was killed (exit 137) ${RUST_INSTALL_KILL_AFTER_S}s after the ${RUST_INSTALL_TIMEOUT_S}s TERM deadline, or by another process"
+      die "the Rust $version toolchain did not install: timeout exited 137 after a KILL (TERM at ${RUST_INSTALL_TIMEOUT_S}s, KILL ${RUST_INSTALL_KILL_AFTER_S}s later, or a KILL from outside the lane)"
     fi
     die "the Rust $version toolchain did not install"
   }
