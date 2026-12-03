@@ -184,7 +184,7 @@ class SourceAdrCitationTests(unittest.TestCase):
         self.write_adr("0002-decoy.md")
         self.registry()
         if decoy:
-            self.write("core/src/x\ufffd.c", f"/* see ADR-{2:04d} */\n")
+            self.write(os.fsdecode(b"core/src/x\xef\xbf\xbd.c"), f"/* see ADR-{2:04d} */\n")
 
         result = self.run_checker()
         self.assertEqual(result.returncode, 1, result.stdout)
@@ -201,6 +201,46 @@ class SourceAdrCitationTests(unittest.TestCase):
     def test_invalid_utf8_tracked_path_is_refused_with_untracked_decoy(self) -> None:
         """An untracked replacement-character name cannot supply a valid citation."""
         self.assert_invalid_utf8_tracked_path_is_refused(decoy=True)
+
+    def assert_tracked_path_is_refused_under_latin1(self, raw_path: bytes) -> None:
+        """Track the UTF-8 bytes and simulate a Latin-1 filesystem encoder."""
+        self.write(os.fsdecode(raw_path), "/* fixture */\n")
+        self.run_git("add", ".")
+        checker = load_checker()
+        with (
+            patch.dict(os.environ, fixture_git_env(), clear=True),
+            patch.object(os, "fsencode", lambda name: name.encode("latin-1", "surrogateescape")),
+            self.assertRaises(checker.GateError) as raised,
+        ):
+            checker.tracked_paths(self.repo)
+
+        self.assertEqual(
+            str(raised.exception),
+            "git ls-files -z returned a tracked path that does not round-trip through "
+            f"the filesystem encoding ({sys.getfilesystemencoding()}): {raw_path!r}",
+        )
+
+    def test_tracked_path_that_encodes_to_different_bytes_is_refused(self) -> None:
+        """Latin-1 can encode this filename, but would open a different byte spelling."""
+        self.assert_tracked_path_is_refused_under_latin1(b"core/src/x\xc3\xa9.c")
+
+    def test_tracked_path_that_cannot_be_encoded_is_refused(self) -> None:
+        """Latin-1 cannot encode the euro sign in this filename."""
+        self.assert_tracked_path_is_refused_under_latin1(b"core/src/x\xe2\x82\xac.c")
+
+    @unittest.skipUnless(
+        sys.getfilesystemencoding() == "utf-8", "requires a UTF-8 filesystem encoding"
+    )
+    def test_utf8_tracked_path_round_trips_and_its_citation_is_counted(self) -> None:
+        """A UTF-8 filename that keeps its bytes is scanned for citations."""
+        relative = "core/src/x\u00e9.c"
+        self.write(relative, "/* see ADR-0042 */\n")
+        self.run_git("add", ".")
+        checker = load_checker()
+        with patch.dict(os.environ, fixture_git_env(), clear=True):
+            paths = checker.tracked_paths(self.repo)
+        self.assertIn(relative, paths)
+        self.assertEqual(checker.discover_sites(self.repo, paths), ({"0042": {relative: 1}}, 1))
 
     def test_governed_superseded_identity_passes(self) -> None:
         self.write_adr("0043-successor.md")

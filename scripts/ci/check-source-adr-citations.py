@@ -188,6 +188,17 @@ def tracked_paths(root: Path) -> list[str]:
         path = PurePosixPath(value)
         if path.is_absolute() or ".." in path.parts:
             raise GateError(f"git returned unsafe tracked path: {value!r}")
+        encoding_error: UnicodeEncodeError | None = None
+        try:
+            matches_filesystem = os.fsencode(value) == raw_path
+        except UnicodeEncodeError as exc:
+            matches_filesystem = False
+            encoding_error = exc
+        if not matches_filesystem:
+            raise GateError(
+                "git ls-files -z returned a tracked path that does not round-trip through "
+                f"the filesystem encoding ({sys.getfilesystemencoding()}): {raw_path!r}"
+            ) from encoding_error
         paths.append(path.as_posix())
     return sorted(paths)
 
