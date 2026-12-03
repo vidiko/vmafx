@@ -14,7 +14,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, Literal
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
@@ -49,6 +49,16 @@ def load_checker() -> ModuleType:
     checker = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(checker)
     return checker
+
+
+def run_git_with_trace2_defaults(
+    argv: list[str], *, env: dict[str, str], text: Literal[True], **kwargs: Any
+) -> TextCommandResult:
+    """Model configured Trace2 targets while keeping Git config isolated."""
+    trace_env = {"GIT_TRACE2": "2", "GIT_TRACE2_EVENT": "2", "GIT_TRACE2_PERF": "2", **env}
+    result = run_command(argv, env=trace_env, text=text, **kwargs)
+    assert isinstance(result, TextCommandResult)
+    return result
 
 
 class SourceAdrCitationTests(unittest.TestCase):
@@ -208,6 +218,26 @@ class SourceAdrCitationTests(unittest.TestCase):
         self.assertNotIn("fatal:", result.stdout)
         self.assertNotIn("--unshallow", result.stdout)
 
+    @unittest.skipUnless(
+        sys.getfilesystemencodeerrors() == "surrogateescape",
+        "requires surrogateescape to pass an invalid UTF-8 byte in argv",
+    )
+    def test_git_failure_keeps_exit_status_with_invalid_utf8(self) -> None:
+        """A real Git failure preserves its status and replaces invalid UTF-8."""
+        checker = load_checker()
+        self.commit()
+        args = ["show", "\udcff"]
+        with patch.dict(os.environ, fixture_git_env(), clear=True):
+            result = checker.git_result(self.repo, args)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("\ufffd", result.stderr)
+        failure = checker.git_failure(args, result)
+        self.assertIsInstance(failure, checker.GateError)
+        prefix = f"git show {args[1]} failed (exit {result.returncode}): "
+        self.assertTrue(str(failure).startswith(prefix), repr(str(failure)))
+        self.assertIn("\ufffd", str(failure))
+
     def test_retirement_lookup_finds_commit_with_git_tracing_enabled(self) -> None:
         """Caller tracing does not interfere with a successful Git lookup."""
         checker = load_checker()
@@ -226,6 +256,30 @@ class SourceAdrCitationTests(unittest.TestCase):
         env = {**fixture_git_env(), "GIT_TRACE": "1", "GIT_TRACE2_EVENT": "1"}
         with (
             patch.dict(os.environ, env, clear=True),
+            self.assertRaisesRegex(checker.GateError, "which the full history does not hold"),
+        ):
+            checker.validate_retirement_commits(self.repo, ["1" * 40], RETIREMENT_LABEL)
+
+    def test_retirement_lookup_finds_commit_with_git_trace2_targets(self) -> None:
+        """Trace2 defaults cannot turn a successful lookup into a failure."""
+        checker = load_checker()
+        commit = self.commit()
+        with (
+            patch.dict(os.environ, fixture_git_env(), clear=True),
+            patch.object(checker, "run_command", side_effect=run_git_with_trace2_defaults),
+        ):
+            self.assertEqual(
+                checker.validate_retirement_commits(self.repo, [commit], RETIREMENT_LABEL),
+                [commit],
+            )
+
+    def test_retirement_lookup_reports_absent_commit_with_git_trace2_targets(self) -> None:
+        """Trace2 defaults cannot mask an absent commit in full history."""
+        checker = load_checker()
+        self.commit()
+        with (
+            patch.dict(os.environ, fixture_git_env(), clear=True),
+            patch.object(checker, "run_command", side_effect=run_git_with_trace2_defaults),
             self.assertRaisesRegex(checker.GateError, "which the full history does not hold"),
         ):
             checker.validate_retirement_commits(self.repo, ["1" * 40], RETIREMENT_LABEL)
@@ -280,9 +334,11 @@ class SourceAdrCitationTests(unittest.TestCase):
                 ):
                     checker.validate_retirement_commits(self.repo, [commit], RETIREMENT_LABEL)
                 message = str(caught.exception)
-                self.assertIn(f"{RETIREMENT_LABEL} cites commit {commit}", message)
-                self.assertIn(f"git rev-parse --verify --quiet {commit}^{{commit}}", message)
-                self.assertTrue(message.endswith(f"{status}: {diagnostic}"), message)
+                prefix = (
+                    f"{RETIREMENT_LABEL} cites commit {commit}, but the lookup failed: "
+                    f"git rev-parse --verify --quiet {commit}^{{commit}} {status}: "
+                )
+                self.assertEqual(message, prefix + diagnostic)
                 self.assertNotIn("does not hold", message)
                 self.assertNotIn("--unshallow", message)
                 run.assert_called_once()

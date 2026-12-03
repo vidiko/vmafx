@@ -96,6 +96,7 @@ MIN_RETIREMENT_REASON_LENGTH = 20
 MIN_FIXTURE_REASON_LENGTH = 12
 GIT = shutil.which("git") or "/usr/bin/git"
 GIT_TIMEOUT_S = 60
+# Limit the Git excerpt before adding the ADR label, full SHA, operation, and status.
 GIT_DIAGNOSTIC_LIMIT = 2_000
 
 
@@ -104,7 +105,10 @@ class GateError(RuntimeError):
 
 
 def git_diagnostic(output: str | bytes | None) -> str:
-    """Return a bounded, single-line Git diagnostic."""
+    """Return a bounded, single-line Git excerpt.
+
+    The ADR label, full SHA, operation, and status sit outside the excerpt limit.
+    """
     detail = (output or "")[:GIT_DIAGNOSTIC_LIMIT]
     if isinstance(detail, bytes):
         detail = detail.decode("utf-8", errors="replace")
@@ -112,8 +116,9 @@ def git_diagnostic(output: str | bytes | None) -> str:
 
 
 def git_result(root: Path, args: list[str]) -> TextCommandResult:
-    """Run Git with the alias guard and keep caller traces out of its diagnostics."""
+    """Run Git with the alias guard, dropping trace variables and disabling Trace2 targets."""
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_TRACE")}
+    env.update(GIT_TRACE2="0", GIT_TRACE2_EVENT="0", GIT_TRACE2_PERF="0")
     operation = f"git {' '.join(args)}"
     try:
         return run_command(
@@ -124,6 +129,7 @@ def git_result(root: Path, args: list[str]) -> TextCommandResult:
             capture_output=True,
             text=True,
             encoding="utf-8",
+            errors="replace",
             check=False,
             timeout_seconds=GIT_TIMEOUT_S,
         )

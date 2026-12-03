@@ -207,10 +207,13 @@ hooks with no configured or manifest stages run at every stage. Besides
 `conventional-pre-commit`, the stage runs `check-merge-conflict`,
 `mixed-line-ending`, `detect-private-key` and `check-old-org-refs` on the
 message file. `check-merge-conflict` reports markers only during a merge or
-rebase. With `--fix=lf`, `mixed-line-ending` rewrites CRLF or CR endings to LF
-in the message file Git passed to the hook and fails that invocation. Git
-aborts without committing the rewritten message. A retry with `git commit -F`
-reads the unchanged source file and fails again. Convert the source file to LF
+rebase. For a CRLF message passed with `git commit -F`, Git's default cleanup
+and `--cleanup=whitespace` strip trailing whitespace, including CR, before
+the hook reads the message. If cleanup preserves CR, for example with
+`--cleanup=verbatim` or `commit.cleanup = verbatim`, `mixed-line-ending` with
+`--fix=lf` rewrites the file Git passed to the hook and fails that invocation.
+Git aborts the commit. Retrying with `-F` reads the unchanged source file and
+fails again under the same cleanup setting. Convert the source file to LF
 first, for example with `sed -i 's/\r$//' <file>`.
 `scripts/githooks/tests/test_commit_msg_stage.py` pins the inventory and keeps
 `check-adr-status-drift` and `check-source-adr-citations` off `commit-msg`.
