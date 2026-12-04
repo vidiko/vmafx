@@ -22,6 +22,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 links = importlib.import_module("scripts.ci.tests.symlink_test_support")
 run = importlib.import_module("scripts.lib.safe_subprocess").run
+git_env = importlib.import_module("scripts.lib.git_env")
 yaml = importlib.import_module("yaml")
 GIT = shutil.which("git") or "git"
 
@@ -43,7 +44,7 @@ class FreezeTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.repo = Path(self.tmp.name)
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        self.env = git_env.drop()
         self.env.update(
             GIT_CONFIG_GLOBAL=os.devnull,
             GIT_CONFIG_NOSYSTEM="1",

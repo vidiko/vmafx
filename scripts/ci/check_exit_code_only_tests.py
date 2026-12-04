@@ -62,6 +62,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from scripts.lib import git_env  # noqa: E402
 from scripts.lib.new_scanner_findings import (  # noqa: E402
     ToolError,
     revision_bytes,
@@ -914,11 +915,7 @@ def _run_git(root: Path, args: Sequence[str]) -> TextCommandResult:
         raise ScanError(f"{root}: git executable not found on PATH")
     if len(os.environ) > MAX_ENV_VARS:
         raise ScanError(f"environment exceeds {MAX_ENV_VARS} variables")
-    env = {
-        k: v
-        for k, v in itertools.islice(os.environ.items(), MAX_ENV_VARS)
-        if not k.startswith("GIT_")
-    }
+    env = git_env.drop()
     try:
         return run_command(
             [git, *args],

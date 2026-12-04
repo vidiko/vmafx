@@ -23,7 +23,7 @@ if str(ROOT) not in sys.path:
 
 from scripts.ci import check_exit_code_only_tests as checker  # noqa: E402
 from scripts.ci.tests.scanner_test_support import isolate_pre_commit_environment  # noqa: E402
-from scripts.lib import new_scanner_findings  # noqa: E402
+from scripts.lib import git_env, new_scanner_findings  # noqa: E402
 from scripts.lib.safe_subprocess import run as run_command  # noqa: E402
 
 GIT = shutil.which("git")
@@ -44,7 +44,7 @@ class ExitCodeOnlyFixture(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.repo = Path(self._tmp.name)
         (self.repo / "scripts" / "ci" / "tests").mkdir(parents=True, exist_ok=True)
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        self.env = git_env.drop()
         self.env.update(
             GIT_CONFIG_GLOBAL=os.devnull,
             GIT_CONFIG_NOSYSTEM="1",

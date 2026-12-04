@@ -31,6 +31,7 @@ if sys.platform == "win32":
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
+from scripts.lib import git_env  # noqa: E402
 from scripts.lib.safe_subprocess import run as run_command  # noqa: E402
 from scripts.lib.scratch_program import (  # noqa: E402
     ATTEMPTS,
@@ -700,7 +701,7 @@ def tracked_python_files() -> list[str]:
     tracked = run_command(
         ["git", "ls-files", "-z", "--", "*.py"],
         allowed_executables=("git",),
-        env={key: value for key, value in os.environ.items() if not key.startswith("GIT_")},
+        env=git_env.drop(),
         cwd=ROOT,
         capture_output=True,
         max_output_bytes=1024 * 1024,
