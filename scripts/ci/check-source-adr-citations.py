@@ -99,6 +99,8 @@ MIN_RETIREMENT_REASON_LENGTH = 20
 MIN_FIXTURE_REASON_LENGTH = 12
 GIT = shutil.which("git") or "/usr/bin/git"
 GIT_TIMEOUT_S = 60
+# The largest capture is `git ls-files -z` (0.54 MB on 2026-12-04); same bound as the drift check.
+GIT_MAX_OUTPUT_BYTES = 32 * 1_048_576
 # Limit the Git excerpt before adding the ADR label, full SHA, operation, and status.
 GIT_DIAGNOSTIC_LIMIT = 2_000
 
@@ -143,6 +145,7 @@ def git_result(root: Path, args: list[str], *, text: bool = True) -> CommandResu
             errors="replace",
             check=False,
             timeout_seconds=GIT_TIMEOUT_S,
+            max_output_bytes=GIT_MAX_OUTPUT_BYTES,
         )
     except CommandTimedOut as exc:
         raise GateError(
@@ -391,17 +394,27 @@ def validate_retirement_evidence(value: Any, label: str, tracked: set[str]) -> l
     return value
 
 
+def retirement_commit_present(root: Path, lookup: list[str]) -> bool:
+    """Return whether the lookup found the commit; raise on anything but a clean miss."""
+    result = git_result(root, lookup)
+    if result.returncode == 0 and result.stdout and not result.stderr:
+        return True
+    if result.returncode != 1 or result.stdout or result.stderr:
+        raise git_failure(lookup, result)
+    return False
+
+
 def require_retirement_commit(root: Path, commit: str, label: str) -> None:
     """Distinguish a missing retirement commit from a failed Git lookup."""
     citation = f"{label} cites commit {commit}"
     lookup = ["rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}"]
     try:
-        result = git_result(root, lookup)
-        if result.returncode == 0 and result.stdout and not result.stderr:
+        if retirement_commit_present(root, lookup):
             return
-        if result.returncode != 1 or result.stdout or result.stderr:
-            raise git_failure(lookup, result)
         shallow = run_git(root, ["rev-parse", "--is-shallow-repository"]).strip()
+        # A fetch can add the commit between the first lookup and the shallow read.
+        if retirement_commit_present(root, lookup):
+            return
     except GateError as exc:
         raise GateError(f"{citation}, but the lookup failed: {exc}") from exc
     if shallow == "true":

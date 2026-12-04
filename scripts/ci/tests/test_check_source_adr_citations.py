@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Literal
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
@@ -33,6 +33,7 @@ GIT = shutil.which("git") or "/usr/bin/git"
 PYTHON = sys.executable
 GIT_TIMEOUT_S = 60
 SCRIPT_TIMEOUT_S = 60
+GIT_OUTPUT_TEST_BYTES = 5 * 1_048_576
 RETIREMENT_LABEL = "retired ADR" + "-0042"
 
 
@@ -552,6 +553,68 @@ class SourceAdrCitationTests(unittest.TestCase):
             self.assertRaisesRegex(checker.GateError, "which the full history does not hold"),
         ):
             checker.validate_retirement_commits(self.repo, ["1" * 40], RETIREMENT_LABEL)
+
+    def write_git_output_blob(self) -> str:
+        """Store a blob larger than the library's default capture limit in the fixture."""
+        (self.repo / "payload.txt").write_bytes(b"x" * GIT_OUTPUT_TEST_BYTES)
+        return self.run_git("hash-object", "-w", "payload.txt")
+
+    def test_git_output_above_the_library_default_is_read(self) -> None:
+        """Read a Git result larger than the subprocess library's default bound."""
+        checker = load_checker()
+        oid = self.write_git_output_blob()
+        with patch.dict(os.environ, fixture_git_env(), clear=True):
+            result = checker.git_result(self.repo, ["cat-file", "blob", oid])
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(len(result.stdout), GIT_OUTPUT_TEST_BYTES)
+
+    def test_git_output_above_the_named_limit_names_it(self) -> None:
+        """Report the gate's configured bound when Git output exceeds it."""
+        checker = load_checker()
+        oid = self.write_git_output_blob()
+        with (
+            patch.dict(os.environ, fixture_git_env(), clear=True),
+            patch.object(checker, "GIT_MAX_OUTPUT_BYTES", 1_048_576),
+            self.assertRaisesRegex(checker.GateError, "exceeded 1048576 captured bytes"),
+        ):
+            checker.run_git(self.repo, ["cat-file", "blob", oid])
+
+    def test_a_commit_fetched_during_the_shallow_read_is_accepted(self) -> None:
+        """Retry a clean miss after reading shallow status and preserve retry failures."""
+        checker = load_checker()
+        commit = "1" * 40
+        argv = (GIT,)
+        lookup = ["rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}"]
+        shallow_args = ["rev-parse", "--is-shallow-repository"]
+        absent = TextCommandResult(argv, 1, "", "")
+        found = TextCommandResult(argv, 0, f"{commit}\n", "")
+        failed = TextCommandResult(argv, 128, "", "fatal: planted")
+        for row, is_shallow, retry, error in (
+            ("full-found", "false", found, None),
+            ("shallow-found", "true", found, None),
+            ("full-absent", "false", absent, "which the full history does not hold"),
+            ("second-fails", "false", failed, r"but the lookup failed: .*fatal: planted"),
+        ):
+            shallow = TextCommandResult(argv, 0, f"{is_shallow}\n", "")
+            with (
+                self.subTest(row=row),
+                patch.object(checker, "git_result", side_effect=[absent, shallow, retry]) as git,
+            ):
+                if error is not None:
+                    with self.assertRaisesRegex(checker.GateError, error):
+                        checker.require_retirement_commit(self.repo, commit, RETIREMENT_LABEL)
+                else:
+                    self.assertIsNone(
+                        checker.require_retirement_commit(self.repo, commit, RETIREMENT_LABEL)
+                    )
+                    self.assertEqual(
+                        git.call_args_list,
+                        [
+                            call(self.repo, lookup),
+                            call(self.repo, shallow_args),
+                            call(self.repo, lookup),
+                        ],
+                    )
 
     def test_retirement_lookup_failure_keeps_git_diagnostic(self) -> None:
         """A Git failure reports the operation and its bounded, one-line diagnostic."""

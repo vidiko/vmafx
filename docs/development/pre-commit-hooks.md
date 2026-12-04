@@ -218,14 +218,18 @@ first, for example with `sed -i 's/\r$//' <file>`.
 `scripts/githooks/tests/test_commit_msg_stage.py` pins the inventory and keeps
 `check-adr-status-drift` and `check-source-adr-citations` off `commit-msg`.
 
-The drift check refuses every shallow clone before reading any commits. This
-includes the depth-1 clone in which a squash judge runs
-`git hook run commit-msg`. The drift check names the clone and advises running
-`git fetch --unshallow` before retrying. The citation check accepts a cited
-commit that is present in either kind of clone. If a commit cited by a retired
-ADR is absent, the check fails and names the ADR and commit. It adds
-`git fetch --unshallow` advice only for a shallow clone. Git refuses
-`--unshallow` in a complete repository.
+Neither history check runs at `commit-msg`, so a squash judge that runs
+`git hook run commit-msg` in a depth-1 clone needs no unshallow fetch. Both
+checks run at the `default_stages` (`pre-commit`, `pre-push`, `manual`) and
+when called directly. There, the drift check refuses every shallow clone
+before reading any commits, names the clone and advises running
+`git fetch --unshallow` before retrying. The citation check accepts a
+cited commit that is present in either kind of clone. If a commit cited by
+a retired ADR is absent, the check reads whether the clone is shallow and
+looks the commit up once more, so a fetch that lands in between does not
+fail the check. If the commit is still absent, the check fails and names
+the ADR and the commit. It adds `git fetch --unshallow` advice only for a
+shallow clone. Git refuses `--unshallow` in a complete repository.
 
 Push checks include assertion density,
 twin drift, mypy, bounded-process regressions, FFmpeg patch replay, PR

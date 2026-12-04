@@ -972,7 +972,10 @@ commit gives `retired ADR-NNNN cites commit <sha>, which the full history does
 not hold`. In a shallow clone, an absent commit gives `which this shallow clone
 does not hold` and advice to run `git fetch --unshallow`. Git refuses
 `--unshallow` in a complete repository. A failed lookup names the operation
-and includes Git's diagnostic when available.
+and includes Git's diagnostic when available. After reading the shallow status
+the gate looks the commit up once more, so a commit that a concurrent fetch
+adds is accepted. Git output above 32 MiB (`GIT_MAX_OUTPUT_BYTES`) fails the
+gate and names the limit.
 
 ### ADR status drift
 
