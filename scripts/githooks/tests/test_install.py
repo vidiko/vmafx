@@ -135,6 +135,7 @@ class HookInstallTests(unittest.TestCase):
         self.env.pop("SKIP", None)
         self.env.pop("VMAFX_NATIVE_HOOKS", None)
         self.env.pop("VMAFX_GIT_HOOK_ARG1", None)
+        self.env.pop("VMAFX_GIT_HOOK_ARG2", None)
         self.env.pop("LEFTHOOK", None)
         self.run_git("init", "-b", "master")
         self.run_git("config", "user.name", "Hook Test")
@@ -638,6 +639,33 @@ def replace_lefthook_item(template: str, item: str) -> str:
     return re.sub(r"""(['"])\{1\}\1|\{1\}""", substitute, template)
 
 
+# Lefthook v2.2.2 replacer.go (AddGitArgs, ReplaceAndSplit): {0}, {1}, ... take Git's
+# hook arguments and enter `sh -c` without shell-escaping; only file templates such as
+# {staged_files} are quoted.
+GIT_ARG_PLACEHOLDER = re.compile(r"\{\d+\}")
+
+
+def lefthook_run_values(config: object) -> list[tuple[str, str]]:
+    """Return every `run:` string in a parsed lefthook config with its key path."""
+    # Explicit stack instead of recursion (HISS-01), bounded walk (HISS-02).
+    found: list[tuple[str, str]] = []
+    stack: list[tuple[str, object]] = [("", config)]
+    for _ in range(100_000):
+        if not stack:
+            return found
+        where, node = stack.pop()
+        if isinstance(node, dict):
+            for key, value in node.items():
+                path = f"{where}.{key}" if where else str(key)
+                if key == "run" and isinstance(value, str):
+                    found.append((path, value))
+                else:
+                    stack.append((path, value))
+        elif isinstance(node, list):
+            stack.extend((f"{where}[{index}]", item) for index, item in enumerate(node))
+    raise AssertionError("lefthook config nests deeper than the walk bound")
+
+
 class LefthookBridgeTests(unittest.TestCase):
     """lefthook.yml hands its framework stages to framework-hooks.sh (ADR-1249, ADR-2012)."""
 
@@ -661,10 +689,36 @@ class LefthookBridgeTests(unittest.TestCase):
             with self.subTest(run=value):
                 self.assertFalse(value.startswith(("|", ">")), "a block scalar hides its quotes")
                 self.assertNotIn('"', value)
-        for stage in ("pre-commit\n", "commit-msg\n", "pre-push {1} {2}\n"):
+        for stage in ("pre-commit\n", "commit-msg\n", "pre-push\n"):
             self.assertEqual(
                 lefthook.count(f"run: bash scripts/git-hooks/framework-hooks.sh {stage}"), 1
             )
+
+    def test_lefthook_run_values_name_no_git_argument_placeholder(self) -> None:
+        # A remote URL or message path in {1}/{2} would run as shell source; rc: exports
+        # Git's hook arguments as data instead (.config/lefthook/hook-args.rc).
+        config = yaml.safe_load((ROOT / "lefthook.yml").read_text(encoding="utf-8"))
+        self.assertIsInstance(config, dict)
+        runs = lefthook_run_values(config)
+        self.assertGreaterEqual(len(runs), 10)
+        for where, value in runs:
+            with self.subTest(run=where):
+                self.assertIsNone(GIT_ARG_PLACEHOLDER.search(value), value)
+
+    def test_git_argument_placeholder_guard_catches_planted_values(self) -> None:
+        planted = {
+            "pre-push": {"commands": {"bridge": {"run": "bash hook.sh pre-push {1} {2}"}}},
+            "commit-msg": {"jobs": [{"run": "bash hook.sh {0}"}]},
+            "pre-commit": {"commands": {"fmt": {"run": "gofmt -w {staged_files}"}}},
+            "post-commit": {"commands": {"plain": {"run": "true"}}},
+        }
+        flagged = sorted(
+            where
+            for where, value in lefthook_run_values(planted)
+            if GIT_ARG_PLACEHOLDER.search(value)
+        )
+        self.assertEqual(flagged, ["commit-msg.jobs[0].run", "pre-push.commands.bridge.run"])
+        self.assertEqual(len(lefthook_run_values(planted)), 4)
 
     def test_lefthook_declares_commit_msg_framework_hook(self) -> None:
         config = yaml.safe_load((ROOT / "lefthook.yml").read_text(encoding="utf-8"))
@@ -691,6 +745,8 @@ class LefthookBridgeTests(unittest.TestCase):
         rc_lines = [line.strip() for line in rc_path.read_text(encoding="utf-8").splitlines()]
         self.assertIn("VMAFX_GIT_HOOK_ARG1=${1-}", rc_lines)
         self.assertIn("export VMAFX_GIT_HOOK_ARG1", rc_lines)
+        self.assertIn("VMAFX_GIT_HOOK_ARG2=${2-}", rc_lines)
+        self.assertIn("export VMAFX_GIT_HOOK_ARG2", rc_lines)
 
     def copy_bridge_files(self) -> tuple[str, str]:
         rels = ("scripts/git-hooks/framework-hooks.sh", ".config/lefthook/hook-args.rc")
@@ -824,6 +880,47 @@ class LefthookBridgeTests(unittest.TestCase):
         install, hook = self.argv_calls()
         self.assertEqual(install, ["install-hooks"])
         self.assertEqual(hook[hook.index("--") + 1 :], [".git/MERGE_MSG"])
+
+    def test_lefthook_install_passes_push_remote_as_data(self) -> None:
+        lefthook_bin = shutil.which("lefthook", path=self.env.get("PATH"))
+        if lefthook_bin is None:
+            self.skipTest("lefthook is not on PATH; bridge tests cover the rc contract")
+        marker = "vmafx_marker"
+        remote = self.repo.parent / f"{self.repo.name}-remote;touch {marker};x&y=1.git"
+        try:
+            remote.mkdir()
+        except OSError as error:
+            self.skipTest(f"cannot create remote path {remote}: {error}")
+        self.addCleanup(shutil.rmtree, remote, True)
+        shipped = yaml.safe_load((ROOT / "lefthook.yml").read_text(encoding="utf-8"))
+        bridge = shipped["pre-push"]["commands"]["framework-hooks"]
+        minimal = {"rc": shipped["rc"], "pre-push": {"commands": {"framework-hooks": bridge}}}
+        (self.repo / "lefthook.yml").write_text(
+            yaml.safe_dump(minimal, sort_keys=False), encoding="utf-8", newline="\n"
+        )
+        rels = self.copy_bridge_files()
+        self.stub(".venv/bin/pre-commit")
+        run_command(
+            (lefthook_bin, "install"),
+            allowed_executables=(lefthook_bin,),
+            cwd=self.repo,
+            env=self.env,
+            input_data="",
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout_seconds=60,
+        )
+        (self.repo / "base.txt").write_text("base\n", encoding="utf-8")
+        self.bridge_git("add", "lefthook.yml", "base.txt", *rels)
+        self.bridge_git(*self.GIT_IDENTITY, "commit", "-m", "chore: base")
+        self.bridge_git("init", "--bare", "--quiet", str(remote))
+        self.argv_log.unlink(missing_ok=True)
+        self.bridge_git("push", "--quiet", str(remote), "HEAD:refs/heads/main")
+        self.assertFalse((self.repo / marker).exists(), "the remote path ran as shell source")
+        install, hook = self.argv_calls()
+        self.assertEqual(install, ["install-hooks"])
+        self.assertEqual(hook[hook.index("--") + 1 :], [str(remote), str(remote)])
 
     def test_commit_msg_run_preserves_message_path_with_spaces(self) -> None:
         git_dir = self.prepare_message_repo("repository with spaces").resolve()
@@ -1121,6 +1218,7 @@ class LefthookBridgeTests(unittest.TestCase):
             GIT_CONFIG_NOSYSTEM="1",
         )
         self.env.pop("VMAFX_GIT_HOOK_ARG1", None)
+        self.env.pop("VMAFX_GIT_HOOK_ARG2", None)
         self.env.pop("LEFTHOOK", None)
         self.init_repo()
 
@@ -1358,6 +1456,41 @@ class LefthookBridgeTests(unittest.TestCase):
             ],
         )
         self.assertEqual(self.calls()[2] + "\n", refs)
+
+    def test_pre_push_reads_remote_arguments_from_rc_env_as_data(self) -> None:
+        self.stub(".venv/bin/pre-commit")
+        refs = "refs/heads/topic 1111 refs/heads/topic 0000\n"
+        marker = "vmafx_marker"
+        url = f"/srv/remote;touch {marker};x&y=$(touch${{IFS}}{marker}).git"
+        result = self.bridge(
+            "pre-push",
+            stdin=refs,
+            env={"VMAFX_GIT_HOOK_ARG1": "origin", "VMAFX_GIT_HOOK_ARG2": url},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        install, hook = self.argv_calls()
+        self.assertEqual(install, ["install-hooks"])
+        self.assertEqual(hook[hook.index("--") + 1 :], ["origin", url])
+        self.assertEqual(self.calls()[2] + "\n", refs)
+        self.assertFalse((self.repo / marker).exists())
+
+    def test_pre_push_requires_remote_arguments(self) -> None:
+        self.stub(".venv/bin/pre-commit")
+        blank = {"VMAFX_GIT_HOOK_ARG1": "", "VMAFX_GIT_HOOK_ARG2": ""}
+        cases: tuple[tuple[str, tuple[str, ...], dict[str, str]], ...] = (
+            ("none", (), blank),
+            ("url only", (), {**blank, "VMAFX_GIT_HOOK_ARG2": "u"}),
+            ("name only", (), {**blank, "VMAFX_GIT_HOOK_ARG1": "origin"}),
+            ("one explicit", ("origin",), blank),
+            ("three explicit", ("origin", "u", "extra"), blank),
+        )
+        for label, args, env in cases:
+            with self.subTest(case=label):
+                result = self.bridge("pre-push", *args, env=env)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(
+                    "framework-hooks.sh: pre-push needs the remote name and URL", result.stderr
+                )
 
     def test_path_fallback_missing_framework_and_unknown_stage(self) -> None:
         tools = self.repo / "tools"
