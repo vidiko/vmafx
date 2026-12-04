@@ -1,7 +1,7 @@
 ---
 paths:
   - .github/workflows/*.yml
-invariant: clang-tidy beyond 18 requires llvm.sh archive setup; cc.find_library requires -dev package with unversioned symlink.
+invariant: clang-tidy beyond 18 requires scripts/ci/install-llvm.sh first; cc.find_library requires -dev with unversioned symlink.
 ---
 # Hosted runner package installation traps (LLVM and Level Zero)
 
@@ -33,7 +33,7 @@ zero SYCL files ever linted.
 
 When bumping clang-tidy major, grep workflow for **every**
 `clang-tidy-<old>` occurrence, confirm each one is preceded by
-`llvm.sh` step. Verify job's green run did real work before
+`scripts/ci/install-llvm.sh` step. Verify job's green run did real work before
 trusting it.
 
 ## `cc.find_library('foo')` needs the `-dev` package, not the runtime one

@@ -2540,6 +2540,7 @@ class InstallStepContract(unittest.TestCase):
         bodies = {
             "apt-get": 'if [[ " $* " == *" update "* ]]; then\n'
             + check_sources
+            + 'exit "$FAKE_APT_UPDATE"\n'
             + "fi\n"
             + "if [[ $1 == install && ! -e $STUBS/archive-attempt ]]; then\n"
             '  : > "$STUBS/archive-attempt"\n  exit "$FAKE_ARCHIVE_INSTALL"\nfi\n',
@@ -2587,6 +2588,7 @@ class InstallStepContract(unittest.TestCase):
         corrupt: bool = False,
         signal: str = "",
         source_files: bool = True,
+        apt_update: int = 0,
     ) -> tuple[int, str, list[str]]:
         """Execute only controlled stub tools and the real checksum utility."""
         bash = shutil.which("bash")
@@ -2617,6 +2619,7 @@ class InstallStepContract(unittest.TestCase):
                     "CALLS": str(calls),
                     "STUBS": directory,
                     "APT_SOURCES_DIR": str(sources),
+                    "FAKE_APT_UPDATE": str(apt_update),
                     "FAKE_APT_CACHE": str(apt_cache),
                     "FAKE_WGET": str(wget),
                     "FAKE_MISSING": missing,
@@ -2755,10 +2758,74 @@ class InstallStepContract(unittest.TestCase):
                 self.assertIn(f"apt-cache show {package}-22", calls)
                 self.assertIn("bash <stubs>/installer 22", calls)
 
-    def test_archive_install_failure_falls_back(self) -> None:
-        status, _, calls = self.run_installer(self.installer(), archive_install=100)
-        self.assertEqual(status, 0)
+    def assert_refresh_fails_closed(self, script: str) -> None:
+        """Require a failed archive refresh to stop before package work or fallback."""
+        status, output, calls = self.run_installer(script, apt_update=100)
+        self.assertEqual(status, 100, output)
+        self.assertEqual(
+            [call for call in calls if call.startswith(("apt-cache", "wget", "apt-get install"))],
+            [],
+        )
+        self.assertNotIn("bash <stubs>/installer 22", calls)
+        self.assertNotIn("from apt.llvm.org", output)
+
+    def assert_archive_failures_fall_back(self, script: str) -> None:
+        """Require fallback after either archive package failure."""
+        status, output, calls = self.run_installer(script, archive_install=100)
+        self.assertEqual(status, 0, output)
         self.assertIn("bash <stubs>/installer 22", calls)
+
+        status, output, calls = self.run_installer(script, missing="clang-tidy-22")
+        self.assertEqual(status, 0, output)
+        self.assertIn("bash <stubs>/installer 22", calls)
+
+    def test_archive_install_failure_falls_back(self) -> None:
+        """Check that archive install and package lookup errors select the fallback."""
+        self.assert_archive_failures_fall_back(self.installer())
+
+    def test_archive_refresh_failure_fails_closed(self) -> None:
+        """Check that an archive refresh error propagates before package work starts."""
+        self.assert_refresh_fails_closed(self.installer())
+
+    def test_refresh_check_rejects_a_fallback_on_refresh_failure(self) -> None:
+        """Reject both ignoring a failed refresh and routing it to fallback."""
+        script = self.installer()
+        refresh = "  apt-get --error-on=any -o Acquire::Retries=3 update -q"
+        available = "  archive_available=1\n"
+        for mutation, anchor, replacement in (
+            ("fail-open", f"{refresh}\n", f"{refresh} || true\n"),
+            (
+                "fallback-on-refresh-failure",
+                f"{refresh}\n{available}",
+                f"{available}{refresh} || archive_available=0\n",
+            ),
+        ):
+            with self.subTest(mutation=mutation):
+                self.assertEqual(script.count(anchor), 1)
+                mutant = script.replace(anchor, replacement, 1)
+                with self.assertRaises(AssertionError):
+                    self.assert_refresh_fails_closed(mutant)
+
+    def test_fallback_check_rejects_unguarded_archive_steps(self) -> None:
+        """Reject archive package steps that exit before they can select fallback."""
+        script = self.installer()
+        for mutation, anchor, replacement in (
+            (
+                "unguarded-install",
+                '    if apt-get install -y -q "${packages[@]}"; then\n',
+                '    apt-get install -y -q "${packages[@]}"\n    if true; then\n',
+            ),
+            (
+                "unguarded-lookup",
+                '    if ! apt-cache show "$package" >/dev/null 2>&1; then\n',
+                '    apt-cache show "$package" >/dev/null 2>&1\n    if false; then\n',
+            ),
+        ):
+            with self.subTest(mutation=mutation):
+                self.assertEqual(script.count(anchor), 1)
+                mutant = script.replace(anchor, replacement, 1)
+                with self.assertRaises(AssertionError):
+                    self.assert_archive_failures_fall_back(mutant)
 
     def test_installer_pins_the_upstream_digest(self) -> None:
         self.assertRegex(self.installer(), r"(?m)^LLVM_INSTALLER_SHA256=[0-9a-f]{64}$")
