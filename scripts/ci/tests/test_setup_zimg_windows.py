@@ -544,12 +544,15 @@ def test_a_failed_attempt_is_stopped_with_the_child_it_left_before_the_retry(
         stop_children(run)
 
 
+EXITED_ATTEMPT_WARNING = (
+    '        Write-Warning "vcpkg install attempt $attempt of $Attempts '
+    'for $Triplet exited $detail"'
+)
+EXITED_ATTEMPT_WARNING_BLOCK = f"    if ($exited) {{\n{EXITED_ATTEMPT_WARNING}\n    }}\n"
+
+
 def test_a_terminating_warning_follows_cleanup(tmp_path: Path) -> None:
     """Stop a failed attempt's live child before honoring the warning preference."""
-    warning = (
-        '        Write-Warning "vcpkg install attempt $attempt of $Attempts '
-        'for $Triplet exited $detail"'
-    )
     stop = f"    try {{\n        {ATTEMPT_STOP}"
     for warn_before_stop in (False, True):
         case = tmp_path / str(warn_before_stop)
@@ -557,9 +560,12 @@ def test_a_terminating_warning_follows_cleanup(tmp_path: Path) -> None:
         script = (
             mutant(
                 case,
-                f"    if ($exited) {{\n{warning}\n    }}\n",
+                EXITED_ATTEMPT_WARNING_BLOCK,
                 "",
-                (f"        }}\n    }}\n{stop}", f"        }}\n{warning}\n    }}\n{stop}"),
+                (
+                    f"        }}\n    }}\n{stop}",
+                    f"        }}\n{EXITED_ATTEMPT_WARNING}\n    }}\n{stop}",
+                ),
             )
             if warn_before_stop
             else SCRIPT
@@ -572,6 +578,49 @@ def test_a_terminating_warning_follows_cleanup(tmp_path: Path) -> None:
             assert run.returncode != 0, run.output
             expected_survivors = run.children if warn_before_stop else ()
             assert still_running_after_stop(run.children) == expected_survivors, run.output
+        finally:
+            stop_children(run)
+
+
+def test_a_cleanup_error_survives_a_terminating_warning(tmp_path: Path) -> None:
+    """The cleanup error and child PID take precedence over a terminating warning."""
+    post_status = f"    {READ_POST_STOP_STATUS}"
+    for warn_first in (False, True):
+        case = tmp_path / str(warn_first)
+        case.mkdir()
+        changes = (
+            (
+                (EXITED_ATTEMPT_WARNING_BLOCK, ""),
+                (post_status, EXITED_ATTEMPT_WARNING_BLOCK + post_status),
+            )
+            if warn_first
+            else ()
+        )
+        script = mutant(
+            case, "$member.Kill($true)", f"$member.Kill($true); {RAISE_OTHER}", *changes
+        )
+        run = run_script(
+            case, ("failchild",), "-Attempts", "1", "-WarningAction", "Stop", script=script
+        )
+        try:
+            assert (run.returncode, run.calls, len(run.children), run.exports) == (
+                1,
+                1,
+                1,
+                (),
+            ), run.output
+            if warn_first:
+                assert f"WARNING: vcpkg install attempt 1 of 1 for {TRIPLET} exited 7" in run.output
+                assert "Cleanup failed:" not in run.diagnostic
+            else:
+                assert f"Cleanup failed: could not stop vcpkg process {run.children[0]}:" in (
+                    run.diagnostic
+                )
+                assert (
+                    'Exception calling "Kill" with "1" argument(s): '
+                    '"No process is associated with this object."' in run.diagnostic
+                )
+            assert not running(run.children[0])
         finally:
             stop_children(run)
 
@@ -1227,6 +1276,32 @@ def test_the_terminal_reason_reports_both_status_read_errors_once(tmp_path: Path
     assert terminal.count(read_error) == expected_error_count, terminal
 
 
+def test_the_terminal_status_keeps_the_exit_code_read_before_cleanup(tmp_path: Path) -> None:
+    """A failed post-stop read preserves the code from the successful pre-stop read."""
+    fallback = """    } elseif ($exited -and $null -ne $preStatus.ExitCode) {
+        "exited $($preStatus.ExitCode)"
+"""
+    read_error = "No process is associated with this object"
+    for keep_code in (True, False):
+        case = tmp_path / str(keep_code)
+        case.mkdir()
+        changes = () if keep_code else ((fallback, ""),)
+        script = mutant(
+            case,
+            READ_POST_STOP_STATUS,
+            status_read_with_fault(READ_POST_STOP_STATUS),
+            status_getter_fault(EXIT_CODE_GETTER, "ExitCode"),
+            *changes,
+        )
+        run = run_script(case, ("fail",), "-Attempts", "1", script=script)
+        assert (run.returncode, run.calls) == (1, 1), run.output
+        assert f"attempt 1 of 1 for {TRIPLET} exited 7" in run.output
+        terminal = run.diagnostic.partition("Last attempt ")[2].partition("\n")[0]
+        expected = "exited 7" if keep_code else "exited with unknown status"
+        assert terminal.startswith(f"{expected} (could not read vcpkg exit status:"), terminal
+        assert terminal.count(read_error) == 1, terminal
+
+
 def test_an_unknown_post_stop_status_is_not_read_again(tmp_path: Path) -> None:
     """A second getter at the race check hides the original post-stop status error."""
     fault = status_getter_fault(HAS_EXITED_GETTER, "HasExited")
@@ -1740,19 +1815,66 @@ def test_the_launched_root_is_stopped_when_its_start_time_read_fails(tmp_path: P
             stop_children(run)
 
 
-EXIT_DURING_ROOT_READ = (
-    LINUX_READ,
-    """            if ($HoldHandle -and $attempt -eq 1 -and !$Process.HasExited) {
-                $ready = Join-Path $env:STUB_DIR 'root1'
+WAIT_FOR_FIXTURE_ROOT = """                $ready = Join-Path $env:STUB_DIR 'root1'
                 for ($i = 0; $i -lt 100 -and !(Test-Path $ready); $i++) {
                     Start-Sleep -Milliseconds 20
                 }
                 if (!(Test-Path $ready)) { throw "fixture root did not start" }
-                $Process.Kill()
+"""
+
+
+def test_strict_mode_still_stops_the_root_when_its_start_time_read_fails(tmp_path: Path) -> None:
+    """A caller's strict mode must let cleanup use the original launch object."""
+    guarded = "$rootStartTime = if ($null -ne $rootRecord) { $rootRecord.StartTime }"
+    root = "$root = [pscustomobject]@{ Process = $process; StartTime = "
+    restore_read = (f"{guarded}\n    {root}$rootStartTime }}", f"{root}$rootRecord.StartTime }}")
+    planted_error = "planted launched root start time read error"
+    root_fault = f'                throw "{planted_error}"\n'
+    for guard_record in (True, False):
+        case = tmp_path / str(guard_record)
+        case.mkdir()
+        changes = () if guard_record else (restore_read,)
+        script = mutant(
+            case,
+            *ROOT_IDENTITY_FAILURE,
+            DETACH_OUTPUT,
+            (root_fault, WAIT_FOR_FIXTURE_ROOT + root_fault),
+            *changes,
+        )
+        wrapper = case / "strict.ps1"
+        wrapper.write_text(
+            "param([string]$Triplet, [int]$AttemptSeconds, [int]$StopSeconds)\n"
+            "Set-StrictMode -Version Latest\n"
+            f'& "$PSScriptRoot/{script.name}" @PSBoundParameters\n',
+            encoding="utf-8",
+        )
+        run = run_mutant_attempt(case, wrapper, "-AttemptSeconds", "2", mode="rootonly")
+        try:
+            assert (run.calls, run.exports) == (1, ()), run.output
+            assert len(run.roots) == 1, run.output
+            pid = run.roots[0]
+            if guard_record:
+                assert run.returncode == 1, run.output
+                assert f"could not verify identity of vcpkg process {pid}" in run.diagnostic
+                assert planted_error in run.diagnostic
+                assert not running(pid)
+            else:
+                assert "The property 'StartTime' cannot be found on this object." in run.diagnostic
+                assert running(pid)
+        finally:
+            stop_children(run)
+
+
+EXIT_DURING_ROOT_READ = (
+    LINUX_READ,
+    "            if ($HoldHandle -and $attempt -eq 1 -and !$Process.HasExited) {\n"
+    + WAIT_FOR_FIXTURE_ROOT
+    + """                $Process.Kill()
                 if (!$Process.WaitForExit(2000)) { throw "fixture root did not exit" }
                 throw "planted root identity error after exit"
             }
-""" + LINUX_READ,
+"""
+    + LINUX_READ,
 )
 
 

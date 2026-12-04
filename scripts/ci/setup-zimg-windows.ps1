@@ -232,6 +232,9 @@ function Get-LiveSeeds {
         if ($IsWindows) {
             # The held process prevents reuse while we read the current object.
             $current = Read-ProcessRecord -Process $current -Unidentified $Unidentified
+            if ($null -eq $current) {
+                continue
+            }
         }
         $liveStart = $current.StartTime
         if ($null -ne $liveStart -and $liveStart -eq $entry.StartTime -and -not $current.Exited) {
@@ -278,18 +281,21 @@ function Add-ProcessTree {
         [int]$Seconds, [System.Diagnostics.Stopwatch]$Clock)
     $snapshot = Read-ProcessAncestry -Unidentified $Unidentified -Seconds $Seconds -Clock $Clock
     $members = @($Root) + @($Seen.Values)
-    $generation = if ($IncludeExitedParents) {
-        @($members.Where({ $null -ne $_.StartTime }))
-    } else {
-        @(Get-LiveSeeds -Table $snapshot.Table -Members $members -Unidentified $Unidentified)
-    }
+    $generation = @(
+        if ($IncludeExitedParents) {
+            $members.Where({ $null -ne $_.StartTime })
+        } else {
+            Get-LiveSeeds -Table $snapshot.Table -Members $members -Unidentified $Unidentified
+        }
+    )
     for ($depth = 0; $depth -lt 64 -and $generation.Count -gt 0; $depth++) {
         $next = @()
         foreach ($entry in $generation) {
             foreach ($candidate in $snapshot.ByParent[$entry.Process.Id]) {
                 $child = Read-TreeChild -Candidate $candidate -Parent $entry -Seen $Seen -Unidentified $Unidentified
                 if ($null -eq $child -or $child.Process.Id -eq $Root.Process.Id -or
-                    $child.StartTime -eq $Seen[$child.Process.Id].StartTime) {
+                    ($Seen.ContainsKey($child.Process.Id) -and
+                        $child.StartTime -eq $Seen[$child.Process.Id].StartTime)) {
                     continue
                 }
                 $Seen[$child.Process.Id] = $child
@@ -513,7 +519,8 @@ for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
     $seen = @{}
     $unidentified = @{}
     $rootRecord = Read-ProcessRecord -Process $process -Unidentified $unidentified -HoldHandle
-    $root = [pscustomobject]@{ Process = $process; StartTime = $rootRecord.StartTime }
+    $rootStartTime = if ($null -ne $rootRecord) { $rootRecord.StartTime }
+    $root = [pscustomobject]@{ Process = $process; StartTime = $rootStartTime }
     $exited = $false
     $waitError = $null
     $stopError = $null
@@ -542,9 +549,6 @@ for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
     catch {
         $stopError = $_.Exception.Message
     }
-    if ($exited) {
-        Write-Warning "vcpkg install attempt $attempt of $Attempts for $Triplet exited $detail"
-    }
     $postStatus = Read-ExitStatus -Process $process
     $exitCode = $postStatus.ExitCode
     $statusReadError = $postStatus.Error
@@ -561,6 +565,8 @@ for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
         "exited with unknown status ($statusDetail)"
     } elseif ($exited -and $null -ne $exitCode) {
         "exited $exitCode"
+    } elseif ($exited -and $null -ne $preStatus.ExitCode) {
+        "exited $($preStatus.ExitCode)"
     } elseif ($exited) {
         "exited with unknown status"
     } else {
@@ -578,6 +584,9 @@ for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
     }
     if ($null -ne $waitError) {
         throw $failure
+    }
+    if ($exited) {
+        Write-Warning "vcpkg install attempt $attempt of $Attempts for $Triplet exited $detail"
     }
     if (-not $exited) {
         # vcpkg can exit 0 on its own between the timed wait and the stop.
