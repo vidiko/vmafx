@@ -41,6 +41,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  COSIGN_VERSION: "3.1.5"
   # Layer compression of every image this workflow pushes (ADR-1594): zstd at
   # BuildKit's strongest level (22 maps to klauspost's best, about zstd 11).
   # force-compression converts every layer that is not zstd yet, base-image and
@@ -109,7 +110,7 @@ jobs:
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
-          cosign-release: "v3.1.5"
+          cosign-release: "v${{ env.COSIGN_VERSION }}"
 
       - name: Sign image (keyless OIDC via Sigstore)
         run: |

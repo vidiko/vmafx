@@ -92,6 +92,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
+  COSIGN_VERSION: "3.1.5"
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository_owner }}/vmafx
   PUBLISH_TAG: ${{ github.event.inputs.tag }}
@@ -603,7 +604,7 @@ jobs:
           echo "digest=${index}" >> "$GITHUB_OUTPUT"
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
-          cosign-release: "v3.1.5"
+          cosign-release: "v${{ env.COSIGN_VERSION }}"
       - name: Sign image (keyless OIDC via Sigstore)
         run: |
           cosign sign --yes \
@@ -992,7 +993,7 @@ jobs:
           docker buildx imagetools inspect "${IMAGE}:${IMAGE_TAG}"
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
-          cosign-release: "v3.1.5"
+          cosign-release: "v${{ env.COSIGN_VERSION }}"
       - name: Sign image (keyless OIDC via Sigstore)
         env:
           IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}

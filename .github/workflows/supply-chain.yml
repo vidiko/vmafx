@@ -26,6 +26,9 @@ permissions:
 
 # Prevent duplicate signing runs for the same tag.
 # cancel-in-progress: false — a partial sign/SBOM run is worse than queuing.
+env:
+  COSIGN_VERSION: "3.1.5"
+
 concurrency:
   group: supply-chain-${{ github.event.release.tag_name || github.event.inputs.tag || github.ref }}
   cancel-in-progress: false
@@ -585,7 +588,7 @@ jobs:
       # + Rekor entry) instead of the legacy split .sig/.pem pair.
       # Verify later with: cosign verify-blob --bundle <f>.bundle <f>
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
-        with: { cosign-release: "v3.1.5" }
+        with: { cosign-release: "v${{ env.COSIGN_VERSION }}" }
       - name: Sign every artifact (keyless OIDC)
         run: |
           cd artifacts
@@ -796,7 +799,7 @@ jobs:
         uses: actions/download-artifact@a9bc5e6ef2cb54c177f32aa5726adaa15e7e2d59  # v3.1.0
         with: { name: mcp-dist, path: mcp-dist/ }
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
-        with: { cosign-release: "v3.1.5" }
+        with: { cosign-release: "v${{ env.COSIGN_VERSION }}" }
       - name: Sign every artifact (keyless OIDC)
         run: |
           cd mcp-dist

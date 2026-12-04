@@ -80,6 +80,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
+  COSIGN_VERSION: "3.1.5"
   # python-build-standalone 20261001, CPython 3.13.16 (the macOS bundle's release),
   # stripped install_only archives; SHA-256 values from that release's SHA256SUMS.
   PBS_X64_URL: https://github.com/astral-sh/python-build-standalone/releases/download/20261001/cpython-3.13.16%2B20261001-x86_64-pc-windows-msvc-install_only_stripped.tar.gz
@@ -711,7 +712,7 @@ jobs:
           sbom-path: ${{ steps.assets.outputs.sbom_x64_sycl }}
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
-          cosign-release: "v3.1.5"
+          cosign-release: "v${{ env.COSIGN_VERSION }}"
       - name: Sign the zips (keyless OIDC via Sigstore)
         run: |
           for f in assets/*.zip; do
