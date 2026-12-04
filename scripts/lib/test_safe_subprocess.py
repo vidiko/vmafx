@@ -158,7 +158,7 @@ class SafeSubprocessTests(unittest.TestCase):
     def test_asyncio_timeouts_use_the_asyncio_exception(self) -> None:
         """Reject timeout handlers that miss asyncio.TimeoutError on Python 3.10."""
         source = Path(safe_subprocess.__file__).read_text(encoding="utf-8")
-        bare_timeouts = []
+        bare_timeouts: list[int] = []
         for node in ast.walk(ast.parse(source)):
             if isinstance(node, ast.ExceptHandler) and node.type is not None:
                 exception_types = [node.type]

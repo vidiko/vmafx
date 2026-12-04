@@ -65,7 +65,7 @@ Keep cancellation and fail-soft consumer cases in
 `scripts/ci/tests/test_agent_eligibility_precheck.py` wired to both commit and
 push hooks; cancellation must terminate descendants and reap direct child
 before propagating `CancelledError`, including during repeated cancellation.
-A successful run waits for stdin to close within its deadline.
+Successful run -> stdin close awaited within run deadline.
 
 ## Worktree-aware path resolution
 
