@@ -64,8 +64,19 @@ DEFAULT_MAX_OUTPUT_BYTES = 4 * 1_048_576
 TERMINATION_GRACE_SECONDS = 2.0
 _MAX_CLEANUP_CANCELLATIONS = 16
 WINDOWS_TREE_KILL_TIMEOUT_SECONDS = 30.0
+# Longest bounded cleanup chain: taskkill wait, plus its kill wait, terminate, kill and pipe close.
+_CLEANUP_DRAIN_SECONDS = WINDOWS_TREE_KILL_TIMEOUT_SECONDS + 4 * TERMINATION_GRACE_SECONDS
 READ_CHUNK_BYTES = 65_536
 _WINDOWS_CREATE_NEW_PROCESS_GROUP = 0x00000200
+_WINDOWS_CREATE_SUSPENDED = 0x00000004  # winbase.h CREATE_SUSPENDED
+_WINDOWS_PROCESS_TERMINATE = 0x0001  # winnt.h PROCESS_TERMINATE
+_WINDOWS_PROCESS_SET_QUOTA = 0x0100  # winnt.h PROCESS_SET_QUOTA
+_WINDOWS_THREAD_SUSPEND_RESUME = 0x0002  # winnt.h THREAD_SUSPEND_RESUME
+_WINDOWS_TH32CS_SNAPTHREAD = 0x00000004  # tlhelp32.h TH32CS_SNAPTHREAD
+_WINDOWS_RESUME_FAILED = 0xFFFFFFFF  # ResumeThread failure value, (DWORD)-1
+_WINDOWS_INVALID_HANDLE = ctypes.c_void_p(-1).value  # winbase.h INVALID_HANDLE_VALUE
+# Thread32Next steps per snapshot (HISS-02 loop bound); a host runs far fewer threads.
+_WINDOWS_MAX_SNAPSHOT_THREADS = 1 << 20
 
 Arg = str | os.PathLike[str]
 
@@ -634,7 +645,9 @@ def _prepare_run_configuration(
     if os.name == "posix":
         process_kwargs["start_new_session"] = True
     elif os.name == "nt":
-        process_kwargs["creationflags"] = _WINDOWS_CREATE_NEW_PROCESS_GROUP
+        process_kwargs["creationflags"] = (
+            _WINDOWS_CREATE_NEW_PROCESS_GROUP | _WINDOWS_CREATE_SUSPENDED
+        )
     return _RunConfiguration(
         environment=process_kwargs["env"],
         working_directory=process_kwargs["cwd"],
@@ -655,6 +668,143 @@ async def _read_bounded(
         budget.retain(chunk, destination)
 
 
+class _ThreadEntry32(ctypes.Structure):
+    """THREADENTRY32 from tlhelp32.h."""
+
+    _fields_ = [
+        ("dwSize", ctypes.c_uint32),
+        ("cntUsage", ctypes.c_uint32),
+        ("th32ThreadID", ctypes.c_uint32),
+        ("th32OwnerProcessID", ctypes.c_uint32),
+        ("tpBasePri", ctypes.c_long),
+        ("tpDeltaPri", ctypes.c_long),
+        ("dwFlags", ctypes.c_uint32),
+    ]
+
+
+def _kernel32() -> ctypes.CDLL:
+    """Load kernel32 with typed signatures for the job-object calls; Windows only."""
+    if sys.platform != "win32":
+        raise OSError(errno.ENOSYS, "Windows job objects require Windows")
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    handle, dword, flag = ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int
+    entry = ctypes.POINTER(_ThreadEntry32)
+    signatures: dict[str, tuple[tuple[Any, ...], Any]] = {
+        "CreateJobObjectW": ((ctypes.c_void_p, ctypes.c_wchar_p), handle),
+        "OpenProcess": ((dword, flag, dword), handle),
+        "AssignProcessToJobObject": ((handle, handle), flag),
+        "TerminateJobObject": ((handle, ctypes.c_uint), flag),
+        "CloseHandle": ((handle,), flag),
+        "CreateToolhelp32Snapshot": ((dword, dword), handle),
+        "Thread32First": ((handle, entry), flag),
+        "Thread32Next": ((handle, entry), flag),
+        "OpenThread": ((dword, flag, dword), handle),
+        "ResumeThread": ((handle,), dword),
+    }
+    for name, (argtypes, restype) in signatures.items():
+        function = getattr(kernel32, name)
+        function.argtypes = argtypes
+        function.restype = restype
+    return kernel32
+
+
+def _windows_error(call: str) -> OSError:
+    """Wrap the calling thread's last Windows error with the name of the failed call."""
+    if sys.platform != "win32":
+        return OSError(errno.ENOSYS, f"{call} requires Windows")
+    return ctypes.WinError(ctypes.get_last_error(), f"{call} failed")
+
+
+def _close_handle(kernel32: ctypes.CDLL, handle: int) -> None:
+    """Close one Windows handle, raising when the kernel refuses."""
+    if not kernel32.CloseHandle(handle):
+        raise _windows_error("CloseHandle")
+
+
+def _resume_thread(kernel32: ctypes.CDLL, thread_id: int) -> None:
+    """Resume one suspended thread by id."""
+    thread = kernel32.OpenThread(_WINDOWS_THREAD_SUSPEND_RESUME, False, thread_id)
+    if not thread:
+        raise _windows_error("OpenThread")
+    try:
+        if kernel32.ResumeThread(thread) == _WINDOWS_RESUME_FAILED:
+            raise _windows_error("ResumeThread")
+    finally:
+        _close_handle(kernel32, thread)
+
+
+def _resume_process_threads(kernel32: ctypes.CDLL, pid: int) -> int:
+    """Resume every thread `pid` owns and return how many; a child started suspended has one."""
+    snapshot = kernel32.CreateToolhelp32Snapshot(_WINDOWS_TH32CS_SNAPTHREAD, 0)
+    if not snapshot or snapshot == _WINDOWS_INVALID_HANDLE:
+        raise _windows_error("CreateToolhelp32Snapshot")
+    resumed = 0
+    try:
+        entry = _ThreadEntry32()
+        entry.dwSize = ctypes.sizeof(_ThreadEntry32)
+        more = kernel32.Thread32First(snapshot, ctypes.byref(entry))
+        for _ in range(_WINDOWS_MAX_SNAPSHOT_THREADS):
+            if not more:
+                break
+            if entry.th32OwnerProcessID == pid:
+                _resume_thread(kernel32, entry.th32ThreadID)
+                resumed += 1
+            more = kernel32.Thread32Next(snapshot, ctypes.byref(entry))
+    finally:
+        _close_handle(kernel32, snapshot)
+    return resumed
+
+
+class _WindowsJob:
+    """Own the job object that holds one Windows child and every descendant it starts."""
+
+    def __init__(self, kernel32: ctypes.CDLL, handle: int) -> None:
+        """Keep the loaded kernel32 and the open job handle."""
+        self._kernel32 = kernel32
+        self._handle: int | None = handle
+
+    @classmethod
+    def contain(cls, pid: int) -> _WindowsJob:
+        """Assign the suspended child `pid` to a new job, then resume it."""
+        kernel32 = _kernel32()
+        handle = kernel32.CreateJobObjectW(None, None)
+        if not handle:
+            raise _windows_error("CreateJobObjectW")
+        job = cls(kernel32, handle)
+        try:
+            job._assign(pid)
+            if _resume_process_threads(kernel32, pid) == 0:
+                raise OSError(errno.ESRCH, f"no thread found for suspended process {pid}")
+        except OSError:
+            job.close()
+            raise
+        return job
+
+    def _assign(self, pid: int) -> None:
+        """Put process `pid` in this job."""
+        access = _WINDOWS_PROCESS_SET_QUOTA | _WINDOWS_PROCESS_TERMINATE
+        process = self._kernel32.OpenProcess(access, False, pid)
+        if not process:
+            raise _windows_error("OpenProcess")
+        try:
+            if not self._kernel32.AssignProcessToJobObject(self._handle, process):
+                raise _windows_error("AssignProcessToJobObject")
+        finally:
+            _close_handle(self._kernel32, process)
+
+    def terminate(self) -> bool:
+        """End every process in the job; False when the job is closed or the call fails."""
+        if self._handle is None:
+            return False
+        return bool(self._kernel32.TerminateJobObject(self._handle, 1))
+
+    def close(self) -> None:
+        """Release the job handle once; processes still in the job keep running."""
+        handle, self._handle = self._handle, None
+        if handle is not None:
+            _close_handle(self._kernel32, handle)
+
+
 class _ChildProcess(asyncio.SubprocessProtocol):
     """Keep the pipe transports available while retaining stream-based capture."""
 
@@ -666,6 +816,7 @@ class _ChildProcess(asyncio.SubprocessProtocol):
         self.streams: dict[int, asyncio.StreamReaderProtocol] = {}
         self.exited = asyncio.Event()
         self.closed = asyncio.Event()
+        self.windows_job: _WindowsJob | None = None
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
         """Attach stream adapters to the pipes the subprocess transport opened."""
@@ -720,6 +871,19 @@ class _ChildProcess(asyncio.SubprocessProtocol):
         if discard_input:
             with contextlib.suppress(asyncio.TimeoutError):
                 await asyncio.wait_for(self.closed.wait(), timeout=TERMINATION_GRACE_SECONDS)
+
+
+async def _contain_windows_child(process: _ChildProcess) -> None:
+    """Hold the suspended Windows child in a new job, then let it run; kill it if that fails."""
+    try:
+        process.windows_job = _WindowsJob.contain(process.transport.get_pid())
+    except OSError:
+        with contextlib.suppress(ProcessLookupError):
+            process.transport.kill()
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(process.exited.wait(), timeout=TERMINATION_GRACE_SECONDS)
+        process.transport.close()
+        raise
 
 
 async def _write_input(writer: asyncio.StreamWriter, data: bytes) -> None:
@@ -787,17 +951,9 @@ def terminate_windows_process_tree(pid: int) -> bool:
     return asyncio.run(_terminate_windows_process_tree(pid))
 
 
-async def _terminate_process_group(process: _ChildProcess) -> None:
-    """End the child's process group on POSIX, and on Windows end the process tree first, then
-    terminate, kill and reap the direct child.
-    """
-    if os.name == "posix":
-        await _terminate_posix_process_group(process)
-        return
+async def _reap_windows_child(process: _ChildProcess) -> None:
+    """Terminate, then kill, the direct Windows child and wait for it to exit."""
     transport = process.transport
-    if transport.get_returncode() is not None:
-        return
-    await _terminate_windows_process_tree(transport.get_pid())
     try:
         transport.terminate()
     except ProcessLookupError:
@@ -815,6 +971,33 @@ async def _terminate_process_group(process: _ChildProcess) -> None:
         await asyncio.wait_for(process.exited.wait(), timeout=TERMINATION_GRACE_SECONDS)
     except asyncio.TimeoutError as exc:
         raise RuntimeError(f"unable to reap timed-out process {transport.get_pid()}") from exc
+
+
+async def _terminate_windows_child(process: _ChildProcess) -> None:
+    """End the Windows job, or the process tree without one, then reap the direct child.
+
+    The job reaches descendants after the direct child exited; ``taskkill /T`` only finds a tree
+    whose root still runs.
+    """
+    transport = process.transport
+    job = process.windows_job
+    if job is None or not job.terminate():
+        if transport.get_returncode() is not None:
+            return
+        await _terminate_windows_process_tree(transport.get_pid())
+    if transport.get_returncode() is not None:
+        return
+    await _reap_windows_child(process)
+
+
+async def _terminate_process_group(process: _ChildProcess) -> None:
+    """End the child's process group on POSIX; on Windows end the job (the process tree when
+    there is no job), then reap the direct child.
+    """
+    if os.name == "posix":
+        await _terminate_posix_process_group(process)
+        return
+    await _terminate_windows_child(process)
 
 
 def _posix_process_group_exists(group_id: int) -> bool:
@@ -883,13 +1066,39 @@ async def _cleanup_process(
         await process.close(discard_input=not finished)
 
 
+async def _drain_after_deferrals(process: _ChildProcess, future: asyncio.Future[None]) -> None:
+    """Stop the tree (process group on POSIX, job on Windows), then wait for ``future``.
+
+    The wait is bounded by ``_CLEANUP_DRAIN_SECONDS`` and never cancels ``future``. Raise
+    ``RuntimeError`` when it is still pending; otherwise surface what the cleanup raised.
+    """
+    if sys.platform != "win32":
+        with contextlib.suppress(ValueError, ProcessLookupError):
+            signal_process_group(process.transport.get_pid(), signal.SIGKILL)
+    elif process.windows_job is not None:
+        process.windows_job.terminate()
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + _CLEANUP_DRAIN_SECONDS
+    for _ in range(_MAX_CLEANUP_CANCELLATIONS):
+        remaining = deadline - loop.time()
+        if future.done() or remaining <= 0:
+            break
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.wait({future}, timeout=remaining)
+    if not future.done():
+        pid = process.transport.get_pid()
+        raise RuntimeError(f"unable to reap process {pid} after repeated cancellation")
+    future.result()
+
+
 async def _shield_deferring_cancellation(
     process: _ChildProcess, future: asyncio.Future[None]
 ) -> asyncio.CancelledError | None:
     """Await ``future`` while deferring repeated caller cancellation.
 
-    Return the last recorded cancellation, or ``None``. When the deferrals run out on POSIX, the
-    process group is killed so the shielded future cannot hang on a surviving descendant.
+    Return the last recorded cancellation, or ``None``. When the deferrals run out it stops the
+    tree (process group on POSIX, job on Windows) and then waits a bounded time for the future,
+    so the cancellation it returns never outruns the reap.
     """
     cancellation: asyncio.CancelledError | None = None
     for _ in range(_MAX_CLEANUP_CANCELLATIONS):
@@ -902,9 +1111,7 @@ async def _shield_deferring_cancellation(
             future.result()
         break
     else:
-        if os.name == "posix":
-            with contextlib.suppress(ValueError, ProcessLookupError):
-                signal_process_group(process.transport.get_pid(), signal.SIGKILL)
+        await _drain_after_deferrals(process, future)
     return cancellation
 
 
@@ -1012,6 +1219,25 @@ def _finalize_result(
     return result
 
 
+async def _spawn(
+    argv: tuple[Arg, ...], command: tuple[str, ...], configuration: _RunConfiguration
+) -> _ChildProcess:
+    """Start the child; on Windows hold it in a job object before it runs any code."""
+    # Keep trusted launch links intact; untrusted chains launch the resolved file.
+    # Preserve the caller's argv[0]: a multi-call program (the `vmafx` link to `vmaf`)
+    # selects its mode from that name.
+    _, process = await asyncio.get_running_loop().subprocess_exec(
+        _ChildProcess,
+        _stringify(argv[0], label="argv[0]"),
+        *command[1:],
+        executable=command[0],
+        **configuration.process_kwargs,
+    )
+    if os.name == "nt":
+        await _contain_windows_child(process)
+    return process
+
+
 @overload
 async def run_async(
     argv: Sequence[Arg],
@@ -1117,17 +1343,12 @@ async def run_async(
         settings=settings,
         encoding=encoding,
     )
-    # Keep trusted launch links intact; untrusted chains launch the resolved file.
-    # Preserve the caller's argv[0]: a multi-call program (the `vmafx` link to `vmaf`)
-    # selects its mode from that name.
-    _, process = await asyncio.get_running_loop().subprocess_exec(
-        _ChildProcess,
-        _stringify(argv[0], label="argv[0]"),
-        *command[1:],
-        executable=command[0],
-        **configuration.process_kwargs,
-    )
-    captured = await _supervise(process, configuration, settings)
+    process = await _spawn(argv, command, configuration)
+    try:
+        captured = await _supervise(process, configuration, settings)
+    finally:
+        if process.windows_job is not None:
+            process.windows_job.close()
     return _finalize_result(
         command, process.transport.get_returncode(), configuration, captured, settings
     )

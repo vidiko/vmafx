@@ -43,6 +43,7 @@ from scripts.lib.safe_subprocess import (
 PYTHON = str(Path(sys.executable).resolve(strict=True))
 ALLOW_PYTHON = (PYTHON,)
 STREAM_PAUSE_BYTES = 2 * 65_536 + 1  # asyncio pauses above twice its default reader limit.
+_LIMIT_PROBE = safe_subprocess._MAX_CLEANUP_CANCELLATIONS + 1  # one cancellation past the limit.
 
 
 @contextlib.contextmanager
@@ -100,8 +101,34 @@ def _procfs_state(pid: int) -> str | None:
     return status.rsplit(")", 1)[1].split()[0]
 
 
+_WINDOWS_WAIT_TIMEOUT = 0x102  # winbase.h WAIT_TIMEOUT: the process has not exited.
+
+
+def _windows_process_running(pid: int) -> bool:
+    """Report whether process `pid` still runs, without signalling it; Windows only."""
+    if sys.platform != "win32":
+        raise OSError(errno.ENOSYS, "Windows process probe requires Windows")
+    kernel32 = safe_subprocess._kernel32()
+    kernel32.WaitForSingleObject.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
+    kernel32.WaitForSingleObject.restype = ctypes.c_uint32
+    # SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION
+    handle = kernel32.OpenProcess(0x00100000 | 0x1000, False, pid)
+    if not handle:
+        return False
+    try:
+        return bool(kernel32.WaitForSingleObject(handle, 0) == _WINDOWS_WAIT_TIMEOUT)
+    finally:
+        safe_subprocess._close_handle(kernel32, handle)
+
+
 def _process_stopped(pid: int) -> bool:
-    """Detect a vanished process or, where procfs is available, a zombie."""
+    """Detect a vanished process or, where procfs is available, a zombie.
+
+    On Windows the probe is ``OpenProcess`` plus ``WaitForSingleObject``: ``os.kill(pid, 0)``
+    would call ``TerminateProcess`` there and kill the process it probes.
+    """
+    if os.name == "nt":
+        return not _windows_process_running(pid)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -109,6 +136,24 @@ def _process_stopped(pid: int) -> bool:
     if not Path("/proc/self/stat").is_file():
         return False
     return _procfs_state(pid) in (None, "Z")
+
+
+def _kill_published_leader_group(pid_file: Path) -> None:
+    """Test clean-up: SIGKILL the group of the leader that `pid_file` names, POSIX only."""
+    if sys.platform == "win32":
+        return
+    if not pid_file.exists():
+        return
+    signal_process_group(int(pid_file.read_text().split()[0]), signal.SIGKILL)
+
+
+def _kill_process(pid: int) -> None:
+    """Test clean-up: end one process; ``SIGTERM`` is ``TerminateProcess`` on Windows."""
+    with contextlib.suppress(ProcessLookupError):
+        if sys.platform == "win32":
+            os.kill(pid, signal.SIGTERM)
+        else:
+            os.kill(pid, signal.SIGKILL)
 
 
 def _clean_exit_child_source(pid_file: Path) -> str:
@@ -130,6 +175,50 @@ def _clean_exit_child_source(pid_file: Path) -> str:
             "devnull = subprocess.DEVNULL",
             f"subprocess.Popen([sys.executable, '-c', {descendant!r}, {str(pid_file)!r}],",
             "                 stdin=devnull, stdout=devnull, stderr=devnull)",
+            "for _ in range(1000):",
+            f"    if pathlib.Path({str(pid_file)!r}).exists():",
+            "        break",
+            "    time.sleep(0.01)",
+        ]
+    )
+
+
+def _sigterm_resistant_tree_source(pid_file: Path) -> str:
+    """Return a child program whose descendant ignores SIGTERM and publishes both pids.
+
+    The leader starts the descendant and sleeps 30 s; the descendant writes its parent and own pid
+    to `pid_file` through an atomic rename.
+    """
+    descendant = (
+        "import os, pathlib, signal, sys, time; "
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+        "pids = pathlib.Path(sys.argv[1]); pending = pids.with_suffix('.pending'); "
+        "pending.write_text(f'{os.getppid()} {os.getpid()}'); "
+        "pending.replace(pids); time.sleep(30)"
+    )
+    return (
+        "import subprocess, sys, time; "
+        f"subprocess.Popen([sys.executable, '-c', {descendant!r}, {str(pid_file)!r}]); "
+        "time.sleep(30)"
+    )
+
+
+def _stdout_holding_tree_source(pid_file: Path) -> str:
+    """Return a child program that exits while its descendant keeps the captured stdout open.
+
+    The leader exits 0 once `pid_file` appears, so the run cannot finish on its own.
+    """
+    descendant = (
+        "import os, pathlib, sys, time; "
+        "pids = pathlib.Path(sys.argv[1]); pending = pids.with_suffix('.pending'); "
+        "pending.write_text(f'{os.getppid()} {os.getpid()}'); "
+        "pending.replace(pids); time.sleep(30)"
+    )
+    return "\n".join(
+        [
+            "import pathlib, subprocess, sys, time",
+            f"subprocess.Popen([sys.executable, '-c', {descendant!r}, {str(pid_file)!r}],",
+            "                 stdin=subprocess.DEVNULL, stdout=sys.stdout, stderr=subprocess.DEVNULL)",
             "for _ in range(1000):",
             f"    if pathlib.Path({str(pid_file)!r}).exists():",
             "        break",
@@ -658,18 +747,7 @@ class SafeSubprocessAsyncTests(unittest.IsolatedAsyncioTestCase):
         """Kill a SIGTERM-resistant descendant when cancellation arrives during the grace period."""
         with tempfile.TemporaryDirectory() as temporary:
             pid_file = Path(temporary) / "processes.pid"
-            descendant = (
-                "import os, pathlib, signal, sys, time; "
-                "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
-                "pids = pathlib.Path(sys.argv[1]); pending = pids.with_suffix('.pending'); "
-                "pending.write_text(f'{os.getppid()} {os.getpid()}'); "
-                "pending.replace(pids); time.sleep(30)"
-            )
-            source = (
-                "import subprocess, sys, time; "
-                f"subprocess.Popen([sys.executable, '-c', {descendant!r}, {str(pid_file)!r}]); "
-                "time.sleep(30)"
-            )
+            source = _sigterm_resistant_tree_source(pid_file)
             task = asyncio.create_task(
                 run_async(
                     [PYTHON, "-c", source],
@@ -698,64 +776,11 @@ class SafeSubprocessAsyncTests(unittest.IsolatedAsyncioTestCase):
                 else:
                     self.fail(f"descendant {child_pid} survived repeated cancellation")
             finally:
-                if pid_file.exists():
-                    leader_pid = int(pid_file.read_text().split()[0])
-                    signal_process_group(leader_pid, signal.SIGKILL)
+                _kill_published_leader_group(pid_file)
                 if not task.done():
                     task.cancel()
                     with contextlib.suppress(asyncio.CancelledError):
                         await task
-
-    @unittest.skipUnless(os.name == "posix", "process-group assertion requires POSIX signals")
-    async def test_cancellation_after_clean_exit_terminates_descendants(self) -> None:
-        """End a stdio-detached descendant when cancellation lands after a clean child exit."""
-        with tempfile.TemporaryDirectory() as temporary:
-            pid_file = Path(temporary) / "descendant.pid"
-            source = _clean_exit_child_source(pid_file)
-            entered = asyncio.Event()
-            release = asyncio.Event()
-            recorded: list[bool] = []
-            original = safe_subprocess._cleanup_process
-
-            async def wrapper(process: Any, tasks: Any, *, finished: bool) -> None:
-                recorded.append(finished)
-                entered.set()
-                await release.wait()
-                await original(process, tasks, finished=finished)
-
-            descendant_pid: int | None = None
-            with mock.patch.object(safe_subprocess, "_cleanup_process", wrapper):
-                task = asyncio.create_task(
-                    run_async(
-                        [PYTHON, "-c", source],
-                        allowed_executables=ALLOW_PYTHON,
-                        timeout_seconds=30,
-                    )
-                )
-                try:
-                    await asyncio.wait_for(entered.wait(), timeout=20)
-                    self.assertEqual(recorded, [True])
-                    descendant_pid = int(pid_file.read_text())
-                    task.cancel()
-                    release.set()
-                    with self.assertRaises(asyncio.CancelledError):
-                        await task
-
-                    for _ in range(100):
-                        if _process_stopped(descendant_pid):
-                            break
-                        await asyncio.sleep(0.05)
-                    else:
-                        self.fail(f"descendant {descendant_pid} survived cancellation")
-                finally:
-                    if descendant_pid is not None and not _process_stopped(descendant_pid):
-                        with contextlib.suppress(ProcessLookupError):
-                            os.kill(descendant_pid, signal.SIGKILL)
-                    release.set()
-                    if not task.done():
-                        task.cancel()
-                        with contextlib.suppress(asyncio.CancelledError):
-                            await task
 
     async def test_await_cleanup_orders_group_termination_per_scenario(self) -> None:
         """Pin when ``_await_cleanup`` terminates the group relative to the pipe close."""
@@ -795,8 +820,88 @@ class SafeSubprocessAsyncTests(unittest.IsolatedAsyncioTestCase):
                     stub.call_order.append("terminate group")
 
                 with mock.patch.object(safe_subprocess, "_terminate_process_group", terminate):
-                    await _drive_await_cleanup(stub, finished=finished, cancel=cancel)
+                    await _drive_await_cleanup(
+                        stub, finished=finished, cancellations=1 if cancel else 0
+                    )
                 self.assertEqual(stub.call_order, expected)
+
+    async def test_await_cleanup_drains_cleanup_after_cancellation_limit(self) -> None:
+        """Hold the cancellation until the cleanup future ends, even past the deferral limit."""
+        stub = _StubProcessGroupChild()
+        signals: list[tuple[object, int]] = []
+
+        async def terminate(process: Any) -> None:
+            """Record the group termination in the stub's call order."""
+            stub.call_order.append("terminate group")
+
+        def record_signal(group: object, selected_signal: int) -> bool:
+            """Record the signal instead of sending it to the stub pid."""
+            signals.append((group, selected_signal))
+            return True
+
+        with (
+            mock.patch.object(safe_subprocess, "_terminate_process_group", terminate),
+            mock.patch.object(safe_subprocess, "signal_process_group", record_signal),
+        ):
+            await _drive_await_cleanup(stub, finished=False, cancellations=_LIMIT_PROBE)
+        self.assertEqual(
+            stub.call_order,
+            [
+                "terminate group",
+                "close entered discard_input=True",
+                *["caller cancelled"] * _LIMIT_PROBE,
+                "close finished",
+                "cancellation propagated",
+            ],
+        )
+        expected_signals: list[tuple[object, int]]
+        if sys.platform == "win32":
+            expected_signals = []
+        else:
+            expected_signals = [(4242, signal.SIGKILL)]
+        self.assertEqual(signals, expected_signals)
+
+    @unittest.skipUnless(os.name == "posix", "process-group assertion requires POSIX signals")
+    async def test_cancellation_limit_reaps_leader_before_propagating(self) -> None:
+        """Reap the direct child before ``CancelledError`` escapes past the deferral limit."""
+        with tempfile.TemporaryDirectory() as temporary:
+            pid_file = Path(temporary) / "processes.pid"
+            task = asyncio.create_task(
+                run_async(
+                    [PYTHON, "-c", _sigterm_resistant_tree_source(pid_file)],
+                    allowed_executables=ALLOW_PYTHON,
+                    timeout_seconds=30,
+                )
+            )
+            try:
+                for _ in range(300):
+                    if pid_file.exists():
+                        break
+                    await asyncio.sleep(0.01)
+                else:
+                    self.fail("descendant did not publish its process IDs")
+                leader_pid, child_pid = map(int, pid_file.read_text().split())
+                for _ in range(_LIMIT_PROBE):
+                    task.cancel()
+                    await asyncio.sleep(0.01)
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+                # A zombie still answers the probe, so only a reaped leader raises here.
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(leader_pid, 0)
+
+                for _ in range(100):
+                    if _process_stopped(child_pid):
+                        break
+                    await asyncio.sleep(0.05)
+                else:
+                    self.fail(f"descendant {child_pid} survived the cancellation limit")
+            finally:
+                _kill_published_leader_group(pid_file)
+                if not task.done():
+                    task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await task
 
     async def test_cancellation_terminates_process_group_and_reaps_leader(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -847,6 +952,134 @@ class SafeSubprocessAsyncTests(unittest.IsolatedAsyncioTestCase):
                         await task
 
 
+class ProcessTreeContainmentTests(unittest.IsolatedAsyncioTestCase):
+    """Cancellation ends descendants after the leader exited, on every platform."""
+
+    async def test_cancellation_after_clean_exit_terminates_descendants(self) -> None:
+        """End a stdio-detached descendant when cancellation lands after a clean child exit."""
+        with tempfile.TemporaryDirectory() as temporary:
+            pid_file = Path(temporary) / "descendant.pid"
+            source = _clean_exit_child_source(pid_file)
+            entered = asyncio.Event()
+            release = asyncio.Event()
+            recorded: list[bool] = []
+            original = safe_subprocess._cleanup_process
+
+            async def wrapper(process: Any, tasks: Any, *, finished: bool) -> None:
+                recorded.append(finished)
+                entered.set()
+                await release.wait()
+                await original(process, tasks, finished=finished)
+
+            descendant_pid: int | None = None
+            with mock.patch.object(safe_subprocess, "_cleanup_process", wrapper):
+                task = asyncio.create_task(
+                    run_async(
+                        [PYTHON, "-c", source],
+                        allowed_executables=ALLOW_PYTHON,
+                        timeout_seconds=30,
+                    )
+                )
+                try:
+                    await asyncio.wait_for(entered.wait(), timeout=20)
+                    self.assertEqual(recorded, [True])
+                    descendant_pid = int(pid_file.read_text())
+                    task.cancel()
+                    release.set()
+                    with self.assertRaises(asyncio.CancelledError):
+                        await task
+
+                    for _ in range(100):
+                        if _process_stopped(descendant_pid):
+                            break
+                        await asyncio.sleep(0.05)
+                    else:
+                        self.fail(f"descendant {descendant_pid} survived cancellation")
+                finally:
+                    if descendant_pid is not None and not _process_stopped(descendant_pid):
+                        _kill_process(descendant_pid)
+                    release.set()
+                    if not task.done():
+                        task.cancel()
+                        with contextlib.suppress(asyncio.CancelledError):
+                            await task
+
+    async def test_cancellation_after_leader_exit_terminates_descendant_holding_stdout(
+        self,
+    ) -> None:
+        """End a descendant that holds the captured stdout after its leader exited."""
+        with tempfile.TemporaryDirectory() as temporary:
+            pid_file = Path(temporary) / "descendant.pid"
+            task = asyncio.create_task(
+                run_async(
+                    [PYTHON, "-c", _stdout_holding_tree_source(pid_file)],
+                    allowed_executables=ALLOW_PYTHON,
+                    capture_output=True,
+                    timeout_seconds=30,
+                )
+            )
+            descendant_pid: int | None = None
+            try:
+                for _ in range(400):
+                    if pid_file.exists():
+                        break
+                    await asyncio.sleep(0.05)
+                else:
+                    self.fail("descendant did not publish its process IDs")
+                leader_pid, descendant_pid = map(int, pid_file.read_text().split())
+                for _ in range(200):
+                    if _process_stopped(leader_pid):
+                        break
+                    await asyncio.sleep(0.05)
+                else:
+                    self.fail(f"leader {leader_pid} did not exit")
+                self.assertFalse(task.done())
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+
+                for _ in range(100):
+                    if _process_stopped(descendant_pid):
+                        break
+                    await asyncio.sleep(0.05)
+                else:
+                    self.fail(f"descendant {descendant_pid} holding stdout survived cancellation")
+            finally:
+                if descendant_pid is not None and not _process_stopped(descendant_pid):
+                    _kill_process(descendant_pid)
+                if not task.done():
+                    task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await task
+
+
+@unittest.skipUnless(os.name == "nt", "job objects exist only on Windows")
+class WindowsJobObjectTests(unittest.IsolatedAsyncioTestCase):
+    """The Windows job object holds the child, resumes it and stays inert once closed."""
+
+    async def test_contained_child_runs_to_completion(self) -> None:
+        """A child started suspended is resumed after the job assignment."""
+        result = await run_async(
+            [PYTHON, "-c", "print('contained')"],
+            allowed_executables=ALLOW_PYTHON,
+            capture_output=True,
+            text=True,
+            timeout_seconds=30,
+        )
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout.strip(), "contained")
+
+    async def test_terminate_after_close_is_a_noop(self) -> None:
+        """A closed job refuses to terminate and tolerates a second close."""
+        kernel32 = safe_subprocess._kernel32()
+        handle = kernel32.CreateJobObjectW(None, None)
+        self.assertTrue(handle)
+        job = safe_subprocess._WindowsJob(kernel32, handle)
+        job.close()
+        self.assertFalse(job.terminate())
+        job.close()
+
+
 class _StubTaskkillProcess:
     def __init__(self, returncode: int = 0) -> None:
         """Record the stub returncode for taskkill simulation."""
@@ -861,7 +1094,7 @@ class _StubTaskkillProcess:
 
 
 async def _drive_await_cleanup(
-    stub: _StubProcessGroupChild, *, finished: bool, cancel: bool
+    stub: _StubProcessGroupChild, *, finished: bool, cancellations: int
 ) -> None:
     """Run ``_await_cleanup`` against ``stub`` and record the caller-visible events."""
     stub.close_release.clear()
@@ -870,9 +1103,11 @@ async def _drive_await_cleanup(
     )
     try:
         await asyncio.wait_for(stub.close_entered.wait(), timeout=2)
-        if cancel:
+        for _ in range(cancellations):
             stub.call_order.append("caller cancelled")
             task.cancel()
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
         stub.close_release.set()
         try:
             await asyncio.wait_for(task, timeout=2)
@@ -897,6 +1132,7 @@ class _StubProcessGroupChild:
         self.close_entered = asyncio.Event()
         self.close_release = asyncio.Event()
         self.close_release.set()
+        self.windows_job: Any = None
 
     async def close(self, *, discard_input: bool) -> None:
         """Record the pipe close, pausing until ``close_release`` is set."""
@@ -922,6 +1158,46 @@ class _StubProcessGroupChild:
         """Record kill invocation in call order."""
         self.call_order.append("kill")
         self.exited.set()
+
+
+class _StubWindowsJob:
+    """Stand-in job object that records its termination on the owning stub child."""
+
+    def __init__(self, owner: _StubProcessGroupChild, *, result: bool) -> None:
+        """Remember the stub child the job ends and what ``terminate`` reports."""
+        self._owner = owner
+        self._result = result
+
+    def terminate(self) -> bool:
+        """Record the job termination; a successful one takes the leader with it."""
+        self._owner.call_order.append("job terminate")
+        if self._result:
+            self._owner.exited.set()
+        return self._result
+
+
+class _StubSuspendedChild:
+    """Stand-in process and transport for the suspended Windows child."""
+
+    def __init__(self) -> None:
+        """Create the stub inside a running loop; it stands in for a process and its transport."""
+        self.transport = self
+        self.exited = asyncio.Event()
+        self.windows_job: Any = None
+        self.call_order: list[str] = []
+
+    def get_pid(self) -> int:
+        """Return the process ID of the suspended child."""
+        return 4242
+
+    def kill(self) -> None:
+        """Record the kill and mark the child exited."""
+        self.call_order.append("kill")
+        self.exited.set()
+
+    def close(self) -> None:
+        """Record the transport close."""
+        self.call_order.append("close")
 
 
 class WindowsTreeTerminationTests(unittest.TestCase):
@@ -1027,6 +1303,100 @@ class WindowsTreeTerminationTests(unittest.TestCase):
         tree_idx = fake.call_order.index("tree_terminate")
         term_idx = fake.call_order.index("terminate")
         self.assertLess(tree_idx, term_idx)
+
+    def _terminate_with_job(self, *, leader_exited: bool, job_result: bool) -> list[str]:
+        """Run the Windows termination path against a stub job and return the call order."""
+        fake = _StubProcessGroupChild(pid=4242)
+        fake.windows_job = _StubWindowsJob(fake, result=job_result)
+        if leader_exited:
+            fake.exited.set()
+
+        async def record_tree_terminate(pid: int) -> bool:
+            """Record the taskkill fallback."""
+            fake.call_order.append("tree_terminate")
+            return True
+
+        with (
+            mock.patch("scripts.lib.safe_subprocess.os.name", "nt"),
+            mock.patch(
+                "scripts.lib.safe_subprocess._terminate_windows_process_tree",
+                side_effect=record_tree_terminate,
+            ),
+        ):
+            asyncio.run(safe_subprocess._terminate_process_group(cast(Any, fake)))
+        return fake.call_order
+
+    def test_terminate_process_group_windows_ends_job_after_leader_exit(self) -> None:
+        """Assert that the job ends descendants although the leader already exited."""
+        order = self._terminate_with_job(leader_exited=True, job_result=True)
+        self.assertEqual(order, ["job terminate"])
+
+    def test_terminate_process_group_windows_ends_job_of_running_leader(self) -> None:
+        """Assert that a successful job termination needs no taskkill and no direct kill."""
+        order = self._terminate_with_job(leader_exited=False, job_result=True)
+        self.assertEqual(order, ["job terminate"])
+
+    def test_terminate_process_group_windows_falls_back_to_tree_when_job_fails(self) -> None:
+        """Assert that a failed job termination falls back to taskkill, then the direct child."""
+        order = self._terminate_with_job(leader_exited=False, job_result=False)
+        self.assertEqual(order, ["job terminate", "tree_terminate", "terminate"])
+
+
+class WindowsSpawnContainmentTests(unittest.TestCase):
+    """The Windows launch path holds the child in a job and starts it suspended."""
+
+    def test_contain_windows_child_stores_job(self) -> None:
+        """Assert that the contained job is kept on the process and nothing is killed."""
+        sentinel = object()
+
+        async def body() -> None:
+            """Contain a stub child with a stub job."""
+            stub = _StubSuspendedChild()
+            with mock.patch.object(
+                safe_subprocess._WindowsJob, "contain", mock.Mock(return_value=sentinel)
+            ) as contain:
+                await safe_subprocess._contain_windows_child(cast(Any, stub))
+            self.assertIs(stub.windows_job, sentinel)
+            contain.assert_called_once_with(4242)
+            self.assertEqual(stub.call_order, [])
+
+        asyncio.run(body())
+
+    def test_contain_windows_child_kills_and_closes_on_failure(self) -> None:
+        """Assert that a failed containment kills the suspended child and closes its transport."""
+
+        async def body() -> None:
+            """Fail the containment of a stub child."""
+            stub = _StubSuspendedChild()
+            denied = OSError(errno.EACCES, "denied")
+            with (
+                mock.patch.object(safe_subprocess._WindowsJob, "contain", side_effect=denied),
+                self.assertRaises(OSError),
+            ):
+                await safe_subprocess._contain_windows_child(cast(Any, stub))
+            self.assertEqual(stub.call_order, ["kill", "close"])
+            self.assertIsNone(stub.windows_job)
+
+        asyncio.run(body())
+
+    def test_windows_child_starts_suspended_in_new_group(self) -> None:
+        """Assert that the Windows launch flags are a new group plus a suspended start."""
+        settings = safe_subprocess._RunSettings(False, "strict", False, 1.0, 1024)
+        with mock.patch("scripts.lib.safe_subprocess.os.name", "nt"):
+            configuration = safe_subprocess._prepare_run_configuration(
+                cwd=None,
+                environment={},
+                input_data=None,
+                capture_output=True,
+                stdout=None,
+                stderr=None,
+                stderr_to_stdout=False,
+                settings=settings,
+                encoding="utf-8",
+            )
+        kwargs = configuration.process_kwargs
+        self.assertEqual(kwargs["creationflags"], 0x00000200 | 0x00000004)
+        self.assertNotIn("start_new_session", kwargs)
 
 
 class DarwinAclTests(unittest.TestCase):
