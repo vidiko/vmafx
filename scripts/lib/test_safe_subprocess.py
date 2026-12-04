@@ -86,6 +86,20 @@ def _capture_unraisable() -> Iterator[mock.Mock]:
             gc.collect()
 
 
+def _procfs_state(pid: int) -> str | None:
+    """Return the procfs state letter of pid, or None once its stat file is gone.
+
+    A process reaped while its stat file is read raises ESRCH (ProcessLookupError) rather than
+    FileNotFoundError, so both mean the process has vanished. Without procfs the read raises
+    FileNotFoundError as well.
+    """
+    try:
+        status = Path(f"/proc/{pid}/stat").read_text()
+    except (FileNotFoundError, ProcessLookupError):
+        return None
+    return status.rsplit(")", 1)[1].split()[0]
+
+
 def _process_stopped(pid: int) -> bool:
     """Detect a vanished process or, where procfs is available, a zombie."""
     try:
@@ -94,11 +108,56 @@ def _process_stopped(pid: int) -> bool:
         return True
     if not Path("/proc/self/stat").is_file():
         return False
-    try:
-        status = Path(f"/proc/{pid}/stat").read_text()
-    except FileNotFoundError:
-        return True
-    return status.rsplit(")", 1)[1].split()[0] == "Z"
+    return _procfs_state(pid) in (None, "Z")
+
+
+class ProcessStateHelperTests(unittest.TestCase):
+    """The procfs polling helpers count a process reaped during the stat read as gone."""
+
+    def test_reaped_during_stat_read_counts_as_stopped(self) -> None:
+        """os.kill still finds the pid, then the stat read raises ESRCH: the process is gone."""
+        reaped = ProcessLookupError(errno.ESRCH, "No such process")
+        with (
+            mock.patch.object(os, "kill") as kill,
+            mock.patch.object(Path, "is_file", return_value=True),
+            mock.patch.object(Path, "read_text", side_effect=reaped),
+        ):
+            self.assertIsNone(_procfs_state(4242))
+            self.assertTrue(_process_stopped(4242))
+        kill.assert_called_once_with(4242, 0)
+
+    def test_missing_stat_file_counts_as_stopped(self) -> None:
+        """A stat file that is already gone means the process is gone."""
+        with (
+            mock.patch.object(os, "kill"),
+            mock.patch.object(Path, "is_file", return_value=True),
+            mock.patch.object(Path, "read_text", side_effect=FileNotFoundError),
+        ):
+            self.assertIsNone(_procfs_state(4242))
+            self.assertTrue(_process_stopped(4242))
+
+    def test_state_letter_follows_the_last_parenthesis(self) -> None:
+        """A command name holding ') ' does not shift the state field."""
+        with (
+            mock.patch.object(os, "kill"),
+            mock.patch.object(Path, "is_file", return_value=True),
+            mock.patch.object(Path, "read_text", return_value="4242 (odd) name) Z 1 4242 4242"),
+        ):
+            self.assertEqual(_procfs_state(4242), "Z")
+            self.assertTrue(_process_stopped(4242))
+        with (
+            mock.patch.object(os, "kill"),
+            mock.patch.object(Path, "is_file", return_value=True),
+            mock.patch.object(Path, "read_text", return_value="4242 (odd) name) S 1 4242 4242"),
+        ):
+            self.assertEqual(_procfs_state(4242), "S")
+            self.assertFalse(_process_stopped(4242))
+
+    @unittest.skipUnless(Path("/proc/self/stat").is_file(), "a live procfs read needs procfs")
+    def test_live_process_is_not_stopped(self) -> None:
+        """The running test process reads as a live, non-zombie state."""
+        self.assertNotIn(_procfs_state(os.getpid()), (None, "Z"))
+        self.assertFalse(_process_stopped(os.getpid()))
 
 
 class SafeSubprocessTests(unittest.TestCase):
@@ -498,8 +557,7 @@ class SafeSubprocessTests(unittest.TestCase):
             child_pid = int(pid_file.read_text())
             deadline = time.monotonic() + 3
             while time.monotonic() < deadline:
-                stat = Path(f"/proc/{child_pid}/stat")
-                if not stat.exists() or stat.read_text().split()[2] == "Z":
+                if _procfs_state(child_pid) in (None, "Z"):
                     break
                 time.sleep(0.05)
             else:
@@ -521,8 +579,7 @@ class SafeSubprocessTests(unittest.TestCase):
             child_pid = int(pid_file.read_text())
             deadline = time.monotonic() + 3
             while time.monotonic() < deadline:
-                stat = Path(f"/proc/{child_pid}/stat")
-                if not stat.exists() or stat.read_text().split()[2] == "Z":
+                if _procfs_state(child_pid) in (None, "Z"):
                     break
                 time.sleep(0.05)
             else:
@@ -654,10 +711,7 @@ class SafeSubprocessAsyncTests(unittest.IsolatedAsyncioTestCase):
                 deadline = asyncio.get_running_loop().time() + 3
                 while asyncio.get_running_loop().time() < deadline:
                     leader_exists = Path(f"/proc/{leader_pid}").exists()
-                    child_stat = Path(f"/proc/{child_pid}/stat")
-                    child_stopped = (
-                        not child_stat.exists() or child_stat.read_text().split()[2] == "Z"
-                    )
+                    child_stopped = _procfs_state(child_pid) in (None, "Z")
                     if not leader_exists and child_stopped:
                         break
                     await asyncio.sleep(0.05)
