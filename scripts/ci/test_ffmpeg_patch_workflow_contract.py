@@ -58,17 +58,21 @@ FILTER_CHECKS = ("parity", "windows", "contract", "provenance")
 
 
 # The build-log warning gate of the filter job, as the planted case removes it.
+WORKSPACE_SCANNER = '"$GITHUB_WORKSPACE/scripts/ci/check-ffmpeg-build-warnings.sh"'
 WARNING_GATE = (
-    "          warnings=\"$(grep -Ei '(^|[[:space:]])warning([[:space:]#:])' "
-    '"$RUNNER_TEMP/ffmpeg-build.log" || [[ $? -eq 1 ]])"\n'
-    '          if [[ -n "$warnings" ]]; then\n'
-    "            printf '%s\\n' \"$warnings\" >&2\n"
+    "          status=0\n"
+    f"          bash {WORKSPACE_SCANNER} "
+    '"$RUNNER_TEMP/ffmpeg-build.log" || status=$?\n'
+    '          if [[ "$status" -eq 1 ]]; then\n'
     '            echo "FATAL: FFmpeg emitted compiler warnings" >&2\n'
+    "            exit 1\n"
+    '          elif [[ "$status" -ne 0 ]]; then\n'
+    '            echo "FATAL: the warning scan failed to read the build log" >&2\n'
     "            exit 1\n"
     "          fi\n"
 )
-# Only grep exit 1 (no match) passes; exit 2 must fail the step, not read as clean.
-GREP_STATUS_GUARD = "|| [[ $? -eq 1 ]]"
+# The scanner's own exit status, not grep's, decides clean versus failed scan.
+GREP_STATUS_GUARD = "|| status=$?"
 
 
 def _filter_job_findings(workflow: str, aggregator: str) -> list[str]:
@@ -98,12 +102,15 @@ def _filter_job_findings(workflow: str, aggregator: str) -> list[str]:
         "--keep-tree",
         "--fatal-warnings",
         "2>&1 | tee",
-        "grep -Ei '(^|[[:space:]])warning([[:space:]#:])'",
+        "check-ffmpeg-build-warnings.sh",
         GREP_STATUS_GUARD,
         "FATAL: FFmpeg emitted compiler warnings",
+        "FATAL: the warning scan failed to read the build log",
     ):
         if needle not in build:
             findings.append(f"filter build lacks {needle}")
+    if WORKSPACE_SCANNER not in build:
+        findings.append("filter build does not anchor the warning scanner on GITHUB_WORKSPACE")
     _, found, rest = _run(_step(job, "Check the vmafx filter against the CLI")).partition(
         "for check in "
     )
@@ -175,7 +182,7 @@ class FFmpegWorkflowContract(unittest.TestCase):
         ordinary = _job(integration, "ffmpeg-work")
         sycl = _job(integration, "ffmpeg-sycl-work")
         smoke = SMOKE_SCRIPT.read_text(encoding="utf-8")
-        warning_pattern = "grep -Ei '(^|[[:space:]])warning([[:space:]#:])'"
+        warning_pattern = "check-ffmpeg-build-warnings.sh"
 
         for name, source in (("ordinary", ordinary), ("sycl", sycl), ("smoke", smoke)):
             with self.subTest(name=name):
@@ -191,6 +198,42 @@ class FFmpegWorkflowContract(unittest.TestCase):
         self.assertIn("../scripts/ci/ffmpeg-shared-series.sh apply --method am .", ordinary)
         self.assertNotIn("patch -p1", integration)
         self.assertIn("FATAL: ffmpeg-patches/$line did not apply", sycl)
+
+    def test_warning_gates_call_the_shared_scanner(self) -> None:
+        """Issue #3361: every build-log gate delegates to one scanner."""
+        integration = INTEGRATION_WORKFLOW.read_text(encoding="utf-8")
+        self.assertEqual(integration.count("check-ffmpeg-build-warnings.sh"), 2)
+        self.assertEqual(integration.count(WORKSPACE_SCANNER), 2)
+        self.assertNotIn("bash scripts/ci/check-ffmpeg-build-warnings.sh", integration)
+        self.assertEqual(integration.count("FATAL: the warning scan failed"), 2)
+        self.assertNotIn("grep -Ei '(^|[[:space:]])warning", integration)
+
+        patch_stack = (ROOT / ".github/workflows/ffmpeg-patch-stack.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertEqual(patch_stack.count(WORKSPACE_SCANNER), 1)
+        self.assertNotIn("bash scripts/ci/check-ffmpeg-build-warnings.sh", patch_stack)
+
+        unfiltered = (
+            "Dockerfile.ffmpeg",
+            ".github/workflows/ffmpeg-patch-stack.yml",
+            "ffmpeg-patches/test/build-and-run.sh",
+        )
+        for name in unfiltered:
+            with self.subTest(surface=name):
+                source = (ROOT / name).read_text(encoding="utf-8")
+                self.assertIn("check-ffmpeg-build-warnings.sh", source)
+                self.assertIn("FATAL: the warning scan failed", source)
+                self.assertNotIn("grep -Ei '(^|[[:space:]])warning", source)
+
+        for name in ("Dockerfile", "dev/Containerfile", "docker/Dockerfile.node"):
+            with self.subTest(surface=name):
+                source = (ROOT / name).read_text(encoding="utf-8")
+                self.assertIn("check-ffmpeg-build-warnings.sh", source)
+                self.assertIn("/tmp/ffmpeg-patched-files.txt", source)  # noqa: S108  # nosec B108
+                self.assertIn("FATAL: the warning scan failed", source)
+                self.assertNotIn("grep -Ff /tmp/ffmpeg-patched-files.txt", source)
+                self.assertNotIn("ffmpeg-warnings.txt", source)
 
     def test_msvc_leg_builds_the_series_against_the_static_msvc_install(self) -> None:
         # ADR-2783: the configured release with the whole series, cl.exe through
@@ -395,16 +438,18 @@ class FFmpegWorkflowContract(unittest.TestCase):
         aggregator = AGGREGATOR.read_text(encoding="utf-8")
         self.assertEqual(_filter_job_findings(self.workflow, aggregator), [])
 
-    def test_vmafx_filter_job_check_refuses_planted_gaps(self) -> None:
-        """Each planted gap in the filter job or the aggregator yields exactly its finding."""
-        aggregator = AGGREGATOR.read_text(encoding="utf-8")
+    def _workflow_without_strict_mode(self) -> str:
         no_strict = self.workflow.replace(
             '          set -euo pipefail\n          tree="$RUNNER_TEMP/ffmpeg"\n',
             '          tree="$RUNNER_TEMP/ffmpeg"\n',
             1,
         )
         self.assertNotEqual(no_strict, self.workflow, "no strict mode replace was a no-op")
-        planted = {
+        return no_strict
+
+    def _planted_filter_gaps(self, aggregator: str) -> dict[str, tuple[str, str, list[str]]]:
+        no_strict = self._workflow_without_strict_mode()
+        return {
             "no strict mode": (
                 no_strict,
                 aggregator,
@@ -433,14 +478,23 @@ class FFmpegWorkflowContract(unittest.TestCase):
                 aggregator,
                 ["filter build lacks --fatal-warnings"],
             ),
-            "no warning grep": (
+            "no warning gate": (
                 self.workflow.replace(WARNING_GATE, ""),
                 aggregator,
                 [
-                    "filter build lacks grep -Ei '(^|[[:space:]])warning([[:space:]#:])'",
+                    "filter build lacks check-ffmpeg-build-warnings.sh",
                     f"filter build lacks {GREP_STATUS_GUARD}",
                     "filter build lacks FATAL: FFmpeg emitted compiler warnings",
+                    "filter build lacks FATAL: the warning scan failed to read the build log",
+                    "filter build does not anchor the warning scanner on GITHUB_WORKSPACE",
                 ],
+            ),
+            "relative warning scanner": (
+                self.workflow.replace(
+                    WORKSPACE_SCANNER, "scripts/ci/check-ffmpeg-build-warnings.sh"
+                ),
+                aggregator,
+                ["filter build does not anchor the warning scanner on GITHUB_WORKSPACE"],
             ),
             "grep error read as clean": (
                 self.workflow.replace(GREP_STATUS_GUARD, "|| true"),
@@ -448,56 +502,13 @@ class FFmpegWorkflowContract(unittest.TestCase):
                 [f"filter build lacks {GREP_STATUS_GUARD}"],
             ),
         }
-        for case, (workflow, required, expected) in planted.items():
+
+    def test_vmafx_filter_job_check_refuses_planted_gaps(self) -> None:
+        """Each planted gap in the filter job or the aggregator yields exactly its finding."""
+        aggregator = AGGREGATOR.read_text(encoding="utf-8")
+        for case, (workflow, required, expected) in self._planted_filter_gaps(aggregator).items():
             with self.subTest(case=case):
                 self.assertEqual(_filter_job_findings(workflow, required), expected)
-
-    def test_vmafx_filter_warning_gate_on_sample_build_logs(self) -> None:
-        """Run the job's own warning gate on sample logs: warnings and a missing log fail it."""
-        build = _run(_step(_job(self.workflow, "filter"), "Build FFmpeg with the vmafx filter"))
-        block = re.search(r'(?ms)^warnings="\$\(grep .*?^fi$', build)
-        self.assertIsNotNone(block, "filter build has no warning gate block")
-        assert block is not None
-        line = next((entry for entry in build.splitlines() if entry.strip()), "")
-        self.assertEqual(line, "set -euo pipefail", "filter build has no strict mode")
-        gate = line + "\n" + block.group(0) + "\n"
-        cases = {
-            "gcc warning": (
-                "libavfilter/vf_vmafx.c:211:13: warning: unused variable 'n' "
-                "[-Wunused-variable]\n",
-                1,
-            ),
-            "clang warning": (
-                "libavfilter/vf_vmafx.c:88:5: warning: implicit conversion loses "
-                "integer precision\n1 warning generated.\n",
-                1,
-            ),
-            "linker warning": ("/usr/bin/ld: warning: libvmafx.so: missing .note.GNU-stack\n", 1),
-            "upper-case line start": ("WARNING: unknown option ignored\n", 1),
-            "numbered diagnostic": ("vf_vmafx.c(12): warning #177: variable unused\n", 1),
-            "clean build": ("CC\tlibavfilter/vf_vmafx.o\nLD\tffmpeg_g\nSTRIP\tffmpeg\n", 0),
-            "empty log": ("", 0),
-            "option name only": ("configure --fatal-warnings --enable-libvmafx\n", 0),
-            "word inside a path": ("CC\tlibavutil/warning_helper.o\n", 0),
-            "missing log": (None, 1),
-        }
-        for case, (log, expected) in cases.items():
-            with self.subTest(case=case), tempfile.TemporaryDirectory() as temporary:
-                if log is not None:
-                    Path(temporary, "ffmpeg-build.log").write_text(log, encoding="utf-8")
-                result = run_command(
-                    [BASH, "-c", gate],
-                    allowed_executables=(BASH,),
-                    cwd=temporary,
-                    env={**os.environ, "RUNNER_TEMP": temporary, "LC_ALL": "C"},
-                    check=False,
-                    capture_output=True,
-                    text=True,
-                    timeout_seconds=60,
-                )
-                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
-                fatal = "FATAL: FFmpeg emitted compiler warnings" in result.stderr
-                self.assertEqual(fatal, expected == 1 and log is not None, result.stderr)
 
 
 def _setup_cosign_test_fixture(p: Path, record: Path) -> dict[str, str]:

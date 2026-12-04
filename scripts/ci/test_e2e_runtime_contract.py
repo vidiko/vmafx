@@ -343,7 +343,7 @@ class E2ERuntimeContractTest(unittest.TestCase):
                 source = dockerfile.read_text(encoding="utf-8")
                 self.assertIn("--fatal-warnings", source)
                 self.assertIn("tee /tmp/ffmpeg-build.log", source)
-                self.assertIn("grep -Ei '(^|[[:space:]])warning([[:space:]#:])'", source)
+                self.assertIn("check-ffmpeg-build-warnings.sh", source)
                 # The message differs by builder because the scope does. What is
                 # pinned is that a matched warning aborts the build, not one
                 # exact sentence.
@@ -355,14 +355,15 @@ class E2ERuntimeContractTest(unittest.TestCase):
         # files this fork patches rather than all of upstream. Upstream's own
         # diagnostics under one distro's compiler are not a line this fork can
         # hold. The narrowing is only safe while the file list is derived and
-        # non-empty: an empty list would turn the grep into a gate that always
+        # non-empty: an empty list would turn the scanner into a gate that always
         # passes. Both halves are pinned so the scoping cannot decay into a
         # vacuous check.
         for dockerfile in (ROOT_DOCKERFILE, NODE_DOCKERFILE, DEV_CONTAINERFILE):
             with self.subTest(scoped=dockerfile.name):
                 scoped = dockerfile.read_text(encoding="utf-8")
                 self.assertIn("ffmpeg-patches/*.patch", scoped)
-                self.assertIn("grep -Ff /tmp/ffmpeg-patched-files.txt", scoped)
+                self.assertIn("check-ffmpeg-build-warnings.sh", scoped)
+                self.assertIn("/tmp/ffmpeg-patched-files.txt", scoped)  # noqa: S108  # nosec B108
                 self.assertIn("if [ ! -s /tmp/ffmpeg-patched-files.txt ]", scoped)
                 self.assertIn("derived no patched-file list", scoped)
 

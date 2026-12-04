@@ -23,6 +23,7 @@ TAG_CHECKOUT = ROOT / "scripts/ci/checkout-annotated-tag.sh"
 SHARED_SERIES = ROOT / "scripts/ci/ffmpeg-shared-series.sh"
 CONSUMER_LIB = ROOT / "scripts/ci/upstream-consumer-lib.sh"
 CONSUMER_SCORES = ROOT / "scripts/ci/upstream_consumer_scores.py"
+CHECK_WARNINGS = ROOT / "scripts/ci/check-ffmpeg-build-warnings.sh"
 SCORE = (
     '{{"frames": [{{"frameNum": 0, "metrics": {{"vmaf": {value}}}}}], '
     '"pooled_metrics": {{"vmaf": {{"mean": {value}}}}}}}\n'
@@ -109,7 +110,13 @@ class SmokeSafety(unittest.TestCase):
         shutil.copy2(SMOKE, self.script)
         helper_dir = self.project / "scripts/ci"
         helper_dir.mkdir(parents=True)
-        for helper in (TAG_CHECKOUT, CONSUMER_LIB, CONSUMER_SCORES, SHARED_SERIES):
+        for helper in (
+            TAG_CHECKOUT,
+            CONSUMER_LIB,
+            CONSUMER_SCORES,
+            SHARED_SERIES,
+            CHECK_WARNINGS,
+        ):
             shutil.copy2(helper, helper_dir / helper.name)
         testdata = self.project / "testdata"
         testdata.mkdir()

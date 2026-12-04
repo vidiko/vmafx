@@ -287,6 +287,7 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 COPY ffmpeg-patches/ /src/ffmpeg-patches/
 COPY scripts/ci/checkout-annotated-tag.sh /usr/local/bin/checkout-annotated-tag
+COPY --chmod=0755 scripts/ci/check-ffmpeg-build-warnings.sh /usr/local/bin/check-ffmpeg-build-warnings.sh
 COPY build-config.env scripts/ci/ffmpeg-shared-series.sh /src/ffmpeg-shared/
 
 RUN checkout-annotated-tag "${FFMPEG_REMOTE}" "${FFMPEG_TAG}" /src/ffmpeg
@@ -331,9 +332,16 @@ RUN multiarch="$(gcc -print-multiarch)" \
         echo "FATAL: derived no patched-file list; the warning gate would pass vacuously" >&2; \
         exit 1; \
     fi \
-    && if grep -Ei '(^|[[:space:]])warning([[:space:]#:])' /tmp/ffmpeg-build.log \
-        | grep -Ff /tmp/ffmpeg-patched-files.txt; then \
-        echo "FATAL: a file this fork patches emitted compiler warnings" >&2; \
+    && if bash /usr/local/bin/check-ffmpeg-build-warnings.sh \
+        /tmp/ffmpeg-build.log /tmp/ffmpeg-patched-files.txt; then \
+        :; \
+    else \
+        status=$?; \
+        if [ "$status" -eq 1 ]; then \
+            echo "FATAL: a file this fork patches emitted compiler warnings" >&2; \
+        else \
+            echo "FATAL: the warning scan failed to read the build log or patched-file list" >&2; \
+        fi; \
         exit 1; \
     fi \
     && rm /tmp/ffmpeg-build.log \

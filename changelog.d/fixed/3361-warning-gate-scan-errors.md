@@ -1,0 +1,1 @@
+- **CI:** every FFmpeg build warning gate now calls `scripts/ci/check-ffmpeg-build-warnings.sh`, which returns 0 for a clean log, 1 for warnings and 2 for a scan error. A missing build log, a missing or empty patched-file list and a failed filter all fail the gate instead of reading as a clean build (issue 3361).
