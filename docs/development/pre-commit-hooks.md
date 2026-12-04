@@ -876,10 +876,11 @@ signing provenance, licence records, source offers and dated state ledger rows
 that name pre-move images. Inline exceptions use the marker defined as
 `INLINE_MARKER` in `scripts/ci/check-old-org-refs.py`. The scanner honours
 that marker only in the paths listed by `MARKER_RULE` in the same module,
-still through 2026-11-30, and refuses it anywhere else.
+still through 2026-12-11, and refuses it anywhere else.
 
-Four MEL category C exceptions were entered on 2026-11-20 and expire on
-2026-11-30. After expiry their references are reported with the reason:
+Four MEL category C exceptions were entered on 2026-11-20 and renewed on
+2026-12-01; they expire on 2026-12-11. Revisit them when the vidiko image tags
+publish. After expiry their references are reported with the reason:
 
 - Vendored Pelorus files and its interoperability guide: update banners when Pelorus is re-vendored from vidiko/pelorus.
 - `FFMPEG_FIX_SERIES_REPO` in `build-config.env`: the signed ffmpeg-patches v0.7.0 workflow identity changes with the next series release.
