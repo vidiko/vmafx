@@ -767,13 +767,19 @@ class _WindowsJob:
     def contain(cls, pid: int) -> _WindowsJob:
         """Assign the suspended child `pid` to a new job, then resume it.
 
-        On any failure the job is terminated when the child already joined it, then closed.
+        On any failure the job is terminated when the child already joined it, then closed. The raw
+        handle is closed directly when the failure comes before the wrapper owns it.
         """
         kernel32 = _kernel32()
         handle = kernel32.CreateJobObjectW(None, None)
         if not handle:
             raise _windows_error("CreateJobObjectW")
-        job = cls(kernel32, handle)
+        try:
+            job = cls(kernel32, handle)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                _close_handle(kernel32, handle)
+            raise
         assigned = False
         try:
             job._assign(pid)
@@ -998,6 +1004,7 @@ async def _terminate_windows_child(process: _ChildProcess) -> None:
     The job reaches descendants after the direct child exited; ``taskkill /T`` only finds a tree
     whose root still runs. A failed job termination raises ``RuntimeError`` chained to the Windows
     error after the tree kill and reap, because a dead leader proves nothing about descendants.
+    After a timeout or an output limit that error becomes the cause of the limit exception.
     """
     transport = process.transport
     job = process.windows_job
@@ -1091,17 +1098,14 @@ async def _cleanup_process(
 
 
 async def _drain_after_deferrals(process: _ChildProcess, future: asyncio.Future[None]) -> None:
-    """Stop the tree (process group on POSIX, job on Windows), then wait for ``future``.
+    """Wait for ``future`` without sending a signal of its own.
 
-    The wait is bounded by ``_CLEANUP_DRAIN_SECONDS`` only, so repeated cancellation cannot
-    shorten it, and it never cancels ``future``. Raise ``RuntimeError`` when it is still pending;
-    otherwise surface what the cleanup raised.
+    ``future`` owns any TERM-then-KILL escalation (the job on Windows) and the pipe close, and
+    ends within ``_CLEANUP_DRAIN_SECONDS``. A signal sent here could reach a reused group id once
+    termination returned. The wait is bounded by ``_CLEANUP_DRAIN_SECONDS`` only, so repeated
+    cancellation cannot shorten it, and it never cancels ``future``. Raise ``RuntimeError`` when
+    it is still pending; otherwise surface what the cleanup raised.
     """
-    if sys.platform != "win32":
-        with contextlib.suppress(ValueError, ProcessLookupError):
-            signal_process_group(process.transport.get_pid(), signal.SIGKILL)
-    elif process.windows_job is not None:
-        process.windows_job.terminate()
     loop = asyncio.get_running_loop()
     deadline = loop.time() + _CLEANUP_DRAIN_SECONDS
     while not future.done():
@@ -1121,9 +1125,9 @@ async def _shield_deferring_cancellation(
 ) -> asyncio.CancelledError | None:
     """Await ``future`` while deferring repeated caller cancellation.
 
-    Return the last recorded cancellation, or ``None``. When the deferrals run out it stops the
-    tree (process group on POSIX, job on Windows) and then waits a bounded time for the future,
-    so the cancellation it returns never outruns the reap.
+    Return the last recorded cancellation, or ``None``. When the deferrals run out it waits a
+    bounded time for the future, which owns the termination, so the cancellation it returns never
+    outruns the reap.
     """
     cancellation: asyncio.CancelledError | None = None
     for _ in range(_MAX_CLEANUP_CANCELLATIONS):
@@ -1157,11 +1161,28 @@ async def _await_cleanup(
         raise cancellation
 
 
+async def _cleanup_after_limit(
+    process: _ChildProcess, tasks: Sequence[asyncio.Task[Any]], *, finished: bool, limited: bool
+) -> RuntimeError | None:
+    """Run the cleanup; return its ``RuntimeError`` when a timeout or output limit ended the run.
+
+    The caller chains that error to the limit exception, so a failed job or reap neither replaces
+    the timeout nor drops the partial output. Without a limit the error propagates.
+    """
+    try:
+        await _await_cleanup(process, tasks, finished=finished)
+    except RuntimeError as exc:
+        if not limited:
+            raise
+        return exc
+    return None
+
+
 async def _supervise(
     process: _ChildProcess,
     configuration: _RunConfiguration,
     settings: _RunSettings,
-) -> tuple[bytes | None, bytes | None, bool, bool]:
+) -> tuple[bytes | None, bytes | None, bool, bool, RuntimeError | None]:
     """Capture output and close the child transport on every exit path."""
     timeout_seconds = settings.timeout_seconds
     stdout_bytes = bytearray()
@@ -1179,6 +1200,7 @@ async def _supervise(
     timed_out = False
     overflowed = False
     finished = False
+    cleanup_error: RuntimeError | None = None
     try:
         await asyncio.wait_for(asyncio.gather(*tasks), timeout=timeout_seconds)
         finished = True
@@ -1187,20 +1209,22 @@ async def _supervise(
     except _CaptureOverflow:
         overflowed = True
     finally:
-        await _await_cleanup(process, tasks, finished=finished)
+        cleanup_error = await _cleanup_after_limit(
+            process, tasks, finished=finished, limited=timed_out or overflowed
+        )
     stdout = bytes(stdout_bytes) if configuration.capture_stdout else None
     stderr = bytes(stderr_bytes) if configuration.capture_stderr else None
-    return stdout, stderr, timed_out, overflowed
+    return stdout, stderr, timed_out, overflowed, cleanup_error
 
 
 def _finalize_result(
     command: tuple[str, ...],
     returncode: int | None,
     configuration: _RunConfiguration,
-    captured: tuple[bytes | None, bytes | None, bool, bool],
+    captured: tuple[bytes | None, bytes | None, bool, bool, RuntimeError | None],
     settings: _RunSettings,
 ) -> CommandResult:
-    stdout, stderr, timed_out, overflowed = captured
+    stdout, stderr, timed_out, overflowed, cleanup_error = captured
     text, errors, check = settings.text, settings.errors, settings.check
     timeout_seconds, max_output_bytes = settings.timeout_seconds, settings.max_output_bytes
     decoded_stdout = _decode(
@@ -1216,9 +1240,13 @@ def _finalize_result(
         errors=errors,
     )
     if timed_out:
-        raise CommandTimedOut(command, timeout_seconds, decoded_stdout, decoded_stderr)
+        raise CommandTimedOut(
+            command, timeout_seconds, decoded_stdout, decoded_stderr
+        ) from cleanup_error
     if overflowed:
-        raise CommandOutputLimitExceeded(command, max_output_bytes, decoded_stdout, decoded_stderr)
+        raise CommandOutputLimitExceeded(
+            command, max_output_bytes, decoded_stdout, decoded_stderr
+        ) from cleanup_error
     assert returncode is not None
     result: CommandResult
     if text:

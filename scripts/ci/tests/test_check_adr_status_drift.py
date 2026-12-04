@@ -131,6 +131,13 @@ class StatusDriftTests(unittest.TestCase):
         self.commit(f"fix(cuda): do the thing ({ref(5)}) (#6)", 13.9)
         self.assertEqual(self.run_drift(), [4])
 
+    def test_log_subjects_are_read_as_utf8_under_another_output_encoding(self) -> None:
+        """Read a non-ASCII subject when i18n.logOutputEncoding names another encoding."""
+        self.git("config", "i18n.logOutputEncoding", "ISO-8859-1")
+        self.adr(10, "Proposed")
+        self.commit(f"fix(x): caf\u00e9 ({ref(10)}) (#5)", 30)
+        self.assertEqual(self.run_drift(), [10])
+
     def test_docs_commit_does_not_count(self) -> None:
         self.adr(6, "Proposed")
         self.commit(f"docs(adr): record {ref(6)} (#5)", 30)

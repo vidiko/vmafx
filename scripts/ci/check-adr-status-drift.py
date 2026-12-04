@@ -148,7 +148,7 @@ def implementing_citations(
 ) -> dict[int, list[tuple[str, str]]]:
     """Map ADR number to (short sha, subject) of old implementing commits citing it."""
     require_full_history(repo)
-    out = run_git(repo, "log", ref, "--format=%h%x01%ct%x01%s")
+    out = run_git(repo, "log", ref, "--encoding=UTF-8", "--format=%h%x01%ct%x01%s")
     cites: dict[int, list[tuple[str, str]]] = {}
     for row in out.splitlines():
         sha, stamp, subject = row.split("\x01", 2)

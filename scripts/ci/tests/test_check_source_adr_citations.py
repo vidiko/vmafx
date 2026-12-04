@@ -271,24 +271,21 @@ class SourceAdrCitationTests(unittest.TestCase):
     def run_git(self, *args: str) -> str:
         """Run fixture Git operations for scripts/ci/check-source-adr-citations.py.
 
-        Executes Git in disposable fixture repositories.
+        Executes Git in disposable fixture repositories through the bounded runner, so a
+        stalled or runaway operation ends at the timeout or the output ceiling.
         """
-        return subprocess.run(  # noqa: S603 -- fixed Git binary in a disposable fixture
-            [
-                GIT,
-                "-c",
-                "core.hooksPath=/dev/null",
-                "-c",
-                "commit.gpgsign=false",
-                *args,
-            ],
+        result = run_command(
+            [GIT, "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", *args],
+            allowed_executables=(GIT,),
             cwd=self.repo,
-            check=True,
             env=fixture_git_env(),
+            capture_output=True,
             text=True,
-            stdout=subprocess.PIPE,
-            timeout=GIT_TIMEOUT_S,
-        ).stdout.strip()
+            encoding="utf-8",
+            check=True,
+            timeout_seconds=GIT_TIMEOUT_S,
+        )
+        return result.stdout.strip()
 
     def write(self, relative: str, body: str) -> None:
         path = self.repo / relative

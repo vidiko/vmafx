@@ -18,7 +18,7 @@ import tempfile
 import time
 import unittest
 import warnings
-from collections.abc import Iterator, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -43,6 +43,7 @@ from scripts.lib.safe_subprocess import (
 PYTHON = str(Path(sys.executable).resolve(strict=True))
 ALLOW_PYTHON = (PYTHON,)
 STREAM_PAUSE_BYTES = 2 * 65_536 + 1  # asyncio pauses above twice its default reader limit.
+STDIN_PAYLOAD_BYTES = 4 * 1_048_576  # above the 1 MiB pipe-max-size an unprivileged process gets
 _LIMIT_PROBE = safe_subprocess._MAX_CLEANUP_CANCELLATIONS + 1  # one cancellation past the limit.
 
 
@@ -441,6 +442,45 @@ class WindowsProcessProbeTests(unittest.TestCase):
         self.assertEqual(stub.calls, ["open 4242"])
 
 
+def _observed_write_input(
+    observed: list[str],
+) -> Callable[[asyncio.StreamWriter, bytes], Awaitable[None]]:
+    """Wrap ``_write_input`` so drain() returns below its limit; record what the write waits on.
+
+    The write buffer limit sits above the payload, so drain() returns with bytes still buffered
+    whatever the pipe capacity, and only the wait for the pipe close can hold the run.
+    """
+    write_input = safe_subprocess._write_input
+
+    async def observed_write_input(writer: asyncio.StreamWriter, data: bytes) -> None:
+        """Raise the buffer limit above `data`, then record the drain and the close wait."""
+        transport = writer.transport
+        transport.set_write_buffer_limits(high=2 * len(data))
+        drain, wait_closed = writer.drain, writer.wait_closed
+
+        async def recorded_drain() -> None:
+            """Drain, then record whether bytes are still buffered."""
+            await drain()
+            buffered = transport.get_write_buffer_size() > 0
+            observed.append(f"drain returned, bytes buffered: {buffered}")
+
+        async def recorded_wait_closed() -> None:
+            """Wait for the pipe close and record its cancellation."""
+            try:
+                await wait_closed()
+            except asyncio.CancelledError:
+                observed.append("close wait cancelled")
+                raise
+
+        with (
+            mock.patch.object(writer, "drain", recorded_drain),
+            mock.patch.object(writer, "wait_closed", recorded_wait_closed),
+        ):
+            await write_input(writer, data)
+
+    return observed_write_input
+
+
 class SafeSubprocessTests(unittest.TestCase):
     def python(self, source: str, **kwargs: Any) -> CommandResult:
         return cast(
@@ -514,9 +554,57 @@ class SafeSubprocessTests(unittest.TestCase):
             )
         self.assertEqual(sorted(bare_timeouts), [], "bare TimeoutError handlers by line")
 
+    def run_with_failing_termination(
+        self, source: str, expected: type[Exception], **kwargs: Any
+    ) -> Exception:
+        """Run `source` while every group termination ends the child, then fails like a job.
+
+        Return the raised `expected` exception; its cause must be that termination failure.
+        """
+        job_error = OSError(errno.EACCES, "TerminateJobObject failed")
+        terminate = safe_subprocess._terminate_process_group
+
+        async def failing_termination(process: Any) -> None:
+            """End the child for real, then report a failed job termination."""
+            await terminate(process)
+            raise RuntimeError("unable to end the job of the child") from job_error
+
+        with (
+            mock.patch.object(safe_subprocess, "_terminate_process_group", failing_termination),
+            self.assertRaises(expected) as raised,
+        ):
+            self.python(source, capture_output=True, text=True, **kwargs)
+        cause = raised.exception.__cause__
+        self.assertIsInstance(cause, RuntimeError)
+        assert cause is not None
+        self.assertIs(cause.__cause__, job_error)
+        return raised.exception
+
+    def test_failed_termination_after_timeout_keeps_the_timeout_and_output(self) -> None:
+        """A failed job or reap after a timeout is the cause of ``CommandTimedOut``."""
+        raised = self.run_with_failing_termination(
+            "import sys, time; sys.stdout.write('partial'); sys.stdout.flush(); time.sleep(30)",
+            CommandTimedOut,
+            timeout_seconds=2,
+        )
+        assert isinstance(raised, CommandTimedOut)
+        self.assertEqual(raised.stdout, "partial")
+
+    def test_failed_termination_after_output_limit_keeps_the_limit(self) -> None:
+        """A failed job or reap after an output overflow is the cause of the limit exception."""
+        raised = self.run_with_failing_termination(
+            "import sys, time; sys.stdout.write('x' * 64); sys.stdout.flush(); time.sleep(30)",
+            CommandOutputLimitExceeded,
+            max_output_bytes=16,
+            timeout_seconds=20,
+        )
+        assert isinstance(raised, CommandOutputLimitExceeded)
+        self.assertEqual(raised.stdout, "x" * 16)
+
     @unittest.skipUnless(os.name == "posix", "process-group assertion requires POSIX signals")
     def test_timeout_waits_for_stdin_held_by_descendant(self) -> None:
-        """Time out if a descendant holds unread stdin after the direct child exits."""
+        """Time out while a descendant holds unread stdin after the direct child exits."""
+        observed: list[str] = []
         with tempfile.TemporaryDirectory() as temporary:
             pid_file = Path(temporary) / "processes.pid"
             source = (
@@ -526,14 +614,21 @@ class SafeSubprocessTests(unittest.TestCase):
                 f"pathlib.Path({str(pid_file)!r}).write_text(f'{{os.getpid()}} {{child.pid}}')"
             )
             try:
-                # With a 64 KiB pipe, drain() returns with 32 KiB still buffered.
-                with self.assertRaises(CommandTimedOut):
+                with (
+                    mock.patch.object(
+                        safe_subprocess, "_write_input", _observed_write_input(observed)
+                    ),
+                    self.assertRaises(CommandTimedOut),
+                ):
                     self.python(
                         source,
                         capture_output=False,
-                        input_data=b"x" * (96 * 1024),
+                        input_data=b"x" * STDIN_PAYLOAD_BYTES,
                         timeout_seconds=2,
                     )
+                self.assertEqual(
+                    observed, ["drain returned, bytes buffered: True", "close wait cancelled"]
+                )
                 _, child_pid = map(int, pid_file.read_text().split())
                 for _ in range(100):
                     if _process_stopped(child_pid):
@@ -999,8 +1094,13 @@ class SafeSubprocessAsyncTests(unittest.IsolatedAsyncioTestCase):
         await self._assert_drain_outlasts(2 * _LIMIT_PROBE)
 
     async def _assert_drain_outlasts(self, cancellations: int) -> None:
-        """Cancel `cancellations` times during the close; the cleanup still finishes first."""
+        """Cancel `cancellations` times during the close; the cleanup still finishes first.
+
+        The drain sends no signal and ends no job of its own: escalation stays in the termination
+        coroutine, so a group id reused after it returned is never signalled.
+        """
         stub = _StubProcessGroupChild()
+        stub.windows_job = _StubWindowsJob(stub, result=True)
         signals: list[tuple[object, int]] = []
 
         async def terminate(process: Any) -> None:
@@ -1027,12 +1127,28 @@ class SafeSubprocessAsyncTests(unittest.IsolatedAsyncioTestCase):
                 "cancellation propagated",
             ],
         )
-        expected_signals: list[tuple[object, int]]
-        if sys.platform == "win32":
-            expected_signals = []
-        else:
-            expected_signals = [(4242, signal.SIGKILL)]
-        self.assertEqual(signals, expected_signals)
+        self.assertEqual(signals, [])
+
+    async def test_cleanup_error_is_returned_only_after_a_limit(self) -> None:
+        """Return a cleanup ``RuntimeError`` after a timeout or output limit; raise it otherwise."""
+        failure = RuntimeError("unable to end the job of process 4242")
+
+        async def failing_cleanup(process: Any, tasks: Any, *, finished: bool) -> None:
+            """Fail the cleanup the way a failed job termination does."""
+            raise failure
+
+        stub = cast(Any, _StubProcessGroupChild())
+        with mock.patch.object(safe_subprocess, "_await_cleanup", failing_cleanup):
+            returned = await safe_subprocess._cleanup_after_limit(
+                stub, [], finished=False, limited=True
+            )
+            self.assertIs(returned, failure)
+            for finished in (True, False):
+                with self.subTest(finished=finished), self.assertRaises(RuntimeError) as raised:
+                    await safe_subprocess._cleanup_after_limit(
+                        stub, [], finished=finished, limited=False
+                    )
+                self.assertIs(raised.exception, failure)
 
     @unittest.skipUnless(os.name == "posix", "process-group assertion requires POSIX signals")
     async def test_cancellation_limit_reaps_leader_before_propagating(self) -> None:
@@ -1643,6 +1759,17 @@ class WindowsSpawnContainmentTests(unittest.TestCase):
         self.contain_with(
             stub, assign=mock.Mock(side_effect=MemoryError()), resume=mock.Mock(return_value=1)
         )
+        self.assertEqual(stub.calls, ["create", "close 7"])
+
+    def test_contain_closes_raw_handle_when_wrapper_construction_fails(self) -> None:
+        """Assert that a failure before the wrapper owns the job still closes its raw handle."""
+        stub = _StubJobKernel32()
+        with (
+            mock.patch.object(safe_subprocess, "_kernel32", return_value=stub),
+            mock.patch.object(safe_subprocess._WindowsJob, "__init__", side_effect=MemoryError()),
+            self.assertRaises(MemoryError),
+        ):
+            safe_subprocess._WindowsJob.contain(4242)
         self.assertEqual(stub.calls, ["create", "close 7"])
 
     def test_windows_child_starts_suspended_in_new_group(self) -> None:
