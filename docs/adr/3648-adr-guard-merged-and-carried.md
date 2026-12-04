@@ -28,10 +28,8 @@ phase 1 read only the base, and phase 2 compared only with other pull requests.
 ## Decision
 
 When the checked head contains an open pull request's head, phase 2 passes
-each ADR file of that pull request that the checked head still holds as a file
-(a blob entry at that path), because that file is part of the checked pull
-request. A directory at that path counts as a removal.
-An ADR file of that pull request
+each ADR file of that pull request that the checked head still holds, because
+that file is part of the checked pull request. An ADR file of that pull request
 that the checked head removed still counts: the merge queue squashes, so if
 that pull request lands first, its file stays on master next to the checked
 pull request's ADR with the same number. Phase 2 also passes an ADR file that
