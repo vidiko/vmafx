@@ -14,6 +14,7 @@ import (
 	"github.com/golusoris/golusoris/core/clikit"
 	"github.com/spf13/cobra"
 
+	"github.com/VMAFx/vmafx/pkg/encodeprofile"
 	"github.com/VMAFx/vmafx/pkg/predictor"
 	"github.com/VMAFx/vmafx/pkg/tune/auto"
 	"github.com/VMAFx/vmafx/pkg/tune/executor"
@@ -230,6 +231,11 @@ func writePlan(path, rendered string) error {
 // score is an error; a run with no cells to execute is a success.
 func executePlan(ctx context.Context, d deps, flags *autoFlags, plan auto.Plan) error {
 	params := executor.DefaultParams(flags.runsDir)
+	sourceIsContainer, err := encodeprofile.InferSourceIsContainer(flags.src, "auto")
+	if err != nil {
+		return fmt.Errorf("resolve source kind: %w", err)
+	}
+	params.SourceIsContainer = sourceIsContainer
 	params.ExecuteAll = flags.executeAll
 	params.Log = d.Log
 

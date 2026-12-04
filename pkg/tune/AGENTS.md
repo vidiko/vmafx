@@ -115,6 +115,14 @@ never re-grow shadows on rebase.
     index 0, preset `medium`; JSONL records both `null` (Python behaviour).
     Emitting keys changes row shape, requires note in `docs/`.
 
+14. **Container inputs decoded before scoring** (`executor/executor.go`
+    `decodeReferenceForScore`, `scorePlanCell`). `Params.SourceIsContainer`
+    decides whether the reference is decoded; a raw reference is passed
+    through unchanged even when its suffix looks like a container. Each
+    encoded cell is decoded unconditionally because `cellToEncodeRequest`
+    always writes a `.mkv` container. Decode through `scorecli.DecodeCommand`
+    and `Params.DecodeRunner`; never hand a container path to `RunScore`.
+
 ## Regenerating the parity fixtures
 
 Fixtures `testdata/python_*.json` and ADR-1137 moved fixtures
