@@ -9,12 +9,14 @@ import asyncio
 import contextlib
 import ctypes
 import errno
+import gc
 import os
 import signal
 import sys
 import tempfile
 import time
 import unittest
+import warnings
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 from types import SimpleNamespace
@@ -39,6 +41,48 @@ from scripts.lib.safe_subprocess import (
 
 PYTHON = str(Path(sys.executable).resolve(strict=True))
 ALLOW_PYTHON = (PYTHON,)
+STREAM_PAUSE_BYTES = 2 * 65_536 + 1  # asyncio pauses above twice its default reader limit.
+
+
+@contextlib.contextmanager
+def _hold_capture(*, release_on_pause: bool) -> Iterator[asyncio.Event]:
+    """Let the stream hit backpressure before the capture task can consume it."""
+    paused = asyncio.Event()
+    blocked = asyncio.Event()
+    feed_data = asyncio.StreamReader.feed_data
+    read_bounded = safe_subprocess._read_bounded
+    received = 0
+
+    def count_data(reader: asyncio.StreamReader, data: bytes) -> None:
+        """Signal after stdout has filled the reader buffer."""
+        nonlocal received
+        feed_data(reader, data)
+        received += len(data)
+        if received >= STREAM_PAUSE_BYTES:
+            paused.set()
+
+    async def hold(reader: asyncio.StreamReader, *args: Any) -> None:
+        """Resume the original reader at backpressure or keep it blocked until timeout."""
+        await (paused if release_on_pause else blocked).wait()
+        await read_bounded(reader, *args)
+
+    with (
+        mock.patch.object(asyncio.StreamReader, "feed_data", count_data),
+        mock.patch.object(safe_subprocess, "_read_bounded", hold),
+    ):
+        yield paused
+
+
+@contextlib.contextmanager
+def _capture_unraisable() -> Iterator[mock.Mock]:
+    """Turn resource warnings into hook calls and collect while the hook is installed."""
+    gc.collect()
+    with warnings.catch_warnings(), mock.patch.object(sys, "unraisablehook") as hook:
+        warnings.simplefilter("error", ResourceWarning)
+        try:
+            yield hook
+        finally:
+            gc.collect()
 
 
 class SafeSubprocessTests(unittest.TestCase):
@@ -278,6 +322,87 @@ class SafeSubprocessTests(unittest.TestCase):
         assert captured is not None
         self.assertEqual(len(captured), 1024)
 
+    def test_capture_overflow_closes_paused_pipe(self) -> None:
+        """Close a paused reader after overflow while retaining exactly the allowed prefix."""
+        with (
+            _hold_capture(release_on_pause=True) as paused,
+            _capture_unraisable() as hook,
+            self.assertRaises(CommandOutputLimitExceeded) as raised,
+        ):
+            self.python(
+                "import sys, time; sys.stdout.buffer.write(b'x' * 1048576); time.sleep(30)",
+                capture_output=True,
+                max_output_bytes=1024,
+                timeout_seconds=5,
+            )
+        self.assertTrue(paused.is_set())
+        self.assertEqual(raised.exception.stdout, b"x" * 1024)
+        self.assertEqual(raised.exception.stderr, b"")
+        hook.assert_not_called()
+
+    def test_timeout_closes_paused_pipe(self) -> None:
+        """Close a paused reader when the child has written past backpressure and sleeps."""
+        with (
+            _hold_capture(release_on_pause=False) as paused,
+            _capture_unraisable() as hook,
+            self.assertRaises(CommandTimedOut) as raised,
+        ):
+            self.python(
+                "import sys, time; "
+                f"sys.stdout.buffer.write(b'x' * {STREAM_PAUSE_BYTES}); "
+                "sys.stdout.flush(); time.sleep(30)",
+                capture_output=True,
+                timeout_seconds=1,
+            )
+        self.assertTrue(paused.is_set())
+        self.assertEqual(raised.exception.stdout, b"")
+        hook.assert_not_called()
+
+    @unittest.skipUnless(os.name == "posix", "escaping the process group requires POSIX sessions")
+    def test_timeout_closes_pipes_held_by_escaped_descendant(self) -> None:
+        """Return promptly and close both read ends while an escaped process holds them open."""
+        with tempfile.TemporaryDirectory() as temporary:
+            release = Path(temporary) / "release"
+            result = Path(temporary) / "closed"
+            pending = result.with_suffix(".pending")
+            descendant = (
+                "import os, pathlib, time\n"
+                f"release = pathlib.Path({str(release)!r})\n"
+                "for _ in range(1500):\n"
+                "    if release.exists():\n"
+                "        break\n"
+                "    time.sleep(0.01)\n"
+                "else:\n"
+                "    raise SystemExit(1)\n"
+                "closed = []\n"
+                "for fd in (1, 2):\n"
+                "    try:\n"
+                "        os.write(fd, b'x')\n"
+                "    except BrokenPipeError:\n"
+                "        closed.append(str(fd))\n"
+                f"pending = pathlib.Path({str(pending)!r})\n"
+                "pending.write_text(' '.join(closed))\n"
+                f"pending.replace({str(result)!r})\n"
+            )
+            source = (
+                "import subprocess, sys, time; "
+                f"subprocess.Popen([sys.executable, '-c', {descendant!r}], start_new_session=True); "
+                "print('escaped', flush=True); time.sleep(30)"
+            )
+            started = time.monotonic()
+            try:
+                with self.assertRaises(CommandTimedOut) as raised:
+                    self.python(source, capture_output=True, timeout_seconds=1)
+                self.assertLess(time.monotonic() - started, 10)
+                self.assertEqual(raised.exception.stdout, b"escaped\n")
+            finally:
+                release.touch()
+                deadline = time.monotonic() + 3
+                while not result.exists() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+            self.assertTrue(result.exists(), "escaped descendant did not report pipe state")
+            self.assertEqual(result.read_text(), "1 2")
+
     def test_timeout_terminates_the_child_and_returns_partial_output(self) -> None:
         started = time.monotonic()
         with self.assertRaises(CommandTimedOut) as raised:
@@ -444,23 +569,28 @@ class _StubTaskkillProcess:
 class _StubProcessGroupChild:
     def __init__(self, pid: int = 4242) -> None:
         """Record the child PID and initialize call order tracking."""
-        self.pid = pid
-        self.returncode: int | None = None
+        self.transport = self
+        self.exited = asyncio.Event()
+        self._pid = pid
         self.call_order: list[str] = []
+
+    def get_pid(self) -> int:
+        """Return the process ID reported by the subprocess transport."""
+        return self._pid
+
+    def get_returncode(self) -> int | None:
+        """Report an exit status once the process has terminated."""
+        return 1 if self.exited.is_set() else None
 
     def terminate(self) -> None:
         """Record terminate invocation in call order."""
         self.call_order.append("terminate")
+        self.exited.set()
 
     def kill(self) -> None:
         """Record kill invocation in call order."""
         self.call_order.append("kill")
-
-    async def wait(self) -> int:
-        """Record wait invocation and set returncode."""
-        self.returncode = 1
-        self.call_order.append("wait")
-        return 1
+        self.exited.set()
 
 
 class WindowsTreeTerminationTests(unittest.TestCase):

@@ -30,7 +30,7 @@ from collections import deque
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO, Any, Literal, overload
+from typing import IO, Any, Literal, cast, overload
 
 if sys.platform.startswith("linux") or sys.platform == "darwin":
     import fcntl
@@ -654,6 +654,73 @@ async def _read_bounded(
         budget.retain(chunk, destination)
 
 
+class _ChildProcess(asyncio.SubprocessProtocol):
+    """Keep the pipe transports available while retaining stream-based capture."""
+
+    def __init__(self) -> None:
+        """Prepare the stream adapters and subprocess lifecycle events."""
+        self.transport: asyncio.SubprocessTransport
+        self.stdin: asyncio.StreamWriter | None = None
+        self.output: dict[int, asyncio.StreamReader] = {}
+        self.streams: dict[int, asyncio.StreamReaderProtocol] = {}
+        self.exited = asyncio.Event()
+        self.closed = asyncio.Event()
+
+    def connection_made(self, transport: asyncio.BaseTransport) -> None:
+        """Attach stream adapters to the pipes the subprocess transport opened."""
+        self.transport = cast(asyncio.SubprocessTransport, transport)
+        loop = asyncio.get_running_loop()
+        for fd in (0, 1, 2):
+            pipe = self.transport.get_pipe_transport(fd)
+            if pipe is None:
+                continue
+            reader = asyncio.StreamReader()
+            stream = self.streams[fd] = asyncio.StreamReaderProtocol(reader)
+            stream.connection_made(pipe)
+            if fd == 0:
+                self.stdin = asyncio.StreamWriter(
+                    cast(asyncio.WriteTransport, pipe), stream, reader, loop
+                )
+            else:
+                self.output[fd] = reader
+
+    def pipe_data_received(self, fd: int, data: bytes) -> None:
+        """Feed the corresponding output reader, including its flow control."""
+        self.streams[fd].data_received(data)
+
+    def pipe_connection_lost(self, fd: int, exc: Exception | None) -> None:
+        """Deliver EOF or a pipe error to its stream adapter."""
+        self.streams[fd].connection_lost(exc)
+
+    def pause_writing(self) -> None:
+        """Apply stdin backpressure to the writer's drain waiter."""
+        self.streams[0].pause_writing()
+
+    def resume_writing(self) -> None:
+        """Allow the stdin writer to finish draining."""
+        self.streams[0].resume_writing()
+
+    def process_exited(self) -> None:
+        """Record child exit independently of any inherited pipe ends."""
+        self.exited.set()
+
+    def connection_lost(self, exc: Exception | None) -> None:
+        """Record completion after the child exits and all pipes disconnect."""
+        self.closed.set()
+
+    async def close(self, *, discard_input: bool) -> None:
+        """Close pipes locally, even when an escaped descendant holds them open."""
+        if discard_input and self.stdin is not None:
+            pipe = self.stdin.transport
+            # A graceful close would wait for an inherited read end to accept this buffer.
+            if pipe.get_write_buffer_size():
+                pipe.abort()
+        self.transport.close()
+        if discard_input:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self.closed.wait(), timeout=TERMINATION_GRACE_SECONDS)
+
+
 async def _write_input(writer: asyncio.StreamWriter, data: bytes) -> None:
     """Close child input after writing, tolerating a child that closes its pipe early."""
     try:
@@ -717,33 +784,34 @@ def terminate_windows_process_tree(pid: int) -> bool:
     return asyncio.run(_terminate_windows_process_tree(pid))
 
 
-async def _terminate_process_group(process: asyncio.subprocess.Process) -> None:
+async def _terminate_process_group(process: _ChildProcess) -> None:
     """End the child's process group on POSIX, and on Windows end the process tree first, then
     terminate, kill and reap the direct child.
     """
     if os.name == "posix":
         await _terminate_posix_process_group(process)
         return
-    if process.returncode is not None:
+    transport = process.transport
+    if transport.get_returncode() is not None:
         return
-    await _terminate_windows_process_tree(process.pid)
+    await _terminate_windows_process_tree(transport.get_pid())
     try:
-        process.terminate()
+        transport.terminate()
     except ProcessLookupError:
         return
     try:
-        await asyncio.wait_for(process.wait(), timeout=TERMINATION_GRACE_SECONDS)
+        await asyncio.wait_for(process.exited.wait(), timeout=TERMINATION_GRACE_SECONDS)
         return
     except TimeoutError:
         pass
     try:
-        process.kill()
+        transport.kill()
     except ProcessLookupError:
         return
     try:
-        await asyncio.wait_for(process.wait(), timeout=TERMINATION_GRACE_SECONDS)
+        await asyncio.wait_for(process.exited.wait(), timeout=TERMINATION_GRACE_SECONDS)
     except TimeoutError as exc:
-        raise RuntimeError(f"unable to reap timed-out process {process.pid}") from exc
+        raise RuntimeError(f"unable to reap timed-out process {transport.get_pid()}") from exc
 
 
 def _posix_process_group_exists(group_id: int) -> bool:
@@ -779,63 +847,63 @@ def signal_process_group(group_id: object, selected_signal: int) -> bool:
     return True
 
 
-async def _terminate_posix_process_group(process: asyncio.subprocess.Process) -> None:
+async def _terminate_posix_process_group(process: _ChildProcess) -> None:
     """Terminate the whole session even when its original leader already exited."""
-    if not signal_process_group(process.pid, signal.SIGTERM):
+    pid = process.transport.get_pid()
+    if not signal_process_group(pid, signal.SIGTERM):
         return
 
     loop = asyncio.get_running_loop()
     deadline = loop.time() + TERMINATION_GRACE_SECONDS
-    while _posix_process_group_exists(process.pid) and loop.time() < deadline:
+    while _posix_process_group_exists(pid) and loop.time() < deadline:
         await asyncio.sleep(min(0.05, max(0.0, deadline - loop.time())))
-    if _posix_process_group_exists(process.pid):
-        signal_process_group(process.pid, signal.SIGKILL)
-    if process.returncode is None:
+    if _posix_process_group_exists(pid):
+        signal_process_group(pid, signal.SIGKILL)
+    if process.transport.get_returncode() is None:
         try:
-            await asyncio.wait_for(process.wait(), timeout=TERMINATION_GRACE_SECONDS)
+            await asyncio.wait_for(process.exited.wait(), timeout=TERMINATION_GRACE_SECONDS)
         except TimeoutError as exc:
-            raise RuntimeError(f"unable to reap timed-out process {process.pid}") from exc
+            raise RuntimeError(f"unable to reap timed-out process {pid}") from exc
 
 
 async def _supervise(
-    process: asyncio.subprocess.Process,
+    process: _ChildProcess,
     configuration: _RunConfiguration,
     settings: _RunSettings,
 ) -> tuple[bytes | None, bytes | None, bool, bool]:
+    """Capture output and close the child transport on every exit path."""
     timeout_seconds = settings.timeout_seconds
     stdout_bytes = bytearray()
     stderr_bytes = bytearray()
     budget = _CaptureBudget(settings.max_output_bytes)
-    tasks: list[asyncio.Task[Any]] = [asyncio.create_task(process.wait())]
+    tasks: list[asyncio.Task[Any]] = [asyncio.create_task(process.exited.wait())]
     if configuration.capture_stdout:
-        assert process.stdout is not None
-        tasks.append(asyncio.create_task(_read_bounded(process.stdout, stdout_bytes, budget)))
+        tasks.append(asyncio.create_task(_read_bounded(process.output[1], stdout_bytes, budget)))
     if configuration.capture_stderr:
-        assert process.stderr is not None
-        tasks.append(asyncio.create_task(_read_bounded(process.stderr, stderr_bytes, budget)))
+        tasks.append(asyncio.create_task(_read_bounded(process.output[2], stderr_bytes, budget)))
     if configuration.payload is not None:
         assert process.stdin is not None
         tasks.append(asyncio.create_task(_write_input(process.stdin, configuration.payload)))
 
     timed_out = False
     overflowed = False
-    cancellation: asyncio.CancelledError | None = None
+    finished = False
     try:
         await asyncio.wait_for(asyncio.gather(*tasks), timeout=timeout_seconds)
+        finished = True
     except TimeoutError:
         timed_out = True
     except _CaptureOverflow:
         overflowed = True
-    except asyncio.CancelledError as exc:
-        cancellation = exc
     finally:
-        if timed_out or overflowed or cancellation is not None:
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-            await _terminate_process_group(process)
-    if cancellation is not None:
-        raise cancellation
+        try:
+            if not finished:
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+                await _terminate_process_group(process)
+        finally:
+            await process.close(discard_input=not finished)
     stdout = bytes(stdout_bytes) if configuration.capture_stdout else None
     stderr = bytes(stderr_bytes) if configuration.capture_stderr else None
     return stdout, stderr, timed_out, overflowed
@@ -843,7 +911,7 @@ async def _supervise(
 
 def _finalize_result(
     command: tuple[str, ...],
-    process: asyncio.subprocess.Process,
+    returncode: int | None,
     configuration: _RunConfiguration,
     captured: tuple[bytes | None, bytes | None, bool, bool],
     settings: _RunSettings,
@@ -867,14 +935,14 @@ def _finalize_result(
         raise CommandTimedOut(command, timeout_seconds, decoded_stdout, decoded_stderr)
     if overflowed:
         raise CommandOutputLimitExceeded(command, max_output_bytes, decoded_stdout, decoded_stderr)
-    assert process.returncode is not None
+    assert returncode is not None
     result: CommandResult
     if text:
         assert decoded_stdout is None or isinstance(decoded_stdout, str)
         assert decoded_stderr is None or isinstance(decoded_stderr, str)
         result = TextCommandResult(
             command,
-            process.returncode,
+            returncode,
             decoded_stdout or "",
             decoded_stderr or "",
         )
@@ -883,7 +951,7 @@ def _finalize_result(
         assert decoded_stderr is None or isinstance(decoded_stderr, bytes)
         result = BinaryCommandResult(
             command,
-            process.returncode,
+            returncode,
             decoded_stdout or b"",
             decoded_stderr or b"",
         )
@@ -1000,14 +1068,17 @@ async def run_async(
     # Keep trusted launch links intact; untrusted chains launch the resolved file.
     # Preserve the caller's argv[0]: a multi-call program (the `vmafx` link to `vmaf`)
     # selects its mode from that name.
-    process = await asyncio.create_subprocess_exec(
+    _, process = await asyncio.get_running_loop().subprocess_exec(
+        _ChildProcess,
         _stringify(argv[0], label="argv[0]"),
         *command[1:],
         executable=command[0],
         **configuration.process_kwargs,
     )
     captured = await _supervise(process, configuration, settings)
-    return _finalize_result(command, process, configuration, captured, settings)
+    return _finalize_result(
+        command, process.transport.get_returncode(), configuration, captured, settings
+    )
 
 
 @overload
