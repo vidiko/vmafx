@@ -111,6 +111,33 @@ def _process_stopped(pid: int) -> bool:
     return _procfs_state(pid) in (None, "Z")
 
 
+def _clean_exit_child_source(pid_file: Path) -> str:
+    """Return a child program that starts a stdio-detached descendant, then exits 0.
+
+    The descendant shares the child's process group, publishes its pid in pid_file through an
+    atomic rename and sleeps 30 s. The child waits for pid_file, so the captured pipes reach end
+    of file and the run finishes cleanly while the descendant still runs.
+    """
+    descendant = (
+        "import os, pathlib, sys, time; "
+        "pids = pathlib.Path(sys.argv[1]); pending = pids.with_suffix('.pending'); "
+        "pending.write_text(str(os.getpid())); "
+        "pending.replace(pids); time.sleep(30)"
+    )
+    return "\n".join(
+        [
+            "import pathlib, subprocess, sys, time",
+            "devnull = subprocess.DEVNULL",
+            f"subprocess.Popen([sys.executable, '-c', {descendant!r}, {str(pid_file)!r}],",
+            "                 stdin=devnull, stdout=devnull, stderr=devnull)",
+            "for _ in range(1000):",
+            f"    if pathlib.Path({str(pid_file)!r}).exists():",
+            "        break",
+            "    time.sleep(0.01)",
+        ]
+    )
+
+
 class ProcessStateHelperTests(unittest.TestCase):
     """The procfs polling helpers count a process reaped during the stat read as gone."""
 
@@ -678,6 +705,57 @@ class SafeSubprocessAsyncTests(unittest.IsolatedAsyncioTestCase):
                     task.cancel()
                     with contextlib.suppress(asyncio.CancelledError):
                         await task
+
+    @unittest.skipUnless(os.name == "posix", "process-group assertion requires POSIX signals")
+    async def test_cancellation_after_clean_exit_terminates_descendants(self) -> None:
+        """End a stdio-detached descendant when cancellation lands after a clean child exit."""
+        with tempfile.TemporaryDirectory() as temporary:
+            pid_file = Path(temporary) / "descendant.pid"
+            source = _clean_exit_child_source(pid_file)
+            entered = asyncio.Event()
+            release = asyncio.Event()
+            recorded: list[bool] = []
+            original = safe_subprocess._cleanup_process
+
+            async def wrapper(process: Any, tasks: Any, *, finished: bool) -> None:
+                recorded.append(finished)
+                entered.set()
+                await release.wait()
+                await original(process, tasks, finished=finished)
+
+            descendant_pid: int | None = None
+            with mock.patch.object(safe_subprocess, "_cleanup_process", wrapper):
+                task = asyncio.create_task(
+                    run_async(
+                        [PYTHON, "-c", source],
+                        allowed_executables=ALLOW_PYTHON,
+                        timeout_seconds=30,
+                    )
+                )
+                try:
+                    await asyncio.wait_for(entered.wait(), timeout=20)
+                    self.assertEqual(recorded, [True])
+                    descendant_pid = int(pid_file.read_text())
+                    task.cancel()
+                    release.set()
+                    with self.assertRaises(asyncio.CancelledError):
+                        await task
+
+                    for _ in range(100):
+                        if _process_stopped(descendant_pid):
+                            break
+                        await asyncio.sleep(0.05)
+                    else:
+                        self.fail(f"descendant {descendant_pid} survived cancellation")
+                finally:
+                    if descendant_pid is not None and not _process_stopped(descendant_pid):
+                        with contextlib.suppress(ProcessLookupError):
+                            os.kill(descendant_pid, signal.SIGKILL)
+                    release.set()
+                    if not task.done():
+                        task.cancel()
+                        with contextlib.suppress(asyncio.CancelledError):
+                            await task
 
     async def test_cancellation_terminates_process_group_and_reaps_leader(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

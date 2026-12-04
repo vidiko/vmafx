@@ -219,11 +219,14 @@ first, for example with `sed -i 's/\r$//' <file>`.
 `check-adr-status-drift` and `check-source-adr-citations` off `commit-msg`.
 
 Neither history check runs at `commit-msg`, so a squash judge in a depth-1
-clone needs no unshallow fetch. Pass the required message-file argument
-after `--`.
+clone needs no unshallow fetch. Pass the message file after `--`. The file
+must exist and hold the message to check. A fresh clone has no
+`COMMIT_EDITMSG`, so write one first, for example from the last commit:
 
 ```bash
-git hook run commit-msg -- "$(git rev-parse --git-path COMMIT_EDITMSG)"
+msg_file="$(git rev-parse --git-path COMMIT_EDITMSG)"
+git log -1 --format=%B >"$msg_file"
+git hook run commit-msg -- "$msg_file"
 ```
 
 Both checks run at the `default_stages` (`pre-commit`, `pre-push`, `manual`) and

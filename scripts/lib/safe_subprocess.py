@@ -883,25 +883,44 @@ async def _cleanup_process(
         await process.close(discard_input=not finished)
 
 
-async def _await_cleanup(
-    process: _ChildProcess, tasks: Sequence[asyncio.Task[Any]], *, finished: bool
-) -> None:
-    """Let cleanup run independently while deferring repeated caller cancellation."""
-    cleanup = asyncio.ensure_future(_cleanup_process(process, tasks, finished=finished))
+async def _shield_deferring_cancellation(
+    process: _ChildProcess, future: asyncio.Future[None]
+) -> asyncio.CancelledError | None:
+    """Await ``future`` while deferring repeated caller cancellation.
+
+    Return the last recorded cancellation, or ``None``. When the deferrals run out on POSIX, the
+    process group is killed so the shielded future cannot hang on a surviving descendant.
+    """
     cancellation: asyncio.CancelledError | None = None
     for _ in range(_MAX_CLEANUP_CANCELLATIONS):
         try:
-            await asyncio.shield(cleanup)
+            await asyncio.shield(future)
         except asyncio.CancelledError as exc:
             cancellation = exc
-            if not cleanup.done():
+            if not future.done():
                 continue
-            cleanup.result()
+            future.result()
         break
     else:
         if os.name == "posix":
             with contextlib.suppress(ValueError, ProcessLookupError):
                 signal_process_group(process.transport.get_pid(), signal.SIGKILL)
+    return cancellation
+
+
+async def _await_cleanup(
+    process: _ChildProcess, tasks: Sequence[asyncio.Task[Any]], *, finished: bool
+) -> None:
+    """Let cleanup run independently while deferring repeated caller cancellation.
+
+    A cancellation also ends the process group of a finished run, so a descendant that left the
+    captured pipes cannot outlive the cancelled call.
+    """
+    cleanup = asyncio.ensure_future(_cleanup_process(process, tasks, finished=finished))
+    cancellation = await _shield_deferring_cancellation(process, cleanup)
+    if cancellation is not None and finished:
+        termination = asyncio.ensure_future(_terminate_process_group(process))
+        await _shield_deferring_cancellation(process, termination)
     if cancellation is not None:
         raise cancellation
 
