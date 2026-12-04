@@ -101,34 +101,71 @@ def _procfs_state(pid: int) -> str | None:
     return status.rsplit(")", 1)[1].split()[0]
 
 
+_WINDOWS_WAIT_OBJECT_0 = 0  # winbase.h WAIT_OBJECT_0: the process has exited.
 _WINDOWS_WAIT_TIMEOUT = 0x102  # winbase.h WAIT_TIMEOUT: the process has not exited.
+_WINDOWS_ERROR_INVALID_PARAMETER = 87  # winerror.h: OpenProcess names no such process.
 
 
-def _windows_process_running(pid: int) -> bool:
-    """Report whether process `pid` still runs, without signalling it; Windows only."""
-    if sys.platform != "win32":
-        raise OSError(errno.ENOSYS, "Windows process probe requires Windows")
+def _last_windows_error_code() -> int:
+    """Return the calling thread's last Windows error code; 0 on other platforms."""
+    if sys.platform == "win32":
+        return ctypes.get_last_error()
+    return 0
+
+
+def _open_windows_process(kernel32: ctypes.CDLL, pid: int) -> int | None:
+    """Open a waitable handle to process `pid`; None when the pid names no process.
+
+    Any other ``OpenProcess`` failure, access denied included, raises.
+    """
+    # SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION
+    handle = kernel32.OpenProcess(0x00100000 | 0x1000, False, pid)
+    if handle:
+        return int(handle)
+    code = _last_windows_error_code()
+    if code == _WINDOWS_ERROR_INVALID_PARAMETER:
+        return None
+    raise OSError(code, f"OpenProcess({pid}) failed with Windows error {code}")
+
+
+def _windows_handle_signalled(kernel32: ctypes.CDLL, handle: int) -> bool:
+    """Report whether the process behind `handle` exited; a failed wait raises."""
+    result = int(kernel32.WaitForSingleObject(handle, 0))
+    if result == _WINDOWS_WAIT_OBJECT_0:
+        return True
+    if result == _WINDOWS_WAIT_TIMEOUT:
+        return False
+    raise OSError(errno.EIO, f"WaitForSingleObject returned {result:#x}")
+
+
+def _windows_process_stopped(kernel32: ctypes.CDLL, pid: int) -> bool:
+    """Report whether process `pid` exited: a signalled handle or a pid that names no process."""
+    handle = _open_windows_process(kernel32, pid)
+    if handle is None:
+        return True
+    try:
+        return _windows_handle_signalled(kernel32, handle)
+    finally:
+        safe_subprocess._close_handle(kernel32, handle)
+
+
+def _probe_kernel32() -> ctypes.CDLL:
+    """Load kernel32 with the wait signature the process probe needs; Windows only."""
     kernel32 = safe_subprocess._kernel32()
     kernel32.WaitForSingleObject.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
     kernel32.WaitForSingleObject.restype = ctypes.c_uint32
-    # SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION
-    handle = kernel32.OpenProcess(0x00100000 | 0x1000, False, pid)
-    if not handle:
-        return False
-    try:
-        return bool(kernel32.WaitForSingleObject(handle, 0) == _WINDOWS_WAIT_TIMEOUT)
-    finally:
-        safe_subprocess._close_handle(kernel32, handle)
+    return kernel32
 
 
 def _process_stopped(pid: int) -> bool:
     """Detect a vanished process or, where procfs is available, a zombie.
 
     On Windows the probe is ``OpenProcess`` plus ``WaitForSingleObject``: ``os.kill(pid, 0)``
-    would call ``TerminateProcess`` there and kill the process it probes.
+    would call ``TerminateProcess`` there and kill the process it probes. Only a signalled handle
+    or a pid that names no process counts as stopped; a failed probe raises.
     """
     if os.name == "nt":
-        return not _windows_process_running(pid)
+        return _windows_process_stopped(_probe_kernel32(), pid)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -154,6 +191,64 @@ def _kill_process(pid: int) -> None:
             os.kill(pid, signal.SIGTERM)
         else:
             os.kill(pid, signal.SIGKILL)
+
+
+class _ProcessWatch:
+    """Watch one process that is known to run; on Windows hold its handle from the start.
+
+    While the handle stays open the process cannot vanish from ``OpenProcess``, so only its
+    signalled handle counts as an exit, and a later probe cannot mistake a failure for one.
+    """
+
+    def __init__(self, pid: int) -> None:
+        """Open the watch; on Windows a process that already exited raises."""
+        self.pid = pid
+        self._kernel32: ctypes.CDLL | None = None
+        self._handle: int | None = None
+        if sys.platform == "win32":
+            kernel32 = _probe_kernel32()
+            handle = _open_windows_process(kernel32, pid)
+            if handle is None:
+                raise OSError(errno.ESRCH, f"process {pid} exited before the watch opened")
+            self._kernel32, self._handle = kernel32, handle
+
+    def stopped(self) -> bool:
+        """Report whether the watched process exited; a failed probe raises."""
+        if self._kernel32 is not None and self._handle is not None:
+            return _windows_handle_signalled(self._kernel32, self._handle)
+        return _process_stopped(self.pid)
+
+    def close(self) -> None:
+        """Release the held handle once."""
+        handle, self._handle = self._handle, None
+        if self._kernel32 is not None and handle is not None:
+            safe_subprocess._close_handle(self._kernel32, handle)
+
+    def __enter__(self) -> _ProcessWatch:
+        """Return the open watch."""
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        """Close the watch."""
+        self.close()
+
+
+async def _watch_stopped(watch: _ProcessWatch) -> bool:
+    """Poll the watch for five seconds; True once the watched process exited."""
+    for _ in range(100):
+        if watch.stopped():
+            return True
+        await asyncio.sleep(0.05)
+    return False
+
+
+def _kill_unless_stopped(watch: _ProcessWatch | None) -> None:
+    """Test clean-up: kill the watched process unless it exited; a probe error stays quiet."""
+    if watch is None:
+        return
+    with contextlib.suppress(OSError):
+        if not watch.stopped():
+            _kill_process(watch.pid)
 
 
 def _clean_exit_child_source(pid_file: Path) -> str:
@@ -274,6 +369,76 @@ class ProcessStateHelperTests(unittest.TestCase):
         """The running test process reads as a live, non-zombie state."""
         self.assertNotIn(_procfs_state(os.getpid()), (None, "Z"))
         self.assertFalse(_process_stopped(os.getpid()))
+
+
+class _StubProbeKernel32:
+    """Record the kernel32 calls of the Windows process probe and return fixed results."""
+
+    def __init__(self, open_result: int, wait_result: int) -> None:
+        """Store the OpenProcess and WaitForSingleObject results."""
+        self.open_result = open_result
+        self.wait_result = wait_result
+        self.calls: list[str] = []
+
+    def OpenProcess(self, access: int, inherit: bool, pid: int) -> int:
+        """Record the open and return the fixed handle, 0 for a failure."""
+        self.calls.append(f"open {pid}")
+        return self.open_result
+
+    def WaitForSingleObject(self, handle: int, milliseconds: int) -> int:
+        """Record the wait and return the fixed wait result."""
+        self.calls.append(f"wait {handle}")
+        return self.wait_result
+
+    def CloseHandle(self, handle: int) -> int:
+        """Record the close and report success."""
+        self.calls.append(f"close {handle}")
+        return 1
+
+
+_WINDOWS_ERROR_ACCESS_DENIED = 5  # winerror.h ERROR_ACCESS_DENIED
+
+
+class WindowsProcessProbeTests(unittest.TestCase):
+    """Only a signalled handle or a pid naming no process counts as stopped; failures raise."""
+
+    def probe(self, stub: _StubProbeKernel32, error_code: int = 0) -> bool:
+        """Run the Windows probe against `stub` with a fixed last-error code."""
+        with mock.patch(f"{__name__}._last_windows_error_code", return_value=error_code):
+            return _windows_process_stopped(cast(Any, stub), 4242)
+
+    def test_signalled_handle_counts_as_stopped(self) -> None:
+        """WAIT_OBJECT_0 means the process exited; the handle is closed."""
+        stub = _StubProbeKernel32(open_result=7, wait_result=_WINDOWS_WAIT_OBJECT_0)
+        self.assertTrue(self.probe(stub))
+        self.assertEqual(stub.calls, ["open 4242", "wait 7", "close 7"])
+
+    def test_running_handle_is_not_stopped(self) -> None:
+        """WAIT_TIMEOUT means the process still runs; the handle is closed."""
+        stub = _StubProbeKernel32(open_result=7, wait_result=_WINDOWS_WAIT_TIMEOUT)
+        self.assertFalse(self.probe(stub))
+        self.assertEqual(stub.calls, ["open 4242", "wait 7", "close 7"])
+
+    def test_failed_wait_raises(self) -> None:
+        """WAIT_FAILED is no exit: the probe raises and still closes the handle."""
+        stub = _StubProbeKernel32(open_result=7, wait_result=0xFFFFFFFF)
+        with self.assertRaises(OSError):
+            self.probe(stub)
+        self.assertEqual(stub.calls, ["open 4242", "wait 7", "close 7"])
+
+    def test_missing_process_counts_as_stopped(self) -> None:
+        """ERROR_INVALID_PARAMETER from OpenProcess means no process has the pid."""
+        stub = _StubProbeKernel32(open_result=0, wait_result=_WINDOWS_WAIT_TIMEOUT)
+        self.assertTrue(self.probe(stub, _WINDOWS_ERROR_INVALID_PARAMETER))
+        self.assertEqual(stub.calls, ["open 4242"])
+
+    def test_denied_open_raises(self) -> None:
+        """ERROR_ACCESS_DENIED from OpenProcess is no exit: the probe raises with that code."""
+        stub = _StubProbeKernel32(open_result=0, wait_result=_WINDOWS_WAIT_TIMEOUT)
+        with self.assertRaises(OSError) as raised:
+            self.probe(stub, _WINDOWS_ERROR_ACCESS_DENIED)
+        self.assertEqual(raised.exception.errno, _WINDOWS_ERROR_ACCESS_DENIED)
+        self.assertEqual(stub.calls, ["open 4242"])
 
 
 class SafeSubprocessTests(unittest.TestCase):
@@ -827,6 +992,14 @@ class SafeSubprocessAsyncTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_await_cleanup_drains_cleanup_after_cancellation_limit(self) -> None:
         """Hold the cancellation until the cleanup future ends, even past the deferral limit."""
+        await self._assert_drain_outlasts(_LIMIT_PROBE)
+
+    async def test_await_cleanup_drain_outlasts_cancellations_past_twice_the_limit(self) -> None:
+        """Further cancellations during the drain cannot end it before the cleanup finishes."""
+        await self._assert_drain_outlasts(2 * _LIMIT_PROBE)
+
+    async def _assert_drain_outlasts(self, cancellations: int) -> None:
+        """Cancel `cancellations` times during the close; the cleanup still finishes first."""
         stub = _StubProcessGroupChild()
         signals: list[tuple[object, int]] = []
 
@@ -843,13 +1016,13 @@ class SafeSubprocessAsyncTests(unittest.IsolatedAsyncioTestCase):
             mock.patch.object(safe_subprocess, "_terminate_process_group", terminate),
             mock.patch.object(safe_subprocess, "signal_process_group", record_signal),
         ):
-            await _drive_await_cleanup(stub, finished=False, cancellations=_LIMIT_PROBE)
+            await _drive_await_cleanup(stub, finished=False, cancellations=cancellations)
         self.assertEqual(
             stub.call_order,
             [
                 "terminate group",
                 "close entered discard_input=True",
-                *["caller cancelled"] * _LIMIT_PROBE,
+                *["caller cancelled"] * cancellations,
                 "close finished",
                 "cancellation propagated",
             ],
@@ -971,8 +1144,11 @@ class ProcessTreeContainmentTests(unittest.IsolatedAsyncioTestCase):
                 await release.wait()
                 await original(process, tasks, finished=finished)
 
-            descendant_pid: int | None = None
-            with mock.patch.object(safe_subprocess, "_cleanup_process", wrapper):
+            watch: _ProcessWatch | None = None
+            with (
+                contextlib.ExitStack() as watches,
+                mock.patch.object(safe_subprocess, "_cleanup_process", wrapper),
+            ):
                 task = asyncio.create_task(
                     run_async(
                         [PYTHON, "-c", source],
@@ -983,21 +1159,16 @@ class ProcessTreeContainmentTests(unittest.IsolatedAsyncioTestCase):
                 try:
                     await asyncio.wait_for(entered.wait(), timeout=20)
                     self.assertEqual(recorded, [True])
-                    descendant_pid = int(pid_file.read_text())
+                    watch = watches.enter_context(_ProcessWatch(int(pid_file.read_text())))
                     task.cancel()
                     release.set()
                     with self.assertRaises(asyncio.CancelledError):
                         await task
 
-                    for _ in range(100):
-                        if _process_stopped(descendant_pid):
-                            break
-                        await asyncio.sleep(0.05)
-                    else:
-                        self.fail(f"descendant {descendant_pid} survived cancellation")
+                    if not await _watch_stopped(watch):
+                        self.fail(f"descendant {watch.pid} survived cancellation")
                 finally:
-                    if descendant_pid is not None and not _process_stopped(descendant_pid):
-                        _kill_process(descendant_pid)
+                    _kill_unless_stopped(watch)
                     release.set()
                     if not task.done():
                         task.cancel()
@@ -1018,39 +1189,38 @@ class ProcessTreeContainmentTests(unittest.IsolatedAsyncioTestCase):
                     timeout_seconds=30,
                 )
             )
-            descendant_pid: int | None = None
-            try:
-                for _ in range(400):
-                    if pid_file.exists():
-                        break
-                    await asyncio.sleep(0.05)
-                else:
-                    self.fail("descendant did not publish its process IDs")
-                leader_pid, descendant_pid = map(int, pid_file.read_text().split())
-                for _ in range(200):
-                    if _process_stopped(leader_pid):
-                        break
-                    await asyncio.sleep(0.05)
-                else:
-                    self.fail(f"leader {leader_pid} did not exit")
-                self.assertFalse(task.done())
-                task.cancel()
-                with self.assertRaises(asyncio.CancelledError):
-                    await task
-
-                for _ in range(100):
-                    if _process_stopped(descendant_pid):
-                        break
-                    await asyncio.sleep(0.05)
-                else:
-                    self.fail(f"descendant {descendant_pid} holding stdout survived cancellation")
-            finally:
-                if descendant_pid is not None and not _process_stopped(descendant_pid):
-                    _kill_process(descendant_pid)
-                if not task.done():
+            watch: _ProcessWatch | None = None
+            with contextlib.ExitStack() as watches:
+                try:
+                    for _ in range(400):
+                        if pid_file.exists():
+                            break
+                        await asyncio.sleep(0.05)
+                    else:
+                        self.fail("descendant did not publish its process IDs")
+                    leader_pid, descendant_pid = map(int, pid_file.read_text().split())
+                    watch = watches.enter_context(_ProcessWatch(descendant_pid))
+                    for _ in range(200):
+                        if _process_stopped(leader_pid):
+                            break
+                        await asyncio.sleep(0.05)
+                    else:
+                        self.fail(f"leader {leader_pid} did not exit")
+                    self.assertFalse(task.done())
                     task.cancel()
-                    with contextlib.suppress(asyncio.CancelledError):
+                    with self.assertRaises(asyncio.CancelledError):
                         await task
+
+                    if not await _watch_stopped(watch):
+                        self.fail(
+                            f"descendant {descendant_pid} holding stdout survived cancellation"
+                        )
+                finally:
+                    _kill_unless_stopped(watch)
+                    if not task.done():
+                        task.cancel()
+                        with contextlib.suppress(asyncio.CancelledError):
+                            await task
 
 
 @unittest.skipUnless(os.name == "nt", "job objects exist only on Windows")
@@ -1164,16 +1334,22 @@ class _StubWindowsJob:
     """Stand-in job object that records its termination on the owning stub child."""
 
     def __init__(self, owner: _StubProcessGroupChild, *, result: bool) -> None:
-        """Remember the stub child the job ends and what ``terminate`` reports."""
+        """Remember the stub child the job ends and whether its termination succeeds."""
         self._owner = owner
         self._result = result
+        self.error = OSError(errno.EACCES, "TerminateJobObject failed")
 
-    def terminate(self) -> bool:
+    def terminate_error(self) -> OSError | None:
         """Record the job termination; a successful one takes the leader with it."""
         self._owner.call_order.append("job terminate")
         if self._result:
             self._owner.exited.set()
-        return self._result
+            return None
+        return self.error
+
+    def terminate(self) -> bool:
+        """Report whether the job termination succeeded."""
+        return self.terminate_error() is None
 
 
 class _StubSuspendedChild:
@@ -1198,6 +1374,29 @@ class _StubSuspendedChild:
     def close(self) -> None:
         """Record the transport close."""
         self.call_order.append("close")
+
+
+class _StubJobKernel32:
+    """Record the kernel32 job-object calls of ``_WindowsJob`` and report success."""
+
+    def __init__(self) -> None:
+        """Start with an empty call record."""
+        self.calls: list[str] = []
+
+    def CreateJobObjectW(self, attributes: object, name: object) -> int:
+        """Record the creation and return job handle 7."""
+        self.calls.append("create")
+        return 7
+
+    def TerminateJobObject(self, handle: int, exit_code: int) -> int:
+        """Record the job termination and report success."""
+        self.calls.append(f"terminate {handle}")
+        return 1
+
+    def CloseHandle(self, handle: int) -> int:
+        """Record the close and report success."""
+        self.calls.append(f"close {handle}")
+        return 1
 
 
 class WindowsTreeTerminationTests(unittest.TestCase):
@@ -1304,10 +1503,18 @@ class WindowsTreeTerminationTests(unittest.TestCase):
         term_idx = fake.call_order.index("terminate")
         self.assertLess(tree_idx, term_idx)
 
-    def _terminate_with_job(self, *, leader_exited: bool, job_result: bool) -> list[str]:
-        """Run the Windows termination path against a stub job and return the call order."""
+    def _terminate_with_job(
+        self, *, leader_exited: bool, job_result: bool
+    ) -> tuple[list[str], BaseException | None, OSError]:
+        """Run the Windows termination path against a stub job.
+
+        Return the call order, the error the termination raised (None when it returned) and the
+        stub job's own termination error.
+        """
         fake = _StubProcessGroupChild(pid=4242)
-        fake.windows_job = _StubWindowsJob(fake, result=job_result)
+        job = _StubWindowsJob(fake, result=job_result)
+        fake.windows_job = job
+        raised: BaseException | None = None
         if leader_exited:
             fake.exited.set()
 
@@ -1323,23 +1530,40 @@ class WindowsTreeTerminationTests(unittest.TestCase):
                 side_effect=record_tree_terminate,
             ),
         ):
-            asyncio.run(safe_subprocess._terminate_process_group(cast(Any, fake)))
-        return fake.call_order
+            try:
+                asyncio.run(safe_subprocess._terminate_process_group(cast(Any, fake)))
+            except RuntimeError as error:
+                raised = error
+        return fake.call_order, raised, job.error
+
+    def assert_job_failure_reported(self, raised: BaseException | None, job_error: OSError) -> None:
+        """Assert a RuntimeError whose cause is the job's own termination error."""
+        self.assertIsInstance(raised, RuntimeError)
+        self.assertIs(cast(RuntimeError, raised).__cause__, job_error)
 
     def test_terminate_process_group_windows_ends_job_after_leader_exit(self) -> None:
         """Assert that the job ends descendants although the leader already exited."""
-        order = self._terminate_with_job(leader_exited=True, job_result=True)
+        order, raised, _ = self._terminate_with_job(leader_exited=True, job_result=True)
         self.assertEqual(order, ["job terminate"])
+        self.assertIsNone(raised)
 
     def test_terminate_process_group_windows_ends_job_of_running_leader(self) -> None:
         """Assert that a successful job termination needs no taskkill and no direct kill."""
-        order = self._terminate_with_job(leader_exited=False, job_result=True)
+        order, raised, _ = self._terminate_with_job(leader_exited=False, job_result=True)
         self.assertEqual(order, ["job terminate"])
+        self.assertIsNone(raised)
 
     def test_terminate_process_group_windows_falls_back_to_tree_when_job_fails(self) -> None:
-        """Assert that a failed job termination falls back to taskkill, then the direct child."""
-        order = self._terminate_with_job(leader_exited=False, job_result=False)
+        """Assert that a failed job end runs taskkill and the direct kill, then reports it."""
+        order, raised, job_error = self._terminate_with_job(leader_exited=False, job_result=False)
         self.assertEqual(order, ["job terminate", "tree_terminate", "terminate"])
+        self.assert_job_failure_reported(raised, job_error)
+
+    def test_terminate_process_group_windows_reports_job_failure_after_leader_exit(self) -> None:
+        """Assert that a failed job end is reported although the leader already exited."""
+        order, raised, job_error = self._terminate_with_job(leader_exited=True, job_result=False)
+        self.assertEqual(order, ["job terminate"])
+        self.assert_job_failure_reported(raised, job_error)
 
 
 class WindowsSpawnContainmentTests(unittest.TestCase):
@@ -1378,6 +1602,48 @@ class WindowsSpawnContainmentTests(unittest.TestCase):
             self.assertIsNone(stub.windows_job)
 
         asyncio.run(body())
+
+    def test_contain_windows_child_kills_and_closes_on_any_failure(self) -> None:
+        """Assert that a non-OSError containment failure also kills and closes the child."""
+
+        async def body() -> None:
+            """Fail the containment of a stub child with MemoryError."""
+            stub = _StubSuspendedChild()
+            with (
+                mock.patch.object(
+                    safe_subprocess._WindowsJob, "contain", side_effect=MemoryError()
+                ),
+                self.assertRaises(MemoryError),
+            ):
+                await safe_subprocess._contain_windows_child(cast(Any, stub))
+            self.assertEqual(stub.call_order, ["kill", "close"])
+            self.assertIsNone(stub.windows_job)
+
+        asyncio.run(body())
+
+    def contain_with(self, stub: _StubJobKernel32, *, assign: mock.Mock, resume: mock.Mock) -> None:
+        """Run ``_WindowsJob.contain`` against `stub`, `assign` and `resume`; expect MemoryError."""
+        with (
+            mock.patch.object(safe_subprocess, "_kernel32", return_value=stub),
+            mock.patch.object(safe_subprocess._WindowsJob, "_assign", assign),
+            mock.patch.object(safe_subprocess, "_resume_process_threads", resume),
+            self.assertRaises(MemoryError),
+        ):
+            safe_subprocess._WindowsJob.contain(4242)
+
+    def test_contain_terminates_and_closes_job_when_resume_fails(self) -> None:
+        """Assert that a failure after the assignment ends the job before closing it."""
+        stub = _StubJobKernel32()
+        self.contain_with(stub, assign=mock.Mock(), resume=mock.Mock(side_effect=MemoryError()))
+        self.assertEqual(stub.calls, ["create", "terminate 7", "close 7"])
+
+    def test_contain_closes_job_when_assignment_fails(self) -> None:
+        """Assert that a failed assignment closes the job; no process joined it to end."""
+        stub = _StubJobKernel32()
+        self.contain_with(
+            stub, assign=mock.Mock(side_effect=MemoryError()), resume=mock.Mock(return_value=1)
+        )
+        self.assertEqual(stub.calls, ["create", "close 7"])
 
     def test_windows_child_starts_suspended_in_new_group(self) -> None:
         """Assert that the Windows launch flags are a new group plus a suspended start."""

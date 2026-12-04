@@ -765,18 +765,26 @@ class _WindowsJob:
 
     @classmethod
     def contain(cls, pid: int) -> _WindowsJob:
-        """Assign the suspended child `pid` to a new job, then resume it."""
+        """Assign the suspended child `pid` to a new job, then resume it.
+
+        On any failure the job is terminated when the child already joined it, then closed.
+        """
         kernel32 = _kernel32()
         handle = kernel32.CreateJobObjectW(None, None)
         if not handle:
             raise _windows_error("CreateJobObjectW")
         job = cls(kernel32, handle)
+        assigned = False
         try:
             job._assign(pid)
+            assigned = True
             if _resume_process_threads(kernel32, pid) == 0:
                 raise OSError(errno.ESRCH, f"no thread found for suspended process {pid}")
-        except OSError:
-            job.close()
+        except BaseException:
+            if assigned:
+                job.terminate()
+            with contextlib.suppress(OSError):
+                job.close()
             raise
         return job
 
@@ -792,11 +800,17 @@ class _WindowsJob:
         finally:
             _close_handle(self._kernel32, process)
 
+    def terminate_error(self) -> OSError | None:
+        """End every process in the job and return the reason when that fails."""
+        if self._handle is None:
+            return OSError(errno.EBADF, "job object already closed")
+        if self._kernel32.TerminateJobObject(self._handle, 1):
+            return None
+        return _windows_error("TerminateJobObject")
+
     def terminate(self) -> bool:
         """End every process in the job; False when the job is closed or the call fails."""
-        if self._handle is None:
-            return False
-        return bool(self._kernel32.TerminateJobObject(self._handle, 1))
+        return self.terminate_error() is None
 
     def close(self) -> None:
         """Release the job handle once; processes still in the job keep running."""
@@ -874,15 +888,20 @@ class _ChildProcess(asyncio.SubprocessProtocol):
 
 
 async def _contain_windows_child(process: _ChildProcess) -> None:
-    """Hold the suspended Windows child in a new job, then let it run; kill it if that fails."""
+    """Hold the suspended Windows child in a new job, then let it run.
+
+    On any failure kill the child, wait a bounded time for its exit and close its transport.
+    """
     try:
         process.windows_job = _WindowsJob.contain(process.transport.get_pid())
-    except OSError:
-        with contextlib.suppress(ProcessLookupError):
-            process.transport.kill()
-        with contextlib.suppress(asyncio.TimeoutError):
-            await asyncio.wait_for(process.exited.wait(), timeout=TERMINATION_GRACE_SECONDS)
-        process.transport.close()
+    except BaseException:
+        try:
+            with contextlib.suppress(ProcessLookupError):
+                process.transport.kill()
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(process.exited.wait(), timeout=TERMINATION_GRACE_SECONDS)
+        finally:
+            process.transport.close()
         raise
 
 
@@ -977,17 +996,22 @@ async def _terminate_windows_child(process: _ChildProcess) -> None:
     """End the Windows job, or the process tree without one, then reap the direct child.
 
     The job reaches descendants after the direct child exited; ``taskkill /T`` only finds a tree
-    whose root still runs.
+    whose root still runs. A failed job termination raises ``RuntimeError`` chained to the Windows
+    error after the tree kill and reap, because a dead leader proves nothing about descendants.
     """
     transport = process.transport
     job = process.windows_job
-    if job is None or not job.terminate():
-        if transport.get_returncode() is not None:
-            return
-        await _terminate_windows_process_tree(transport.get_pid())
-    if transport.get_returncode() is not None:
+    job_error = None if job is None else job.terminate_error()
+    if job is not None and job_error is None:
+        if transport.get_returncode() is None:
+            await _reap_windows_child(process)
         return
-    await _reap_windows_child(process)
+    if transport.get_returncode() is None:
+        await _terminate_windows_process_tree(transport.get_pid())
+        if transport.get_returncode() is None:
+            await _reap_windows_child(process)
+    if job_error is not None:
+        raise RuntimeError(f"unable to end the job of process {transport.get_pid()}") from job_error
 
 
 async def _terminate_process_group(process: _ChildProcess) -> None:
@@ -1069,8 +1093,9 @@ async def _cleanup_process(
 async def _drain_after_deferrals(process: _ChildProcess, future: asyncio.Future[None]) -> None:
     """Stop the tree (process group on POSIX, job on Windows), then wait for ``future``.
 
-    The wait is bounded by ``_CLEANUP_DRAIN_SECONDS`` and never cancels ``future``. Raise
-    ``RuntimeError`` when it is still pending; otherwise surface what the cleanup raised.
+    The wait is bounded by ``_CLEANUP_DRAIN_SECONDS`` only, so repeated cancellation cannot
+    shorten it, and it never cancels ``future``. Raise ``RuntimeError`` when it is still pending;
+    otherwise surface what the cleanup raised.
     """
     if sys.platform != "win32":
         with contextlib.suppress(ValueError, ProcessLookupError):
@@ -1079,9 +1104,9 @@ async def _drain_after_deferrals(process: _ChildProcess, future: asyncio.Future[
         process.windows_job.terminate()
     loop = asyncio.get_running_loop()
     deadline = loop.time() + _CLEANUP_DRAIN_SECONDS
-    for _ in range(_MAX_CLEANUP_CANCELLATIONS):
+    while not future.done():
         remaining = deadline - loop.time()
-        if future.done() or remaining <= 0:
+        if remaining <= 0:
             break
         with contextlib.suppress(asyncio.CancelledError):
             await asyncio.wait({future}, timeout=remaining)
