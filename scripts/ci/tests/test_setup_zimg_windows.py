@@ -1865,6 +1865,57 @@ def test_strict_mode_still_stops_the_root_when_its_start_time_read_fails(tmp_pat
             stop_children(run)
 
 
+def test_strict_mode_walks_and_stops_a_child_tree(tmp_path: Path) -> None:
+    """Strict mode must discover the child, then stop it and report vcpkg's exit code."""
+    seen_guard = (
+        "($Seen.ContainsKey($child.Process.Id) -and\n"
+        "                        $child.StartTime -eq $Seen[$child.Process.Id].StartTime)"
+    )
+    seen_unguarded = "$child.StartTime -eq $Seen[$child.Process.Id].StartTime"
+    generation = """    $generation = @(
+        if ($IncludeExitedParents) {
+            $members.Where({ $null -ne $_.StartTime })
+        } else {
+            Get-LiveSeeds -Table $snapshot.Table -Members $members -Unidentified $Unidentified
+        }
+    )"""
+    generation_unwrapped = """    $generation = if ($IncludeExitedParents) {
+        @($members.Where({ $null -ne $_.StartTime }))
+    } else {
+        @(Get-LiveSeeds -Table $snapshot.Table -Members $members -Unidentified $Unidentified)
+    }"""
+    for name, old, new, missing_property in (
+        ("guarded", seen_guard, seen_guard, None),
+        ("seen_unguarded", seen_guard, seen_unguarded, "StartTime"),
+        ("generation_unwrapped", generation, generation_unwrapped, "Count"),
+    ):
+        case = tmp_path / name
+        case.mkdir()
+        script = mutant(case, old, new)
+        wrapper = case / "strict.ps1"
+        wrapper.write_text(
+            "param([string]$Triplet, [int]$Attempts)\n"
+            "Set-StrictMode -Version Latest\n"
+            f'& "$PSScriptRoot/{script.name}" @PSBoundParameters\n',
+            encoding="utf-8",
+        )
+        run = run_script(case, ("failchild",), "-Attempts", "1", script=wrapper)
+        try:
+            if missing_property is None:
+                assert run.returncode == 1, run.output
+                terminal = run.diagnostic.partition("Last attempt ")[2].partition("\n")[0]
+                assert "exited 7" in terminal, run.output
+                assert "cannot be found on this object" not in run.diagnostic, run.output
+                assert "Cleanup failed" not in run.diagnostic, run.output
+                assert run.children and not any(running(pid) for pid in run.children), run.output
+            else:
+                defect = f"The property '{missing_property}' cannot be found on this object."
+                assert defect in run.diagnostic, run.output
+                assert "Cleanup failed" in run.diagnostic, run.output
+        finally:
+            stop_children(run)
+
+
 EXIT_DURING_ROOT_READ = (
     LINUX_READ,
     "            if ($HoldHandle -and $attempt -eq 1 -and !$Process.HasExited) {\n"
