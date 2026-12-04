@@ -2481,6 +2481,7 @@ class InstallStepContract(unittest.TestCase):
     RETRY_FLAGS = ("--tries=5", "--retry-connrefused", "--waitretry=5", "--timeout=30")
 
     def installer_commands(self, workflow: str) -> list[list[str]]:
+        """Return tokenized shared LLVM installer calls from workflow run steps."""
         commands = []
         for job in yaml.safe_load(workflow).get("jobs", {}).values():
             for step in job.get("steps", []):
@@ -2497,6 +2498,7 @@ class InstallStepContract(unittest.TestCase):
         return commands
 
     def test_llvm_workflows_use_shared_installer(self) -> None:
+        """Pin the workflow calls to the shared LLVM 22 installer and forbid direct downloads."""
         expected = {
             "sanitizers.yml": 3,
             "lint-and-format.yml": 3,
@@ -2514,6 +2516,7 @@ class InstallStepContract(unittest.TestCase):
                 self.assertTrue(all(command[2] == "22" for command in commands))
 
     def test_installer_check_rejects_echo_and_non_run_text(self) -> None:
+        """Count installer calls with or without sudo, ignoring echoes, comments and step names."""
         for command in (
             "echo 'sudo bash scripts/ci/install-llvm.sh 22'",
             "# sudo bash scripts/ci/install-llvm.sh 22",
@@ -2530,6 +2533,7 @@ class InstallStepContract(unittest.TestCase):
             self.assertEqual(len(self.installer_commands(workflow)), 1)
 
     def write_installer_stubs(self, stubs: Path, bash: str, checksum: str) -> Path:
+        """Write the installer tool stubs and return the path to their call log."""
         calls = stubs / "calls"
         check_sources = (
             'for file in "$APT_SOURCES_DIR"/*microsoft* "$APT_SOURCES_DIR"/*azure*; do\n'
@@ -2637,9 +2641,11 @@ class InstallStepContract(unittest.TestCase):
         return result.returncode, result.stdout + result.stderr, recorded
 
     def installer(self) -> str:
+        """Read and return the shared LLVM installer script."""
         return (ROOT / "scripts/ci/install-llvm.sh").read_text(encoding="utf-8")
 
     def test_installer_fixture_keeps_lf_with_windows_default(self) -> None:
+        """Check that the fixture script runs with LF even when writes default to CRLF."""
         write_text = Path.write_text
 
         def windows_write(
@@ -2654,6 +2660,7 @@ class InstallStepContract(unittest.TestCase):
         self.assertEqual((status, output), (0, "ok"))
 
     def test_runner_sources_removed_before_refresh_in_both_modes(self) -> None:
+        """Check both source modes remove Microsoft and Azure APT sources before refreshing."""
         for source in ("--source=archive-first", "--source=apt.llvm.org"):
             for source_files in (True, False):
                 with self.subTest(source=source, source_files=source_files):
@@ -2665,6 +2672,7 @@ class InstallStepContract(unittest.TestCase):
                     self.assertIn("apt-get --error-on=any -o Acquire::Retries=3 update -q", calls)
 
     def test_distribution_archive_needs_no_llvm_org(self) -> None:
+        """Check that a complete distribution archive supplies all packages without a download."""
         status, stdout, calls = self.run_installer(self.installer())
         self.assertEqual(status, 0)
         self.assertIn("LLVM 22 from the distribution archive", stdout)
@@ -2674,9 +2682,11 @@ class InstallStepContract(unittest.TestCase):
         self.assertFalse([call for call in calls if call.startswith("wget")])
 
     def test_fallback_fetches_with_bounded_retries_and_names_source(self) -> None:
+        """Check that fallback names apt.llvm.org and fetches its installer with bounded retries."""
         self.assert_fallback_contract(self.installer())
 
     def assert_fallback_contract(self, script: str) -> None:
+        """Require one bounded apt.llvm.org fetch and verify its checksum before execution."""
         status, stdout, calls = self.run_installer(script, apt_cache=100)
         self.assertEqual(status, 0)
         self.assertIn("LLVM 22 from apt.llvm.org", stdout)
@@ -2691,6 +2701,7 @@ class InstallStepContract(unittest.TestCase):
         )
 
     def test_failed_fetch_fails_the_step(self) -> None:
+        """Propagate the download failure status and skip execution of the installer."""
         for wget in (4, 8):
             with self.subTest(wget_status=wget):
                 status, _, calls = self.run_installer(self.installer(), apt_cache=100, wget=wget)
@@ -2698,6 +2709,7 @@ class InstallStepContract(unittest.TestCase):
                 self.assertNotIn("bash <stubs>/installer 22", calls)
 
     def test_rejects_missing_or_non_numeric_major(self) -> None:
+        """Reject an empty or nonnumeric LLVM major before calling installer tools."""
         for major in ("", "2x", "22;true"):
             with self.subTest(major=major):
                 status, _, calls = self.run_installer(self.installer(), major=major)
@@ -2705,11 +2717,13 @@ class InstallStepContract(unittest.TestCase):
                 self.assertEqual(calls, [])
 
     def test_retry_check_rejects_an_installer_without_retries(self) -> None:
+        """Check that removing any required retry or timeout flag fails the fallback check."""
         for flag in self.RETRY_FLAGS:
             with self.subTest(missing=flag), self.assertRaises(AssertionError):
                 self.assert_fallback_contract(self.installer().replace(flag, ""))
 
     def assert_inherited_cache_disabled(self, workflow: str) -> int:
+        """Count MSYS2 steps that inherit PATH and require explicit cache disabling for each."""
         inherited = 0
         for job in yaml.safe_load(workflow).get("jobs", {}).values():
             for step in job.get("steps", []):
@@ -2722,6 +2736,7 @@ class InstallStepContract(unittest.TestCase):
         return inherited
 
     def test_inherited_msys2_steps_disable_package_cache(self) -> None:
+        """Require at least one MSYS2 inherit step and explicit cache disabling on each."""
         inherited = 0
         for path in sorted(WORKFLOWS.glob("*.yml")):
             with self.subTest(workflow=path.name):
@@ -2729,6 +2744,7 @@ class InstallStepContract(unittest.TestCase):
         self.assertGreater(inherited, 0)
 
     def test_msys2_cache_check_rejects_default_enabled_and_misplaced_cache(self) -> None:
+        """Require a boolean false action input for cache on MSYS2 inherit steps."""
         prefix = (
             "jobs:\n  j:\n    steps:\n      - uses: msys2/setup-msys2@pin\n"
             "        with:\n          path-type: inherit\n"
@@ -2745,12 +2761,14 @@ class InstallStepContract(unittest.TestCase):
         )
 
     def test_msys2_cache_check_allows_minimal_path(self) -> None:
+        """Allow MSYS2 steps with a minimal PATH to leave the cache input unset."""
         workflow = (
             "jobs: {j: {steps: [{uses: 'msys2/setup-msys2@pin', with: {path-type: minimal}}]}}"
         )
         self.assertEqual(self.assert_inherited_cache_disabled(workflow), 0)
 
     def test_archive_checks_every_requested_package(self) -> None:
+        """Check that any missing LLVM package triggers fallback after an archive lookup."""
         for package in ("clang", "lldb", "lld", "clangd", "clang-tidy"):
             with self.subTest(package=package):
                 status, _, calls = self.run_installer(self.installer(), missing=f"{package}-22")
@@ -2828,9 +2846,11 @@ class InstallStepContract(unittest.TestCase):
                     self.assert_archive_failures_fall_back(mutant)
 
     def test_installer_pins_the_upstream_digest(self) -> None:
+        """Require a literal 64-digit lowercase hexadecimal SHA-256 pin."""
         self.assertRegex(self.installer(), r"(?m)^LLVM_INSTALLER_SHA256=[0-9a-f]{64}$")
 
     def test_checksum_mismatch_names_installer_and_never_executes_it(self) -> None:
+        """Require a checksum mismatch to name llvm.sh, refuse execution and remove the file."""
         status, output, calls = self.run_installer(self.installer(), apt_cache=100, corrupt=True)
         self.assertNotEqual(status, 0)
         self.assertIn("install-llvm: llvm.sh SHA-256 mismatch", output)
@@ -2838,6 +2858,7 @@ class InstallStepContract(unittest.TestCase):
         self.assertIn("rm -f <stubs>/installer", calls)
 
     def test_cleanup_after_fetch_failure_and_signals(self) -> None:
+        """Check that download failure, INT and TERM preserve exit status and clean up llvm.sh."""
         for signal, expected in (("INT", 130), ("TERM", 143)):
             with self.subTest(signal=signal):
                 status, _, calls = self.run_installer(
@@ -2851,6 +2872,7 @@ class InstallStepContract(unittest.TestCase):
         self.assertIn("rm -f <stubs>/installer", calls)
 
     def test_explicit_llvm_org_source_bypasses_archive(self) -> None:
+        """Check that apt.llvm.org skips archive lookup and unknown sources fail before any call."""
         status, _, calls = self.run_installer(self.installer(), source="--source=apt.llvm.org")
         self.assertEqual(status, 0)
         self.assertFalse([call for call in calls if call.startswith("apt-cache")])
@@ -2859,6 +2881,7 @@ class InstallStepContract(unittest.TestCase):
         self.assertEqual((status, calls), (2, []))
 
     def test_ratchet_jobs_explicitly_select_baseline_source(self) -> None:
+        """Pin both hosted clang-tidy jobs to LLVM 22 from apt.llvm.org."""
         for filename, job_id in (
             ("lint-and-format.yml", "clang-tidy-ratchet"),
             ("nightly.yml", "clang-tidy-full"),
@@ -2869,12 +2892,15 @@ class InstallStepContract(unittest.TestCase):
             self.assertEqual(command[2:], ["22", "--source=apt.llvm.org"])
 
     def assert_installer_copyright(self, script: str) -> None:
+        """Require the exact Lusoris copyright line in the installer text."""
         self.assertRegex(script, r"(?m)^# Copyright 2026 Lusoris$")
 
     def test_installer_has_required_copyright(self) -> None:
+        """Check that the shared installer contains the required copyright line."""
         self.assert_installer_copyright(self.installer())
 
     def test_installer_copyright_rejects_unwanted_suffix(self) -> None:
+        """Check that appending a co-credit invalidates the required copyright line."""
         with self.assertRaises(AssertionError):
             self.assert_installer_copyright(
                 self.installer().replace(

@@ -53,6 +53,7 @@ echo "install-llvm: LLVM $major from apt.llvm.org"
 # Reviewed https://apt.llvm.org/llvm.sh, 2026-11-03. License: Apache-2.0 WITH LLVM-exception.
 LLVM_INSTALLER_SHA256=03878e08f47b66cc95bc4b544b0db3c6d9ce8d60e6cf2492ae357984330a9eae
 tmp_files=()
+# Remove the temporary llvm.sh download on exit, including exits triggered by INT or TERM.
 _cleanup() {
   rm -f "${tmp_files[@]}"
 }
