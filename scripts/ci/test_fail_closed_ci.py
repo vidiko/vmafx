@@ -2479,6 +2479,7 @@ class InstallStepContract(unittest.TestCase):
     """Keep LLVM installs off a single network source and MSYS2 inherit steps out of paccache."""
 
     RETRY_FLAGS = ("--tries=5", "--retry-connrefused", "--waitretry=5", "--timeout=30")
+    ARCHIVE_INSTALL_CALL = "apt-get install -y -q clang-22 lldb-22 lld-22 clangd-22 clang-tidy-22"
 
     def installer_commands(self, workflow: str) -> list[list[str]]:
         """Return tokenized shared LLVM installer calls from workflow run steps."""
@@ -2498,7 +2499,7 @@ class InstallStepContract(unittest.TestCase):
         return commands
 
     def test_llvm_workflows_use_shared_installer(self) -> None:
-        """Pin the workflow calls to the shared LLVM 22 installer and forbid direct downloads."""
+        """Count shared LLVM 22 installer calls and forbid apt.llvm.org/llvm.sh in run text."""
         expected = {
             "sanitizers.yml": 3,
             "lint-and-format.yml": 3,
@@ -2672,13 +2673,11 @@ class InstallStepContract(unittest.TestCase):
                     self.assertIn("apt-get --error-on=any -o Acquire::Retries=3 update -q", calls)
 
     def test_distribution_archive_needs_no_llvm_org(self) -> None:
-        """Check that a complete distribution archive supplies all packages without a download."""
+        """Check archive success, a five-package install request and no logged wget call."""
         status, stdout, calls = self.run_installer(self.installer())
         self.assertEqual(status, 0)
         self.assertIn("LLVM 22 from the distribution archive", stdout)
-        self.assertIn(
-            "apt-get install -y -q clang-22 lldb-22 lld-22 clangd-22 clang-tidy-22", calls
-        )
+        self.assertIn(self.ARCHIVE_INSTALL_CALL, calls)
         self.assertFalse([call for call in calls if call.startswith("wget")])
 
     def test_fallback_fetches_with_bounded_retries_and_names_source(self) -> None:
@@ -2709,7 +2708,7 @@ class InstallStepContract(unittest.TestCase):
                 self.assertNotIn("bash <stubs>/installer 22", calls)
 
     def test_rejects_missing_or_non_numeric_major(self) -> None:
-        """Reject an empty or nonnumeric LLVM major before calling installer tools."""
+        """Require exit 2 and an empty tool log for empty or nonnumeric LLVM majors."""
         for major in ("", "2x", "22;true"):
             with self.subTest(major=major):
                 status, _, calls = self.run_installer(self.installer(), major=major)
@@ -2777,25 +2776,36 @@ class InstallStepContract(unittest.TestCase):
                 self.assertIn("bash <stubs>/installer 22", calls)
 
     def assert_refresh_fails_closed(self, script: str) -> None:
-        """Require a failed archive refresh to stop before package work or fallback."""
-        status, output, calls = self.run_installer(script, apt_update=100)
-        self.assertEqual(status, 100, output)
-        self.assertEqual(
-            [call for call in calls if call.startswith(("apt-cache", "wget", "apt-get install"))],
-            [],
-        )
-        self.assertNotIn("bash <stubs>/installer 22", calls)
-        self.assertNotIn("from apt.llvm.org", output)
+        """Require the archive refresh to run and propagate its status before fallback."""
+        for apt_update in (1, 100, 143):
+            with self.subTest(apt_update=apt_update):
+                status, output, calls = self.run_installer(script, apt_update=apt_update)
+                self.assertEqual(status, apt_update, output)
+                self.assertIn("apt-get --error-on=any -o Acquire::Retries=3 update -q", calls)
+                package_calls = [
+                    call
+                    for call in calls
+                    if call.startswith(("apt-cache", "wget", "apt-get install"))
+                ]
+                self.assertEqual(package_calls, [])
+                self.assertNotIn("bash <stubs>/installer 22", calls)
+                self.assertNotIn("install-llvm: LLVM 22 from apt.llvm.org", output.splitlines())
 
     def assert_archive_failures_fall_back(self, script: str) -> None:
-        """Require fallback after either archive package failure."""
+        """Require fallback to follow the failing archive install or lookup call."""
+        fallback = "bash <stubs>/installer 22"
         status, output, calls = self.run_installer(script, archive_install=100)
         self.assertEqual(status, 0, output)
-        self.assertIn("bash <stubs>/installer 22", calls)
+        self.assertIn(self.ARCHIVE_INSTALL_CALL, calls)
+        self.assertIn(fallback, calls)
+        self.assertLess(calls.index(self.ARCHIVE_INSTALL_CALL), calls.index(fallback))
 
         status, output, calls = self.run_installer(script, missing="clang-tidy-22")
         self.assertEqual(status, 0, output)
-        self.assertIn("bash <stubs>/installer 22", calls)
+        lookup = "apt-cache show clang-tidy-22"
+        self.assertIn(lookup, calls)
+        self.assertIn(fallback, calls)
+        self.assertLess(calls.index(lookup), calls.index(fallback))
 
     def test_archive_install_failure_falls_back(self) -> None:
         """Check that archive install and package lookup errors select the fallback."""
@@ -2806,12 +2816,13 @@ class InstallStepContract(unittest.TestCase):
         self.assert_refresh_fails_closed(self.installer())
 
     def test_refresh_check_rejects_a_fallback_on_refresh_failure(self) -> None:
-        """Reject both ignoring a failed refresh and routing it to fallback."""
+        """Reject masking a refresh failure or routing it to fallback."""
         script = self.installer()
         refresh = "  apt-get --error-on=any -o Acquire::Retries=3 update -q"
         available = "  archive_available=1\n"
         for mutation, anchor, replacement in (
             ("fail-open", f"{refresh}\n", f"{refresh} || true\n"),
+            ("mask-interrupt", f"{refresh}\n", f"{refresh} || [[ $? -eq 143 ]]\n"),
             (
                 "fallback-on-refresh-failure",
                 f"{refresh}\n{available}",
@@ -2822,7 +2833,8 @@ class InstallStepContract(unittest.TestCase):
                 self.assertEqual(script.count(anchor), 1)
                 mutant = script.replace(anchor, replacement, 1)
                 with self.assertRaises(AssertionError):
-                    self.assert_refresh_fails_closed(mutant)
+                    # A separate case lets the helper's subtest failures reach assertRaises.
+                    InstallStepContract().assert_refresh_fails_closed(mutant)
 
     def test_fallback_check_rejects_unguarded_archive_steps(self) -> None:
         """Reject archive package steps that exit before they can select fallback."""
@@ -2850,7 +2862,7 @@ class InstallStepContract(unittest.TestCase):
         self.assertRegex(self.installer(), r"(?m)^LLVM_INSTALLER_SHA256=[0-9a-f]{64}$")
 
     def test_checksum_mismatch_names_installer_and_never_executes_it(self) -> None:
-        """Require a checksum mismatch to name llvm.sh, refuse execution and remove the file."""
+        """Check the llvm.sh mismatch message, failure status, cleanup log and no execution."""
         status, output, calls = self.run_installer(self.installer(), apt_cache=100, corrupt=True)
         self.assertNotEqual(status, 0)
         self.assertIn("install-llvm: llvm.sh SHA-256 mismatch", output)
@@ -2858,7 +2870,7 @@ class InstallStepContract(unittest.TestCase):
         self.assertIn("rm -f <stubs>/installer", calls)
 
     def test_cleanup_after_fetch_failure_and_signals(self) -> None:
-        """Check that download failure, INT and TERM preserve exit status and clean up llvm.sh."""
+        """Check exit statuses and logged cleanup for download failure, INT and TERM."""
         for signal, expected in (("INT", 130), ("TERM", 143)):
             with self.subTest(signal=signal):
                 status, _, calls = self.run_installer(
@@ -2872,7 +2884,7 @@ class InstallStepContract(unittest.TestCase):
         self.assertIn("rm -f <stubs>/installer", calls)
 
     def test_explicit_llvm_org_source_bypasses_archive(self) -> None:
-        """Check that apt.llvm.org skips archive lookup and unknown sources fail before any call."""
+        """Require explicit fallback without lookup, or exit 2 with an empty log for unknowns."""
         status, _, calls = self.run_installer(self.installer(), source="--source=apt.llvm.org")
         self.assertEqual(status, 0)
         self.assertFalse([call for call in calls if call.startswith("apt-cache")])

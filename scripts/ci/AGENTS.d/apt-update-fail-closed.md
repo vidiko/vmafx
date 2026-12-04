@@ -47,7 +47,7 @@ fail closed too; reword comments to `apt index refresh`. Subcommand
 refresh or `llvm.sh`; root runs removal directly. `APT_SOURCES_DIR` overrides
 the sources directory for isolated tests.
 
-Archive refresh failure -> exit 100 before apt.llvm.org (ADR-3537).
+Archive refresh failure -> exit with the refresh's status before apt.llvm.org (ADR-3537).
 `apt-cache show` miss or archive install failure -> fallback. `if` guards both
 steps against `set -e` exits.
 `InstallStepContract` plants mutants for both directions in
