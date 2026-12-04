@@ -143,7 +143,7 @@ change; see `T-HOOKS-WINDOWS-POSIX-FIXTURES-2026-09-30` in
 | Git event | Lefthook (`lefthook.yml`) | Dispatcher (`Framework` mode, default) | Dispatcher (`Native` mode) |
 | --- | --- | --- | --- |
 | `pre-commit` | `framework-hooks.sh pre-commit` plus governance checks | Configured formatters and checks | Three native formatters |
-| `commit-msg` | `framework-hooks.sh commit-msg` (Conventional Commits) | Configured Conventional Commits validation | Same framework check |
+| `commit-msg` | `framework-hooks.sh commit-msg` (Conventional Commits and DCO sign-off) | Configured Conventional Commits validation and DCO sign-off | Same framework checks |
 | `pre-push` | `framework-hooks.sh pre-push {1} {2}` plus governance checks | All configured push checks | Same framework checks |
 | `pre-rebase` | Not declared (`make install-hooks` owns it) | Agent worktree drift guard | Same guard |
 
