@@ -757,6 +757,47 @@ class SafeSubprocessAsyncTests(unittest.IsolatedAsyncioTestCase):
                         with contextlib.suppress(asyncio.CancelledError):
                             await task
 
+    async def test_await_cleanup_orders_group_termination_per_scenario(self) -> None:
+        """Pin when ``_await_cleanup`` terminates the group relative to the pipe close."""
+        enter_discard_input = "close entered discard_input=True"
+        enter_keep_input = "close entered discard_input=False"
+        scenarios: tuple[tuple[str, bool, bool, list[str]], ...] = (
+            (
+                "finished run, no cancellation",
+                True,
+                False,
+                [enter_keep_input, "close finished", "returned"],
+            ),
+            (
+                "finished run, cancelled during close",
+                True,
+                True,
+                [
+                    enter_keep_input,
+                    "caller cancelled",
+                    "close finished",
+                    "terminate group",
+                    "cancellation propagated",
+                ],
+            ),
+            (
+                "unfinished run, no cancellation",
+                False,
+                False,
+                ["terminate group", enter_discard_input, "close finished", "returned"],
+            ),
+        )
+        for name, finished, cancel, expected in scenarios:
+            with self.subTest(scenario=name):
+                stub = _StubProcessGroupChild()
+
+                async def terminate(process: Any, stub: _StubProcessGroupChild = stub) -> None:
+                    stub.call_order.append("terminate group")
+
+                with mock.patch.object(safe_subprocess, "_terminate_process_group", terminate):
+                    await _drive_await_cleanup(stub, finished=finished, cancel=cancel)
+                self.assertEqual(stub.call_order, expected)
+
     async def test_cancellation_terminates_process_group_and_reaps_leader(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             pid_file = Path(temporary) / "processes.pid"
@@ -819,6 +860,33 @@ class _StubTaskkillProcess:
         """Stub kill invocation on the taskkill process."""
 
 
+async def _drive_await_cleanup(
+    stub: _StubProcessGroupChild, *, finished: bool, cancel: bool
+) -> None:
+    """Run ``_await_cleanup`` against ``stub`` and record the caller-visible events."""
+    stub.close_release.clear()
+    task = asyncio.create_task(
+        safe_subprocess._await_cleanup(cast(Any, stub), [], finished=finished)
+    )
+    try:
+        await asyncio.wait_for(stub.close_entered.wait(), timeout=2)
+        if cancel:
+            stub.call_order.append("caller cancelled")
+            task.cancel()
+        stub.close_release.set()
+        try:
+            await asyncio.wait_for(task, timeout=2)
+            stub.call_order.append("returned")
+        except asyncio.CancelledError:
+            stub.call_order.append("cancellation propagated")
+    finally:
+        stub.close_release.set()
+        if not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+
 class _StubProcessGroupChild:
     def __init__(self, pid: int = 4242) -> None:
         """Record the child PID and initialize call order tracking."""
@@ -826,6 +894,16 @@ class _StubProcessGroupChild:
         self.exited = asyncio.Event()
         self._pid = pid
         self.call_order: list[str] = []
+        self.close_entered = asyncio.Event()
+        self.close_release = asyncio.Event()
+        self.close_release.set()
+
+    async def close(self, *, discard_input: bool) -> None:
+        """Record the pipe close, pausing until ``close_release`` is set."""
+        self.call_order.append(f"close entered discard_input={discard_input}")
+        self.close_entered.set()
+        await self.close_release.wait()
+        self.call_order.append("close finished")
 
     def get_pid(self) -> int:
         """Return the process ID reported by the subprocess transport."""
