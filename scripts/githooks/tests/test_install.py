@@ -361,7 +361,7 @@ class HookInstallTests(unittest.TestCase):
         """Incomplete or invalid config discovery must leave shims in place."""
         shim = self.write_lefthook_shim("prepare-commit-msg")
         hooks = self.repo / ".git/hooks"
-        configs = (
+        configs: tuple[dict[str, str], ...] = (
             {},
             {"lefthook.yml": "extends:\n"},
             {"lefthook.yml": "pre-commit:\n", "lefthook.json": "{}\n"},
