@@ -62,6 +62,7 @@ _LINUX_GENERIC_IOCTL_MACHINES = frozenset(
 DEFAULT_TIMEOUT_SECONDS = 120.0
 DEFAULT_MAX_OUTPUT_BYTES = 4 * 1_048_576
 TERMINATION_GRACE_SECONDS = 2.0
+_MAX_CLEANUP_CANCELLATIONS = 16
 WINDOWS_TREE_KILL_TIMEOUT_SECONDS = 30.0
 READ_CHUNK_BYTES = 65_536
 _WINDOWS_CREATE_NEW_PROCESS_GROUP = 0x00000200
@@ -717,7 +718,7 @@ class _ChildProcess(asyncio.SubprocessProtocol):
                 pipe.abort()
         self.transport.close()
         if discard_input:
-            with contextlib.suppress(TimeoutError):
+            with contextlib.suppress(asyncio.TimeoutError):
                 await asyncio.wait_for(self.closed.wait(), timeout=TERMINATION_GRACE_SECONDS)
 
 
@@ -726,6 +727,8 @@ async def _write_input(writer: asyncio.StreamWriter, data: bytes) -> None:
     try:
         writer.write(data)
         await writer.drain()
+        writer.close()
+        await writer.wait_closed()
     except (BrokenPipeError, ConnectionResetError):
         pass
     finally:
@@ -758,10 +761,10 @@ async def _terminate_windows_process_tree(pid: int) -> bool:
         return False
     try:
         await asyncio.wait_for(process.wait(), timeout=WINDOWS_TREE_KILL_TIMEOUT_SECONDS)
-    except TimeoutError:
+    except asyncio.TimeoutError:
         with contextlib.suppress(OSError):
             process.kill()
-        with contextlib.suppress(TimeoutError, OSError):
+        with contextlib.suppress(asyncio.TimeoutError, OSError):
             await asyncio.wait_for(process.wait(), timeout=TERMINATION_GRACE_SECONDS)
         return False
     except OSError:
@@ -802,7 +805,7 @@ async def _terminate_process_group(process: _ChildProcess) -> None:
     try:
         await asyncio.wait_for(process.exited.wait(), timeout=TERMINATION_GRACE_SECONDS)
         return
-    except TimeoutError:
+    except asyncio.TimeoutError:
         pass
     try:
         transport.kill()
@@ -810,7 +813,7 @@ async def _terminate_process_group(process: _ChildProcess) -> None:
         return
     try:
         await asyncio.wait_for(process.exited.wait(), timeout=TERMINATION_GRACE_SECONDS)
-    except TimeoutError as exc:
+    except asyncio.TimeoutError as exc:
         raise RuntimeError(f"unable to reap timed-out process {transport.get_pid()}") from exc
 
 
@@ -862,8 +865,45 @@ async def _terminate_posix_process_group(process: _ChildProcess) -> None:
     if process.transport.get_returncode() is None:
         try:
             await asyncio.wait_for(process.exited.wait(), timeout=TERMINATION_GRACE_SECONDS)
-        except TimeoutError as exc:
+        except asyncio.TimeoutError as exc:
             raise RuntimeError(f"unable to reap timed-out process {pid}") from exc
+
+
+async def _cleanup_process(
+    process: _ChildProcess, tasks: Sequence[asyncio.Task[Any]], *, finished: bool
+) -> None:
+    """Stop unfinished I/O and terminate the process group before closing its pipes."""
+    try:
+        if not finished:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            await _terminate_process_group(process)
+    finally:
+        await process.close(discard_input=not finished)
+
+
+async def _await_cleanup(
+    process: _ChildProcess, tasks: Sequence[asyncio.Task[Any]], *, finished: bool
+) -> None:
+    """Let cleanup run independently while deferring repeated caller cancellation."""
+    cleanup = asyncio.ensure_future(_cleanup_process(process, tasks, finished=finished))
+    cancellation: asyncio.CancelledError | None = None
+    for _ in range(_MAX_CLEANUP_CANCELLATIONS):
+        try:
+            await asyncio.shield(cleanup)
+        except asyncio.CancelledError as exc:
+            cancellation = exc
+            if not cleanup.done():
+                continue
+            cleanup.result()
+        break
+    else:
+        if os.name == "posix":
+            with contextlib.suppress(ValueError, ProcessLookupError):
+                signal_process_group(process.transport.get_pid(), signal.SIGKILL)
+    if cancellation is not None:
+        raise cancellation
 
 
 async def _supervise(
@@ -891,19 +931,12 @@ async def _supervise(
     try:
         await asyncio.wait_for(asyncio.gather(*tasks), timeout=timeout_seconds)
         finished = True
-    except TimeoutError:
+    except asyncio.TimeoutError:
         timed_out = True
     except _CaptureOverflow:
         overflowed = True
     finally:
-        try:
-            if not finished:
-                for task in tasks:
-                    task.cancel()
-                await asyncio.gather(*tasks, return_exceptions=True)
-                await _terminate_process_group(process)
-        finally:
-            await process.close(discard_input=not finished)
+        await _await_cleanup(process, tasks, finished=finished)
     stdout = bytes(stdout_bytes) if configuration.capture_stdout else None
     stderr = bytes(stderr_bytes) if configuration.capture_stderr else None
     return stdout, stderr, timed_out, overflowed

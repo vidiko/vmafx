@@ -30,7 +30,8 @@ disable caller system/global configuration, hooks, and signing for both direct
 Git calls and checker subprocesses. regression poisons `GIT_INDEX_FILE`,
 `GIT_DIR`, `GIT_WORK_TREE`, and `GIT_PREFIX` and byte-checks caller index
 and repository configuration; never weaken to clean-shell-only test.
-Retirement commit checked via `git rev-parse --verify --quiet <sha>^{commit}`.
+Retirement commit checked via `git rev-parse --verify --quiet <sha>^{commit}`
+with the ref-name ambiguity warning disabled.
 Commit present -> lookup passes in either clone.
 Commit absent -> fail with ADR label and full SHA.
 Absent in complete clone -> `which the full history does not hold`.

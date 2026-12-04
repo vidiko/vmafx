@@ -218,9 +218,15 @@ first, for example with `sed -i 's/\r$//' <file>`.
 `scripts/githooks/tests/test_commit_msg_stage.py` pins the inventory and keeps
 `check-adr-status-drift` and `check-source-adr-citations` off `commit-msg`.
 
-Neither history check runs at `commit-msg`, so a squash judge that runs
-`git hook run commit-msg` in a depth-1 clone needs no unshallow fetch. Both
-checks run at the `default_stages` (`pre-commit`, `pre-push`, `manual`) and
+Neither history check runs at `commit-msg`, so a squash judge in a depth-1
+clone needs no unshallow fetch. Pass the required message-file argument
+after `--`.
+
+```bash
+git hook run commit-msg -- "$(git rev-parse --git-path COMMIT_EDITMSG)"
+```
+
+Both checks run at the `default_stages` (`pre-commit`, `pre-push`, `manual`) and
 when called directly. There, the drift check refuses every shallow clone
 before reading any commits, names the clone and advises running
 `git fetch --unshallow` before retrying. The citation check accepts a

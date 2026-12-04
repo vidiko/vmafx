@@ -407,7 +407,14 @@ def retirement_commit_present(root: Path, lookup: list[str]) -> bool:
 def require_retirement_commit(root: Path, commit: str, label: str) -> None:
     """Distinguish a missing retirement commit from a failed Git lookup."""
     citation = f"{label} cites commit {commit}"
-    lookup = ["rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}"]
+    lookup = [
+        "-c",
+        "core.warnAmbiguousRefs=false",
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        f"{commit}^{{commit}}",
+    ]
     try:
         if retirement_commit_present(root, lookup):
             return

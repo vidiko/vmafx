@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import contextlib
 import ctypes
@@ -85,6 +86,21 @@ def _capture_unraisable() -> Iterator[mock.Mock]:
             gc.collect()
 
 
+def _process_stopped(pid: int) -> bool:
+    """Detect a vanished process or, where procfs is available, a zombie."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    if not Path("/proc/self/stat").is_file():
+        return False
+    try:
+        status = Path(f"/proc/{pid}/stat").read_text()
+    except FileNotFoundError:
+        return True
+    return status.rsplit(")", 1)[1].split()[0] == "Z"
+
+
 class SafeSubprocessTests(unittest.TestCase):
     def python(self, source: str, **kwargs: Any) -> CommandResult:
         return cast(
@@ -136,7 +152,59 @@ class SafeSubprocessTests(unittest.TestCase):
             capture_output=True,
             text=True,
         )
+        self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stdout, "payload")
+
+    def test_asyncio_timeouts_use_the_asyncio_exception(self) -> None:
+        """Reject timeout handlers that miss asyncio.TimeoutError on Python 3.10."""
+        source = Path(safe_subprocess.__file__).read_text(encoding="utf-8")
+        bare_timeouts = []
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.ExceptHandler) and node.type is not None:
+                exception_types = [node.type]
+            elif isinstance(node, ast.Call) and ast.unparse(node.func) == "contextlib.suppress":
+                exception_types = node.args
+            else:
+                continue
+            bare_timeouts.extend(
+                name.lineno
+                for exception_type in exception_types
+                for name in ast.walk(exception_type)
+                if isinstance(name, ast.Name) and name.id == "TimeoutError"
+            )
+        self.assertEqual(sorted(bare_timeouts), [], "bare TimeoutError handlers by line")
+
+    @unittest.skipUnless(os.name == "posix", "process-group assertion requires POSIX signals")
+    def test_timeout_waits_for_stdin_held_by_descendant(self) -> None:
+        """Time out if a descendant holds unread stdin after the direct child exits."""
+        with tempfile.TemporaryDirectory() as temporary:
+            pid_file = Path(temporary) / "processes.pid"
+            source = (
+                "import os, pathlib, subprocess, sys; "
+                "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'], "
+                "stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); "
+                f"pathlib.Path({str(pid_file)!r}).write_text(f'{{os.getpid()}} {{child.pid}}')"
+            )
+            try:
+                # With a 64 KiB pipe, drain() returns with 32 KiB still buffered.
+                with self.assertRaises(CommandTimedOut):
+                    self.python(
+                        source,
+                        capture_output=False,
+                        input_data=b"x" * (96 * 1024),
+                        timeout_seconds=2,
+                    )
+                _, child_pid = map(int, pid_file.read_text().split())
+                for _ in range(100):
+                    if _process_stopped(child_pid):
+                        break
+                    time.sleep(0.05)
+                else:
+                    self.fail(f"descendant {child_pid} survived stdin timeout")
+            finally:
+                if pid_file.exists():
+                    leader_pid = int(pid_file.read_text().split()[0])
+                    signal_process_group(leader_pid, signal.SIGKILL)
 
     @unittest.skipIf(os.name == "nt", "symbolic links need privileges on Windows")
     def test_symlink_keeps_the_invoked_name_as_argv0(self) -> None:
@@ -501,6 +569,59 @@ class SignalTargetTests(unittest.TestCase):
 
 
 class SafeSubprocessAsyncTests(unittest.IsolatedAsyncioTestCase):
+    @unittest.skipUnless(os.name == "posix", "process-group assertion requires POSIX signals")
+    async def test_second_cancellation_cannot_interrupt_process_group_cleanup(self) -> None:
+        """Kill a SIGTERM-resistant descendant when cancellation arrives during the grace period."""
+        with tempfile.TemporaryDirectory() as temporary:
+            pid_file = Path(temporary) / "processes.pid"
+            descendant = (
+                "import os, pathlib, signal, sys, time; "
+                "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+                "pids = pathlib.Path(sys.argv[1]); pending = pids.with_suffix('.pending'); "
+                "pending.write_text(f'{os.getppid()} {os.getpid()}'); "
+                "pending.replace(pids); time.sleep(30)"
+            )
+            source = (
+                "import subprocess, sys, time; "
+                f"subprocess.Popen([sys.executable, '-c', {descendant!r}, {str(pid_file)!r}]); "
+                "time.sleep(30)"
+            )
+            task = asyncio.create_task(
+                run_async(
+                    [PYTHON, "-c", source],
+                    allowed_executables=ALLOW_PYTHON,
+                    timeout_seconds=30,
+                )
+            )
+            try:
+                for _ in range(300):
+                    if pid_file.exists():
+                        break
+                    await asyncio.sleep(0.01)
+                else:
+                    self.fail("descendant did not publish its process IDs")
+                _, child_pid = map(int, pid_file.read_text().split())
+                task.cancel()
+                await asyncio.sleep(0.2)
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+
+                for _ in range(100):
+                    if _process_stopped(child_pid):
+                        break
+                    await asyncio.sleep(0.05)
+                else:
+                    self.fail(f"descendant {child_pid} survived repeated cancellation")
+            finally:
+                if pid_file.exists():
+                    leader_pid = int(pid_file.read_text().split()[0])
+                    signal_process_group(leader_pid, signal.SIGKILL)
+                if not task.done():
+                    task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await task
+
     async def test_cancellation_terminates_process_group_and_reaps_leader(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             pid_file = Path(temporary) / "processes.pid"

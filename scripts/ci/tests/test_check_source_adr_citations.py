@@ -488,6 +488,16 @@ class SourceAdrCitationTests(unittest.TestCase):
         self.assertNotIn("fatal:", result.stdout)
         self.assertNotIn("--unshallow", result.stdout)
 
+    def test_retirement_commit_passes_with_a_ref_named_after_its_hash(self) -> None:
+        """A ref named like the retirement commit cannot invalidate its citation."""
+        self.write_adr("0043-successor.md")
+        self.write("core/example.c", "/* Supersedes ADR-0042. */\n")
+        history = self.commit()
+        self.run_git("update-ref", f"refs/heads/{history}", history)
+        self.registry(retired=self.retired_at(history))
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 0, result.stdout)
+
     @unittest.skipUnless(
         sys.getfilesystemencodeerrors() == "surrogateescape",
         "requires surrogateescape to pass an invalid UTF-8 byte in argv",
@@ -584,7 +594,14 @@ class SourceAdrCitationTests(unittest.TestCase):
         checker = load_checker()
         commit = "1" * 40
         argv = (GIT,)
-        lookup = ["rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}"]
+        lookup = [
+            "-c",
+            "core.warnAmbiguousRefs=false",
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            f"{commit}^{{commit}}",
+        ]
         shallow_args = ["rev-parse", "--is-shallow-repository"]
         absent = TextCommandResult(argv, 1, "", "")
         found = TextCommandResult(argv, 0, f"{commit}\n", "")
@@ -668,7 +685,8 @@ class SourceAdrCitationTests(unittest.TestCase):
                 message = str(caught.exception)
                 prefix = (
                     f"{RETIREMENT_LABEL} cites commit {commit}, but the lookup failed: "
-                    f"git rev-parse --verify --quiet {commit}^{{commit}} {status}: "
+                    "git -c core.warnAmbiguousRefs=false rev-parse --verify --quiet "
+                    f"{commit}^{{commit}} {status}: "
                 )
                 self.assertEqual(message, prefix + diagnostic)
                 self.assertNotIn("does not hold", message)
