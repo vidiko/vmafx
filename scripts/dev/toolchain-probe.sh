@@ -205,6 +205,8 @@ oneapi_run_with_setvars() {
   )
 }
 
+# Look for nvcc on PATH, under CUDA_PATH, then in standard CUDA directories.
+# Print the first hit with version text or an absent row with the search locations.
 probe_nvcc() {
   local tool="nvcc"
   if command -v "$tool" >/dev/null 2>&1; then
@@ -243,6 +245,8 @@ probe_nvcc() {
   probe_absent_row "$tool" "$searched"
 }
 
+# Look for hipcc on PATH, under ROCM_PATH, then in standard ROCm directories.
+# Print the first hit with version text or an absent row with the search locations.
 probe_hipcc() {
   local tool="hipcc"
   if command -v "$tool" >/dev/null 2>&1; then
@@ -281,6 +285,8 @@ probe_hipcc() {
   probe_absent_row "$tool" "$searched"
 }
 
+# Look for the named Vulkan tool on PATH and in VULKAN_SDK/bin.
+# Print its path and version text if found, or an absent row with the search locations.
 probe_vulkan_tool() {
   local tool="$1"
   if command -v "$tool" >/dev/null 2>&1; then
@@ -306,6 +312,8 @@ probe_vulkan_tool() {
   probe_absent_row "$tool" "$searched"
 }
 
+# On Darwin, try Metal through xcrun if available, or check PATH otherwise.
+# Print a found or absent row. On other systems, report absence with os_name.
 probe_metal() {
   if [ "${os_name}" != "Darwin" ]; then
     probe_metal_os_row "${os_name}"

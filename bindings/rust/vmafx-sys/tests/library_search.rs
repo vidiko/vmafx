@@ -79,6 +79,8 @@ fn missing_install_error_contains_all_required_tokens() {
     assert!(err.contains("/missing, /usr/local, /usr"));
 }
 
+/// Require an error listing both searched prefixes when headers exist but libraries are missing
+/// and vendored builds are disabled.
 #[test]
 fn system_resolution_failure_without_vendored_has_named_error() {
     // System discovery uses the prefix fallback, not the pkg-config Rust crate.
@@ -115,6 +117,7 @@ fn incomplete_prefix_falls_back_to_complete_system_install() -> Result<(), Strin
     Ok(())
 }
 
+/// Require the packaged include directory, no link settings, and zero library lookups on docs.rs.
 #[test]
 fn docs_rs_uses_packaged_header_and_never_probes_libraries() -> Result<(), String> {
     let manifest = Path::new("/repo/bindings/rust/vmafx-sys");
@@ -139,6 +142,7 @@ fn docs_rs_uses_packaged_header_and_never_probes_libraries() -> Result<(), Strin
     Ok(())
 }
 
+/// Require the missing packaged-header error with its path when docs.rs cannot find the header.
 #[test]
 fn docs_rs_refuses_missing_packaged_header_without_system_fallback() {
     let manifest = Path::new("/repo/bindings/rust/vmafx-sys");
@@ -160,6 +164,7 @@ fn docs_rs_refuses_missing_packaged_header_without_system_fallback() {
     );
 }
 
+/// Require only the packaged include directory on docs.rs even with the vendored feature enabled.
 #[test]
 fn docs_rs_bypasses_vendored_build() -> Result<(), String> {
     let manifest = Path::new("/repo/bindings/rust/vmafx-sys");
