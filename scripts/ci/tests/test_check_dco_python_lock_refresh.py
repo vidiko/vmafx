@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -55,7 +56,10 @@ def write_class(
     """Write independent exceptions and a fixture manifest under ``exc_root``."""
     if rule:
         write_exception_list(
-            exc_root, paths=tuple(lock_checker.manifest_outputs(ROOT)), expires=expires, rule=RULE
+            exc_root,
+            paths=(*lock_checker.manifest_outputs(ROOT), ".pre-commit-config.yaml"),
+            expires=expires,
+            rule=RULE,
         )
     target = exc_root / MANIFEST
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -142,8 +146,9 @@ class PythonLockOpenerTest(unittest.TestCase):
         self.assertEqual(rc, 0, out)
 
     def test_positive_each_listed_path_alone_passes(self) -> None:
-        """Each of the 30 independently granted paths passes alone."""
-        for path in lock_checker.manifest_outputs(ROOT):  # Bound: 30 manifest outputs.
+        """Each of the 30 lock outputs passes alone; the config has its own proof test."""
+        granted = tuple(lock_checker.manifest_outputs(ROOT))
+        for path in granted:  # Bound: 30 lock grants; the stale grant catches removals.
             with self.subTest(path=path):
                 tmp, repo = self.fresh()
                 self.addCleanup(tmp.cleanup)
@@ -179,6 +184,9 @@ class PythonLockOpenerTest(unittest.TestCase):
             "Requirements/locks/build.txt",
         )
         for neighbour in neighbours:
+            if os.path.normcase(neighbour) == os.path.normcase(OUT_IN_LOCKS):
+                # A case-insensitive filesystem cannot hold two distinct paths here.
+                continue
             for paths in ((neighbour,), (OUT_IN_LOCKS, neighbour)):
                 with self.subTest(paths=paths):
                     tmp, repo = self.fresh()
@@ -320,14 +328,14 @@ class PythonLockOpenerTest(unittest.TestCase):
         )
         self.assert_refused(res.returncode, res.stdout + res.stderr, sha)
 
-    def test_repository_wiring_has_30_exact_category_d_entries(self) -> None:
+    def test_repository_wiring_has_31_exact_category_d_entries(self) -> None:
         """Every entry is unique, exact, and has the granted dates."""
         path = ROOT / ".config/lint-exceptions.d" / f"{RULE}.toml"
         entries = tomllib.loads(path.read_text(encoding="utf-8"))["exception"]
         paths = [entry["path"] for entry in entries]
-        self.assertEqual(len(paths), 30)
-        self.assertEqual(len(set(paths)), 30)
-        for entry in entries:  # Bound: 30 entries, asserted above.
+        self.assertEqual(len(paths), 31)
+        self.assertEqual(len(set(paths)), 31)
+        for entry in entries:  # Bound: 31 entries, asserted above.
             self.assertFalse(set(entry["path"]) & set("*?["))
             self.assertEqual(entry["category"], "D")
             self.assertEqual(entry["entered"], dt.date(2026, 11, 18))
@@ -341,7 +349,7 @@ class PythonLockOpenerTest(unittest.TestCase):
         entries = tomllib.loads(path.read_text(encoding="utf-8"))["exception"]
         self.assertEqual(
             {entry["path"] for entry in entries},
-            set(lock_checker.manifest_outputs(ROOT)),
+            set(lock_checker.manifest_outputs(ROOT)) | {".pre-commit-config.yaml"},
             "A new lock output needs a new operator grant before an entry is added.",
         )
 
@@ -679,6 +687,166 @@ class PythonLockLandedTest(unittest.TestCase):
         """A Renovate squash without the co-author line is judged as before."""
         message = f"chore(deps): update python (#3501)\n\n{self.msg.splitlines()[2]}"
         self.assertIsNone(self.judge((INPUT,), message=message))
+
+
+class PrecommitHookPinProofTest(unittest.TestCase):
+    """The config grant proves a pin-only diff against the same-commit lock."""
+
+    IDENT = ("Seed Author", "seed@example.com")
+
+    def setUp(self) -> None:
+        """A temporary repository and the loaded gate module."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name)
+        repo_path = base / "repo"
+        repo_path.mkdir(parents=True)
+        self.repo = fx.Repo(repo_path)
+        self.exc_root = base / "exc"
+        write_class(self.exc_root)
+        self.mod = fx.load_gate("check_dco_precommit_pin_proof")
+        self.addCleanup(sys.modules.pop, "check_dco_precommit_pin_proof", None)
+        self.config_path = lock_checker.PRE_COMMIT_CONFIG.as_posix()
+        self.lock_path = lock_checker.TOOLING_HOOK_LOCK.as_posix()
+        self.config = (ROOT / self.config_path).read_text(encoding="utf-8")
+        self.lock = (ROOT / self.lock_path).read_text(encoding="utf-8")
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(self.repo.path)
+
+    def commit(
+        self,
+        config: str,
+        lock: str,
+        message: str,
+        ident: tuple[str, str] | None = None,
+    ) -> str:
+        """Write and sign off one config/lock commit."""
+        ident = ident or self.IDENT
+        for path, text in ((self.config_path, config), (self.lock_path, lock)):
+            target = self.repo.path / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+        self.repo.git(["add", "--", self.config_path, self.lock_path], ident)
+        self.repo.git(["commit", "-q", "-s", "-F", "-"], ident, stdin=message)
+        return self.repo.git(["rev-parse", "HEAD"], ident).strip()
+
+    def seed_then_refresh(
+        self, child_config: str, child_lock: str, ident: tuple[str, str] | None = None
+    ) -> str:
+        """A parent with old pins, then the candidate refresh commit."""
+        parent_config = self.config.replace("bandit==1.9.4", "bandit==1.9.3")
+        parent_lock = self.lock.replace("bandit==1.9.4", "bandit==1.9.3")
+        self.commit(parent_config, parent_lock, "chore: seed lock fixture\n")
+        return self.commit(child_config, child_lock, "chore: refresh hooks\n", ident=ident)
+
+    def test_positive_pin_only_refresh_is_proved(self) -> None:
+        """Only lock-tied versions changed, so the config grant applies."""
+        sha = self.seed_then_refresh(self.config, self.lock)
+        self.assertTrue(self.mod.precommit_hook_pins_only(sha))
+
+    def test_negative_comment_drift_is_refused(self) -> None:
+        """A change outside a pin token is not a lock refresh."""
+        sha = self.seed_then_refresh(self.config + "\n# drift\n", self.lock)
+        self.assertFalse(self.mod.precommit_hook_pins_only(sha))
+
+    def test_negative_pin_not_matching_the_lock_is_refused(self) -> None:
+        """A version that disagrees with the same-commit lock is refused."""
+        sha = self.seed_then_refresh(
+            self.config.replace("bandit==1.9.4", "bandit==9.9.9"), self.lock
+        )
+        self.assertFalse(self.mod.precommit_hook_pins_only(sha))
+
+    def test_opener_commit_proves_the_config_before_exempting(self) -> None:
+        """PR mode proves a pin-only config diff before the grant applies."""
+        sha = self.seed_then_refresh(self.config, self.lock, ident=RELEASE_BOT)
+        self.assertTrue(
+            self.mod.is_exempt_opener_commit(
+                sha,
+                *RELEASE_BOT,
+                fx.BOT_LOGIN,
+                "Bot",
+                root=self.exc_root,
+                subject=SUBJECT,
+            )
+        )
+
+    def test_opener_commit_refuses_a_planted_non_pin_edit(self) -> None:
+        """A non-pin config edit cannot ride the release-bot grant in PR mode."""
+        sha = self.seed_then_refresh(self.config + "\n# drift\n", self.lock, ident=RELEASE_BOT)
+        self.assertFalse(
+            self.mod.is_exempt_opener_commit(
+                sha,
+                *RELEASE_BOT,
+                fx.BOT_LOGIN,
+                "Bot",
+                root=self.exc_root,
+                subject=SUBJECT,
+            )
+        )
+
+    def landed_fetch(self, sha: str, bot_files: tuple[str, ...]) -> Callable[[str], object]:
+        """A forge stub with one merged PR that carries one release-bot commit."""
+        bot = "b" * 40
+        pull = {"number": 3501, "merge_commit_sha": sha, "merged_at": "2026-11-18T12:00:00Z"}
+        row = {"sha": bot, "commit": {"author": {"name": RELEASE_BOT[0], "email": RELEASE_BOT[1]}}}
+        files = {"files": [{"filename": path, "status": "modified"} for path in bot_files]}
+
+        def fetch(path: str) -> object:
+            if path.startswith(f"/commits/{sha}/pulls"):
+                return [pull]
+            if path.startswith("/pulls/3501/commits"):
+                return [row]
+            if path.startswith(f"/commits/{bot}"):
+                return files
+            raise AssertionError(f"unexpected forge request {path}")
+
+        return fetch
+
+    def test_landed_exemption_accepts_a_pin_only_refresh(self) -> None:
+        """Landed mode passes a proved pin-only config diff with a clean forge read."""
+        sha = self.seed_then_refresh(self.config, self.lock)
+        self.assertTrue(
+            self.mod.python_lock_landed_exemption(
+                sha,
+                [self.config_path],
+                self.exc_root,
+                self.landed_fetch(sha, (self.lock_path,)),
+            )
+        )
+
+    def test_landed_exemption_refuses_a_planted_non_pin_edit(self) -> None:
+        """Landed mode refuses the drift on the config proof, before the forge read."""
+        sha = self.seed_then_refresh(self.config + "\n# drift\n", self.lock)
+        stderr = StringIO()
+        with redirect_stderr(stderr):
+            self.assertFalse(
+                self.mod.python_lock_landed_exemption(
+                    sha,
+                    [self.config_path],
+                    self.exc_root,
+                    self.landed_fetch(sha, (self.lock_path,)),
+                )
+            )
+        self.assertIn("pre-commit config proof failed", stderr.getvalue())
+        self.assertNotIn("unexpected forge request", stderr.getvalue())
+
+    def test_opener_commit_refuses_when_pyyaml_is_missing(self) -> None:
+        """A missing PyYAML refuses the PR-mode exemption instead of crashing."""
+        sha = self.seed_then_refresh(self.config, self.lock, ident=RELEASE_BOT)
+        stderr = StringIO()
+        with mock.patch.object(lock_checker, "yaml", None):
+            with redirect_stderr(stderr):
+                self.assertFalse(
+                    self.mod.is_exempt_opener_commit(
+                        sha,
+                        *RELEASE_BOT,
+                        fx.BOT_LOGIN,
+                        "Bot",
+                        root=self.exc_root,
+                        subject=SUBJECT,
+                    )
+                )
+        self.assertIn("PyYAML is required", stderr.getvalue())
 
 
 if __name__ == "__main__":

@@ -24,9 +24,10 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -61,6 +62,11 @@ PIP_NAME_RE = re.compile(
 )
 PYTHON_NAME_RE = re.compile(r"(?:^|[/\\])(?:python(?:3|[0-9.]*)?|py)(?:\.exe)?$", re.IGNORECASE)
 LOCK_HEADER = "# VMAFx hash lock; regenerate with: make python-locks-write"
+TOOLING_HOOK_LOCK = Path("requirements/locks/tooling-tests.txt")
+PRE_COMMIT_CONFIG = Path(".pre-commit-config.yaml")
+# Every lock-tied package is derived from requirements/locks/tooling-tests.txt
+# at read time. The Renovate skip rule in renovate.json must name the same set;
+# the tooling tests fail otherwise.
 OPTIONS_WITH_VALUES = {
     "-b",
     "--build",
@@ -470,6 +476,419 @@ def _manifest_input_paths(manifest: dict[str, Any]) -> list[str]:
         for path in entry["inputs"]:
             seen.setdefault(path, None)
     return list(seen)
+
+
+def _package_key(name: str) -> str:
+    """Return the PEP 503 key used for comparing distribution names."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def read_lock_pins(text: str) -> dict[str, str]:
+    """Return the exact ``name==version`` pins of one hash lock."""
+    pins: dict[str, str] = {}
+    for line in text.splitlines():
+        match = re.match(r"^([A-Za-z0-9_.-]+)==([^ \t\\;]+)", line)
+        if match is not None:
+            pins[_package_key(match.group(1))] = match.group(2)
+    return pins
+
+
+class HookDependency(NamedTuple):
+    """One parsed ``additional_dependencies`` entry and its source spans."""
+
+    name: str
+    extras: str
+    operator: str
+    version: str
+    version_start: int
+    version_end: int
+    hook_id: str = ""
+
+
+_DEPENDENCY_KEY = re.compile(r"(?m)^(?P<indent>[ \t]*)additional_dependencies[ \t]*:[ \t]*")
+# An `additional_dependencies` key inside a flow mapping, mid-line:
+# `- {id: x, additional_dependencies: [pkg==v], ...}`.
+_INLINE_DEPENDENCY_KEY = re.compile(r"additional_dependencies[ \t]*:[ \t]*")
+_DEPENDENCY_NAME = re.compile(r"([A-Za-z0-9_.-]+)((?:\[[^\]]*\])?)(.*)")
+_DEPENDENCY_OPERATOR = re.compile(r"(===|==|>=|<=|~=|!=|<|>)")
+_HOOK_ID = re.compile(r"(?m)^[ \t]*(?:-[ \t]+)?id[ \t]*:[ \t]*([^\n#]*)")
+_HOOK_ITEM = re.compile(r"(?m)^(?P<indent>[ \t]*)-[ \t]")
+_FLOW_HOOK_ID = re.compile(r"(?:^|[{,])[ \t]*id[ \t]*:[ \t]*([^\s,}]+)")
+_FLOW_MAPPING_START = re.compile(r"\{\s*[A-Za-z_][A-Za-z0-9_-]*\s*:")
+
+
+def _strip_dependency_comment(text: str, start: int, end: int) -> int:
+    """Cut an unquoted trailing comment, respecting quote pairs."""
+    quote = ""
+    for index in range(start, end):
+        char = text[index]
+        if quote:
+            if char == quote:
+                quote = ""
+        elif char in "\"'":
+            quote = char
+        elif char == "#":
+            while end > start and text[end - 1] in " \t":
+                end -= 1
+            return end
+    return end
+
+
+def _commented_between(text: str, start: int, end: int) -> bool:
+    """True when an unquoted ``#`` comment starts between start and end."""
+    quote = ""
+    for index in range(start, end):
+        char = text[index]
+        if quote:
+            if char == quote:
+                quote = ""
+        elif char in "\"'":
+            quote = char
+        elif char == "#" and (index == start or text[index - 1] in " \t"):
+            return True
+    return False
+
+
+def _trim_dependency_span(text: str, start: int, end: int) -> tuple[int, int]:
+    """Trim leading and trailing whitespace from one dependency span."""
+    while start < end and text[start] in " \t\r\n":
+        start += 1
+    while end > start and text[end - 1] in " \t\r\n":
+        end -= 1
+    return start, end
+
+
+def _unquote_dependency_span(text: str, start: int, end: int) -> tuple[int, int]:
+    """Strip one pair of matching YAML quotes from a dependency span."""
+    if start >= end or text[start] not in "\"'" or text[end - 1] != text[start]:
+        return start, end
+    start, end = start + 1, end - 1
+    return _trim_dependency_span(text, start, end)
+
+
+def _strip_dependency_item(text: str, start: int, end: int) -> tuple[int, int]:
+    """Trim spaces, one pair of YAML quotes and an unquoted trailing comment."""
+    start, end = _trim_dependency_span(text, start, end)
+    start, end = _unquote_dependency_span(text, start, end)
+    return start, _strip_dependency_comment(text, start, end)
+
+
+def _parse_hook_dependency(text: str, start: int, end: int) -> HookDependency | None:
+    start, end = _strip_dependency_item(text, start, end)
+    if start >= end:
+        return None
+    if not text[start].isalnum():
+        return None
+    match = _DEPENDENCY_NAME.fullmatch(text[start:end])
+    if match is None:
+        raise ContractError(f"{PRE_COMMIT_CONFIG}: cannot parse dependency {text[start:end]!r}")
+    name, extras = match.group(1), match.group(2)
+    rest_start = start + match.start(3)
+    while rest_start < end and text[rest_start] in " \t":
+        rest_start += 1
+    operator = ""
+    version = ""
+    version_start = version_end = end
+    operator_match = _DEPENDENCY_OPERATOR.match(text, rest_start, end)
+    if operator_match is not None:
+        operator = operator_match.group(1)
+        version_start = operator_match.end()
+        while version_start < end and text[version_start] in " \t":
+            version_start += 1
+        version_end = version_start
+        while version_end < end and text[version_end] not in " \t,;":
+            version_end += 1
+        version = text[version_start:version_end]
+    return HookDependency(name, extras, operator, version, version_start, version_end)
+
+
+def _flow_dependency_items(text: str, opening: int) -> Iterator[tuple[int, int]]:
+    """Yield comma-separated items of one bracketed flow list, across lines."""
+    depth = 0
+    quote = ""
+    item_start = opening + 1
+    index = opening
+    while index < len(text):
+        char = text[index]
+        if quote:
+            if char == quote:
+                quote = ""
+        elif char in "\"'":
+            quote = char
+        elif char == "#":
+            newline = text.find("\n", index)
+            index = len(text) if newline < 0 else newline
+            continue
+        elif char in "[{(":
+            depth += 1
+        elif char in "]})":
+            depth -= 1
+            if depth == 0:
+                yield item_start, index
+                return
+        elif char == "," and depth == 1:
+            yield item_start, index
+            item_start = index + 1
+        index += 1
+
+
+def _block_dependency_items(
+    text: str, after_key: int, key_indent: int
+) -> Iterator[tuple[int, int]]:
+    """Yield block-list items that belong to the key at key_indent.
+
+    Blank and comment lines are skipped before the indent check, so a
+    comment between the key and its items does not end the list.
+    """
+    newline = text.find("\n", after_key)
+    if newline < 0:
+        return
+    line_start = newline + 1
+    while line_start < len(text):
+        line_end = text.find("\n", line_start)
+        if line_end < 0:
+            line_end = len(text)
+        line = text[line_start:line_end]
+        stripped = line.lstrip(" ")
+        indent = len(line) - len(stripped)
+        if line.strip() and not stripped.startswith("#") and indent <= key_indent:
+            return
+        if stripped.startswith("-"):
+            yield line_start + indent + 1, line_end
+        line_start = line_end + 1
+
+
+def _unquote_scalar(value: str) -> str:
+    """Strip spaces, quotes and a trailing comment from one YAML scalar."""
+    value = value.strip()
+    if "#" in value:
+        value = value.split("#", 1)[0].strip()
+    quote = value[:1]
+    if quote in ("'", '"') and value[-1:] == quote:
+        return value[1:-1]
+    return value
+
+
+def _flow_brace_at(text: str, position: int) -> int:
+    """The opening brace of an unclosed flow mapping around position, or -1."""
+    brace = text.rfind("{", 0, position)
+    if brace < 0 or "}" in text[brace:position]:
+        return -1
+    line_start = text.rfind("\n", 0, brace) + 1
+    if _commented_between(text, line_start, brace):
+        return -1
+    return brace if _FLOW_MAPPING_START.match(text, brace) else -1
+
+
+def _nearest_hook_id(text: str, position: int) -> str:
+    """The id of the block hook that encloses the position, if any."""
+    last: re.Match[str] | None = None
+    for match in _HOOK_ID.finditer(text, 0, position):
+        last = match
+    if last is None:
+        return ""
+    id_indent = len(last.group(0)) - len(last.group(0).lstrip(" "))
+    for item in _HOOK_ITEM.finditer(text, last.end(), position):
+        if len(item.group("indent")) <= id_indent:
+            return ""  # a new hook item starts before the position
+    return _unquote_scalar(last.group(1))
+
+
+def _hook_id_at(text: str, position: int) -> str:
+    """The id of the block or flow-mapping hook that carries the position."""
+    brace = _flow_brace_at(text, position)
+    if brace >= 0:
+        inline = _FLOW_HOOK_ID.search(text, brace, position)
+        return _unquote_scalar(inline.group(1)) if inline is not None else ""
+    return _nearest_hook_id(text, position)
+
+
+def _dependency_keys(config_text: str) -> list[tuple[int, int, bool]]:
+    """Every ``additional_dependencies`` key: end offset, indent, line-start flag."""
+    keys: list[tuple[int, int, bool]] = []
+    seen_line_starts: set[int] = set()
+    for match in _DEPENDENCY_KEY.finditer(config_text):
+        keys.append((match.end(), len(match.group("indent")), True))
+        seen_line_starts.add(config_text.rfind("\n", 0, match.start()) + 1)
+    for match in _INLINE_DEPENDENCY_KEY.finditer(config_text):
+        line_start = config_text.rfind("\n", 0, match.start()) + 1
+        if line_start in seen_line_starts:
+            continue  # already counted as the line-start key
+        if _commented_between(config_text, line_start, match.start()):
+            continue  # a commented-out hook is not a live hook
+        keys.append((match.end(), -1, False))
+    return keys
+
+
+def hook_dependency_entries(config_text: str) -> list[HookDependency]:
+    """Read every additional_dependencies value, flow or block, comments ignored.
+
+    A key may sit at the start of a line (flow list or block list) or inside
+    a flow mapping (``- {id: ..., additional_dependencies: [pkg==x]}``); each
+    entry carries the id of the hook it belongs to.
+    """
+    entries: list[HookDependency] = []
+    for key_start, key_indent, is_block_key in _dependency_keys(config_text):
+        value_start = key_start
+        while value_start < len(config_text) and config_text[value_start] in " \t":
+            value_start += 1
+        if value_start >= len(config_text):
+            continue
+        if config_text[value_start] == "[":
+            spans = _flow_dependency_items(config_text, value_start)
+        elif is_block_key:
+            spans = _block_dependency_items(config_text, value_start, key_indent)
+        else:
+            # An inline key whose value is not a flow list is not valid YAML.
+            continue
+        hook_id = _hook_id_at(config_text, value_start)
+        for start, end in spans:
+            dependency = _parse_hook_dependency(config_text, start, end)
+            if dependency is not None:
+                entries.append(dependency._replace(hook_id=hook_id))
+    return entries
+
+
+def _hooks_of(mapping: object) -> Iterator[dict[object, object]]:
+    """Yield the hook mappings of one ``hooks:`` list, if any."""
+    if not isinstance(mapping, dict):
+        return
+    hooks = mapping.get("hooks")
+    if not isinstance(hooks, list):
+        return
+    for hook in hooks:
+        if isinstance(hook, dict):
+            yield hook
+
+
+def _yaml_hook_dicts(doc: object) -> Iterator[dict[object, object]]:
+    """Yield hook mappings from either a top-level or repo-nested config."""
+    yield from _hooks_of(doc)
+    repos = doc.get("repos") if isinstance(doc, dict) else None
+    if isinstance(repos, list):
+        for repo in repos:
+            yield from _hooks_of(repo)
+
+
+def _yaml_lock_tied_pins(doc: object, lock_pins: dict[str, str]) -> Counter[tuple[str, str, str]]:
+    """The lock-tied dependencies a safe_load carries, as a multiset."""
+    pins: Counter[tuple[str, str, str]] = Counter()
+    for hook in _yaml_hook_dicts(doc):
+        dependencies = hook.get("additional_dependencies")
+        if not isinstance(dependencies, list):
+            continue
+        for dependency in dependencies:
+            if not isinstance(dependency, str):
+                continue
+            parsed = _parse_hook_dependency(dependency, 0, len(dependency))
+            if parsed is None:
+                continue
+            key = _package_key(parsed.name)
+            if key in lock_pins:
+                pins[(key, parsed.operator, parsed.version)] += 1
+    return pins
+
+
+def _assert_scanned_pins_match_yaml(config_text: str, lock_pins: dict[str, str]) -> None:
+    """Refuse when the text reader misses a pin that safe_load can see."""
+    if yaml is None:
+        raise ContractError(f"{PRE_COMMIT_CONFIG}: PyYAML is required to cross-check hook pins")
+    try:
+        doc = yaml.safe_load(config_text)
+    except yaml.YAMLError as error:
+        raise ContractError(f"{PRE_COMMIT_CONFIG}: invalid YAML: {error}") from error
+    scanned: Counter[tuple[str, str, str]] = Counter(
+        (_package_key(dependency.name), dependency.operator, dependency.version)
+        for dependency in hook_dependency_entries(config_text)
+        if _package_key(dependency.name) in lock_pins
+    )
+    if scanned != _yaml_lock_tied_pins(doc, lock_pins):
+        raise ContractError(
+            f"{PRE_COMMIT_CONFIG}: scanned additional_dependencies do not match YAML"
+        )
+
+
+def _rewrite_hook_pins(config_text: str, lock_pins: dict[str, str], changes: list[str]) -> str:
+    """Rewrite exact lock-tied pins and refuse every non-exact one."""
+    replacements: list[tuple[int, int, str]] = []
+    for dependency in hook_dependency_entries(config_text):
+        key = _package_key(dependency.name)
+        lock_version = lock_pins.get(key)
+        if lock_version is None:
+            continue
+        if dependency.operator != "==" or not dependency.version:
+            raise ContractError(
+                f"{PRE_COMMIT_CONFIG}: {dependency.name}{dependency.extras}"
+                f"{dependency.operator} is not an exact '==' lock pin; "
+                "refusing to guess the intended version"
+            )
+        if dependency.version == lock_version:
+            continue
+        changes.append(
+            f"{PRE_COMMIT_CONFIG}: {dependency.name}{dependency.extras}"
+            f"=={dependency.version} -> {lock_version}"
+        )
+        replacements.append((dependency.version_start, dependency.version_end, lock_version))
+    updated = config_text
+    for start, end, replacement in reversed(replacements):
+        updated = updated[:start] + replacement + updated[end:]
+    return updated
+
+
+def _mask_hook_versions(config_text: str, lock_pins: dict[str, str]) -> str:
+    """Replace every lock-tied exact version with a placeholder."""
+    replacements = [
+        (dependency.version_start, dependency.version_end, "<version>")
+        for dependency in hook_dependency_entries(config_text)
+        if dependency.operator == "==" and _package_key(dependency.name) in lock_pins
+    ]
+    masked = config_text
+    for start, end, replacement in reversed(replacements):
+        masked = masked[:start] + replacement + masked[end:]
+    return masked
+
+
+def sync_tooling_hook_pins(config_text: str, lock_text: str) -> tuple[str, list[str]]:
+    """Move every lock-tied exact hook pin to the tooling lock version.
+
+    Only the version token of an ``additional_dependencies`` entry changes.
+    A non-exact pin of a lock-tied package is refused instead of guessed.
+    """
+    lock_pins = read_lock_pins(lock_text)
+    _assert_scanned_pins_match_yaml(config_text, lock_pins)
+    changes: list[str] = []
+    updated = _rewrite_hook_pins(config_text, lock_pins, changes)
+    if _mask_hook_versions(config_text, lock_pins) != _mask_hook_versions(updated, lock_pins):
+        raise ContractError(
+            f"{PRE_COMMIT_CONFIG}: the lock refresh would change more than a pin version"
+        )
+    return updated, changes
+
+
+def tooling_hook_pin_findings(root: Path) -> list[str]:
+    """Report stale or unsafe tooling-lock pins in the Python hook config."""
+    config = root / PRE_COMMIT_CONFIG
+    lock = root / TOOLING_HOOK_LOCK
+    if config.is_file() != lock.is_file():
+        return [
+            f"{PRE_COMMIT_CONFIG}: {PRE_COMMIT_CONFIG} and {TOOLING_HOOK_LOCK} " "must both exist"
+        ]
+    if not config.is_file():
+        return []
+    try:
+        config_text = config.read_text(encoding="utf-8")
+        lock_text = lock.read_text(encoding="utf-8")
+        _, stale = sync_tooling_hook_pins(config_text, lock_text)
+    except ContractError as error:
+        return [str(error)]
+    except (OSError, UnicodeDecodeError) as error:
+        return [f"{PRE_COMMIT_CONFIG}: {error}"]
+    if not stale:
+        return []
+    return [
+        f"{PRE_COMMIT_CONFIG}: {len(stale)} tooling hook pin(s) are stale; "
+        "run make python-locks-write"
+    ]
 
 
 def _requirements_file_lines(text: str) -> Iterator[tuple[int, str]]:
@@ -1987,6 +2406,7 @@ def check(root: Path) -> int:
 
         all_tracked = tracked_paths(root)
         problems.extend(_scan_guides(root, all_tracked))
+        problems.extend(tooling_hook_pin_findings(root))
 
         for relative in tracked_consumer_paths(root, all_paths=all_tracked):
             try:
@@ -2114,7 +2534,29 @@ def write(root: Path, uv_binary: str) -> int:
                 raise ContractError(f"uv failed for {raw_entry['output']}: {detail}")
             stamp_lock(root, manifest, raw_entry, generated)
             print(f"wrote {raw_entry['output']}")
+    sync_config_hook_pins(root)
     return check(root)
+
+
+def sync_config_hook_pins(root: Path) -> None:
+    """Rewrite the checked-in hook pins after the lock refresh."""
+    config = root / PRE_COMMIT_CONFIG
+    lock = root / TOOLING_HOOK_LOCK
+    if config.is_file() != lock.is_file():
+        raise ContractError(
+            f"{PRE_COMMIT_CONFIG}: {PRE_COMMIT_CONFIG} and {TOOLING_HOOK_LOCK} must both exist"
+        )
+    if not config.is_file():
+        return
+    updated, changes = sync_tooling_hook_pins(
+        config.read_text(encoding="utf-8"), lock.read_text(encoding="utf-8")
+    )
+    if not changes:
+        return
+    temp_config = config.with_suffix(config.suffix + ".tmp")
+    temp_config.write_text(updated, encoding="utf-8")
+    temp_config.replace(config)
+    print(f"updated {PRE_COMMIT_CONFIG}: {len(changes)} lock-tied hook pin(s)")
 
 
 def find_default_uv(root: Path) -> str:
