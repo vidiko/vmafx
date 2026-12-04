@@ -302,8 +302,8 @@ class PythonLockOpenerTest(unittest.TestCase):
         rc, out = self.gate(repo)
         self.assert_refused(rc, out, sha, "disallowed Co-authored-by")
 
-    def test_boundary_pre_push_mode_never_exempts(self) -> None:
-        """The pre-push mode keeps refusing the release-bot commit."""
+    def test_boundary_pre_push_range_without_renovate_commit_refused(self) -> None:
+        """A pre-push range whose oldest outgoing author is the release bot stays refused."""
         self.repo.git(["checkout", "-q", "-b", "renovate/locks"])
         sha = self.lock_commit()
         res = run_gate(
@@ -319,6 +319,36 @@ class PythonLockOpenerTest(unittest.TestCase):
             include_range=False,
         )
         self.assert_refused(res.returncode, res.stdout + res.stderr, sha)
+
+    @staticmethod
+    def open_locks_branch(repo: fx.Repo) -> str:
+        """Check out a Renovate branch whose first commit changes a lock input."""
+        repo.git(["checkout", "-q", "-b", "renovate/locks"])
+        return commit_paths(repo, RENOVATE_PATHS, fx.BOT_IDENT, message="chore(deps): update tox")
+
+    def test_pre_push_renovate_range_mirrors_pr_mode(self) -> None:
+        """A Renovate-opened pre-push range passes the exact refresh subject only (ADR-3641)."""
+        reworded = "chore(deps): refresh Python locks\n"
+        for message, expected in ((MESSAGE, 0), (reworded, 1)):  # Bound: two cases.
+            with self.subTest(message=message), tempfile.TemporaryDirectory() as tmp:
+                repo = fx.Repo(Path(tmp))
+                self.open_locks_branch(repo)
+                outputs = (OUT_IN_LOCKS, OUT_OUTSIDE)
+                sha = commit_paths(repo, outputs, RELEASE_BOT, message=message)
+                res = run_gate(
+                    repo,
+                    "--merge-base",
+                    "main",
+                    exc_root=self.exc_root,
+                    today=TODAY,
+                    include_range=False,
+                )
+                out = res.stdout + res.stderr
+                if expected:
+                    self.assert_refused(res.returncode, out, sha)
+                else:
+                    self.assertEqual(res.returncode, 0, out)
+                    self.assertIn("PASS - 2 commit(s)", out)
 
     def test_repository_wiring_has_30_exact_category_d_entries(self) -> None:
         """Every entry is unique, exact, and has the granted dates."""

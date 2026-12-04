@@ -403,6 +403,9 @@ def pr_attribution_reason(
         owns_branch = (name, email) == tuple(normalized_identity(part) for part in opener)
     else:
         owns_branch = author_type == "Bot" and email.endswith(bot_noreply_suffix(author))
+    exempt_author, exempt_type, exempt_pre_push = opener_exemption_context(
+        author, author_type, opener, pre_push
+    )
     if (
         bot_author
         and not owns_branch
@@ -410,9 +413,9 @@ def pr_attribution_reason(
             commit.sha,
             name,
             email,
-            author,
-            author_type,
-            pre_push=pre_push,
+            exempt_author,
+            exempt_type,
+            pre_push=exempt_pre_push,
             root=root,
             subject=commit.subject,
         )
@@ -523,6 +526,27 @@ NORMALIZED_RELEASE_BOT = (
     normalized_identity(RELEASE_BOT_NAME),
     normalized_identity(RELEASE_BOT_EMAIL),
 )
+NORMALIZED_RENOVATE_BOT = (
+    normalized_identity(RENOVATE_BOT_LOGIN),
+    normalized_identity(RENOVATE_BOT_EMAIL),
+)
+
+
+def opener_exemption_context(
+    author: str, author_type: str, opener: tuple[str, str] | None, pre_push: bool
+) -> tuple[str, str, bool]:
+    """Let a pre-push range opened by Renovate reach the PR-mode opener exemptions.
+
+    A push carries no forge metadata, so the oldest outgoing author stands in for
+    the opener (``branch_opener``). When it is exactly the Renovate identity, the
+    ADR-3555 and ADR-3560 checks run as in pull request mode (ADR-3641); every
+    other pre-push range keeps ``pre_push`` and is never exempt.
+    """
+    if not pre_push or opener is None:
+        return author, author_type, pre_push
+    if tuple(normalized_identity(part) for part in opener) != NORMALIZED_RENOVATE_BOT:
+        return author, author_type, pre_push
+    return RENOVATE_BOT_LOGIN, "Bot", False
 
 
 def is_bot_identity(name: str, email: str) -> bool:
