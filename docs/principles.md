@@ -834,10 +834,14 @@ prove every rule in every language. Existing exceptions remain explicit in
   `Invoke-Expression`; `$ErrorActionPreference = 'Stop'` alone does not
   check native program failures. Windows workflow blocks follow this policy.
 - **Gate command:**
-  `python3 -m pytest scripts/ci/tests/test_setup_zimg_windows.py` checks the
-  zimg workflow-call contract only. Windows build workflows exercise selected
-  installers. **No gate yet** for general PowerShell lint, formatting or
-  full script behavior; text-contract tests are not Windows execution proof.
+  `python3 -m pytest scripts/ci/tests/test_setup_zimg_windows.py` runs
+  `scripts/ci/setup-zimg-windows.ps1` under `pwsh` on Linux with a stand-in
+  `vcpkg`, and checks its attempt limit, stop, retry and exports. The stand-in
+  needs `/proc/<pid>/stat`. Missing `pwsh` fails Linux GitHub Actions runs
+  ([CI page](development/ci.md#vcpkg-install-of-zimg-on-windows-2026-12-02)).
+  Windows build workflows exercise selected installers. **No gate yet** for
+  general PowerShell lint or formatting, or for the other `.ps1` scripts; a
+  run under `pwsh` on Linux is not proof of Windows behavior.
 
 ### 8.21 Windows batch
 

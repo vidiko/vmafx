@@ -1244,6 +1244,173 @@ runs), and on 2026-10-23 a `Tidy Ratchet` install took 5.2 minutes and hit the
 (`Tidy Changed`, `Tidy Ratchet`, `Tidy SYCL`, `fuzz`, the three sanitizer jobs)
 gained the same 5 minutes; `clang-tidy-full` already had the headroom.
 
+## vcpkg install of zimg on Windows (2026-12-02)
+
+Every Windows job that builds the library installs zimg and pkgconf with
+`scripts/ci/setup-zimg-windows.ps1`
+([ADR-3396](../adr/3396-zimg-on-by-default.md)). On 2026-12-02 one such install
+hung: the `Build and test the zip (Windows x64-cuda)` job in the merge group of
+pull request 3728 printed `Downloading msys2-coreutils-8.32-5` at 12:24:22Z and
+nothing more until GitHub cancelled it at its 120-minute limit (job
+143457007517).
+
+The script runs each `vcpkg install` attempt as a child process. An attempt
+that runs past `-AttemptSeconds` (default 900) or exits with an error or
+unreadable status goes through the same cleanup before the next attempt, up
+to `-Attempts` in all (default 2). The error for the last attempt gives its
+reason and any available
+exit code. With the defaults, a hung attempt takes about 16 minutes before the
+retry, and two hung attempts take about 32 minutes, plus time to read the
+process table and issue the stops. The step can fail within seconds if both
+attempts exit promptly and cleanup finishes promptly.
+
+While an attempt runs, the script waits up to 2 seconds between reads of the
+process table. The time between observations also includes the time to read
+and walk the table. On Windows, the script holds a process handle before
+reading its parent ID and creation time. `NtQueryInformationProcess` reads
+the parent ID through that handle, which prevents PID reuse. On Linux, one
+`/proc/<pid>/stat` record supplies both the parent ID and the start tick. The
+walk rejects children older than their claimed parent. Polls expand only
+from live identities and retain observed descendants if their parent exits.
+
+The script reads the table once more at the stop and checks each identity
+again before killing the process and its descendants. If the launched root's
+first start-time read fails while it is running, the script still kills it
+and waits through the original launch object. Windows holds its handle from
+before resume. On Linux, the launch object's wait state tracks its own
+child. The identity error still prevents a retry.
+
+After the initial kills, the script makes up to 64 scans for newly visible
+descendants, killing them and holding them for the wait. Windows children
+retain their original parent ID after the parent exits, so held parent
+handles still anchor the scan. After all held Windows handles signal exit,
+the script scans again, kills and waits for any new members, and repeats
+until a post-exit scan finds no new members. Every cleanup scan and wait
+uses the same monotonic `-StopSeconds` allowance (default 60). The Windows CIM
+query uses the whole seconds left, with a minimum of one and a maximum of
+five. With less than one second left, the query still runs with a one-second
+timeout. On every platform, the script rejects scan results that return at
+or after the deadline.
+
+A failed poll or final read still triggers cleanup of known processes.
+Scan errors, unverified identities (including a failed first read of the
+launched root even after it exits), and processes still running after the
+allowance fail the step without retrying. On Linux, a missing stat record
+for the launched root counts as an exit if the original launch object
+confirms it. Every kill error prevents retry,
+even if the target later exits. An `AggregateException` can include a child
+the script never observed. The step reports kill errors with the process ID
+and the error message alongside the attempt's reason.
+
+`vcpkg` can finish on its own between the timed wait and the stop. After
+cleanup, exit code 0 counts as a complete install. A stopped process reports
+another code (-1 on Windows, where .NET stops it through `TerminateProcess`).
+vcpkg writes each download to a part file named after its process ID and renames
+it only once it is complete, so a stopped attempt leaves nothing that the next
+one reads.
+
+On Linux, .NET's tree kill requests a best-effort `SIGSTOP`, lists children,
+sends `SIGKILL`, and repeats for the listed children without waiting for
+exit. The parent can still run until `SIGSTOP` takes effect. The post-kill
+scan can find late children of members that are still live. Linux signals
+non-child processes by PID, which can be reused between the fresh identity
+check and the kill. The `pidfd_open` and
+`pidfd_send_signal` calls would require runtime native interop through
+`Add-Type`. Production runs on Windows, where the handle blocks reuse.
+Scan cost for the revised implementation is unmeasured on Windows.
+
+The default is 1.66 times the slowest healthy install measured, 541 seconds
+(`Windows MSVC+SYCL` in `libvmaf-build-matrix.yml`), over the 31 Windows jobs of
+the last eight successful runs of the four workflows that call the script. One
+stopped attempt adds about 16 minutes to a healthy retry, plus time to read
+the process table and issue the kills. The calling jobs have these limits:
+
+| Job | Slowest healthy run (min) | Limit (min) |
+| --- | --- | --- |
+| `Build and test the zip (Windows x64-sycl)` | 56.7 | 120 |
+| `FFmpeg Windows MSVC work` | 39.1 | 120 |
+| `Windows MSVC+SYCL` (`libvmaf-build-matrix.yml`) | 34.8 | 60 |
+| `Windows ARM64 MSVC` | 34.5 | 60 |
+| `Build and test the zip (Windows x64-cuda)` | 25.9 | 120 |
+| `Build and test the zip (Windows arm64)` | 15.7 | 120 |
+| `Windows MSVC+CUDA (full) work` (`build.yml`) | 14.0 | 80 |
+| `Windows MSVC+CUDA` (`libvmaf-build-matrix.yml`) | 12.9 | 60 |
+| `Build and test the zip (Windows x64)` | 11.0 | 120 |
+
+The step has no `timeout-minutes` of its own. A step limit stops the step
+without trying again, and under
+[ADR-3367](../adr/3367-job-timeout-covers-step-caps.md) it would count against
+the job's limit, where `build.yml`'s Windows job already caps 61 of its 80
+minutes. The job limits stay the outer bound.
+
+### When to use a Windows job object
+
+A descendant can escape if it starts and loses an unobserved parent between
+scans. On Linux, a child born after .NET lists its parent's children can
+escape if the kernel reparents it before the rescan can find it through its
+old parent ID. If a job log shows an escaped process, start each attempt
+in a Windows job object and stop the job. The job object tracks descendants
+from the start of the attempt.
+
+### Tests for the attempt limit
+
+`scripts/ci/tests/test_setup_zimg_windows.py` runs the script under `pwsh` on
+Linux with a stand-in `vcpkg` that hangs, fails or installs, call by call. It
+fails any call whose arguments are not
+`install zimg:<triplet> pkgconf:<triplet>`, and any call that finds a process
+of an earlier call still running, so a retry next to a live download fails.
+
+- A hung first attempt is stopped with its child process, and the second
+  succeeds.
+- A first attempt that fails and leaves a child process running is stopped
+  with that child, and the second succeeds.
+- A child whose parent exits between two reads of the process table is still
+  stopped.
+- Two hung attempts fail the step.
+- A healthy install runs once and exports `PKG_CONFIG` and `PKG_CONFIG_PATH`.
+- Bounds outside their range are refused by parameter name, and bounds at the
+  edge of their range are accepted.
+- A stop that raises any kill error fails the step even after the target
+  exits. A stand-in that spawns a child during the wait exercises the Windows
+  post-exit scan logic with simulated parent IDs.
+- The launch object stops the root even when its first start-time read fails.
+- A post-kill scan that overran the stop deadline prevents retry.
+- An install that finishes before the stop runs once and counts.
+
+Each of these mutants is caught:
+
+- an attempt without a time limit hangs;
+- an attempt that reads the processes only at the stop misses the child whose
+  parent exited;
+- a kill of `vcpkg` alone fails the step, naming its three child processes after
+  one shared wait, and one wait for each process takes three times as long;
+- a stop of `vcpkg` alone lets the retry meet its child still running;
+- a stop skipped after a failed attempt lets the retry meet the child that
+  attempt left running;
+- a stop that ignores the exit code tries a finished install again and fails;
+- an install without the triplet on `pkgconf` fails at the stand-in;
+- a recycled PID used to seed ancestry causes the stop to reach an unrelated child;
+- a split candidate read joins an old parent ID to a replacement's start tick;
+- dropping a parent lookup error lets the attempt retry;
+- dropping the early or post-exit scan leaves a late child running;
+- demoting a kill error to a warning lets the attempt retry;
+- requiring a start time to kill the launched root leaves it running after
+  its identity read fails;
+- accepting a scan that returns after the deadline lets the attempt retry;
+- ignoring the pkgconf version command status exports paths on failure;
+- a missing identity check before a kill allows it to reach a replacement process;
+- aborting on a process-table read error leaves the root and its children running;
+- forgetting an unidentified descendant allows a retry;
+- dropping the last attempt's reason leaves the terminal error without the
+  timeout or exit.
+
+The stand-in tests need Linux `/proc/<pid>/stat` and skip on other platforms.
+On Linux, missing `pwsh` fails the tests on GitHub Actions and skips them locally.
+
+```bash
+python3 -m pytest -q scripts/ci/tests/test_setup_zimg_windows.py
+```
+
 ## Downloads and timeouts in test jobs (2026-10-10)
 
 Three failures on `master` on 2026-10-10 had one shape: a required job failed
