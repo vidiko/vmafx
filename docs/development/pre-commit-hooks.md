@@ -127,9 +127,9 @@ The hooks run in Git for Windows' Bash. Set up a checkout once:
    on `PATH`. A shim for a stage the Lefthook config no longer names is stale.
    The installer moves it to a `<hook>.vmafx-stale-<time>-*` backup beside the
    original path and installs a dispatcher for `pre-commit`, `commit-msg`,
-   `pre-push`, or `pre-rebase`, leaving other stage paths empty. When the
-   installer cannot determine the stage list, it prints the reason and leaves
-   every shim in place.
+   `pre-push`, or `pre-rebase`, leaving other stage paths empty. When
+   `LEFTHOOK_CONFIG` is non-empty or the installer cannot determine the stage
+   list, it prints the reason and leaves every shim in place.
    An unrecognized custom hook blocks installation.
 5. For pushes, install the push-stage tools into the same virtualenv:
    `requirements/locks/mypy.txt` (with `--require-hashes`) and

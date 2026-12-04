@@ -22,7 +22,8 @@ HOOKS = ("pre-commit", "commit-msg", "pre-push", "pre-rebase")
 # Every hook lefthook installs calls its runner through this function
 # (lefthook v2 internal/templates/hook.tmpl).
 LEFTHOOK_SHIM = b"call_lefthook run "
-# AvailableHooks in Lefthook v2.2.2, internal/config/available_hooks.go.
+# AvailableHooks in Lefthook's internal/config/available_hooks.go is identical in
+# v2.1.14 (the CI pin in .github/workflows/standards-gate.yml) and v2.2.2.
 LEFTHOOK_HOOKS = frozenset(
     (
         "applypatch-msg",
@@ -55,7 +56,8 @@ LEFTHOOK_HOOKS = frozenset(
         "post-index-change",
     )
 )
-# MainConfigNames and LocalConfigNames in Lefthook v2.2.2, internal/config/loader.go.
+# MainConfigNames and LocalConfigNames in Lefthook's internal/config/loader.go are
+# identical in v2.1.14 (the CI pin in .github/workflows/standards-gate.yml) and v2.2.2.
 LEFTHOOK_CONFIG_NAMES = (
     "lefthook",
     ".lefthook",
@@ -156,6 +158,8 @@ def read_lefthook_stages(path: Path) -> frozenset[str]:
 
 def lefthook_stages(root: Path) -> set[str]:
     """Collect stages from the checkout's main and local Lefthook configs."""
+    if os.environ.get("LEFTHOOK_CONFIG"):
+        raise ValueError("LEFTHOOK_CONFIG is set")
     configs = []
     for name in LEFTHOOK_CONFIG_NAMES:
         for suffix in (*YAML_SUFFIXES, ".json", ".jsonc", ".toml"):

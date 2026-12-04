@@ -137,6 +137,7 @@ class HookInstallTests(unittest.TestCase):
         self.env.pop("VMAFX_NATIVE_HOOKS", None)
         self.env.pop("VMAFX_GIT_HOOK_ARG1", None)
         self.env.pop("LEFTHOOK", None)
+        self.env.pop("LEFTHOOK_CONFIG", None)
         self.run_git("init", "-b", "master")
         self.run_git("config", "user.name", "Hook Test")
         self.run_git("config", "user.email", "hook-test@example.invalid")
@@ -383,6 +384,43 @@ class HookInstallTests(unittest.TestCase):
                 )
                 for path in files:
                     (self.repo / path).unlink()
+
+    def test_install_keeps_lefthook_shims_with_config_override(self) -> None:
+        """Keep shims when Lefthook uses a config override."""
+        self.write("lefthook.yml", "pre-commit:\n")
+        self.write("other-lefthook.yml", "prepare-commit-msg:\n")
+        shim = self.write_lefthook_shim("prepare-commit-msg")
+        hooks = self.repo / ".git/hooks"
+        self.env["LEFTHOOK_CONFIG"] = "other-lefthook.yml"
+        self.addCleanup(self.env.pop, "LEFTHOOK_CONFIG", None)
+
+        result = self.install()
+
+        self.assertEqual(list(hooks.glob("*.vmafx-stale-*")), [])
+        self.assertEqual((hooks / "prepare-commit-msg").read_bytes(), shim)
+        self.assertEqual(
+            [line for line in result.stdout.splitlines() if "lefthook stages unknown" in line],
+            [
+                "install-hooks: lefthook stages unknown (LEFTHOOK_CONFIG is set); "
+                "lefthook shims left in place"
+            ],
+        )
+
+    def test_install_retires_stale_lefthook_shims_with_empty_config_override(self) -> None:
+        """Treat an empty override as unset and retire stale shims."""
+        self.write("lefthook.yml", "pre-commit:\n")
+        shim = self.write_lefthook_shim("prepare-commit-msg")
+        hooks = self.repo / ".git/hooks"
+        self.env["LEFTHOOK_CONFIG"] = ""
+        self.addCleanup(self.env.pop, "LEFTHOOK_CONFIG", None)
+
+        result = self.install()
+
+        self.assertFalse((hooks / "prepare-commit-msg").exists())
+        backups = list(hooks.glob("prepare-commit-msg.vmafx-stale-*"))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(backups[0].read_bytes(), shim)
+        self.assertIn(str(backups[0]), result.stdout)
 
     def test_install_keeps_custom_hooks_for_unconfigured_lefthook_stages(self) -> None:
         """Retirement leaves custom files and symlinked shims untouched."""
