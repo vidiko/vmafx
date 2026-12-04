@@ -2,51 +2,51 @@
   "badges": {
     "best-practices": {
       "color": "#1f883d",
-      "fetched_at": "2026-12-04T08:23:16Z",
+      "fetched_at": "2026-12-04T17:23:14Z",
       "message": "passing"
     },
     "builds": {
       "color": "#cf222e",
-      "fetched_at": "2026-12-04T08:23:16Z",
+      "fetched_at": "2026-12-04T17:23:14Z",
       "message": "failing"
     },
     "ffmpeg": {
       "color": "#1f883d",
-      "fetched_at": "2026-12-04T08:23:16Z",
+      "fetched_at": "2026-12-04T17:23:14Z",
       "message": "passing"
     },
     "go": {
       "color": "#1f883d",
-      "fetched_at": "2026-12-04T08:23:16Z",
+      "fetched_at": "2026-12-04T17:23:14Z",
       "message": "passing"
     },
     "lint": {
       "color": "#1f883d",
-      "fetched_at": "2026-12-04T08:23:16Z",
+      "fetched_at": "2026-12-04T17:23:14Z",
       "message": "passing"
     },
     "rust": {
       "color": "#1f883d",
-      "fetched_at": "2026-12-04T08:23:16Z",
+      "fetched_at": "2026-12-04T17:23:14Z",
       "message": "passing"
     },
     "scorecard": {
       "color": "#1f883d",
-      "fetched_at": "2026-12-04T08:23:16Z",
+      "fetched_at": "2026-12-04T17:23:14Z",
       "message": "8.7 / 10"
     },
     "security": {
       "color": "#1f883d",
-      "fetched_at": "2026-12-04T08:23:16Z",
+      "fetched_at": "2026-12-04T17:23:14Z",
       "message": "passing"
     },
     "tests": {
       "color": "#1f883d",
-      "fetched_at": "2026-12-04T08:23:16Z",
+      "fetched_at": "2026-12-04T17:23:14Z",
       "message": "passing"
     }
   },
   "failures": [],
-  "generated_at": "2026-12-04T08:23:16Z",
+  "generated_at": "2026-12-04T17:23:14Z",
   "version": 1
 }
