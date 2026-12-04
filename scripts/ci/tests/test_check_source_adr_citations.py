@@ -497,6 +497,10 @@ class SourceAdrCitationTests(unittest.TestCase):
         self.registry(retired=self.retired_at(history))
         result = self.run_checker()
         self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("check-source-adr-citations: OK", result.stdout)
+        self.assertIn("1 retired", result.stdout)
+        self.assertNotIn("ambiguous", result.stdout)
+        self.assertNotIn("lookup failed", result.stdout)
 
     @unittest.skipUnless(
         sys.getfilesystemencodeerrors() == "surrogateescape",
