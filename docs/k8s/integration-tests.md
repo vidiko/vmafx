@@ -65,19 +65,19 @@ bash test/e2e/incus-kind-vm.sh create
 
 # 1. Build the exact images used by the chart and image contract.
 docker build --target operator \
-  -t ghcr.io/vmafx/vmafx-operator:e2e-test \
+  -t ghcr.io/vidiko/vmafx-operator:e2e-test \
   -f docker/Dockerfile.operator .
 docker build --target node-cpu \
-  -t ghcr.io/vmafx/vmafx-node:e2e-test \
+  -t ghcr.io/vidiko/vmafx-node:e2e-test \
   -f docker/Dockerfile.node .
 docker build --target go-server \
-  -t ghcr.io/vmafx/vmafx-server:e2e-test \
+  -t ghcr.io/vidiko/vmafx-server:e2e-test \
   -f Dockerfile.go-server .
 docker build --target controller --build-arg VMAF_BUILD_JOBS=4 \
-  -t ghcr.io/vmafx/vmafx-controller:e2e-test \
+  -t ghcr.io/vidiko/vmafx-controller:e2e-test \
   -f docker/Dockerfile.controller .
 docker build --target driver \
-  -t ghcr.io/vmafx/vmafx-e2e-driver:e2e-test \
+  -t ghcr.io/vidiko/vmafx-e2e-driver:e2e-test \
   -f docker/Dockerfile.e2e-driver .
 
 # 2. Validate the committed raw clips and generate geometry-bearing Y4M files.
@@ -193,13 +193,23 @@ test promise.
 requests carrying the `run-e2e-k8s` label, which
 `.github/workflows/pr-label-lanes.yml` calls it for. Its image job builds and transfers:
 
-- `ghcr.io/vmafx/vmafx-operator:e2e-test`;
-- `ghcr.io/vmafx/vmafx-node:e2e-test` from the explicit `node-cpu` target;
-- `ghcr.io/vmafx/vmafx-server:e2e-test` from the release `go-server` target;
-- `ghcr.io/vmafx/vmafx-controller:e2e-test` from the release `controller`
+- `ghcr.io/vidiko/vmafx-operator:e2e-test`;
+- `ghcr.io/vidiko/vmafx-node:e2e-test` from the explicit `node-cpu` target;
+- `ghcr.io/vidiko/vmafx-server:e2e-test` from the release `go-server` target;
+- `ghcr.io/vidiko/vmafx-controller:e2e-test` from the release `controller`
   target; and
-- `ghcr.io/vmafx/vmafx-e2e-driver:e2e-test`, the failover driver, a test image
+- `ghcr.io/vidiko/vmafx-e2e-driver:e2e-test`, the failover driver, a test image
   that is never published.
+
+These names are local tags, loaded into kind and never pulled. The chart's
+default repositories name the published release images, so both cases point the
+chart at the loaded ones: the CPU score case with `--set image.repository` and
+`--set operator.image.repository` in
+`test/e2e/kuttl-tests/01-chart-cpu-score/00-install.yaml`, and the failover case
+with `image.repository`, `controller.image.repository` and
+`node.image.repository` in `test/e2e/controller-ha/values.yaml`.
+`scripts/ci/test_e2e_runtime_contract.py` checks that every repository the
+cases set is one the workflow builds and loads.
 
 The cheap standard-library contract test also runs in the always-on Rules
 workflow, so ordinary pull requests cannot change the image target or remove

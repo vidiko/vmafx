@@ -2,8 +2,11 @@
 # Copyright 2026 Lusoris
 #
 # Install the chart's default Deployment workload with the images built by the
-# exact workflow head. The CPU vendor override removes the chart's default GPU
-# scheduling requirement; all other workload selection remains at its default.
+# exact workflow head. The repository overrides name those local e2e images,
+# which carry the vidiko names; the chart's default repositories switch once
+# the release images are published there. The CPU vendor override removes the
+# chart's default GPU scheduling requirement; all other workload selection
+# remains at its default.
 #
 # The fixture ConfigMap is applied server-side. Client-side apply copies the
 # whole object, base64 payload included, into the last-applied-configuration
@@ -29,9 +32,11 @@ commands:
       helm upgrade --install vmafx
       ../../../../deploy/helm/vmafx
       --namespace vmafx-e2e-test
+      --set image.repository=ghcr.io/vidiko/vmafx-server
       --set image.tag=e2e-test
       --set image.pullPolicy=Never
       --set operator.enabled=true
+      --set operator.image.repository=ghcr.io/vidiko/vmafx-operator
       --set operator.image.tag=e2e-test
       --set operator.image.pullPolicy=Never
       --set gpu.vendor=cpu
