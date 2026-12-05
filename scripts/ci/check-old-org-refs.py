@@ -169,9 +169,7 @@ EXCEPTIONS = (
     ),
 )
 MARKER_RULE = ExceptionRule(
-    (
-        "docs/api/pelorus-interop.md",
-    ),
+    ("docs/api/pelorus-interop.md",),
     INLINE_MARKER,
     expiry=EXPIRY,
     entry=ENTRY,
