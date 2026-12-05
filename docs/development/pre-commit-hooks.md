@@ -143,7 +143,7 @@ change; see `T-HOOKS-WINDOWS-POSIX-FIXTURES-2026-09-30` in
 | Git event | Lefthook (`lefthook.yml`) | Dispatcher (`Framework` mode, default) | Dispatcher (`Native` mode) |
 | --- | --- | --- | --- |
 | `pre-commit` | `framework-hooks.sh pre-commit` plus governance checks | Configured formatters and checks | Three native formatters |
-| `commit-msg` | `framework-hooks.sh commit-msg` (Conventional Commits) | Configured Conventional Commits validation | Same framework check |
+| `commit-msg` | `framework-hooks.sh commit-msg` (Conventional Commits) | Conventional Commits validation and four checks of the message file | Same framework checks |
 | `pre-push` | `framework-hooks.sh pre-push {1} {2}` plus governance checks | All configured push checks | Same framework checks |
 | `pre-rebase` | Not declared (`make install-hooks` owns it) | Agent worktree drift guard | Same guard |
 
@@ -199,6 +199,46 @@ multi-line messages missing the blank separator line, and Git's default
 `Merge branch ...` (along with `Merge pull request ...`,
 `Merge remote-tracking branch ...` and `Merge tag ...`,
 `conventional_pre_commit/format.py:74-82`).
+
+Five hooks run at `commit-msg`. Pre-commit uses a hook's `stages` from
+`.pre-commit-config.yaml` first, then its manifest `stages`, then the project's
+`default_stages: [pre-commit, pre-push, manual]`. Without `default_stages`,
+hooks with no configured or manifest stages run at every stage. Besides
+`conventional-pre-commit`, the stage runs `check-merge-conflict`,
+`mixed-line-ending`, `detect-private-key` and `check-old-org-refs` on the
+message file. `check-merge-conflict` reports markers only during a merge or
+rebase. For a CRLF message passed with `git commit -F`, Git's default cleanup
+and `--cleanup=whitespace` strip trailing whitespace, including CR, before
+the hook reads the message. If cleanup preserves CR, for example with
+`--cleanup=verbatim` or `commit.cleanup = verbatim`, `mixed-line-ending` with
+`--fix=lf` rewrites the file Git passed to the hook and fails that invocation.
+Git aborts the commit. Retrying with `-F` reads the unchanged source file and
+fails again under the same cleanup setting. Convert the source file to LF
+first, for example with `sed -i 's/\r$//' <file>`.
+`scripts/githooks/tests/test_commit_msg_stage.py` pins the inventory and keeps
+`check-adr-status-drift` and `check-source-adr-citations` off `commit-msg`.
+
+Neither history check runs at `commit-msg`, so a squash judge in a depth-1
+clone needs no unshallow fetch. Pass the message file after `--`. The file
+must exist and hold the message to check. A fresh clone has no
+`COMMIT_EDITMSG`, so write one first, for example from the last commit:
+
+```bash
+msg_file="$(git rev-parse --git-path COMMIT_EDITMSG)"
+git log -1 --format=%B >"$msg_file"
+git hook run commit-msg -- "$msg_file"
+```
+
+Both checks run at the `default_stages` (`pre-commit`, `pre-push`, `manual`) and
+when called directly. There, the drift check refuses every shallow clone
+before reading any commits, names the clone and advises running
+`git fetch --unshallow` before retrying. The citation check accepts a
+cited commit that is present in either kind of clone. If a commit cited by
+a retired ADR is absent, the check reads whether the clone is shallow and
+looks the commit up once more, so a fetch that lands in between does not
+fail the check. If the commit is still absent, the check fails and names
+the ADR and the commit. It adds `git fetch --unshallow` advice only for a
+shallow clone. Git refuses `--unshallow` in a complete repository.
 
 Push checks include assertion density,
 twin drift, mypy, bounded-process regressions, FFmpeg patch replay, PR
