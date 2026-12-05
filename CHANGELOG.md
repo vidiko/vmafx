@@ -2971,6 +2971,24 @@ Contributed by luoye-cpu.
 - CI: ADR Collision Guard fetches without `--depth` so tip grafts do not break `--is-ancestor` descendant checks.
 
 
+- **CI:** `ADR Collision Guard` no longer fails a pull request on an ADR file
+  that another open pull request carries unchanged (same path, mode and
+  content), or on the ADR files of an open pull request whose branch was merged
+  into it, as long as it still holds them as files. A directory put in place of
+  such a file counts as a removal. An ADR file of a merged-in pull request
+  that the checked one removed still fails when the checked one adds
+  another ADR file with that number, because a squash landing of the merged-in
+  pull request would keep it next to the replacement. Two ADR files in one pull
+  request with the same number now fail. Against an open pull request that is
+  neither stacked on the checked one nor merged into it, another ADR with the
+  same number, or the same file name with other content or another mode, still
+  fails; a pull request from a fork never counts as stacked through its branch
+  name. Only top-level `docs/adr/NNNN-*.md` files count as ADR files in both
+  phases, also when the name holds a space
+  ([adr-workflow](docs/development/adr-workflow.md#what-the-ci-gate-counts-as-a-collision),
+  [ADR-3648](docs/adr/3648-adr-guard-merged-and-carried.md)).
+
+
 - ADR workflow guide: step 4 no longer tells contributors to append to the
   frozen `docs/adr/_index_fragments/_order.txt`, and step 6 no longer stages the
   rendered index, tag and title pages or `CHANGELOG.md`, which a pull request
@@ -3645,6 +3663,13 @@ Contributed by luoye-cpu.
 - Build: the Windows MinGW-w64 (UCRT64) build links again with link-time optimisation. `VMAFX_EXPORT` no longer expands to an ELF visibility attribute under MinGW GCC, which ignores it and warned at every LTO use; it is empty there, as `VMAF_EXPORT` already was. Exported symbols are unchanged.
 
 
+- Fix `mkdirp()` on Windows when the process runs on a different drive than
+  the target path. The old walk tried to create the drive root and received
+  `EACCES`. The walk now skips the bare drive designator (#3724,
+  [`mkdirp.cpp`](core/src/feature/mkdirp.cpp),
+  [`test_mkdirp.c`](core/test/test_mkdirp.c)).
+
+
 - **Build:** the Windows ARM64 MSVC build links again on MSVC 19.52. `core/src/model.c` declared the built-in models' `src_*_json_len` lengths as `int`, while `xxd -i` defines them as `unsigned int`; MSVC 19.52 reports that mismatch under `/LTCG` as warning C4744, and `/WX` made it fatal for `vmaf.exe`, `vmafx.exe` and four other binaries. The declarations now use `unsigned int`.
 
 
@@ -3742,6 +3767,13 @@ Contributed by luoye-cpu.
   `float_psnr` and `ciede` twins up to 15 bits, the `psnr_hvs` twins up to 11
   bits. Before, twins outside the five `picture_copy()` families were accepted
   unmeasured, and the `float_moment` twins returned unscaled moments there.
+
+
+- Renew the dated old organisation reference exceptions through 2026-12-11, so
+  the reference check passes again while the image move to vidiko is pending
+  ([ADR-3642](docs/adr/3642-old-org-exception-renewal.md); checker
+  [`check-old-org-refs.py`](scripts/ci/check-old-org-refs.py), tests
+  [`test_check_old_org_refs.py`](scripts/ci/tests/test_check_old_org_refs.py)).
 
 
 - Correct fork links after the organisation moves and reject obsolete GitHub organisation references with a documented pre-commit check.

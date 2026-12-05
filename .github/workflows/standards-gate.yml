@@ -191,7 +191,12 @@ jobs:
 
       - name: Install lefthook
         run: |
-          go install github.com/evilmartians/lefthook/v2@v2.1.14
+          version="$(sed -n 's/^LEFTHOOK_VERSION="\(v[0-9.]*\)"$/\1/p' build-config.env)"
+          if [[ -z "${version}" ]]; then
+            echo "::error::build-config.env has no LEFTHOOK_VERSION=\"vX.Y.Z\" line."
+            exit 1
+          fi
+          go install "github.com/evilmartians/lefthook/v2@${version}"
           gobin="$(cygpath -u "$(go env GOPATH)/bin")"
           echo "$gobin" >> "$GITHUB_PATH"
 

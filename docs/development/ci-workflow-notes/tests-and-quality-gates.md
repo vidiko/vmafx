@@ -302,10 +302,10 @@ irrelevant: the job always runs.
 ```text
 Measured max 23.2m (2026-10-23); 35 min is at least 1.25x the slowest healthy run.
 Full history: check-source-adr-citations.py verifies the commits
-that its retired-ADR records name (`git cat-file -e`), and
-test_repository_registry_is_current runs it on this tree. A
-shallow clone fails that test and skips the silent-revert history
-test.
+that its retired-ADR records name (`git rev-parse --verify --quiet`), and
+test_repository_registry_is_current runs it on this tree. The registry test
+fails if a cited commit is absent. A shallow clone skips the silent-revert
+history test.
 Restore-only; the save below runs only after a successful install.
 Caches downloaded .deb archives so a slow package mirror does not eat
 into the apt step's timeout. Keyed on runner OS, arch, job, and the
