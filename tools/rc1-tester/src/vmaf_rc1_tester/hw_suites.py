@@ -27,6 +27,8 @@ from .safe_process import (
 MESON_SKIP = 77
 MAX_FAILURE_NAMES = 50
 MAX_CASE_MESSAGE = 300
+# The room a suite reason keeps for a cleanup note when the whole line does not fit.
+MAX_CLEANUP_NOTE = 120
 # One line per case of the Metal parity tests (core/test/metal_twin.h, ADR-1496).
 CASE_LINE = re.compile(r"^@case (test_\w+) (pass|fail|skip)$")
 MESSAGE_LINE = re.compile(r"^@message (test_\w+) (.*)$")
@@ -39,7 +41,8 @@ NOT_STARTED = -1000
 TIMED_OUT = -1001
 OUTPUT_LIMIT = -1002
 # The line run_one_test() adds to the output of a test stopped at a limit when its job
-# or process tree could not be ended; abnormal_end() carries it into the `reason`.
+# or process tree could not be ended; _record_end() keeps it in the `reason`, with room
+# reserved when the line is too long.
 CLEANUP_LINE = "rc1-tester: job cleanup failed: "
 MAX_REASONS = 20
 GOLDEN_FILES = (
@@ -223,12 +226,14 @@ def _where(started: str | None, finished: bool, cased: bool) -> str:
 
 @dataclass(frozen=True)
 class AbnormalEnd:
-    """How a test executable ended (`killed by signal 11 (SIGSEGV)`), the whole
-    line for the suite's `reason`, and the case it started and never finished."""
+    """How a test executable ended (`killed by signal 11 (SIGSEGV)`), the line
+    for the suite's `reason` without the cleanup note, the case it started and
+    never finished, and the `; job cleanup failed: ...` note or an empty string."""
 
     how: str
     text: str
     unfinished: str | None
+    cleanup: str = ""
 
 
 def abnormal_end(code: int, output: str, limit: float) -> AbnormalEnd | None:
@@ -256,7 +261,7 @@ def abnormal_end(code: int, output: str, limit: float) -> AbnormalEnd | None:
     text = how + _where(started, finished, cased)
     if from_status and unfinished is None:
         text += " and printed no failing case"
-    return AbnormalEnd(how, text + _cleanup_note(code, output), unfinished)
+    return AbnormalEnd(how, text, unfinished, _cleanup_note(code, output))
 
 
 def _record_end(
@@ -272,7 +277,11 @@ def _record_end(
         counts.setdefault("cases", {}).setdefault(name, {})[end.unfinished] = "fail"
         messages = counts.setdefault("case_messages", {}).setdefault(name, {})
         messages[end.unfinished] = message[:MAX_CASE_MESSAGE]
-    return f"{name}: {end.text}"[:MAX_CASE_MESSAGE]
+    reason = f"{name}: {end.text}"
+    if len(reason) + len(end.cleanup) <= MAX_CASE_MESSAGE:
+        return reason + end.cleanup
+    note = end.cleanup[:MAX_CLEANUP_NOTE]
+    return reason[: MAX_CASE_MESSAGE - len(note)] + note
 
 
 def _count(counts: dict[str, Any], name: str, code: int) -> None:

@@ -998,6 +998,18 @@ async def _reap_windows_child(process: _ChildProcess) -> None:
         raise RuntimeError(f"unable to reap timed-out process {transport.get_pid()}") from exc
 
 
+async def _reap_after_job_failure(process: _ChildProcess, pid: int, job_error: OSError) -> None:
+    """Reap the direct Windows child after the job could not be ended.
+
+    When the reap fails too, the raised ``RuntimeError`` names both failures, keeps the job error
+    as its cause and the reap error as its context.
+    """
+    try:
+        await _reap_windows_child(process)
+    except RuntimeError as reap_error:
+        raise RuntimeError(f"unable to end the job of process {pid}; {reap_error}") from job_error
+
+
 async def _terminate_windows_child(process: _ChildProcess) -> None:
     """End the Windows job, or the process tree without one, then reap the direct child.
 
@@ -1006,6 +1018,8 @@ async def _terminate_windows_child(process: _ChildProcess) -> None:
     error: after the tree kill and reap while the leader still runs, and at once when the leader
     has exited, because a dead leader proves nothing about descendants.
     After a timeout or an output limit that error becomes the cause of the limit exception.
+    When the fallback reap also fails, the raised error names the reap failure, keeps the job
+    error as its cause and the reap error as its context.
     """
     transport = process.transport
     job = process.windows_job
@@ -1014,12 +1028,16 @@ async def _terminate_windows_child(process: _ChildProcess) -> None:
         if transport.get_returncode() is None:
             await _reap_windows_child(process)
         return
+    pid = transport.get_pid()
     if transport.get_returncode() is None:
-        await _terminate_windows_process_tree(transport.get_pid())
+        await _terminate_windows_process_tree(pid)
         if transport.get_returncode() is None:
-            await _reap_windows_child(process)
+            if job_error is None:
+                await _reap_windows_child(process)
+            else:
+                await _reap_after_job_failure(process, pid, job_error)
     if job_error is not None:
-        raise RuntimeError(f"unable to end the job of process {transport.get_pid()}") from job_error
+        raise RuntimeError(f"unable to end the job of process {pid}") from job_error
 
 
 async def _terminate_process_group(process: _ChildProcess) -> None:

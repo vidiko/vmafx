@@ -323,6 +323,7 @@ def _stdout_holding_tree_source(pid_file: Path) -> str:
     )
 
 
+@unittest.skipUnless(os.name == "posix", "the procfs and os.kill(pid, 0) probes are POSIX-only")
 class ProcessStateHelperTests(unittest.TestCase):
     """The procfs polling helpers count a process reaped during the stat read as gone."""
 
@@ -1620,12 +1621,12 @@ class WindowsTreeTerminationTests(unittest.TestCase):
         self.assertLess(tree_idx, term_idx)
 
     def _terminate_with_job(
-        self, *, leader_exited: bool, job_result: bool
+        self, *, leader_exited: bool, job_result: bool, reap_error: RuntimeError | None = None
     ) -> tuple[list[str], BaseException | None, OSError]:
         """Run the Windows termination path against a stub job.
 
-        Return the call order, the error the termination raised (None when it returned) and the
-        stub job's own termination error.
+        With ``reap_error`` set, the direct-child reap raises it. Return the call order, the error
+        the termination raised (None when it returned) and the stub job's own termination error.
         """
         fake = _StubProcessGroupChild(pid=4242)
         job = _StubWindowsJob(fake, result=job_result)
@@ -1639,13 +1640,21 @@ class WindowsTreeTerminationTests(unittest.TestCase):
             fake.call_order.append("tree_terminate")
             return True
 
-        with (
-            mock.patch("scripts.lib.safe_subprocess.os.name", "nt"),
-            mock.patch(
-                "scripts.lib.safe_subprocess._terminate_windows_process_tree",
-                side_effect=record_tree_terminate,
-            ),
-        ):
+        with contextlib.ExitStack() as patches:
+            patches.enter_context(mock.patch("scripts.lib.safe_subprocess.os.name", "nt"))
+            patches.enter_context(
+                mock.patch(
+                    "scripts.lib.safe_subprocess._terminate_windows_process_tree",
+                    side_effect=record_tree_terminate,
+                )
+            )
+            if reap_error is not None:
+                patches.enter_context(
+                    mock.patch(
+                        "scripts.lib.safe_subprocess._reap_windows_child",
+                        mock.AsyncMock(side_effect=reap_error),
+                    )
+                )
             try:
                 asyncio.run(safe_subprocess._terminate_process_group(cast(Any, fake)))
             except RuntimeError as error:
@@ -1680,6 +1689,18 @@ class WindowsTreeTerminationTests(unittest.TestCase):
         order, raised, job_error = self._terminate_with_job(leader_exited=True, job_result=False)
         self.assertEqual(order, ["job terminate"])
         self.assert_job_failure_reported(raised, job_error)
+
+    def test_terminate_process_group_windows_keeps_job_error_when_reap_fails(self) -> None:
+        """Assert that a failed fallback reap keeps the job error as cause and the reap error
+        as context."""
+        reap_error = RuntimeError("unable to reap timed-out process 4242")
+        order, raised, job_error = self._terminate_with_job(
+            leader_exited=False, job_result=False, reap_error=reap_error
+        )
+        self.assertEqual(order, ["job terminate", "tree_terminate"])
+        self.assert_job_failure_reported(raised, job_error)
+        self.assertIs(cast(RuntimeError, raised).__context__, reap_error)
+        self.assertIn("unable to reap timed-out process 4242", str(raised))
 
 
 class WindowsSpawnContainmentTests(unittest.TestCase):

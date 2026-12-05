@@ -401,6 +401,31 @@ def test_unit_test_timeout_reports_a_failed_job_cleanup(tmp_path: Path) -> None:
     )
 
 
+def test_long_case_name_keeps_the_cleanup_failure(tmp_path: Path) -> None:
+    printed = "test_a: pass\n@case test_a pass\ntest_" + "b" * 260 + ": "
+
+    def run(argv, **_kwargs):
+        raise _stopped(CommandTimedOut(1, "", printed), "unable to end the job of process 4242")
+
+    result = hw_suites.run_unit_tests(manifest(tmp_path, ["t"]), timeout_seconds=1, runner=run)
+    reason = result["reason"]
+    assert len(reason) == hw_suites.MAX_CASE_MESSAGE
+    assert reason.startswith("t: timed out after 1 s during case test_bbb")
+    assert reason.endswith("; job cleanup failed: unable to end the job of process 4242")
+
+
+def test_long_cleanup_diagnostic_is_bounded(tmp_path: Path) -> None:
+    def run(argv, **_kwargs):
+        raise _stopped(CommandOutputLimitExceeded(64, "x", ""), "denied " * 80)
+
+    result = hw_suites.run_unit_tests(manifest(tmp_path, ["t"]), timeout_seconds=1, runner=run)
+    reason = result["reason"]
+    assert len(reason) <= hw_suites.MAX_CASE_MESSAGE
+    assert reason.startswith("t: was stopped at the output limit; job cleanup failed: denied")
+    note = reason[reason.index("; job cleanup failed: ") :]
+    assert len(note) <= hw_suites.MAX_CLEANUP_NOTE
+
+
 def test_unit_test_output_limit_reports_a_failed_job_cleanup(tmp_path: Path) -> None:
     def run(argv, **_kwargs):
         raise _stopped(CommandOutputLimitExceeded(64, "x", ""), "access denied")
