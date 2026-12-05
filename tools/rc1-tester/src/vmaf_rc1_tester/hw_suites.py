@@ -17,7 +17,12 @@ from pathlib import Path
 from typing import Any
 
 from .hw_equiv import ANSI_ESCAPE, Runner, signal_name
-from .safe_process import CommandOutputLimitExceeded, CommandTimedOut, run_bounded
+from .safe_process import (
+    CommandOutputLimitExceeded,
+    CommandTimedOut,
+    cleanup_failure,
+    run_bounded,
+)
 
 MESON_SKIP = 77
 MAX_FAILURE_NAMES = 50
@@ -33,6 +38,9 @@ FINISHED = re.compile(r"\b(?:pass|fail)\s*$")
 NOT_STARTED = -1000
 TIMED_OUT = -1001
 OUTPUT_LIMIT = -1002
+# The line run_one_test() adds to the output of a test stopped at a limit when its job
+# or process tree could not be ended; abnormal_end() carries it into the `reason`.
+CLEANUP_LINE = "rc1-tester: job cleanup failed: "
 MAX_REASONS = 20
 GOLDEN_FILES = (
     "python/test/quality_runner_test.py",
@@ -127,7 +135,8 @@ def run_one_test(
 
     Every test runs in a fresh directory (the image is read-only and some tests
     write next to themselves). With `scratch` it also holds `tools` -> the image's
-    build/tools, which is how the Meson shell tests find `./tools/vmaf`."""
+    build/tools, which is how the Meson shell tests find `./tools/vmaf`. A test
+    stopped at a limit whose job could not be ended gets a `CLEANUP_LINE` last."""
     limit = run_limit(test, timeout_seconds)
     with tempfile.TemporaryDirectory(prefix="vmaf-test-") as work_dir:
         work = Path(work_dir)
@@ -142,14 +151,31 @@ def run_one_test(
         try:
             result = runner(argv, **kwargs)
         except CommandTimedOut as error:  # the cases it printed before the deadline count
-            return TIMED_OUT, error.stderr + "\n" + error.stdout
+            return TIMED_OUT, _stopped_output(error)
         except CommandOutputLimitExceeded as error:
-            return OUTPUT_LIMIT, error.stderr + "\n" + error.stdout
+            return OUTPUT_LIMIT, _stopped_output(error)
         except TimeoutError:
             return TIMED_OUT, ""
         except (RuntimeError, ValueError, OSError):
             return NOT_STARTED, ""
     return result.returncode, (result.stderr or "") + "\n" + (result.stdout or "")
+
+
+def _stopped_output(error: CommandTimedOut | CommandOutputLimitExceeded) -> str:
+    """The partial output of a test stopped at a limit, and a failed cleanup as its last line."""
+    output = error.stderr + "\n" + error.stdout
+    cleanup = cleanup_failure(error)
+    if cleanup is None:
+        return output
+    return f"{output}\n{CLEANUP_LINE}{' '.join(str(cleanup).split())}"
+
+
+def _cleanup_note(code: int, output: str) -> str:
+    """`; job cleanup failed: ...` when a test stopped at a limit left that last line."""
+    last_line = output.rpartition("\n")[2]
+    if code not in (TIMED_OUT, OUTPUT_LIMIT) or not last_line.startswith(CLEANUP_LINE):
+        return ""
+    return "; job cleanup failed: " + last_line[len(CLEANUP_LINE) :]
 
 
 def how_it_ended(code: int, limit: float) -> str | None:
@@ -205,9 +231,10 @@ def abnormal_end(code: int, output: str, limit: float) -> AbnormalEnd | None:
     """How the executable ended, or None for a pass, a skip or a failure status
     its own output explains.
 
-    A signal, a timeout or the output limit is always recorded; a failure status
-    only when the executable printed no failing case or test. Report #2118 showed
-    a crash in a Metal parity test's last case as a `fail` with nothing to say."""
+    A signal, a timeout or the output limit is always recorded, with a failed job
+    cleanup after it; a failure status only when the executable printed no failing
+    case or test. Report #2118 showed a crash in a Metal parity test's last case as
+    a `fail` with nothing to say."""
     if code in (0, MESON_SKIP):
         return None
     verdicts, _ = parse_case_lines(output)
@@ -225,7 +252,7 @@ def abnormal_end(code: int, output: str, limit: float) -> AbnormalEnd | None:
     text = how + _where(started, finished, cased)
     if from_status and unfinished is None:
         text += " and printed no failing case"
-    return AbnormalEnd(how, text, unfinished)
+    return AbnormalEnd(how, text + _cleanup_note(code, output), unfinished)
 
 
 def _record_end(
