@@ -398,6 +398,8 @@ value as an incompatible change: with constants, every ABI version bump would
 be a Go API break. Earlier versions of the package exported the constants
 `ABIVersionMajor`, `ABIVersionMinor` and `ABIVersionPatch`; replace them with
 the three results of `BindingABIVersion()`, in the same order.
+[ADR-3651](../../adr/3651-go-binding-abi-version-func.md) records the decision
+and the alternatives.
 
 ### Scoring
 
