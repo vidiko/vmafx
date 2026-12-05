@@ -741,6 +741,7 @@
         "build-config.env",
         "scripts/ci/upstream-*.sh",
         "scripts/ci/upstream_consumer_scores.py",
+        "scripts/ci/git_clone_retry.py",
         ".github/workflows/ffmpeg-integration.yml"
       ]
     },
