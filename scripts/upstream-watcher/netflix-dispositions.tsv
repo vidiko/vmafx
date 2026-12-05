@@ -50,3 +50,6 @@ f712fa7564fe49b12991d83920b83573af2ae063	ported	every Linux leg builds with zimg
 74f930d17de8c58e7c2ce55e2b897b0030ebd8ef	ported	#2999 (287ead8eb)
 4611e47a7330cd342498dcc130e1008efbeab6e4	ported	port/netflix-4611e47a7
 a6ed0f18285cab504b779bbccb0bbaddc3bf44c2	in-fork	#3012
+1cdb171abf132660445e10108437985abaf62c2a	in-fork	#1339 (0ed57f9f1): avx512-16 hpass keeps the last mirrored column scalar; masked-tail vectorization not adopted (middle tail stays scalar)
+a63e77cc229b4e0c0a7910d25b8ebe2a14468775	in-fork	#1339 (0ed57f9f1): avx2-16 and avx512-8 hpass bounds exclude the last column from the vector loops
+69c81c9f5d21a2dbc272d80bb0ddbe3dc6b94a06	in-fork	#1154 (89a8e3258): NEON dwt2_8 vertical pass writes w%16==8 leftover columns through the scalar tail
