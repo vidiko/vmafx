@@ -160,6 +160,8 @@ classify_probe_row() {
   fi
 }
 
+# Record a recognized probe row for the current host and exempt its body line.
+# Only found and absent rows count as evidence for a tool.
 record_probe_row() {
   local line="$1" idx="$2" name='' row_kind
   if [[ "${line}" =~ ${probe_row_start} ]]; then name="${BASH_REMATCH[1]}"; fi
@@ -172,6 +174,7 @@ record_probe_row() {
   exempt_lines[idx]=1
 }
 
+# Use a numbered body line to update fence and probe-block state and record any evidence.
 read_probe_line() {
   local line="$1" idx="$2"
   if is_fence_marker "${line}" "${idx}"; then
@@ -272,6 +275,7 @@ host_match="${wb_tok_l}${host_phrase}${wb_tok_r}"
 host_location="(${host_intro}|(${host_prep}${space})?${unnamed_host})"
 joined_locations="^${space}${host_location}(${space}(and|or)${space}${host_location})+"
 
+# Collect explicit host names from the claim text in named_hosts.
 parse_claim_hosts() {
   local tail="$1" phrase consumed token name steps
   named_hosts=()
@@ -298,6 +302,8 @@ parse_claim_hosts() {
   done
 }
 
+# Collect canonical tool names from a claim segment in tools.
+# Prefer a named compiler over a backend alias in the same toolchain family.
 claim_tools() {
   local segment="$1" spec family name compiler_alias backend_alias families=' '
   tools=()
@@ -317,6 +323,7 @@ claim_tools() {
   done
 }
 
+# Print a missing-probe error and a hint to stderr for the numbered claim line.
 emit_missing_probe() {
   local idx="$1" line="$2"
   echo "::error file=PR_BODY,line=${idx},title=Missing toolchain probe::no 'toolchain-probe v1' block" >&2
@@ -325,6 +332,8 @@ emit_missing_probe() {
   echo "  Hint: run scripts/dev/toolchain-probe.sh on the build host and paste its fenced output into the PR description." >&2
 }
 
+# Report missing or contradictory tool results for the claim line and probe block.
+# Return 1 if either error was reported, or 0 if both tool lists were empty.
 emit_claim_errors() {
   local idx="$1" line="$2" missing="$3" contradicted="$4" block="$5" rc=0
   local location="host=${block_host[block]}, header line ${header_line[block]}"
@@ -400,6 +409,8 @@ resolve_predicate_tools() {
   claim_tools "${object}"
 }
 
+# Check the tools named by a subject, predicate, list, and qualifier against probe evidence.
+# Return 1 for an evidence error or ambiguous host and 0 for an accepted or skipped claim.
 check_segment() {
   local subject="$1" action="$2" list="$3" qualifier="$4"
   local segment="${subject}${action}${list}${qualifier}" context="${subject} ${qualifier}"
@@ -478,6 +489,8 @@ check_clause() {
   return "${rc}"
 }
 
+# Replace toolchain change-scope phrases in the clause with commas in stripped_clause.
+# Keep the original clause if the scan reaches its limit with matches left.
 strip_scoped_no() {
   local rem="$1" i
   for ((i = 0; i < 32; i++)); do
@@ -494,6 +507,8 @@ strip_scoped_no() {
   fi
 }
 
+# Check each clause on a numbered body line and return 1 if any fails or the
+# line exceeds the clause limit. Return 0 for a blank line or passing clauses.
 check_claim() {
   local idx="$1" line="$2" tail="$2" clause stripped_clause='' delimiter n rc=0
   [[ "${line}" =~ ${blank} ]] && return 0

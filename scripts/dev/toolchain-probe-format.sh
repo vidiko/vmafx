@@ -5,22 +5,28 @@
 probe_host_chars='[A-Za-z0-9._-]'
 
 # Probe v1 evidence rows. The checker fills the same shapes with ERE fields.
+
+# Print the probe header for a host, operating system, and UTC timestamp.
 probe_header_row() {
   printf 'toolchain-probe v1 host=%s os=%s date=%s\n' "$1" "$2" "$3"
 }
 
+# Print a found row from a tool name, a prepared path field, and a suffix.
 probe_found_fields() {
   printf 'toolchain-probe: %s found %s%s\n' "$1" "$2" "$3"
 }
 
+# Print a found row with the tool name, encoded executable path, and version text.
 probe_found_row() {
   probe_found_fields "$1" "$(probe_encode_field "$2")" " $3"
 }
 
+# Print an absent row from a tool name and a prepared search field.
 probe_absent_field() {
   printf 'toolchain-probe: %s absent searched=%s\n' "$1" "$2"
 }
 
+# Print a field with ASCII whitespace and percent signs percent-encoded.
 probe_encode_field() {
   local field="${1//%/%25}"
   field="${field// /%20}"
@@ -32,10 +38,12 @@ probe_encode_field() {
   printf '%s' "${field}"
 }
 
+# Print an absent row with the tool name and encoded search locations.
 probe_absent_row() {
   probe_absent_field "$1" "$(probe_encode_field "$2")"
 }
 
+# Print an absent Metal row for the supplied operating system with no search performed.
 probe_metal_os_row() {
   printf 'toolchain-probe: metal absent searched=none os=%s\n' "$1"
 }
