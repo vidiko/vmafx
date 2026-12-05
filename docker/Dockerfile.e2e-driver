@@ -15,7 +15,7 @@
 #
 # Build:
 #   docker build -f docker/Dockerfile.e2e-driver \
-#     -t ghcr.io/vmafx/vmafx-e2e-driver:e2e-test .
+#     -t ghcr.io/vidiko/vmafx-e2e-driver:e2e-test .
 
 # Base images come from build-config.env -- the single source of truth for
 # every container base in this repository. These defaults are mirrors kept in
