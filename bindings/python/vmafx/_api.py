@@ -17,8 +17,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-ABI_VERSION = (0, 1, 14)
-__version__ = "0.1.14"
+ABI_VERSION = (0, 1, 15)
+__version__ = "0.1.15"
 
 
 class Status(enum.IntEnum):

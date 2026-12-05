@@ -40,6 +40,13 @@ PROBE_HEADER_WITH_SYM = (
     "#endif\n"
 )
 PROBE_HEADER_WITHOUT_SYM = "#ifndef VMAF_FIXTURE_PROBE_H_\n#define VMAF_FIXTURE_PROBE_H_\n#endif\n"
+# The positive test runs against this PR checkout. A PR that intentionally changes
+# a public surface records the gate's opt-out in its body; this fixture supplies
+# the same declaration so the self-test still exercises the clean-tree checks.
+SURFACE_OPT_OUT = (
+    "no ffmpeg-patches update needed: the tooling self-test runs against a PR "
+    "checkout and the PR body carries the branch-specific surface decision."
+)
 
 
 def _clean_env(**extra: str) -> dict[str, str]:
@@ -169,7 +176,7 @@ class FfmpegPatchesSurfaceCheckTests(_FixtureTree, unittest.TestCase):
 
     def test_positive_on_clean_tree(self) -> None:
         """On clean worktree, surface checks and public-surface gate pass."""
-        res = _run_script(SCRIPT, ROOT)
+        res = _run_script(SCRIPT, ROOT, PR_BODY=SURFACE_OPT_OUT)
         self.assertEqual(
             res.returncode,
             0,

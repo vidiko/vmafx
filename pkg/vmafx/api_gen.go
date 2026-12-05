@@ -40,7 +40,7 @@ func init() {
 // ABI version of the VMAFx definition this binding was generated from.
 const ABIVersionMajor uint32 = 0
 const ABIVersionMinor uint32 = 1
-const ABIVersionPatch uint32 = 14
+const ABIVersionPatch uint32 = 15
 
 // VmafxLogLevel values.
 const LogLevelNone uint32 = 0
