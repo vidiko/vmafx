@@ -47,6 +47,13 @@ fail closed too; reword comments to `apt index refresh`. Subcommand
 refresh or `llvm.sh`; root runs removal directly. `APT_SOURCES_DIR` overrides
 the sources directory for isolated tests.
 
+Archive refresh failure -> exit with refresh status before apt.llvm.org (ADR-3537).
+`apt-cache show` miss or archive install failure -> fallback. `if` guards both
+steps against `set -e` exits.
+`InstallStepContract` plants mutants for both directions in
+`test_refresh_check_rejects_a_fallback_on_refresh_failure` and
+`test_fallback_check_rejects_unguarded_archive_steps`.
+
 - `sudo` -> `bash`/`sh`/`dash`/`zsh`/`ksh` clause: nested `-c` inherits `sudo`.
 - `env` `-S` / `--split-string` (`-SX`, `-iS` clusters): expanded once per `env`
   token (`<= 8`) via `shlex` before `apt` and `sudo` checks; bad quotes ->
