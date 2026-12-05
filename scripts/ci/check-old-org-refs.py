@@ -169,12 +169,7 @@ EXCEPTIONS = (
     ),
 )
 MARKER_RULE = ExceptionRule(
-    (
-        "docs/api/pelorus-interop.md",
-        "docs/state.md",
-        "scripts/ci/check-issue-reference-provenance.py",
-        "scripts/ci/tests/test_issue_reference_provenance.py",
-    ),
+    ("docs/api/pelorus-interop.md",),
     INLINE_MARKER,
     expiry=EXPIRY,
     entry=ENTRY,
