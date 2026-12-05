@@ -35,12 +35,19 @@ and the required Standards job therefore invoke `standardsctl dedupe scan .`
 explicitly. A finding is a hard failure; there is no origin, generated-code or
 historical-debt exemption.
 
-The scan reads Go sources only. On the pinned engine,
+The scan reads Go production sources only. On the pinned engine,
 `standardsctl dedupe scan --json .` reports `"partial": true` and counts the
 files it skipped per language under `unscanned`, so a duplicate in any other
 language, C, C++, CUDA, Python, Rust and shell included, does not fail the
-gate. A planted pair of identical functions fails the scan in Go and passes it
-in Python and C; the measurement is in
+gate. Files ending in `_test.go` and every file inside a directory named
+`testdata`, at any depth and in any language, are neither scanned nor counted
+under `unscanned` (the engine's `IsGoTestSurface` rule), so a duplicate there
+does not fail the gate and does not set `"partial"`. With an identical
+function in `a.go` and `a_test.go` (or `testdata/b.go`),
+`standardsctl dedupe scan --json .` scans one file and reports
+`"partial": false`. A planted pair of identical functions fails the scan when
+it sits in two non-test Go files and passes it in Python and C; the
+measurement is in
 [issue 1256](https://github.com/vidiko/vmafx/issues/1256#issuecomment-7085415033).
 
 | Topic | Page |
