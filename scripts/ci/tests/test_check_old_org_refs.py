@@ -31,7 +31,7 @@ if spec is None or spec.loader is None:
     raise RuntimeError(f"cannot load checker: {CHECKER}")
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
-DAY = datetime.date(2026, 11, 30)
+DAY = datetime.date(2026, 12, 11)
 NEXT_DAY = DAY + datetime.timedelta(days=1)
 OLD_ORG = "VMA" "Fx"
 OLD_TOOL_ORG = "cordana" "LLM"
@@ -103,7 +103,11 @@ class OldOrgTests(unittest.TestCase):
         ):
             with self.subTest(value=value):
                 self.assertEqual([], self.hits(value))
-        self.assertEqual([], self.hits(f"{OLD_ORG}/repo # {INLINE_MARKER}", "AGENTS.md"))
+        marker_line = f"{OLD_ORG}/repo # {INLINE_MARKER}"
+        self.assertEqual([], self.hits(marker_line, "docs/api/pelorus-interop.md"))
+        for agent_file in ("AGENTS.md", "CLAUDE.md", ".windsurfrules"):
+            with self.subTest(agent_file=agent_file):
+                self.assertTrue(self.hits(marker_line, agent_file))
         self.assertEqual([], self.hits(f"module {OLD_MODULE}", "go.mod"))
         self.assertEqual([], self.hits(f'\t"{OLD_MODULE}/pkg/score"', "score.go"))
         self.assertTrue(self.hits(f"http://{OLD_HOST}/{OLD_ORG}/x"))
@@ -149,7 +153,7 @@ class OldOrgTests(unittest.TestCase):
             ("tools/markdownlint/package.json", f"{OLD_ORG}/x"),
             ("tools/markdownlint/package-lock.json", f"{OLD_ORG}/x"),
             (K8S_VALUES, f"{LEGACY_IMAGE}-operator"),
-            ("AGENTS.md", f"{OLD_ORG}/x # {INLINE_MARKER}"),
+            ("docs/api/pelorus-interop.md", f"{OLD_ORG}/x # {INLINE_MARKER}"),
         ]
         for path, line in entries:
             with self.subTest(path=path):
@@ -173,6 +177,38 @@ class OldOrgTests(unittest.TestCase):
         self.assertIn("MEL D, 2026-11-20 to 2027-03-20", finding)
         self.assertTrue(self.hits(f"{LEGACY_IMAGE}:<VERSION>-tester", path))
         self.assertTrue(self.hits(line))
+
+    def test_renewed_category_c_window(self) -> None:
+        self.assertEqual(datetime.date(2026, 12, 1), module.ENTRY)
+        self.assertEqual(datetime.date(2026, 12, 11), module.EXPIRY)
+        window = "MEL C, 2026-12-01 to 2026-12-11"
+        for path, line in (
+            ("lua/standards.lua", f"{OLD_ORG}/x"),
+            ("docs/api/pelorus-interop.md", f"{OLD_ORG}/x # {INLINE_MARKER}"),
+        ):
+            with self.subTest(path=path):
+                self.assertEqual([], self.hits(line, path))
+                findings = self.hits(line, path, NEXT_DAY)
+                self.assertEqual(1, len(findings))
+                self.assertIn(window, findings[0])
+        content = f"{OLD_ORG}/x # {INLINE_MARKER}\n"
+        self.assertEqual([], module.permanent_findings("CHANGELOG.md", DAY, content))
+        findings = module.permanent_findings("CHANGELOG.md", NEXT_DAY, content)
+        self.assertEqual(1, len(findings))
+        self.assertIn(window, findings[0])
+
+    def test_planted_day_after_renewal_fails(self) -> None:
+        env = git_fixture_env()
+        with tempfile.TemporaryDirectory() as tmp:
+            planted = Path(tmp) / "lua" / "standards.lua"
+            planted.parent.mkdir()
+            planted.write_text(f"-- {OLD_ORG}/x\n")
+            env["OLD_ORG_REFS_TODAY"] = "2026-12-11"
+            self.assertEqual(0, run_checker(tmp, env, "lua/standards.lua").returncode)
+            env["OLD_ORG_REFS_TODAY"] = "2026-12-12"
+            result = run_checker(tmp, env, "lua/standards.lua")
+            self.assertEqual(1, result.returncode)
+            self.assertIn("MEL C, 2026-12-01 to 2026-12-11", result.stdout)
 
     def test_obsolete_forms_in_context(self) -> None:
         cases = (

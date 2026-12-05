@@ -43,6 +43,15 @@ make install-hooks   # reports "left lefthook's .../pre-commit in place"
 order it stops at the first hook it did not write, for example Git LFS's
 `pre-push`.
 
+After pulling a change to `lefthook.yml`, run `lefthook install` once.
+Lefthook writes one Git hook shim for each stage it manages (`pre-commit`,
+`commit-msg`, `post-commit` and `pre-push`), and every shim sources the `rc:`
+file that `lefthook.yml` names before lefthook starts. Until the shims match
+the new configuration, a new stage may not run, and a stage may start without
+the hook arguments that the `rc:` file exports.
+`scripts/githooks/tests/test_hook_guide.py` fails when `lefthook.yml` declares
+a Git hook stage that this paragraph does not name.
+
 The governance hooks run `praetorctl` at the engine commit pinned as
 `PRAETOR_REF` in `.github/workflows/standards-gate.yml`, and they find it
 themselves. Each one calls `sh .config/lefthook/engine.sh <arguments>`. The
@@ -112,8 +121,9 @@ The hooks run in Git for Windows' Bash. Set up a checkout once:
    virtualenv first on `PATH` for the checks, so `reuse` resolves without
    activating it. The lock installs `reuse` with `charset-normalizer`, because
    reuse cannot use `python-magic` on Windows.
-3. Put lefthook v2 on `PATH`
-   (`go install github.com/evilmartians/lefthook/v2@v2.1.14`). The governance
+3. Put lefthook v2 on `PATH`, at the release `LEFTHOOK_VERSION` in
+   `build-config.env` names for CI
+   (`go install github.com/evilmartians/lefthook/v2@<that version>`). The governance
    hooks call the launcher with `sh` and install the pinned engine with Go,
    so both must be on `PATH`. For `make verify-all`, put the pinned
    `praetorctl` first on `PATH`, as above.
@@ -143,7 +153,7 @@ change; see `T-HOOKS-WINDOWS-POSIX-FIXTURES-2026-09-30` in
 | Git event | Lefthook (`lefthook.yml`) | Dispatcher (`Framework` mode, default) | Dispatcher (`Native` mode) |
 | --- | --- | --- | --- |
 | `pre-commit` | `framework-hooks.sh pre-commit` plus governance checks | Configured formatters and checks | Three native formatters |
-| `commit-msg` | `framework-hooks.sh commit-msg` (Conventional Commits) | Configured Conventional Commits validation | Same framework check |
+| `commit-msg` | `framework-hooks.sh commit-msg` (Conventional Commits) | Conventional Commits validation and four checks of the message file | Same framework checks |
 | `pre-push` | `framework-hooks.sh pre-push {1} {2}` plus governance checks | All configured push checks | Same framework checks |
 | `pre-rebase` | Not declared (`make install-hooks` owns it) | Agent worktree drift guard | Same guard |
 
@@ -161,15 +171,38 @@ before starting lefthook to export Git's first hook argument as
 `VMAFX_GIT_HOOK_ARG1`. Called without a file argument, the bridge validates
 `VMAFX_GIT_HOOK_ARG1` (`COMMIT_EDITMSG` or `MERGE_MSG` in the current
 worktree's Git directory, as for a direct caller passing one file argument) and
-forwards it to `pre-commit hook-impl`; a shim installed before this change
-misses `rc:` and stops with an error until `lefthook install` or the next hook
-invocation resyncs it. A checkout that installed only some Lefthook hooks (for
+forwards it to `pre-commit hook-impl`.
+
+Without `VMAFX_GIT_HOOK_ARG1`, the bridge reads the file from the lefthook
+process that started it. A direct `lefthook run commit-msg --no-tty FILE`, as
+a landing tool's message judge or an operator's check runs it in a clone, has
+no hook shim. On Linux the bridge walks up to four parent processes (lefthook
+and the `sh -c` it runs `run:` with) and reads lefthook's arguments from
+`/proc/<pid>/cmdline`. Those arguments are NUL-separated data, never shell
+source. It accepts only the `lefthook run` flags of v2.1.14 and v2.2.2 and
+exactly one file after `commit-msg`, and resolves a relative file against
+lefthook's working directory. Any file name works, but the file must be a
+regular file and not a symlink. Every refusal exits `2` with
+`commit-msg needs the message file` and the reason. Elsewhere (macOS, Git for
+Windows) the direct run stops with that error; pass the file to the bridge
+instead (`bash scripts/git-hooks/framework-hooks.sh commit-msg FILE` names
+`COMMIT_EDITMSG` or `MERGE_MSG` in the Git directory). The same path keeps a
+shim installed before `rc:` working on Linux. On other platforms that shim
+stops with the error until `lefthook install` or the next hook invocation
+resyncs it. `scripts/githooks/tests/test_install.py`
+(`direct_commit_msg_run` tests) covers the direct run, including a planted
+non-conventional message that must fail.
+
+A checkout that installed only some Lefthook hooks (for
 example `lefthook install pre-commit`) has no `.git/hooks/commit-msg` shim, so
 Git never calls the bridge and the bridge cannot report it. Run
 `lefthook install` (or `lefthook install commit-msg`) once after pulling this
 change. `.gitattributes` keeps `hook-args.rc` LF on every platform because
 `/bin/sh` reads a carriage return into the exported value, and the bridge
 refuses a symlinked message file.
+`scripts/githooks/tests/test_commit_msg_hook.py` drives the real `pre-commit`
+framework through `framework-hooks.sh commit-msg` with a planted stand-in hook,
+offline, refusing a non-conventional subject and passing a conventional one.
 
 The Lefthook job allows 300 seconds for the framework, including its first-run
 environment installation. Lefthook fails the job when that time expires.
@@ -199,6 +232,46 @@ multi-line messages missing the blank separator line, and Git's default
 `Merge branch ...` (along with `Merge pull request ...`,
 `Merge remote-tracking branch ...` and `Merge tag ...`,
 `conventional_pre_commit/format.py:74-82`).
+
+Five hooks run at `commit-msg`. Pre-commit uses a hook's `stages` from
+`.pre-commit-config.yaml` first, then its manifest `stages`, then the project's
+`default_stages: [pre-commit, pre-push, manual]`. Without `default_stages`,
+hooks with no configured or manifest stages run at every stage. Besides
+`conventional-pre-commit`, the stage runs `check-merge-conflict`,
+`mixed-line-ending`, `detect-private-key` and `check-old-org-refs` on the
+message file. `check-merge-conflict` reports markers only during a merge or
+rebase. For a CRLF message passed with `git commit -F`, Git's default cleanup
+and `--cleanup=whitespace` strip trailing whitespace, including CR, before
+the hook reads the message. If cleanup preserves CR, for example with
+`--cleanup=verbatim` or `commit.cleanup = verbatim`, `mixed-line-ending` with
+`--fix=lf` rewrites the file Git passed to the hook and fails that invocation.
+Git aborts the commit. Retrying with `-F` reads the unchanged source file and
+fails again under the same cleanup setting. Convert the source file to LF
+first, for example with `sed -i 's/\r$//' <file>`.
+`scripts/githooks/tests/test_commit_msg_stage.py` pins the inventory and keeps
+`check-adr-status-drift` and `check-source-adr-citations` off `commit-msg`.
+
+Neither history check runs at `commit-msg`, so a squash judge in a depth-1
+clone needs no unshallow fetch. Pass the message file after `--`. The file
+must exist and hold the message to check. A fresh clone has no
+`COMMIT_EDITMSG`, so write one first, for example from the last commit:
+
+```bash
+msg_file="$(git rev-parse --git-path COMMIT_EDITMSG)"
+git log -1 --format=%B >"$msg_file"
+git hook run commit-msg -- "$msg_file"
+```
+
+Both checks run at the `default_stages` (`pre-commit`, `pre-push`, `manual`) and
+when called directly. There, the drift check refuses every shallow clone
+before reading any commits, names the clone and advises running
+`git fetch --unshallow` before retrying. The citation check accepts a
+cited commit that is present in either kind of clone. If a commit cited by
+a retired ADR is absent, the check reads whether the clone is shallow and
+looks the commit up once more, so a fetch that lands in between does not
+fail the check. If the commit is still absent, the check fails and names
+the ADR and the commit. It adds `git fetch --unshallow` advice only for a
+shallow clone. Git refuses `--unshallow` in a complete repository.
 
 Push checks include assertion density,
 twin drift, mypy, bounded-process regressions, FFmpeg patch replay, PR
@@ -682,6 +755,7 @@ bash scripts/ci/tests/test-native-pre-commit.sh
 
 ```bash
 python3 scripts/githooks/tests/test_install.py
+python3 scripts/githooks/tests/test_commit_msg_hook.py
 python3 scripts/git-hooks/test-pre-push-mypy.py
 python3 -m unittest scripts.lib.test_safe_subprocess \
   scripts.ci.tests.test_agent_eligibility_precheck
@@ -836,10 +910,11 @@ signing provenance, licence records, source offers and dated state ledger rows
 that name pre-move images. Inline exceptions use the marker defined as
 `INLINE_MARKER` in `scripts/ci/check-old-org-refs.py`. The scanner honours
 that marker only in the paths listed by `MARKER_RULE` in the same module,
-still through 2026-11-30, and refuses it anywhere else.
+still through 2026-12-11, and refuses it anywhere else.
 
-Four MEL category C exceptions were entered on 2026-11-20 and expire on
-2026-11-30. After expiry their references are reported with the reason:
+Four MEL category C exceptions were entered on 2026-11-20 and renewed on
+2026-12-01; they expire on 2026-12-11. Revisit them when the vidiko image tags
+publish. After expiry their references are reported with the reason:
 
 - Vendored Pelorus files and its interoperability guide: update banners when Pelorus is re-vendored from vidiko/pelorus.
 - `FFMPEG_FIX_SERIES_REPO` in `build-config.env`: the signed ffmpeg-patches v0.7.0 workflow identity changes with the next series release.

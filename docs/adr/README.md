@@ -1599,3 +1599,5 @@ public authority; documentation never links into either local root.
 | [ADR-3625](3625-heavy-job-link-profile.md) | Heavy CI job link profiles | Accepted | ci, build |
 | [ADR-3624](3624-landed-release-bot-self-coauthor.md) | Strip the release bot's own co-author line on landed commits | Accepted | ci |
 | [ADR-3627](3627-render-check-in-the-merge-group.md) | Check the render in the merge group | Accepted | ci, docs, release |
+| [ADR-3642](3642-old-org-exception-renewal.md) | Renew the old organisation reference exceptions through 2026-12-11 | Accepted | ci |
+| [ADR-3648](3648-adr-guard-merged-and-carried.md) | ADR guard passes merged-in and carried ADRs and fails own duplicates | Accepted | ci, adr |

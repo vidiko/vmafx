@@ -53,7 +53,8 @@ commit-msg:
   commands:
     framework-hooks:
       # ADR-1249: lefthook owns commit-msg and delegates to the commit-msg stage
-      # that .pre-commit-config.yaml declares (conventional-pre-commit --strict).
+      # in .pre-commit-config.yaml, which runs the five hooks listed in
+      # docs/development/pre-commit-hooks.md.
       # Lefthook substitutes git args into sh -c without shell-escaping custom
       # templates, so the bridge reads Git's argument from VMAFX_GIT_HOOK_ARG1
       # exported by rc: and no path enters shell source (ADR-2012).
