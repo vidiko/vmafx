@@ -427,6 +427,26 @@ def test_cleanup_line_printed_by_a_test_is_not_a_cleanup_failure(tmp_path: Path)
     assert result["reason"] == "t: exited with status 1 and printed no failing case"
 
 
+@pytest.mark.parametrize(
+    ("error", "how"),
+    [
+        (CommandTimedOut(1, "rc1-tester: job cleanup failed: printed", ""), "timed out after 1 s"),
+        (
+            CommandOutputLimitExceeded(64, "rc1-tester: job cleanup failed: printed", ""),
+            "was stopped at the output limit",
+        ),
+    ],
+)
+def test_cleanup_line_printed_by_a_stopped_test_is_not_a_cleanup_failure(
+    tmp_path: Path, error: Exception, how: str
+) -> None:
+    def run(argv, **_kwargs):
+        raise _stopped(error, None)
+
+    result = hw_suites.run_unit_tests(manifest(tmp_path, ["t"]), timeout_seconds=1, runner=run)
+    assert result["reason"] == f"t: {how}"
+
+
 def test_unit_test_reasons_of_several_tests_are_joined(tmp_path: Path) -> None:
     codes = {"/t/a": -11, "/t/b": 0, "/t/c": -9}
 

@@ -1003,7 +1003,8 @@ async def _terminate_windows_child(process: _ChildProcess) -> None:
 
     The job reaches descendants after the direct child exited; ``taskkill /T`` only finds a tree
     whose root still runs. A failed job termination raises ``RuntimeError`` chained to the Windows
-    error after the tree kill and reap, because a dead leader proves nothing about descendants.
+    error: after the tree kill and reap while the leader still runs, and at once when the leader
+    has exited, because a dead leader proves nothing about descendants.
     After a timeout or an output limit that error becomes the cause of the limit exception.
     """
     transport = process.transport

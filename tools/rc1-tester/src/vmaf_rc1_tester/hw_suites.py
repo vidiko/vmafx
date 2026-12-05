@@ -162,11 +162,15 @@ def run_one_test(
 
 
 def _stopped_output(error: CommandTimedOut | CommandOutputLimitExceeded) -> str:
-    """The partial output of a test stopped at a limit, and a failed cleanup as its last line."""
+    """The partial output of a test stopped at a limit, and a failed cleanup as its last line.
+
+    Without a cleanup failure the output ends with a newline, so a ``CLEANUP_LINE`` the test
+    printed last is never the last line.
+    """
     output = error.stderr + "\n" + error.stdout
     cleanup = cleanup_failure(error)
     if cleanup is None:
-        return output
+        return output + "\n"
     return f"{output}\n{CLEANUP_LINE}{' '.join(str(cleanup).split())}"
 
 
