@@ -977,12 +977,19 @@ def terminate_windows_process_tree(pid: int) -> bool:
 
 
 async def _reap_windows_child(process: _ChildProcess) -> None:
-    """Terminate, then kill, the direct Windows child and wait for it to exit."""
+    """Terminate, then kill, the direct Windows child and wait for it to exit.
+
+    An ``OSError`` other than ``ProcessLookupError`` from ``terminate()`` or ``kill()``, such as
+    access denied, raises ``RuntimeError`` chained to it, so callers that handle ``RuntimeError``
+    keep their own error.
+    """
     transport = process.transport
     try:
         transport.terminate()
     except ProcessLookupError:
         return
+    except OSError as exc:
+        raise RuntimeError(f"unable to terminate timed-out process {transport.get_pid()}") from exc
     try:
         await asyncio.wait_for(process.exited.wait(), timeout=TERMINATION_GRACE_SECONDS)
         return
@@ -992,6 +999,8 @@ async def _reap_windows_child(process: _ChildProcess) -> None:
         transport.kill()
     except ProcessLookupError:
         return
+    except OSError as exc:
+        raise RuntimeError(f"unable to kill timed-out process {transport.get_pid()}") from exc
     try:
         await asyncio.wait_for(process.exited.wait(), timeout=TERMINATION_GRACE_SECONDS)
     except asyncio.TimeoutError as exc:

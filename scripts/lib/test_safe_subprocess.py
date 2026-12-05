@@ -1621,12 +1621,18 @@ class WindowsTreeTerminationTests(unittest.TestCase):
         self.assertLess(tree_idx, term_idx)
 
     def _terminate_with_job(
-        self, *, leader_exited: bool, job_result: bool, reap_error: RuntimeError | None = None
+        self,
+        *,
+        leader_exited: bool,
+        job_result: bool,
+        reap_error: RuntimeError | None = None,
+        terminate_error: OSError | None = None,
     ) -> tuple[list[str], BaseException | None, OSError]:
         """Run the Windows termination path against a stub job.
 
-        With ``reap_error`` set, the direct-child reap raises it. Return the call order, the error
-        the termination raised (None when it returned) and the stub job's own termination error.
+        With ``reap_error`` set, the direct-child reap raises it; with ``terminate_error`` set,
+        the direct child's ``terminate()`` raises it. Return the call order, the error the
+        termination raised (None when it returned) and the stub job's own termination error.
         """
         fake = _StubProcessGroupChild(pid=4242)
         job = _StubWindowsJob(fake, result=job_result)
@@ -1654,6 +1660,10 @@ class WindowsTreeTerminationTests(unittest.TestCase):
                         "scripts.lib.safe_subprocess._reap_windows_child",
                         mock.AsyncMock(side_effect=reap_error),
                     )
+                )
+            if terminate_error is not None:
+                patches.enter_context(
+                    mock.patch.object(fake, "terminate", side_effect=terminate_error)
                 )
             try:
                 asyncio.run(safe_subprocess._terminate_process_group(cast(Any, fake)))
@@ -1701,6 +1711,47 @@ class WindowsTreeTerminationTests(unittest.TestCase):
         self.assert_job_failure_reported(raised, job_error)
         self.assertIs(cast(RuntimeError, raised).__context__, reap_error)
         self.assertIn("unable to reap timed-out process 4242", str(raised))
+
+    def test_terminate_process_group_windows_keeps_job_error_when_terminate_is_denied(
+        self,
+    ) -> None:
+        """Assert that a denied terminate of the direct child still reports the job error."""
+        denied = PermissionError(errno.EACCES, "Access is denied")
+        order, raised, job_error = self._terminate_with_job(
+            leader_exited=False, job_result=False, terminate_error=denied
+        )
+        self.assertEqual(order, ["job terminate", "tree_terminate"])
+        self.assert_job_failure_reported(raised, job_error)
+        self.assertIn("unable to end the job of process 4242", str(raised))
+        self.assertIn("unable to terminate timed-out process 4242", str(raised))
+        context = cast(RuntimeError, raised).__context__
+        self.assertIsInstance(context, RuntimeError)
+        self.assertIs(cast(RuntimeError, context).__cause__, denied)
+
+    def test_terminate_process_group_windows_without_job_reports_denied_terminate(self) -> None:
+        """Assert that a denied terminate without a job raises RuntimeError chained to it."""
+        fake = _StubProcessGroupChild(pid=4242)
+        denied = PermissionError(errno.EACCES, "Access is denied")
+
+        async def record_tree_terminate(pid: int) -> bool:
+            """Record the taskkill fallback."""
+            fake.call_order.append("tree_terminate")
+            return True
+
+        with (
+            mock.patch("scripts.lib.safe_subprocess.os.name", "nt"),
+            mock.patch(
+                "scripts.lib.safe_subprocess._terminate_windows_process_tree",
+                side_effect=record_tree_terminate,
+            ),
+            mock.patch.object(fake, "terminate", side_effect=denied),
+            self.assertRaises(RuntimeError) as caught,
+        ):
+            asyncio.run(safe_subprocess._terminate_process_group(cast(Any, fake)))
+
+        self.assertIs(caught.exception.__cause__, denied)
+        self.assertIn("unable to terminate timed-out process 4242", str(caught.exception))
+        self.assertEqual(fake.call_order, ["tree_terminate"])
 
 
 class WindowsSpawnContainmentTests(unittest.TestCase):
