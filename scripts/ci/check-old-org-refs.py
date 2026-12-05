@@ -176,14 +176,6 @@ EXCEPTIONS = (
 )
 MARKER_RULE = ExceptionRule(
     (
-        ".codex/rules.md",
-        ".cursor/rules/hiss-invariants.mdc",
-        ".gemini/GEMINI.md",
-        ".github/copilot-instructions.md",
-        ".windsurfrules",
-        "AGENTS.md",
-        "AGENTS.readonly.md",
-        "CLAUDE.md",
         "docs/api/pelorus-interop.md",
         "docs/state.md",
         "scripts/ci/check-issue-reference-provenance.py",

@@ -103,7 +103,11 @@ class OldOrgTests(unittest.TestCase):
         ):
             with self.subTest(value=value):
                 self.assertEqual([], self.hits(value))
-        self.assertEqual([], self.hits(f"{OLD_ORG}/repo # {INLINE_MARKER}", "AGENTS.md"))
+        marker_line = f"{OLD_ORG}/repo # {INLINE_MARKER}"
+        self.assertEqual([], self.hits(marker_line, "docs/api/pelorus-interop.md"))
+        for agent_file in ("AGENTS.md", "CLAUDE.md", ".windsurfrules"):
+            with self.subTest(agent_file=agent_file):
+                self.assertTrue(self.hits(marker_line, agent_file))
         self.assertEqual([], self.hits(f"module {OLD_MODULE}", "go.mod"))
         self.assertEqual([], self.hits(f'\t"{OLD_MODULE}/pkg/score"', "score.go"))
         self.assertTrue(self.hits(f"http://{OLD_HOST}/{OLD_ORG}/x"))
@@ -149,7 +153,7 @@ class OldOrgTests(unittest.TestCase):
             ("tools/markdownlint/package.json", f"{OLD_ORG}/x"),
             ("tools/markdownlint/package-lock.json", f"{OLD_ORG}/x"),
             (K8S_VALUES, f"{LEGACY_IMAGE}-operator"),
-            ("AGENTS.md", f"{OLD_ORG}/x # {INLINE_MARKER}"),
+            ("docs/api/pelorus-interop.md", f"{OLD_ORG}/x # {INLINE_MARKER}"),
         ]
         for path, line in entries:
             with self.subTest(path=path):
@@ -180,7 +184,7 @@ class OldOrgTests(unittest.TestCase):
         window = "MEL C, 2026-12-01 to 2026-12-11"
         for path, line in (
             ("lua/standards.lua", f"{OLD_ORG}/x"),
-            ("AGENTS.md", f"{OLD_ORG}/x # {INLINE_MARKER}"),
+            ("docs/api/pelorus-interop.md", f"{OLD_ORG}/x # {INLINE_MARKER}"),
         ):
             with self.subTest(path=path):
                 self.assertEqual([], self.hits(line, path))
