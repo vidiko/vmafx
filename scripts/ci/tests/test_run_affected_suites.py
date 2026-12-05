@@ -523,6 +523,33 @@ class LoadCapTests(unittest.TestCase):
         self.assertIn("--timeout=7", argv)
         self.assertNotIn("--timeout=3", argv)
 
+    def test_pytest_argv_honours_configured_workers_and_dist(self) -> None:
+        suite = registry_lib.Suite("s", ("t/",), ("c",), pytest_workers=4, pytest_dist="worksteal")
+        argv = runner._pytest_argv(
+            "python",
+            suite,
+            Path("results.xml"),
+            ["t/test_x.py"],
+            None,
+            {},
+        )
+        self.assertNotIn("xdist.plugin", argv)
+        self.assertEqual(argv[argv.index("-n") + 1], "4")
+        self.assertEqual(argv[argv.index("--dist") + 1], "worksteal")
+
+        argv = runner._pytest_argv(
+            "python",
+            suite,
+            Path("results.xml"),
+            ["t/test_x.py"],
+            None,
+            {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"},
+        )
+        plugin_index = argv.index("xdist.plugin")
+        self.assertEqual(argv[plugin_index - 1], "-p")
+        self.assertEqual(argv[argv.index("-n") + 1], "4")
+        self.assertEqual(argv[argv.index("--dist") + 1], "worksteal")
+
     def test_scaled_cap_guards_zero_cpus(self) -> None:
         zero_cpu_cap = runner.scaled_time_cap(900, 8, 8, 0)
         self.assertEqual(zero_cpu_cap, runner.scaled_time_cap(900, 8, 8, 1))
