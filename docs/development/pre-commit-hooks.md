@@ -876,10 +876,13 @@ signing provenance, licence records, source offers and dated state ledger rows
 that name pre-move images. Inline exceptions use the marker defined as
 `INLINE_MARKER` in `scripts/ci/check-old-org-refs.py`. The scanner honours
 that marker only in the paths listed by `MARKER_RULE` in the same module,
-still through 2026-12-11, and refuses it anywhere else.
+still through 2026-12-21, and refuses it anywhere else.
 
-Four MEL category C exceptions were entered on 2026-11-20 and renewed on
-2026-12-01; they expire on 2026-12-11. Revisit them when the vidiko image tags
+Four MEL category C exceptions were entered on 2026-11-20 and renewed for
+2026-12-01 to 2026-12-11 ([ADR-3642](../adr/3642-old-org-exception-renewal.md))
+and for 2026-12-11 to 2026-12-21
+([ADR-3650](../adr/3650-old-org-exception-renewal-1221.md)); they expire on
+2026-12-21. Revisit them when the vidiko image tags
 publish. After expiry their references are reported with the reason:
 
 - Vendored Pelorus files and its interoperability guide: update banners when Pelorus is re-vendored from vidiko/pelorus.

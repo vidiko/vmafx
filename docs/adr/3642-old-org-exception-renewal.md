@@ -1,9 +1,12 @@
 # ADR-3642: Renew the old organisation reference exceptions through 2026-12-11
 
-- **Status**: Accepted
+- **Status**: Superseded by [ADR-3650](3650-old-org-exception-renewal-1221.md)
 - **Date**: 2026-12-01
 - **Deciders**: lusoris
 - **Tags**: `ci`
+
+> [!NOTE]
+> Superseded by [ADR-3650](3650-old-org-exception-renewal-1221.md)
 
 ## Context
 
