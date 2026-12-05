@@ -35,6 +35,21 @@ and the required Standards job therefore invoke `standardsctl dedupe scan .`
 explicitly. A finding is a hard failure; there is no origin, generated-code or
 historical-debt exemption.
 
+The scan reads Go production sources only. On the pinned engine,
+`standardsctl dedupe scan --json .` reports `"partial": true` and counts the
+files it skipped per language under `unscanned`, so a duplicate in any other
+language, C, C++, CUDA, Python, Rust and shell included, does not fail the
+gate. Files ending in `_test.go` and every file inside a directory named
+`testdata`, at any depth and in any language, are neither scanned nor counted
+under `unscanned` (the engine's `IsGoTestSurface` rule), so a duplicate there
+does not fail the gate and does not set `"partial"`. With an identical
+function in `a.go` and `a_test.go` (or `testdata/b.go`),
+`standardsctl dedupe scan --json .` scans one file and reports
+`"partial": false`. A planted pair of identical functions fails the scan when
+it sits in two non-test Go files and passes it in Python and C; the
+measurement is in
+[issue 1256](https://github.com/vidiko/vmafx/issues/1256#issuecomment-7085415033).
+
 | Topic | Page |
 | --- | --- |
 | Configure a lint build, read receipts, cppcheck models | [Local lint](local-lint.md) |
@@ -965,6 +980,33 @@ retirement record (file the ADR, or audit and record the retirement), on a
 retired number that has a file again, and on a fixture number cited outside its
 recorded paths.
 
+A retirement record names the commit that retired its ADR. The gate verifies
+that commit with `git rev-parse --verify --quiet <sha>^{commit}` and accepts a
+successful lookup in either kind of clone. In a complete clone, an absent
+commit gives `retired ADR-NNNN cites commit <sha>, which the full history does
+not hold`. In a shallow clone, an absent commit gives `which this shallow clone
+does not hold` and advice to run `git fetch --unshallow`. Git refuses
+`--unshallow` in a complete repository. A failed lookup names the operation
+and includes Git's diagnostic when available. After reading the shallow status
+the gate looks the commit up once more, so a commit that a concurrent fetch
+adds is accepted. Git output above 32 MiB (`GIT_MAX_OUTPUT_BYTES`) fails the
+gate and names the limit.
+
+### ADR status drift
+
+`scripts/ci/check-adr-status-drift.py` (pre-commit hook
+`check-adr-status-drift`) fails on an ADR whose status is still `Proposed`
+while a commit at least 14 days old cites it in an implementing Conventional
+Commit subject (`feat`, `fix`, `perf`, `refactor`, `build`, `ci`, `test`).
+Accept or supersede the ADR, or add one entry to
+`scripts/ci/adr-status-exceptions.json` (ADR number, file, rule, a reason
+naming the missing part, an expiry date). An expired entry fails, and so does
+one whose ADR no longer drifts (`exception is stale (ADR no longer drifts);
+delete it`). The check refuses every shallow clone before reading any
+commits. It names the clone and advises `git fetch --unshallow` because commits
+below the shallow boundary may explain otherwise stale exceptions. Tests:
+`scripts/ci/tests/test_check_adr_status_drift.py`.
+
 ### Local lint build profile and receipts
 
 `make lint` against a configured build, its receipt directory and the cppcheck
@@ -1425,7 +1467,7 @@ The cache covers all eight apt-installing jobs in the workflow:
 | `compat-abi-parity` | Compat ABI Parity | `.github/apt/compat-abi-parity.txt` | 10 min | 45 min |
 | `sanitizers` | Sanitizers (${{ matrix.sanitizer }}) | `.github/apt/sanitizers.txt` | 10 min | 30 min |
 | `dnn` | Tiny AI | `.github/apt/tiny-ai.txt` | 20 min | 55 min |
-| `tooling-tests` | Tooling Tests | `.github/apt/tooling-tests.txt` | 10 min | 63 min |
+| `tooling-tests` | Tooling Tests | `.github/apt/tooling-tests.txt` | 10 min | 73 min |
 | `vmaf-tune-tests` | Python Package Tests (vmaf-tune) | `.github/apt/vmaf-tune-tests.txt` | 20 min | 35 min |
 | `mcp-smoke` | MCP Smoke | `.github/apt/mcp-smoke.txt` | 20 min | 55 min |
 | `coverage` | Coverage Gate | `.github/apt/coverage.txt` | 35 min | 120 min |
