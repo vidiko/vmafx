@@ -79,4 +79,4 @@ give the same check as the C header:
 - [ADR-1852](1852-vmafx-api-redesign.md): the manifest and the generated bindings.
 - `tools/apicompat/gate/main.go`: the gate's policies and exception list.
 - `pkg/vmafx/api_gen.go`: `BindingABIVersion()` and the runtime `ABIVersion()`.
-- Source: maintainer decision of 2026-12-05 (paraphrased): change the vmafx generator to emit a function, rather than add an engine allowance or mark each ABI bump as breaking.
+- Source: `req` (popup answer `vmafx-go-api-abi-const-gate-20261202`, 2026-12-05, Go binding ABI version, paraphrased): change the vmafx generator to emit a function, rather than add an engine allowance or mark each ABI bump as breaking.
