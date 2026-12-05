@@ -103,24 +103,10 @@ static char *test_y4m_open_returns_error_on_oom(void)
     return NULL;
 }
 
-int mu_tests_run;
-
 char *run_tests(void)
 {
     mu_run_test(test_y4m_open_returns_error_on_oom);
     return NULL;
-}
-
-int main(void)
-{
-    char *msg = run_tests();
-    if (msg) {
-        (void)fprintf(stderr, "\033[31m%s\n%d tests run, 1 failed\033[0m\n", msg, mu_tests_run);
-    } else {
-        (void)fprintf(stderr, "\033[32m%d tests run, %d passed\033[0m\n", mu_tests_run,
-                      mu_tests_run);
-    }
-    return msg != NULL;
 }
 
 /* NOLINTEND(modernize-use-nullptr) */

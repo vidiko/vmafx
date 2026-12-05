@@ -3208,7 +3208,7 @@ test_spinner = executable('test_spinner',
 # off on Windows targets only.
 if host_machine.system() != 'windows'
     test_y4m_411_oob = executable('test_y4m_411_oob',
-        ['test_y4m_411_oob.c', '../tools/vidinput.c', '../tools/y4m_input.c', '../tools/yuv_input.c'],
+        ['test.c', 'test_y4m_411_oob.c', '../tools/vidinput.c', '../tools/y4m_input.c', '../tools/yuv_input.c'],
         include_directories : [libvmaf_inc, test_inc, include_directories('../src/'), include_directories('../tools/')],
         link_with : vmaf_test_link,
         c_args : [compat_cflags],
@@ -3267,7 +3267,7 @@ if host_machine.system() != 'windows'
     # dst_buf == NULL; the next fread() crashed inside libc. POSIX
     # fmemopen + setrlimit, gated off Windows alongside the others.
     test_y4m_alloc_failure = executable('test_y4m_alloc_failure',
-        ['test_y4m_alloc_failure.c', '../tools/vidinput.c', '../tools/y4m_input.c', '../tools/yuv_input.c'],
+        ['test.c', 'test_y4m_alloc_failure.c', '../tools/vidinput.c', '../tools/y4m_input.c', '../tools/yuv_input.c'],
         include_directories : [libvmaf_inc, test_inc, include_directories('../src/'), include_directories('../tools/')],
         link_with : vmaf_test_link,
         c_args : [compat_cflags],
@@ -10313,7 +10313,11 @@ test('test_feature_collector_coverage', test_feature_collector_coverage, suite :
 # 2026-05-30 Coverage Gate baseline because the only in-tree caller is
 # cambi.c's `heatmaps_path` sidecar, which no unit test exercises.  This
 # binary drives the public `mkdirp` symbol directly with NULL guard,
-# single-level mkdir, EEXIST idempotence, and double-slash normalization.
+# single-level mkdir, EEXIST idempotence, and double-slash normalization;
+# on Windows also the existing drive root, a non-ASCII temporary directory,
+# the extended-length tree, the EINVAL refusal of an incomplete volume root
+# and the forced UNC probe verdicts.  The shared fixtures live in
+# vmafx_mkdirp_test_util.h.
 # Compiles `mkdirp.cpp` and its UTF-8 path dependency into the binary directly.
 # The file is part of
 # libvmaf_feature_static_lib so linking against libvmaf would also work,
@@ -10326,6 +10330,47 @@ test_mkdirp = executable('test_mkdirp',
     kwargs : test_link_kwargs,
 )
 test('test_mkdirp', test_mkdirp, suite : ['fast'])
+
+# mkdirp() below a read-only directory (POSIX only).  Its own binary: under
+# root the case cannot run and exits 77, which meson reports as SKIP, and
+# that skip must not hide the test_mkdirp results.
+if host_machine.system() != 'windows'
+    test_mkdirp_read_only = executable('test_mkdirp_read_only',
+        ['test.c', 'test_mkdirp_read_only.c', '../src/feature/mkdirp.cpp',
+         '../src/compat/path_utf8.c'],
+        include_directories : [libvmaf_inc, test_inc, include_directories('../src/')],
+        dependencies: [pthread_dependency, sycl_dependency],
+        kwargs : test_link_kwargs,
+    )
+    test('test_mkdirp_read_only', test_mkdirp_read_only, suite : ['fast'])
+endif
+
+# mkdirp() through the plain UNC path \\localhost\<drive>$ (Windows only).
+# Its own binary: when the share root reports the administrative share
+# unavailable it exits 77, which meson reports as SKIP, and that skip must
+# not hide the test_mkdirp results.
+if host_machine.system() == 'windows'
+    test_mkdirp_unc = executable('test_mkdirp_unc',
+        ['test.c', 'test_mkdirp_unc.c', '../src/feature/mkdirp.cpp',
+         '../src/compat/path_utf8.c'],
+        include_directories : [libvmaf_inc, test_inc, include_directories('../src/')],
+        dependencies: [pthread_dependency, sycl_dependency],
+        kwargs : test_link_kwargs,
+    )
+    test('test_mkdirp_unc', test_mkdirp_unc, suite : ['fast'])
+
+    # mkdirp() volume roots over a fake filesystem: the test defines
+    # vmaf_path_info_utf8() and vmaf_mkdir_utf8() and counts the calls, so it
+    # links mkdirp.cpp without path_utf8.c and pins one lookup for a
+    # root-only path and none for an incomplete root or a device path.
+    test_mkdirp_root_lookups = executable('test_mkdirp_root_lookups',
+        ['test.c', 'test_mkdirp_root_lookups.c', '../src/feature/mkdirp.cpp'],
+        include_directories : [libvmaf_inc, test_inc, include_directories('../src/')],
+        dependencies: [pthread_dependency, sycl_dependency],
+        kwargs : test_link_kwargs,
+    )
+    test('test_mkdirp_root_lookups', test_mkdirp_root_lookups, suite : ['fast'])
+endif
 
 # cambi.c's exported heatmap writers, which the Metal twin calls for
 # `heatmaps_path` (T-METAL-CAMBI-SCORE-NAME-SUFFIXED-2026-10-05).

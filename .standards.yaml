@@ -221,6 +221,18 @@ exceptions:
     reason: "Category A, interval to the stated expiry. New unit test for the integer ADM slab offsets; the lanes' measured_sources change only when a tidy baseline is re-measured, and that re-measure adds this file."
     expires: "2027-01-04"
   - rule: clang-tidy-coverage
+    path: "core/test/test_mkdirp_root_lookups.c"
+    category: "A"
+    entered: "2026-12-02"
+    reason: "Category A, interval to the stated expiry. Windows-only test (built only for host_machine.system() == 'windows'; the volume-root lookup counts of mkdirp() over a fake filesystem, issue 3741); no Linux or macOS compile database has an entry. Needs a Windows lane with clang-tidy."
+    expires: "2027-01-04"
+  - rule: clang-tidy-coverage
+    path: "core/test/test_mkdirp_unc.c"
+    category: "A"
+    entered: "2026-12-02"
+    reason: "Category A, interval to the stated expiry. Windows-only test (built only for host_machine.system() == 'windows'; the plain UNC case of mkdirp(), issue 3741); no Linux or macOS compile database has an entry. Needs a Windows lane with clang-tidy."
+    expires: "2027-01-04"
+  - rule: clang-tidy-coverage
     path: "core/test/test_pelorus_interop.c"
     category: "A"
     entered: "2026-11-02"
