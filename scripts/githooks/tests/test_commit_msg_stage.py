@@ -21,12 +21,13 @@ from pre_commit.repository import _hook
 ROOT = Path(__file__).resolve().parents[3]
 CONFIG = ROOT / ".pre-commit-config.yaml"
 
-# conventional-pre-commit validates the message. The other four receive the
+# conventional-pre-commit validates the message and dco-sign-off-commit-msg
+# checks its sign-off; both run only at commit-msg. The other four receive the
 # message file as their file argument at commit-msg and check it like any
 # staged text file.
-MESSAGE_HOOKS = frozenset(
+COMMIT_MSG_ONLY = frozenset({"conventional-pre-commit", "dco-sign-off-commit-msg"})
+MESSAGE_HOOKS = COMMIT_MSG_ONLY | frozenset(
     {
-        "conventional-pre-commit",
         "check-merge-conflict",
         "mixed-line-ending",
         "detect-private-key",
@@ -144,7 +145,7 @@ class CommitMsgStageTests(unittest.TestCase):
         for stage in DEFAULT_STAGES:
             with self.subTest(stage=stage):
                 ids = {hook_id for _, hook_id in stage_hooks(entries, stage)}
-                self.assertLessEqual(MESSAGE_HOOKS - {"conventional-pre-commit"}, ids)
+                self.assertLessEqual(MESSAGE_HOOKS - COMMIT_MSG_ONLY, ids)
 
     def test_stage_inventories_preserve_manifest_stages_and_duplicate_entries(self) -> None:
         """Dropping the project default preserves the three regular stage inventories."""
