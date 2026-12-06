@@ -344,6 +344,11 @@ jobs:
     if: needs.tier.outputs.light == 'true'
     # required-aggregator
     name: OSV Lockfiles
+    # Linux only (HISS-21). The gate reads committed lock text, which is the
+    # same on every platform, and the pinned osv-scanner download is the Linux
+    # build. Alternate evidence: scripts/ci/tests/test_osv_lockfile_gate.py
+    # runs in the Tooling Tests (tooling-tests) job of
+    # .github/workflows/tests-and-quality-gates.yml on ubuntu-26.04.
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -373,14 +378,17 @@ jobs:
       # Canary: the gate must fail on a lock that pins filelock 4.2.7, the pin
       # that carried 30 advisories into nine locks. A scanner, database or
       # parser change that stops reporting it turns this step red instead of
-      # the gate below passing on nothing. The lock lives in RUNNER_TEMP, never
-      # in the tree, so no scanner of the repository counts it.
+      # the gate below passing on nothing. Both the lock and an empty scanner
+      # config live in RUNNER_TEMP, so no repository scanner counts the lock
+      # and an accepted ignore in osv-scanner.toml never silences the canary.
       - name: Gate fails on a planted vulnerable lock
         shell: bash
         run: |
           printf 'filelock==4.2.7\n' > "${RUNNER_TEMP}/planted-requirements.txt"
+          : > "${RUNNER_TEMP}/canary-osv-scanner.toml"
           set +e
           python3 scripts/ci/osv-lockfile-gate.py \
+            --scanner-config "${RUNNER_TEMP}/canary-osv-scanner.toml" \
             --lock "${RUNNER_TEMP}/planted-requirements.txt" \
             2>"${RUNNER_TEMP}/planted-gate.log"
           status=$?

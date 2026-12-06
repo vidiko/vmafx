@@ -56,7 +56,7 @@ def load_gate() -> Any:
 def package(name: str, version: str, ids: list[str] | None = None) -> dict[str, Any]:
     """Return one package entry of an osv-scanner JSON result."""
     entry: dict[str, Any] = {"package": {"name": name, "version": version, "ecosystem": "PyPI"}}
-    if ids:
+    if ids is not None:
         entry["vulnerabilities"] = [{"id": osv_id} for osv_id in ids]
     return entry
 
@@ -79,8 +79,8 @@ class OsvLockfileGate(unittest.TestCase):
         self.tmp = Path(tmp.name)
         self.first = self.tmp / "first.txt"
         self.second = self.tmp / "second.txt"
-        self.first.write_text("filelock==4.2.7\n", encoding="utf-8")
-        self.second.write_text("nox==2026.4.10\n", encoding="utf-8")
+        self.first.write_text("filelock==4.3.3\n", encoding="utf-8", newline="\n")
+        self.second.write_text("nox==2026.4.10\n", encoding="utf-8", newline="\n")
 
     def run_gate(
         self,
@@ -92,7 +92,7 @@ class OsvLockfileGate(unittest.TestCase):
         """Execute the gate over the two temporary locks with a stand-in scanner."""
         stub = self.tmp / "osv-scanner"
         body = self.tmp / "out.json"
-        body.write_text(payload, encoding="utf-8")
+        body.write_text(payload, encoding="utf-8", newline="\n")
         stub.write_text(
             f"#!{sys.executable}\n"
             "import sys\n"
@@ -102,6 +102,7 @@ class OsvLockfileGate(unittest.TestCase):
             f"sys.stdout.write(open({str(body)!r}, encoding='utf-8').read())\n"
             f"sys.exit({status})\n",
             encoding="utf-8",
+            newline="\n",
         )
         stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
         env = dict(os.environ, OSV_SCANNER=str(scanner or stub))
@@ -137,6 +138,7 @@ class OsvLockfileGate(unittest.TestCase):
         self.assertEqual(result.stderr, "")
 
     def test_planted_vulnerable_pin_fails(self) -> None:
+        self.first.write_text("filelock==4.2.7\n", encoding="utf-8", newline="\n")
         payload = report(
             (self.first, [package("filelock", "4.2.7", FILELOCK_IDS)]),
             (self.second, [package("nox", "2026.4.10")]),
@@ -198,15 +200,42 @@ class OsvLockfileGate(unittest.TestCase):
         result = self.run_gate(json.dumps(payload), 0)
         self.assertEqual(result.returncode, 2, result.stderr)
 
+    def test_omitted_pin_in_scanned_lock_is_exit_2(self) -> None:
+        """A two-pin lock whose report lists only one pin yields that gap and exits 2."""
+        self.first.write_text(
+            "# comment\n"
+            "\n"
+            "File.Lock==4.3.3 ; sys_platform == 'linux' \\\n"
+            "    --hash=sha256:" + "0" * 64 + "\n"
+            "urllib3==2.6.0 \\\n"
+            "    --hash=sha256:" + "1" * 64 + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        partial = report(
+            (self.first, [package("file_lock", "4.3.3")]),
+            (self.second, [package("nox", "2026.4.10")]),
+        )
+        result = self.run_gate(json.dumps(partial), 0)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn(f"{self.first}: urllib3==2.6.0 not in the report", result.stderr)
+        self.assertNotIn("File.Lock==4.3.3 not in the report", result.stderr)
+
     def test_report_that_contradicts_the_exit_code_is_exit_2(self) -> None:
         vulnerable = report(
             (self.first, [package("filelock", "4.2.7", FILELOCK_IDS)]),
             (self.second, [package("nox", "2026.4.10")]),
         )
-        for payload, status in ((json.dumps(vulnerable), 0), (self.clean(), 1)):
+        cases = (
+            ("filelock==4.2.7\n", json.dumps(vulnerable), 0),
+            ("filelock==4.3.3\n", self.clean(), 1),
+        )
+        for pin, payload, status in cases:
             with self.subTest(status=status):
+                self.first.write_text(pin, encoding="utf-8", newline="\n")
                 result = self.run_gate(payload, status)
                 self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertNotIn("not in the report", result.stderr)
                 self.assertIn(f"incomplete scan (osv-scanner exited {status})", result.stderr)
 
     def test_missing_scanner_is_exit_2(self) -> None:
@@ -223,6 +252,17 @@ class OsvLockfileGate(unittest.TestCase):
 class OsvLockfileGateInProcess(unittest.TestCase):
     gate = load_gate()
 
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory(prefix="osv-gate-unit-")
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.first = self.tmp / "first.txt"
+        self.second = self.tmp / "second.txt"
+        self.third = self.tmp / "third.txt"
+        self.first.write_text("filelock==4.2.7\n", encoding="utf-8", newline="\n")
+        self.second.write_text("nox==2026.4.10\n", encoding="utf-8", newline="\n")
+        self.third.write_text("urllib3==2.6.0\n", encoding="utf-8", newline="\n")
+
     def test_command_reports_every_package_of_every_lock(self) -> None:
         locks = [Path("a.txt"), Path("b.txt")]
         argv = self.gate.command("osv-scanner", locks)
@@ -232,6 +272,31 @@ class OsvLockfileGateInProcess(unittest.TestCase):
         self.assertEqual(argv[argv.index("--config") + 1], str(ROOT / "osv-scanner.toml"))
         lockfiles = [argv[i + 1] for i, arg in enumerate(argv) if arg == "--lockfile"]
         self.assertEqual(lockfiles, ["requirements.txt:a.txt", "requirements.txt:b.txt"])
+
+    def test_scanner_config_reaches_command_and_main(self) -> None:
+        """--scanner-config overrides osv-scanner.toml in command() and through main()."""
+        custom = self.tmp / "canary-osv-scanner.toml"
+        custom.write_text("", encoding="utf-8", newline="\n")
+        argv = self.gate.command("osv-scanner", [Path("a.txt")], custom)
+        self.assertEqual(argv[argv.index("--config") + 1], str(custom))
+
+        clean_payload = json.dumps(report((self.second.resolve(), [package("nox", "2026.4.10")])))
+        calls: list[list[str]] = []
+
+        def fake_run(cmd: list[str], _timeout: int) -> tuple[int, str, str]:
+            calls.append(cmd)
+            if cmd[1:] == ["--version"]:
+                return 0, f"osv-scanner version: {PINNED}\n", ""
+            return 0, clean_payload, ""
+
+        with (
+            mock.patch.object(self.gate, "run_scanner", side_effect=fake_run),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            status = self.gate.main(["--lock", str(self.second), "--scanner-config", str(custom)])
+        self.assertEqual(status, 0)
+        scan_argv = calls[-1]
+        self.assertEqual(scan_argv[scan_argv.index("--config") + 1], str(custom))
 
     def test_default_locks_are_every_manifest_output(self) -> None:
         manifest = json.loads((ROOT / "requirements/locks/manifest.json").read_text("utf-8"))
@@ -250,24 +315,19 @@ class OsvLockfileGateInProcess(unittest.TestCase):
                 self.gate.configured_version(config)
 
     def test_judge_sorts_findings_and_gaps(self) -> None:
-        first, second, third = (
-            Path("/x/first.txt"),
-            Path("/x/second.txt"),
-            Path("/x/third.txt"),
-        )
         payload = report(
-            (first, [package("filelock", "4.2.7", list(reversed(FILELOCK_IDS)))]),
-            (second, [package("nox", "2026.4.10")]),
+            (self.first, [package("filelock", "4.2.7", list(reversed(FILELOCK_IDS)))]),
+            (self.second, [package("nox", "2026.4.10")]),
         )
-        findings, gaps = self.gate.judge(payload, [first, second, third])
+        findings, gaps = self.gate.judge(payload, [self.first, self.second, self.third])
         self.assertEqual(
             findings,
-            [f"{first}: filelock==4.2.7 has 2 advisories: {' '.join(FILELOCK_IDS)}"],
+            [f"{self.first}: filelock==4.2.7 has 2 advisories: {' '.join(FILELOCK_IDS)}"],
         )
-        self.assertEqual(gaps, [f"{third}: not in the report, or no package read from it"])
+        self.assertEqual(gaps, [f"{self.third}: not in the report, or no package read from it"])
 
     def test_judge_with_no_results_names_every_lock(self) -> None:
-        locks = [Path("/x/first.txt")]
+        locks = [self.first]
         self.assertEqual(
             self.gate.judge({"results": None}, locks)[1],
             [f"{locks[0]}: not in the report, or no package read from it"],
@@ -275,35 +335,119 @@ class OsvLockfileGateInProcess(unittest.TestCase):
 
     def test_judge_merges_duplicate_lock_results(self) -> None:
         """Multiple result blocks for one lock path keep every block's packages."""
-        first = Path("/x/first.txt")
+        self.first.write_text("filelock==4.2.7\nnox==2026.4.10\n", encoding="utf-8", newline="\n")
         payload = report(
-            (first, [package("filelock", "4.2.7", FILELOCK_IDS)]),
-            (first, [package("nox", "2026.4.10")]),
+            (self.first, [package("filelock", "4.2.7", FILELOCK_IDS)]),
+            (self.first, [package("nox", "2026.4.10")]),
         )
-        findings, gaps = self.gate.judge(payload, [first])
+        findings, gaps = self.gate.judge(payload, [self.first])
         self.assertEqual(
             findings,
-            [f"{first}: filelock==4.2.7 has 2 advisories: {' '.join(FILELOCK_IDS)}"],
+            [f"{self.first}: filelock==4.2.7 has 2 advisories: {' '.join(FILELOCK_IDS)}"],
         )
         self.assertEqual(gaps, [])
 
-    def test_judge_prints_one_line_per_lock_and_package(self) -> None:
-        """Repeated locks and duplicate package rows produce one finding or gap per lock."""
-        first = Path("/x/first.txt")
-        third = Path("/x/third.txt")
-        payload = report(
-            (first, [package("filelock", "4.2.7", [FILELOCK_IDS[0]])]),
-            (first, [package("filelock", "4.2.7", FILELOCK_IDS)]),
+    def test_judge_reports_omitted_pin_and_folds_pep503_names(self) -> None:
+        """A two-pin lock whose report lists only one pin reports the missing pin as a gap."""
+        self.first.write_text(
+            "# lock header\n"
+            "\n"
+            "Zope.Interface==8.0 ; python_version >= '3.11' \\\n"
+            "    --hash=sha256:" + "a" * 64 + "\n"
+            "nox==2026.4.10 \\\n"
+            "    --hash=sha256:" + "b" * 64 + "\n",
+            encoding="utf-8",
+            newline="\n",
         )
-        findings, gaps = self.gate.judge(payload, [first, first])
+        partial = report((self.first.resolve(), [package("zope_interface", "8.0")]))
+        findings, gaps = self.gate.judge(partial, [self.first])
+        self.assertEqual(findings, [])
+        self.assertEqual(gaps, [f"{self.first}: nox==2026.4.10 not in the report"])
+
+        def fake_run(cmd: list[str], _timeout: int) -> tuple[int, str, str]:
+            if cmd[1:] == ["--version"]:
+                return 0, f"osv-scanner version: {PINNED}\n", ""
+            return 0, json.dumps(partial), ""
+
+        stderr = io.StringIO()
+        with (
+            mock.patch.object(self.gate, "run_scanner", side_effect=fake_run),
+            contextlib.redirect_stderr(stderr),
+        ):
+            self.assertEqual(self.gate.scan([self.first]), 2)
+        self.assertIn(f"{self.first}: nox==2026.4.10 not in the report", stderr.getvalue())
+
+    @staticmethod
+    def _rejected_package_rows() -> list[tuple[str, dict[str, Any]]]:
+        """Return malformed package/vulnerability shapes that lock_advisories() must reject."""
+        base = {"name": "nox", "version": "2026.4.10"}
+        bad_vulns: tuple[Any, ...] = ("", {}, 0, False, None, 1, "GHSA-1")
+        bad_text: tuple[Any, ...] = (None, "", 0, False, [], {})
+        rows: list[tuple[str, dict[str, Any]]] = [
+            (f"vulns={bad!r}", {"package": dict(base), "vulnerabilities": bad}) for bad in bad_vulns
+        ]
+        rows.extend(
+            (f"name={bad!r}", {"package": {"name": bad, "version": "2026.4.10"}})
+            for bad in bad_text
+        )
+        rows.extend(
+            (f"version={bad!r}", {"package": {"name": "nox", "version": bad}}) for bad in bad_text
+        )
+        rows.append(("vuln_id=empty", {"package": dict(base), "vulnerabilities": [{"id": ""}]}))
+        rows.append(("vuln_id=none", {"package": dict(base), "vulnerabilities": [{"id": None}]}))
+        return rows
+
+    def test_malformed_package_or_vulnerabilities_rows_exit_2(self) -> None:
+        """Non-list vulnerabilities or empty/non-string name or version exit 2."""
+        for label, bad_entry in self._rejected_package_rows():
+            with self.subTest(case=label):
+                payload = json.dumps(report((self.second.resolve(), [bad_entry])))
+
+                def fake_run(
+                    cmd: list[str],
+                    _timeout: int,
+                    body: str = payload,
+                ) -> tuple[int, str, str]:
+                    if cmd[1:] == ["--version"]:
+                        return 0, f"osv-scanner version: {PINNED}\n", ""
+                    return 0, body, ""
+
+                stderr = io.StringIO()
+                with (
+                    mock.patch.object(self.gate, "run_scanner", side_effect=fake_run),
+                    contextlib.redirect_stderr(stderr),
+                ):
+                    self.assertEqual(self.gate.scan([self.second]), 2)
+                self.assertIn("the scan did not complete", stderr.getvalue())
+
+        self.assertEqual(
+            self.gate.lock_advisories(
+                [package("nox", "2026.4.10"), package("nox", "2026.4.10", [])],
+            ),
+            {("nox", "2026.4.10"): set()},
+        )
+
+    def test_judge_prints_one_line_per_lock_and_package(self) -> None:
+        """Repeated locks and duplicate package rows union disjoint advisory ids."""
+        payload = report(
+            (self.first, [package("filelock", "4.2.7", [FILELOCK_IDS[1]])]),
+            (
+                self.first,
+                [
+                    package("filelock", "4.2.7", [FILELOCK_IDS[0]]),
+                    package("filelock", "4.2.7", []),
+                ],
+            ),
+        )
+        findings, gaps = self.gate.judge(payload, [self.first, self.first])
         self.assertEqual(
             findings,
-            [f"{first}: filelock==4.2.7 has 2 advisories: {' '.join(FILELOCK_IDS)}"],
+            [f"{self.first}: filelock==4.2.7 has 2 advisories: {' '.join(FILELOCK_IDS)}"],
         )
         self.assertEqual(gaps, [])
         self.assertEqual(
-            self.gate.judge(report(), [third, third]),
-            ([], [f"{third}: not in the report, or no package read from it"]),
+            self.gate.judge(report(), [self.third, self.third]),
+            ([], [f"{self.third}: not in the report, or no package read from it"]),
         )
 
     def test_repeated_lock_is_scanned_once(self) -> None:
@@ -316,7 +460,7 @@ class OsvLockfileGateInProcess(unittest.TestCase):
                     self.gate.main(["--lock", str(path), "--lock", str(path)]),
                     0,
                 )
-            scan.assert_called_once_with([path.resolve()])
+            scan.assert_called_once_with([path.resolve()], self.gate.SCANNER_CONFIG)
 
     def test_manifest_contract_error_is_exit_2(self) -> None:
         """A manifest ContractError exits 2 rather than crashing with exit 1."""

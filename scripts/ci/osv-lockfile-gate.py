@@ -13,11 +13,11 @@ osv-scanner (``OSV_SCANNER_VERSION`` of build-config.env) and the repository's
 fails instead.
 
 osv-scanner exit codes (docs/output.md of the pinned release): 0 packages found
-and none vulnerable, 1 vulnerabilities found, 127 a general error, 128 no
-packages found, every other code an error. Only 0 and 1 are results. Any other
-code, output that is not the JSON report, or a lock that is missing from the
-report or lists no package is exit 2, never a pass: a scan that did not run
-reports nothing.
+and none vulnerable (after ``osv-scanner.toml`` ignores), 1 vulnerabilities
+found, 127 a general error, 128 no packages found, every other code an error.
+Only 0 and 1 are results. Any other code, output that is not the JSON report or
+contains a malformed package row, or a lock or exact pin that is missing from
+the report is exit 2, never a pass: a scan that did not run reports nothing.
 
 Exit 0 clean, 1 a finding, 2 the scan did not complete.
 Environment: ``OSV_SCANNER`` runs that executable instead of ``osv-scanner``
@@ -54,6 +54,10 @@ SUBPROCESS_TIMEOUT_S = 60
 VERSION_TIMEOUT_S = 30
 MAX_OUTPUT_BYTES = 32 * 1_048_576
 RESULT_CODES = frozenset({0, 1})
+COMMENT_RE = re.compile(r"(?<!\S)#.*$")
+PIN_RE = re.compile(
+    r"^([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)(?:\[[A-Za-z0-9_,.\s-]+\])?==([^=\s;\\]+)"
+)
 
 
 def configured_version(config: Path = CONFIG) -> str:
@@ -69,14 +73,18 @@ def scanner() -> str:
     return os.environ.get("OSV_SCANNER") or shutil.which("osv-scanner") or "osv-scanner"
 
 
-def command(executable: str, locks: list[Path]) -> list[str]:
+def command(
+    executable: str,
+    locks: list[Path],
+    scanner_config: Path = SCANNER_CONFIG,
+) -> list[str]:
     """Build the osv-scanner argv that reports every package of every lock as JSON."""
     argv = [
         executable,
         "scan",
         "source",
         "--config",
-        str(SCANNER_CONFIG),
+        str(scanner_config),
         "--format",
         "json",
         "--all-packages",
@@ -121,14 +129,90 @@ def sources(report: dict[str, Any]) -> dict[Path, list[dict[str, Any]]]:
     return found
 
 
+def _non_empty_str(value: Any, label: str) -> str:
+    """Return a non-empty string field or raise ValueError."""
+    if isinstance(value, str) and value:
+        return value
+    raise ValueError(f"{label} must be a non-empty string")
+
+
+def _advisory_ids(entry: dict[str, Any]) -> tuple[str, str, list[str]]:
+    """Validate one package row and return its (name, version, advisory ids)."""
+    package = entry["package"]
+    if not isinstance(package, dict):
+        raise ValueError("package must be an object")
+    name = _non_empty_str(package["name"], "package name")
+    version = _non_empty_str(package["version"], "package version")
+    vulns = entry.get("vulnerabilities", [])
+    if not isinstance(vulns, list):
+        raise ValueError("vulnerabilities must be a list")
+    return name, version, [_non_empty_str(vuln["id"], "vulnerability id") for vuln in vulns]
+
+
 def lock_advisories(entries: list[dict[str, Any]]) -> dict[tuple[str, str], set[str]]:
     """Group one lock's package rows by (name, version) and union their advisory ids."""
     merged: dict[tuple[str, str], set[str]] = {}
     for entry in entries:
-        package = entry["package"]
-        ids = merged.setdefault((package["name"], package["version"]), set())
-        ids.update(v["id"] for v in entry.get("vulnerabilities") or [])
+        name, version, ids = _advisory_ids(entry)
+        merged.setdefault((name, version), set()).update(ids)
     return merged
+
+
+def pep503_name(name: str) -> str:
+    """Normalize a Python distribution name per PEP 503."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def _logical_lock_lines(text: str) -> list[str]:
+    """Join backslash-continued requirement lines and strip pip comments."""
+    logical: list[str] = []
+    pending: list[str] = []
+    for raw in text.splitlines():
+        if not raw.lstrip().startswith("#"):
+            if raw.endswith("\\"):
+                pending.append(raw[:-1])
+                continue
+            pending.append(raw)
+        line = COMMENT_RE.sub("", " ".join(pending)).strip()
+        pending.clear()
+        if line:
+            logical.append(line)
+    if pending and (line := COMMENT_RE.sub("", " ".join(pending)).strip()):
+        logical.append(line)
+    return logical
+
+
+def lock_pins(lock: Path) -> list[tuple[str, str]]:
+    """Return the unique exact (name, version) pins of a requirements lock."""
+    pins: dict[tuple[str, str], tuple[str, str]] = {}
+    for line in _logical_lock_lines(lock.read_text("utf-8")):
+        head = line.split(";", 1)[0].strip()
+        match = PIN_RE.match(head)
+        if match:
+            name, version = match.group(1), match.group(2)
+            pins.setdefault((pep503_name(name), version), (name, version))
+    return list(pins.values())
+
+
+def _judge_lock(lock: Path, entries: list[dict[str, Any]] | None) -> tuple[list[str], list[str]]:
+    """Return (findings, scan gaps) for one requested lock."""
+    if not entries:
+        return [], [f"{lock}: not in the report, or no package read from it"]
+    advisories_by_pkg = lock_advisories(entries)
+    reported = {(pep503_name(name), version) for name, version in advisories_by_pkg}
+    gaps = [
+        f"{lock}: {name}=={version} not in the report"
+        for name, version in lock_pins(lock)
+        if (pep503_name(name), version) not in reported
+    ]
+    findings: list[str] = []
+    for (name, version), advisories in advisories_by_pkg.items():
+        if advisories:
+            ids = sorted(advisories)
+            findings.append(
+                f"{lock}: {name}=={version} has {len(ids)} advisories: {' '.join(ids)}",
+            )
+    return findings, gaps
 
 
 def judge(report: dict[str, Any], locks: list[Path]) -> tuple[list[str], list[str]]:
@@ -140,16 +224,9 @@ def judge(report: dict[str, Any], locks: list[Path]) -> tuple[list[str], list[st
     gaps: list[str] = []
     findings: list[str] = []
     for resolved, lock in unique_locks.items():
-        entries = scanned.get(resolved)
-        if not entries:
-            gaps.append(f"{lock}: not in the report, or no package read from it")
-            continue
-        for (name, version), advisories in lock_advisories(entries).items():
-            if advisories:
-                ids = sorted(advisories)
-                findings.append(
-                    f"{lock}: {name}=={version} has {len(ids)} advisories: {' '.join(ids)}"
-                )
+        lock_findings, lock_gaps = _judge_lock(lock, scanned.get(resolved))
+        findings.extend(lock_findings)
+        gaps.extend(lock_gaps)
     return findings, gaps
 
 
@@ -158,12 +235,15 @@ def default_locks() -> list[Path]:
     return [ROOT / output for output in manifest_outputs(ROOT)]
 
 
-def scan(locks: list[Path]) -> int:
+def scan(locks: list[Path], scanner_config: Path = SCANNER_CONFIG) -> int:
     """Scan the locks; print findings and gaps; return the gate exit code."""
     executable = scanner()
     try:
         note = version_note(executable)
-        code, out, err = run_scanner(command(executable, locks), SUBPROCESS_TIMEOUT_S)
+        code, out, err = run_scanner(
+            command(executable, locks, scanner_config),
+            SUBPROCESS_TIMEOUT_S,
+        )
         report = json.loads(out) if code in RESULT_CODES else None
         verdict = judge(report, locks) if isinstance(report, dict) else None
     except (
@@ -213,6 +293,13 @@ def main(argv: list[str] | None = None) -> int:
         default=[],
         help="scan this lock instead of the manifest locks (repeatable)",
     )
+    parser.add_argument(
+        "--scanner-config",
+        type=Path,
+        default=SCANNER_CONFIG,
+        metavar="PATH",
+        help="osv-scanner config file to pass as --config (default: osv-scanner.toml)",
+    )
     args = parser.parse_args(argv)
     try:
         raw_locks = args.lock or default_locks()
@@ -226,7 +313,7 @@ def main(argv: list[str] | None = None) -> int:
     if not locks:
         print("osv-lockfile-gate: no lock to scan", file=sys.stderr)
         return 2
-    return scan(locks)
+    return scan(locks, args.scanner_config)
 
 
 if __name__ == "__main__":

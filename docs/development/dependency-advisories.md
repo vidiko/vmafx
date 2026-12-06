@@ -100,51 +100,56 @@ those nine locks with all 30 advisory ids.
 
 | Result | Gate |
 | --- | --- |
-| no lock pins a version with a known advisory | exit 0, `OK (N locks, no known vulnerability)` |
-| a lock pins a version with an advisory | exit 1, one line per lock and package with the advisory ids |
-| osv-scanner exits with anything but 0 or 1, prints no JSON report, leaves a lock out of the report, reads no package from a lock, or reports findings that contradict its exit code | exit 2, never a pass |
+| no lock has an unignored advisory finding (an advisory ignored in `osv-scanner.toml` can stay in a lock) | exit 0, `OK (N locks, no known vulnerability)` |
+| a lock has an unignored advisory finding | exit 1, one line per lock and package with the advisory ids |
+| osv-scanner exits with anything but 0 or 1, prints no JSON report or a malformed package row, leaves a lock or one of its exact pins out of the report, reads no package from a lock, or reports findings that contradict its exit code | exit 2, never a pass |
 
 A scanner that is not the pinned version still runs, and the gate names it:
 `osv-scanner X runs instead of the pinned Y (build-config.env)`.
 
 Run it with `make osv-lockfile-gate`. It needs osv-scanner on `PATH` (or in
-`OSV_SCANNER`) and network access to the OSV database. `--lock <path>`
-(repeatable) scans those files instead of the manifest locks; a path given more
-than once is scanned once.
+`OSV_SCANNER`) and network access to the OSV database. To scan chosen locks
+(the Make target forwards no arguments), run
+`python3 scripts/ci/osv-lockfile-gate.py --lock <path>`; `--lock` is repeatable
+and a path given more than once is scanned once.
 
 The `OSV Lockfiles` job installs the pinned release binary, checks its SHA-256,
 and then runs the gate twice. The first run is a canary: a lock in
-`RUNNER_TEMP` that pins `filelock==4.2.7` must exit 1, so a scanner, database
-or parser change that stops reporting it turns the job red instead of the real
-run passing on nothing. The second run scans the manifest locks.
+`RUNNER_TEMP` that pins `filelock==4.2.7` must exit 1 with an empty
+`--scanner-config`, so a scanner, database or parser change that stops
+reporting it turns the job red instead of the real run passing on nothing. The
+second run scans the manifest locks.
 `scripts/ci/test_security_workflow_contract.py` keeps that order, the pin and
 checksum check, and the required-aggregator entry.
 
 ### Moving one pin in every lock
 
-When an advisory has a fixed release, move only that package:
+When an advisory has a fixed release, upgrade that package in place:
 
 ```bash
 python3 scripts/ci/check_python_dependency_locks.py write --upgrade-package filelock
 ```
 
 `--upgrade-package` (repeatable) regenerates only the locks that pin the
-package. Each one starts from its current content and moves only that package,
+package. Each one starts from its current content and moves the named packages,
+plus any pins their new releases require, while other compatible pins stay,
 through the manifest's `compile_args` and the pinned uv (`uv_version` in the
-manifest), so the header stamp and every other pin stay as they were. A
-package that no lock pins is refused. On 2026-12-06 this command reproduced
-the `filelock` 4.3.3 bump byte for byte: the same nine locks, and
-`make python-locks-check` passes.
+manifest), so the header stamp stays current. A package that no lock pins is
+refused. On 2026-12-06 this command reproduced the `filelock` 4.3.3 bump byte
+for byte: the same nine locks, and `make python-locks-check` passes.
 
 When no fixed release exists, follow the triage above: record the statement
 under `security/vex/`, and add an `[[IgnoredVulns]]` entry with `id`,
 `ignoreUntil` and `reason` to `osv-scanner.toml`, which the gate reads, so the
 gate stops failing until the date the entry names. Never skip or disable the
 gate step to get past an advisory; the `[[IgnoredVulns]]` entry with its
-OpenVEX statement is the only accepted path. With osv-scanner 2.7.1
-(2026-12-06), entries for all 30 `filelock` 4.2.7 ids turn the planted lock
-from exit 1 to exit 0; entries for 29 of them leave exit 1 and the one id
-that is left.
+OpenVEX statement is the only accepted path. The canary scans with an empty
+scanner config via `--scanner-config` (while the gate step keeps the default
+`osv-scanner.toml`), so an accepted ignore of the `filelock` 4.2.7 advisories
+in `osv-scanner.toml` never turns the canary red. With osv-scanner 2.7.1
+(2026-12-06) against a config with entries for all 30 `filelock` 4.2.7 ids,
+the planted lock moves from exit 1 to exit 0; entries for 29 of them leave
+exit 1 and the one id that is left.
 
 ## Checking a change locally
 
