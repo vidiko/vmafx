@@ -65,21 +65,38 @@ mu_message_t run_tests(void);
             return mu_helper_msg;                                                                  \
     } while (0)
 
-/* Reports pass/fail for one test and returns its message (NULL on
- * pass). Lives here as a `static inline` helper so every TU that
- * includes test.h gets one copy and so the `mu_run_test` macro
- * expansion stays short enough to avoid tripping
- * `readability-function-size` on test bodies that run many cases. */
+/* Reports fail, skip or pass for one test and returns its message (NULL
+ * unless it failed). The test runs with `mu_skipped` cleared, so a test
+ * that sets it prints skip rather than pass; afterwards `mu_skipped` stays
+ * set when this or an earlier test skipped, so main() still exits 77.  A
+ * test that passed or skipped fails when its name or verdict could not be
+ * written to stderr; a failed test keeps its own message.
+ * Lives here as a `static inline` helper so every TU that includes test.h
+ * gets one copy and so the `mu_run_test` macro expansion stays short
+ * enough to avoid tripping `readability-function-size` on test bodies
+ * that run many cases. */
 #ifdef __cplusplus
 static inline mu_message_t mu_report(const char *name, mu_message_t (*test)())
 #else
 static inline mu_message_t mu_report(const char *name, mu_message_t (*test)(void))
 #endif
 {
-    (void)fprintf(stderr, "%s: ", name);
+    const int named = fprintf(stderr, "%s: ", name);
+    const int skipped_before = mu_skipped;
+    mu_skipped = 0;
     mu_message_t message = test();
     mu_tests_run++;
-    (void)fprintf(stderr, message ? "\033[31mfail\033[0m\n" : "\033[32mpass\033[0m\n");
+    const int skipped = mu_skipped;
+    mu_skipped = skipped_before || skipped;
+    const char *verdict = "\033[32mpass\033[0m\n";
+    if (message) {
+        verdict = "\033[31mfail\033[0m\n";
+    } else if (skipped) {
+        verdict = "\033[33mskip\033[0m\n";
+    }
+    const int reported = fprintf(stderr, "%s", verdict);
+    if (!message && ((named < 0) || (reported < 0)))
+        message = "the test verdict could not be written to stderr";
     return message;
 }
 
