@@ -265,6 +265,13 @@ any package rule sets `overrideDatasource`, `overrideDepName` or
 `overridePackageName`, the diagnostic names the rule and key. Only the
 catch-all rule is exempt from carrying `hold`.
 
+The check covers `packageRules` only (plus top-level `labels`, `addLabels`,
+`enabled`, and `automerge`). Pull requests opened by the `vulnerabilityAlerts`
+block in [`renovate.json`](../../renovate.json) (`automerge: false` without
+`hold`) and updates that match no `packageRules` entry (which inherit the
+presets' settings) do not receive `hold`, and the checker does not inspect
+them.
+
 The numpy rule names its PyPI managers and datasource, and the OpenSSF Scorecard
 action rule names its GitHub tag and digest datasources, so the hold test can
 prove them disjoint from the Go, Cargo and Docker automerge rules.

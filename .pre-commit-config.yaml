@@ -661,7 +661,7 @@ repos:
         name: Renovate custom managers select real inputs
         entry: python3 -m unittest discover -s scripts/ci/tests -p 'test_renovate_*.py'
         language: system
-        files: '^(renovate\.json|scripts/ci/tests/test_renovate_(file_patterns|review_hold)\.py)$'
+        files: '^(renovate\.json|scripts/lib/renovate_regex\.py|scripts/ci/tests/test_renovate_[^/]+\.py|\.pre-commit-config\.yaml)$'
         pass_filenames: false
 
       - id: check-python-requirements-single-source

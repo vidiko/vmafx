@@ -34,6 +34,28 @@ DIMENSIONS = (
     "matchDepTypes",
     "matchCurrentValue",
 )
+# Renovate's package-rules migration rewrites these legacy selector keys to match*/exclude* names.
+LEGACY_SELECTORS = frozenset(
+    {
+        "packageNames",
+        "packagePatterns",
+        "packagePrefixes",
+        "excludePackageNames",
+        "excludePackagePatterns",
+        "excludePackagePrefixes",
+        "depTypeList",
+        "managers",
+        "datasources",
+        "updateTypes",
+        "baseBranchList",
+        "sourceUrlPrefixes",
+        "paths",
+        "languages",
+        "fileMatch",
+    }
+)
+# Inline flag groups such as (?i), (?-i:...), or (?s:...), excluding (?P<name>) and (?P=name).
+INLINE_FLAG_GROUP = re.compile(r"(?:^|[^\\])(?:\\\\)*\(\?(?!P[<=])[A-Za-z-]")
 # Renovate's applyPackageRules rewrites datasource, depName, or packageName in place when a
 # matching rule sets one of these keys, so later rules match against the rewritten value.
 OVERRIDE_KEYS = ("overrideDatasource", "overrideDepName", "overridePackageName")
@@ -66,24 +88,42 @@ def values(value: str | list[str]) -> list[str]:
     return [value] if isinstance(value, str) else value
 
 
+def regex_body(value: str) -> str | None:
+    """Extract the body of Renovate's slash-delimited regex, or None if not a regex."""
+    if not value.startswith("/") or not value.endswith(("/", "/i")):
+        return None
+    body = value[1:]
+    if body.endswith("/i"):
+        return body[:-2]
+    if body.endswith("/"):
+        return body[:-1]
+    return body
+
+
 # https://docs.renovatebot.com/configuration-options/#packagerulesmatchpackagenames
 # https://docs.renovatebot.com/string-pattern-matching/ (regex flags and case-insensitive globs)
 def regex(value: str) -> re.Pattern[str] | None:
     """Compile Renovate's slash-delimited regex, including its optional i flag."""
-    if not value.startswith("/"):
+    body = regex_body(value)
+    if body is None:
         return None
-    if value.endswith("/i"):
-        return re.compile(to_python(value[1:-2]), re.IGNORECASE)
-    if value.endswith("/"):
-        return re.compile(to_python(value[1:-1]))
-    return None
+    flags = re.IGNORECASE if value.endswith("i") else 0
+    try:
+        return re.compile(to_python(body), flags)
+    except re.error:
+        return None
+
+
+def has_inline_flags(body: str) -> bool:
+    """Return True when a regex body carries an inline flag group such as (?i) or (?-i:...)."""
+    return INLINE_FLAG_GROUP.search(body) is not None
 
 
 def concrete(value: str) -> bool:
     """Only exact positive strings can prove coverage by a later rule."""
     return (
         not value.startswith("!")
-        and regex(value) is None
+        and regex_body(value) is None
         and not any(char in GLOB_METACHARACTERS for char in value)
     )
 
@@ -94,8 +134,10 @@ def matches(pattern: str, value: str) -> bool:
         return False
     expression = regex(pattern)
     if expression is not None:
-        return bool(expression.search(value)) and (
-            bool(expression.flags & re.IGNORECASE) or value.lower() == value.upper()
+        return (
+            not has_inline_flags(expression.pattern)
+            and bool(expression.search(value))
+            and (bool(expression.flags & re.IGNORECASE) or value.lower() == value.upper())
         )
     return concrete(pattern) and pattern.casefold() == value.casefold()
 
@@ -104,9 +146,10 @@ def pair_overlap(left: str, right: str) -> bool:
     """Unknown pattern intersections conservatively count as overlapping."""
     if concrete(left) and concrete(right):
         return left.casefold() == right.casefold()
+    # Bounded by the two (left, right) orderings.
     for pattern, value in ((left, right), (right, left)):
         expression = regex(pattern)
-        if concrete(value) and expression is not None:
+        if concrete(value) and expression is not None and not has_inline_flags(expression.pattern):
             if expression.search(value):
                 return True
             if expression.flags & re.IGNORECASE or value.lower() == value.upper():
@@ -145,7 +188,13 @@ def co_match(r1: Rule, r2: Rule) -> bool:
 
 
 def unsupported_selectors(rule: Rule) -> list[str]:
-    return [key for key in rule if key.startswith(("match", "exclude")) and key not in DIMENSIONS]
+    """List unmodeled match*/exclude* or legacy Renovate selector keys present on rule."""
+    return [
+        key
+        for key in rule
+        if (key.startswith(("match", "exclude")) and key not in DIMENSIONS)
+        or key in LEGACY_SELECTORS
+    ]
 
 
 def unsupported_overrides(rule: Rule) -> list[str]:
@@ -225,15 +274,21 @@ def unmodeled_findings(rule: Rule, label: str) -> list[str]:
     return errors
 
 
+def has_hold(labels: list[str]) -> bool:
+    """Match GitHub's case-insensitive hold label in a Renovate label list."""
+    return any(isinstance(item, str) and item.casefold() == HOLD for item in labels)
+
+
 def rule_findings(rules: list[Rule], i: int, initial: State = (True, False)) -> list[str]:
+    """Report hold policy and selector modeling errors for rules[i]."""
     rule = rules[i]
     label = name(rule, i)
     reviewed = rule.get("automerge") is False
     errors = unmodeled_findings(rule, label)
     # https://docs.renovatebot.com/configuration-options/#labels replaces earlier labels.
     # https://docs.renovatebot.com/configuration-options/#addlabels accumulates across rules.
-    added = HOLD in rule.get("addLabels", [])
-    held = added or HOLD in rule.get("labels", [])
+    added = has_hold(rule.get("addLabels", []))
+    held = added or has_hold(rule.get("labels", []))
     if held and not reviewed:
         errors.append(f"hold outside a reviewed rule: {label}")
     states = outcomes(rules, i, initial)
@@ -246,11 +301,15 @@ def rule_findings(rules: list[Rule], i: int, initial: State = (True, False)) -> 
 
 
 def policy_findings(config: Rule) -> list[str]:
+    """Check top-level and per-rule hold placement and selector coverage."""
     errors = [
-        f"hold in top-level {key}" for key in ("labels", "addLabels") if HOLD in config.get(key, [])
+        f"hold in top-level {key}"
+        for key in ("labels", "addLabels")
+        if has_hold(config.get(key, []))
     ]
     initial = initial_state(config)
     rules = config["packageRules"]
+    # Bounded by len(config["packageRules"]).
     for i in range(len(rules)):
         errors.extend(rule_findings(rules, i, initial))
     return errors
@@ -264,7 +323,7 @@ def findings(config: Rule) -> list[str]:
         name(rule, i)
         for i, rule in enumerate(rules)
         if rule.get("automerge") is False
-        and HOLD in rule.get("addLabels", [])
+        and has_hold(rule.get("addLabels", []))
         and is_active(outcomes(rules, i, initial))
     }
     errors = policy_findings(config)
@@ -681,6 +740,91 @@ class ReviewedRulesCarryHold(unittest.TestCase):
                 config = copy.deepcopy(self.config)
                 config["packageRules"].append(rule)
                 self.assertEqual(findings(config), [])
+
+    def test_regex_delimiters_and_invalid_body(self) -> None:
+        """Mirror Renovate's /.../i? delimiter stripping and invalid-regex handling."""
+        slash_i = regex("/i")
+        empty = regex("/")
+        foo_i = regex("/foo/i")
+        if slash_i is None or empty is None or foo_i is None:
+            self.fail("expected valid slash-delimited regexes to compile")
+        self.assertIsNotNone(slash_i.search("xiy"))
+        self.assertIsNotNone(slash_i.search("xIy"))
+        self.assertIsNone(slash_i.search("foo"))
+        self.assertFalse(covers({"matchPackageNames": ["/i"]}, {"matchPackageNames": ["foo"]}))
+        self.assertIsNotNone(empty.search("anything"))
+        self.assertIsNotNone(foo_i.search("FOO"))
+        self.assertIsNone(foo_i.search("bar"))
+        self.assertIsNone(regex("/(/"))
+        self.assertIsNone(regex("/+/"))
+        self.assertFalse(concrete("/+/"))
+
+    def test_scoped_inline_flags_disable_case_shortcuts(self) -> None:
+        """Treat regexes with inline flag groups conservatively for overlap and coverage."""
+        self.assertTrue(pair_overlap("/(?-i:^foo$)/i", "FOO"))
+        self.assertTrue(pair_overlap("FOO", "/(?-i:^foo$)/i"))
+        self.assertFalse(matches("/(?-i:^foo$)/i", "foo"))
+        self.assertFalse(pair_overlap("/(?:^foo$)/i", "BAR"))
+        self.assertTrue(matches("/(?:^foo$)/i", "foo"))
+        # Bounded by the 3 inline-flag pattern cases.
+        for pattern in ("/(?i)^foo$/", "/(?-i:^foo$)/i", "/(?s:^foo$)/i"):
+            with self.subTest(pattern=pattern):
+                self.assertTrue(pair_overlap(pattern, "BAR"))
+                self.assertFalse(matches(pattern, "foo"))
+        non_flag_groups = (
+            "/(?<name>^foo$)/i",
+            "/(?P<name>^foo$)/i",
+            "/(?:^foo$)/i",
+            "/(?=^foo$)foo/i",
+            "/(?!bar)^foo$/i",
+            "/(?<=^)foo$/i",
+            "/(?<!a)^foo$/i",
+        )
+        # Bounded by the 7 non-flag group pattern cases.
+        for pattern in non_flag_groups:
+            with self.subTest(pattern=pattern):
+                self.assertFalse(pair_overlap(pattern, "BAR"))
+                self.assertTrue(matches(pattern, "foo"))
+
+    def test_legacy_selectors_are_unsupported_and_block_coverage(self) -> None:
+        """Refuse legacy Renovate packageRules selectors before migration can hide them."""
+        self.assertFalse(
+            covers({"packageNames": ["foo"], "automerge": True}, {"matchPackageNames": ["foo"]})
+        )
+        self.assertEqual(
+            policy_findings({"packageRules": [{"packageNames": ["foo"], "automerge": True}]}),
+            ["unsupported selector packageNames on 0"],
+        )
+        # Bounded by len(LEGACY_SELECTORS) (15 legacy selector keys).
+        for key in sorted(LEGACY_SELECTORS):
+            with self.subTest(key=key):
+                rule: Rule = {key: ["foo"], "automerge": True}
+                self.assertFalse(covers(rule, {"matchPackageNames": ["foo"]}))
+                self.assertEqual(
+                    policy_findings({"packageRules": [rule]}),
+                    [f"unsupported selector {key} on 0"],
+                )
+
+    def test_hold_label_comparison_is_case_insensitive(self) -> None:
+        """Compare hold case-insensitively in top-level, reviewed, and automerge label lists."""
+        reviewed: Rule = {"matchPackageNames": ["foo"], "automerge": False, "addLabels": ["Hold"]}
+        self.assertEqual(policy_findings({"packageRules": [reviewed]}), [])
+        held_config = copy.deepcopy(self.config)
+        ci_node = next(r for r in held_config["packageRules"] if r.get("groupName") == "CI Node.js")
+        ci_node["addLabels"] = ["Hold"]
+        self.assertEqual(findings(held_config), [])
+        automerge: Rule = {"matchPackageNames": ["foo"], "automerge": True, "labels": ["HOLD"]}
+        self.assertIn(
+            "hold outside a reviewed rule: 0", policy_findings({"packageRules": [automerge]})
+        )
+        self.assertEqual(
+            policy_findings({"addLabels": ["Hold"], "packageRules": []}),
+            ["hold in top-level addLabels"],
+        )
+        self.assertEqual(
+            policy_findings({"labels": ["HOLD"], "packageRules": []}),
+            ["hold in top-level labels"],
+        )
 
 
 if __name__ == "__main__":
