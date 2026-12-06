@@ -324,6 +324,8 @@ docs-render-check:
 docs-fragments-check:
 	@echo "--- changelog.d/ fragments ---"
 	@bash scripts/release/concat-changelog-fragments.sh --lint
+	@echo "--- new changelog.d/ fragments link tracked evidence ---"
+	@python3 -B scripts/ci/check-changelog-fragment-links.py --base-ref origin/master
 	@echo "--- docs/adr/_index_fragments/ rows ---"
 	@python3 scripts/docs/check-adr-index.py
 	@echo "--- docs/rebase-notes.d/ fragments ---"
