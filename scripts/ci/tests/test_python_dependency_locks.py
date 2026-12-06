@@ -3323,6 +3323,12 @@ class UpgradePackageTests(unittest.TestCase):
             self.run_write(["urllib3"])
         self.assertEqual(self.calls, [])
 
+    def test_upgrade_with_one_unpinned_name_is_refused_before_compile(self) -> None:
+        """An unpinned package alongside a pinned one fails before uv runs."""
+        with self.assertRaisesRegex(self.checker.ContractError, "no manifest lock pins typo"):
+            self.run_write(["filelock", "typo"])
+        self.assertEqual(self.calls, [])
+
     def test_full_write_compiles_every_lock_from_scratch(self) -> None:
         self.assertEqual(self.run_write([]), 0)
         self.assertEqual([command[2] for command, _ in self.calls], ["a.in", "b.in"])

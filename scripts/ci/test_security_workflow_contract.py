@@ -217,7 +217,13 @@ class SecurityWorkflowContractTest(unittest.TestCase):
         self.assertIn("| sha256sum -c -", job[install:canary])
         canary_step = job[canary:gate]
         self.assertIn("printf 'filelock==4.2.7\\n' > \"${RUNNER_TEMP}/", canary_step)
-        self.assertIn('if [[ "${status}" -ne 1 ]]; then', canary_step)
+        self.assertIn('2>"${RUNNER_TEMP}/planted-gate.log"', canary_step)
+        self.assertIn('cat "${RUNNER_TEMP}/planted-gate.log" >&2', canary_step)
+        self.assertIn(
+            "if [[ \"${status}\" -ne 1 ]] || ! grep -Fq 'filelock==4.2.7 has ' "
+            '"${RUNNER_TEMP}/planted-gate.log"; then',
+            canary_step,
+        )
         gate_step = job[gate:]
         self.assertIn("run: python3 scripts/ci/osv-lockfile-gate.py", gate_step)
         self.assertNotIn("--lock", gate_step)

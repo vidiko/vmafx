@@ -380,11 +380,14 @@ jobs:
         run: |
           printf 'filelock==4.2.7\n' > "${RUNNER_TEMP}/planted-requirements.txt"
           set +e
-          python3 scripts/ci/osv-lockfile-gate.py --lock "${RUNNER_TEMP}/planted-requirements.txt"
+          python3 scripts/ci/osv-lockfile-gate.py \
+            --lock "${RUNNER_TEMP}/planted-requirements.txt" \
+            2>"${RUNNER_TEMP}/planted-gate.log"
           status=$?
           set -e
-          if [[ "${status}" -ne 1 ]]; then
-            echo "::error::osv-lockfile-gate exited ${status} on the planted filelock 4.2.7 lock, expected 1."
+          cat "${RUNNER_TEMP}/planted-gate.log" >&2
+          if [[ "${status}" -ne 1 ]] || ! grep -Fq 'filelock==4.2.7 has ' "${RUNNER_TEMP}/planted-gate.log"; then
+            echo "::error::osv-lockfile-gate exited ${status} on the planted filelock 4.2.7 lock (status is not 1 or finding line is missing)."
             exit 1
           fi
       - name: Python lock vulnerability gate

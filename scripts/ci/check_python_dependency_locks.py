@@ -2222,6 +2222,20 @@ def compile_command(
     return command
 
 
+def require_pinned_upgrades(root: Path, manifest: dict[str, Any], upgrade: Sequence[str]) -> None:
+    """Raise ContractError when no manifest lock pins a requested upgrade package."""
+    if not upgrade:
+        return
+    locks = [
+        root / entry["output"]
+        for entry in manifest["locks"]
+        if isinstance(entry, dict) and isinstance(entry.get("output"), str)
+    ]
+    unpinned = [name for name in upgrade if not any(pins_any(lock, [name]) for lock in locks)]
+    if unpinned:
+        raise ContractError(f"no manifest lock pins {', '.join(unpinned)}")
+
+
 def compile_entry(
     root: Path,
     resolved_uv: str,
@@ -2390,7 +2404,7 @@ def write(root: Path, uv_binary: str, upgrade: Sequence[str] = ()) -> int:
         raise ContractError(
             f"uv {actual} does not match reviewed generator {manifest['uv_version']}"
         )
-    written = 0
+    require_pinned_upgrades(root, manifest, upgrade)
     with tempfile.TemporaryDirectory(prefix="vmafx-python-lock-") as temporary:
         temp_root = Path(temporary)
         for index, raw_entry in enumerate(manifest["locks"]):
@@ -2402,9 +2416,6 @@ def write(root: Path, uv_binary: str, upgrade: Sequence[str] = ()) -> int:
             compile_entry(root, resolved_uv, raw_entry, generated, upgrade)
             stamp_lock(root, manifest, raw_entry, generated)
             print(f"wrote {raw_entry['output']}")
-            written += 1
-    if upgrade and not written:
-        raise ContractError(f"no manifest lock pins {', '.join(upgrade)}")
     return check(root)
 
 

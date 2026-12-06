@@ -15,7 +15,9 @@ docs/development/dependency-advisories.md.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import stat
@@ -24,9 +26,11 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
+from scripts.ci.check_python_dependency_locks import ContractError
 from scripts.lib.safe_subprocess import TextCommandResult
 from scripts.lib.safe_subprocess import run as run_command
 
@@ -156,6 +160,23 @@ class OsvLockfileGate(unittest.TestCase):
                 result = self.run_gate(payload, 0)
                 self.assertEqual(result.returncode, 2, result.stderr)
 
+    def test_non_dict_package_entry_is_exit_2(self) -> None:
+        """A non-dict element in a lock's packages list exits 2 instead of crashing."""
+        payload = json.dumps(
+            {
+                "results": [
+                    {"source": {"path": str(self.first), "type": "lockfile"}, "packages": [1]},
+                    {
+                        "source": {"path": str(self.second), "type": "lockfile"},
+                        "packages": [package("nox", "2026.4.10")],
+                    },
+                ]
+            }
+        )
+        result = self.run_gate(payload, 1)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("the scan did not complete", result.stderr)
+
     def test_lock_missing_from_the_report_is_exit_2(self) -> None:
         payload = report((self.first, [package("filelock", "4.3.3")]))
         result = self.run_gate(json.dumps(payload), 0)
@@ -244,6 +265,57 @@ class OsvLockfileGateInProcess(unittest.TestCase):
             self.gate.judge({"results": None}, locks)[1],
             [f"{locks[0]}: not in the report, or no package read from it"],
         )
+
+    def test_judge_merges_duplicate_lock_results(self) -> None:
+        """Multiple result blocks for one lock path keep every block's packages."""
+        first = Path("/x/first.txt")
+        payload = report(
+            (first, [package("filelock", "4.2.7", FILELOCK_IDS)]),
+            (first, [package("nox", "2026.4.10")]),
+        )
+        findings, gaps = self.gate.judge(payload, [first])
+        self.assertEqual(
+            findings,
+            [f"{first}: filelock==4.2.7 has 2 advisories: {' '.join(FILELOCK_IDS)}"],
+        )
+        self.assertEqual(gaps, [])
+
+    def test_manifest_contract_error_is_exit_2(self) -> None:
+        """A manifest ContractError exits 2 rather than crashing with exit 1."""
+        with (
+            mock.patch.object(
+                self.gate,
+                "manifest_outputs",
+                side_effect=ContractError("bad manifest"),
+            ),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(self.gate.main([]), 2)
+
+    def test_empty_manifest_is_exit_2(self) -> None:
+        """An empty manifest lock list exits 2."""
+        with (
+            mock.patch.object(self.gate, "manifest_outputs", return_value=[]),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(self.gate.main([]), 2)
+
+    def test_version_note_accepts_crlf_version_line(self) -> None:
+        """Windows CRLF --version output matches the pin and names any other version."""
+        with mock.patch.object(
+            self.gate,
+            "run_scanner",
+            return_value=(0, "osv-scanner version: 2.7.1\r\n", ""),
+        ):
+            self.assertIsNone(self.gate.version_note("osv-scanner"))
+        with mock.patch.object(
+            self.gate,
+            "run_scanner",
+            return_value=(0, "osv-scanner version: 2.6.0\r\n", ""),
+        ):
+            note = self.gate.version_note("osv-scanner")
+        self.assertIsNotNone(note)
+        self.assertIn("2.6.0", note or "")
 
 
 if __name__ == "__main__":

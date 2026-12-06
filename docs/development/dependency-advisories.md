@@ -9,8 +9,8 @@ triaged. Vulnerabilities in VMAFx's own code are reported through
 - **Python:** the dependency dashboard (issue #941, Renovate) lists OSV
   advisories against a declared dependency. It lists one entry per package that
   declares the dependency. Advisories against a pin that only a hash lock
-  carries come from the Python lock gate below, in the `Security Scans`
-  workflow (`OSV Lockfiles` job) and `make osv-lockfile-gate`.
+  carries come from the Python lock gate below, in the `Security` workflow
+  (`OSV Lockfiles` job) and `make osv-lockfile-gate`.
 - **Go:** the Go vulnerability database, through the govulncheck gate below,
   in the `Go CI` workflow and `make govulncheck`.
 
@@ -138,7 +138,9 @@ the `filelock` 4.3.3 bump byte for byte: the same nine locks, and
 When no fixed release exists, follow the triage above: record the statement
 under `security/vex/`, and add an `[[IgnoredVulns]]` entry with `id`,
 `ignoreUntil` and `reason` to `osv-scanner.toml`, which the gate reads, so the
-gate stops failing until the date the entry names. With osv-scanner 2.7.1
+gate stops failing until the date the entry names. Never skip or disable the
+gate step to get past an advisory; the `[[IgnoredVulns]]` entry with its
+OpenVEX statement is the only accepted path. With osv-scanner 2.7.1
 (2026-12-06), entries for all 30 `filelock` 4.2.7 ids turn the planted lock
 from exit 1 to exit 0; entries for 29 of them leave exit 1 and the one id
 that is left.

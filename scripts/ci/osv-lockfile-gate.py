@@ -37,7 +37,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from scripts.ci.check_python_dependency_locks import manifest_outputs
+from scripts.ci.check_python_dependency_locks import ContractError, manifest_outputs
 from scripts.lib.safe_subprocess import (
     CommandOutputLimitExceeded,
     CommandTimedOut,
@@ -105,7 +105,7 @@ def version_note(executable: str) -> str | None:
     """Name a scanner whose version differs from the pin, or that does not say its version."""
     expected = configured_version()
     code, out, _ = run_scanner([executable, "--version"], VERSION_TIMEOUT_S)
-    match = re.search(r"^osv-scanner version: (\S+)$", out, re.M)
+    match = re.search(r"^osv-scanner version: (\S+)\r?$", out, re.M)
     found = match.group(1) if code == 0 and match else "unknown"
     if found == expected:
         return None
@@ -117,7 +117,7 @@ def sources(report: dict[str, Any]) -> dict[Path, list[dict[str, Any]]]:
     found: dict[Path, list[dict[str, Any]]] = {}
     for result in report.get("results") or []:
         path = Path(result["source"]["path"]).resolve()
-        found[path] = list(result.get("packages") or [])
+        found.setdefault(path, []).extend(result.get("packages") or [])
     return found
 
 
@@ -156,6 +156,7 @@ def scan(locks: list[Path]) -> int:
         report = json.loads(out) if code in RESULT_CODES else None
         verdict = judge(report, locks) if isinstance(report, dict) else None
     except (
+        AttributeError,
         OSError,
         ValueError,
         KeyError,
@@ -204,7 +205,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         locks = [lock.resolve() for lock in args.lock] or default_locks()
-    except (OSError, ValueError, KeyError) as error:
+    except (ContractError, OSError, ValueError, KeyError) as error:
         print(
             f"osv-lockfile-gate: cannot read the lock manifest: {error}",
             file=sys.stderr,
