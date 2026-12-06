@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+# Copyright 2026 Lusoris
+# SPDX-License-Identifier: EUPL-1.2
+"""Tests for rewriting relative Markdown links in docs/changelog-archive/."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+
+from scripts.lib.safe_subprocess import run as run_command
+from scripts.release.archive_links import main, rewrite_for_archive
+
+
+def test_positive_root_and_single_parent_inline_links() -> None:
+    """Rewrite root-relative and single-parent inline targets to ../../X."""
+    sample = "See [guide](docs/guide.md), [script](../scripts/run.sh), and [root](README.md).\n"
+    expected = (
+        "See [guide](../../docs/guide.md), "
+        "[script](../../scripts/run.sh), and [root](../../README.md).\n"
+    )
+    assert rewrite_for_archive(sample) == expected
+
+
+def test_positive_reference_definitions_and_mixed_order() -> None:
+    """Rewrite reference definitions and inline links in any document order."""
+    sample = (
+        "[early]: docs/early.md\n"
+        "Body with [inline](scripts/tool.py) and [late][late].\n"
+        '[late]: ../docs/late.md "Late title"\n'
+    )
+    expected = (
+        "[early]: ../../docs/early.md\n"
+        "Body with [inline](../../scripts/tool.py) and [late][late].\n"
+        '[late]: ../../docs/late.md "Late title"\n'
+    )
+    assert rewrite_for_archive(sample) == expected
+
+
+def test_positive_angle_brackets_and_fragments() -> None:
+    """Rewrite angle-bracketed targets inside brackets and keep #frag suffixes."""
+    sample = (
+        "Inline [spaced](<docs/a b.md>) and [sec](docs/guide.md#intro) "
+        'and [upsec](../docs/guide.md#part-2 "Part 2").\n'
+        "[ref-space]: <../docs/c d.md#anchor>\n"
+    )
+    expected = (
+        "Inline [spaced](<../../docs/a b.md>) and [sec](../../docs/guide.md#intro) "
+        'and [upsec](../../docs/guide.md#part-2 "Part 2").\n'
+        "[ref-space]: <../../docs/c d.md#anchor>\n"
+    )
+    assert rewrite_for_archive(sample) == expected
+
+
+def test_negative_schemes_anchors_slash_and_existing_archive_paths() -> None:
+    """Leave URL schemes, anchors, leading-slash paths, and ../../X targets unchanged."""
+    sample = (
+        "- [https](https://example.org/docs/a.md)\n"
+        "- [http](http://example.org/x)\n"
+        "- [mail](mailto:maintainers@example.org)\n"
+        "- [custom](git+ssh://example.org/repo.git)\n"
+        "- [anchor](#section-one) and [bare](#)\n"
+        "- [slash](/abs/path.md)\n"
+        "- [already](../../CHANGELOG.md) and [deeper](../../../other.md)\n"
+        "- [docs/guide.md](https://example.org/guide)\n"
+        "[ref-url]: mailto:ops@example.org\n"
+        "[ref-ok]: ../../docs/already.md\n"
+    )
+    assert rewrite_for_archive(sample) == sample
+
+
+def test_negative_fenced_and_inline_code_unchanged() -> None:
+    """Never rewrite link-shaped text inside fenced blocks or inline code spans."""
+    sample = (
+        "Keep `[inline](docs/a.md)` and ``[double](../docs/b.md)`` untouched,\n"
+        "rewrite [real](docs/real.md).\n\n"
+        "```markdown\n"
+        "[fenced](docs/fenced.md)\n"
+        "[fref]: ../docs/fref.md\n"
+        "```\n\n"
+        "~~~text\n"
+        "[tilde](docs/tilde.md)\n"
+        "~~~\n"
+    )
+    expected = sample.replace("[real](docs/real.md)", "[real](../../docs/real.md)")
+    assert rewrite_for_archive(sample) == expected
+
+
+def test_boundary_empty_plain_and_edge_lines() -> None:
+    """Handle empty input, plain prose, two links on one line, and no trailing newline."""
+    assert rewrite_for_archive("") == ""
+    plain = "No links here.\nStill none."
+    assert rewrite_for_archive(plain) == plain
+
+    edge = "[first](docs/first.md) and [second](../docs/second.md)\nmiddle\n[last](docs/last.md)"
+    expected = (
+        "[first](../../docs/first.md) and [second](../../docs/second.md)\n"
+        "middle\n"
+        "[last](../../docs/last.md)"
+    )
+    assert rewrite_for_archive(edge) == expected
+
+
+def test_boundary_crlf_line_endings_preserved() -> None:
+    """Preserve CRLF line endings across prose, fences, and reference definitions."""
+    sample = (
+        "[one](docs/one.md)\r\n"
+        "```markdown\r\n"
+        "[skip](docs/skip.md)\r\n"
+        "```\r\n"
+        "[ref]: ../docs/two.md\r\n"
+    )
+    expected = (
+        "[one](../../docs/one.md)\r\n"
+        "```markdown\r\n"
+        "[skip](docs/skip.md)\r\n"
+        "```\r\n"
+        "[ref]: ../../docs/two.md\r\n"
+    )
+    result = rewrite_for_archive(sample)
+    assert result == expected
+    assert "\n" not in result.replace("\r\n", "")
+
+
+def test_cli_rewrites_in_place_and_prints_count(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Verify the CLI rewrites files in place, prints target counts, and rejects missing files."""
+    archive = tmp_path / "0.1.0.md"
+    archive.write_text(
+        "[a](docs/a.md) [b](../docs/b.md) [ok](https://example.org) [self](#h)\n"
+        "[ref]: scripts/c.py\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    script = Path(__file__).resolve().parents[1] / "archive_links.py"
+    proc = run_command(
+        [sys.executable, "-B", str(script), str(archive)],
+        allowed_executables=(sys.executable,),
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout_seconds=30,
+    )
+    assert isinstance(proc.stdout, str)
+    lines = proc.stdout.strip().splitlines()
+    assert len(lines) == 1
+    assert str(archive) in lines[0]
+    assert "3 targets rewritten" in lines[0]
+    assert archive.read_text(encoding="utf-8") == (
+        "[a](../../docs/a.md) [b](../../docs/b.md) [ok](https://example.org) [self](#h)\n"
+        "[ref]: ../../scripts/c.py\n"
+    )
+
+    rc = main([str(tmp_path / "missing.md")])
+    _, err = capsys.readouterr()
+    assert rc == 1
+    assert "archive_links:" in err
