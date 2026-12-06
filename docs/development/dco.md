@@ -91,9 +91,11 @@ under [Exemptions](#exemptions)); membership in the
 sign-off exemption list is not required. In pre-push mode, the oldest outgoing
 non-merge author counts as opener only if human or its normalized email matches
 a `BOT_LOGINS` noreply suffix; other bots establish no opener and every
-bot-authored commit in that range is refused. Ownership compares normalized
-author names and emails. This preserves listed bots' branches after signed
-human updates. A human
+bot-authored commit in that range is refused. One exception exists: a
+release-bot lock refresh already on the remote branch (see
+[Exemptions](#exemptions)). Ownership compares normalized author names and
+emails. This preserves listed bots' branches after signed human updates.
+A human
 sign-off, release exemption, or grandfathered PR cannot bypass bot-author
 refusal: apart from the `dco-landed-release-bot-coauthor` and
 `dco-python-lock-refresh` cases documented below, a squash landing would add a
@@ -192,8 +194,8 @@ the exemption is a second line, not the only one.
 One conditional PR-mode exemption lifts only the
 [bot-opener refusal](../adr/3544-dco-refuse-bot-authored-commits.md)
 (`commit_attribution_reason`, PR-body attribution, and the `Signed-off-by:`
-trailer check in `judge` still run, and `--landed` and pre-push `--merge-base`
-modes keep their existing rules unchanged) when all four conditions hold
+trailer check in `judge` still run, and `--landed` mode keeps its existing
+rules unchanged) when all four conditions hold
 ([ADR-3555](../adr/3555-intel-neo-lock-file.md)):
 
 - Evaluation runs in pull request mode (neither `--landed` nor `--merge-base`).
@@ -213,6 +215,18 @@ modes keep their existing rules unchanged) when all four conditions hold
   returning an empty list (`--exceptions-root` overrides `root` in fixture
   tests). The sole declared entry is `dev/scripts/intel-neo-lock.json`
   (Category D, entered `2026-11-16`, expires `2027-03-16`).
+
+In pre-push `--merge-base` mode, the same bot-opener refusal is lifted for a
+commit already on the remote branch, meaning reachable from `--pushed-ref`
+(else `PRE_COMMIT_FROM_REF`) and not from `REF`
+([ADR-3658](../adr/3658-dco-prepush-pushed-release-bot.md)). The same
+release-bot identity and path conditions apply (`dco-bot-opener` above or the
+exact-subject `dco-python-lock-refresh` class below), and being already on the
+remote replaces the forge opener condition that pull request mode checks.
+Sign-off and attribution checks still run; `--pushed-ref` outside
+`--merge-base` exits `2`, `PRE_COMMIT_FROM_REF` is ignored outside
+`--merge-base`, and a new branch or an unresolved ref judges every commit as
+new.
 
 One conditional landed-mode (`--landed`) exemption strips a single exact
 release-bot `Co-authored-by:` trailer line (`RELEASE_BOT_COAUTHOR` in
