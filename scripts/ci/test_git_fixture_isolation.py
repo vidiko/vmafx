@@ -2116,20 +2116,29 @@ class GitFixtureIsolation(unittest.TestCase):
         renovate = (ROOT / "renovate.json").read_text(encoding="utf-8")
         self.assertEqual(package_key("Foo.Bar_baz--qux"), "foo-bar-baz-qux")
         hook_anchor = config.index("      - id: test-semgrep-float-identity\n")
+        pyyaml = re.search(r'"pyyaml==([^"]+)"', config[hook_anchor:])
+        if pyyaml is None:
+            self.fail("no quoted pyyaml pin after the test-semgrep-float-identity hook")
+        pin = pyyaml.group(1)
         stale = config[:hook_anchor] + config[hook_anchor:].replace(
-            '"pyyaml==6.0.3"', '"pyyaml==0.0.1"', 1
+            f'"pyyaml=={pin}"', '"pyyaml==0.0.1"', 1
         )
         self.assertNotEqual(stale, config)
         mismatches: list[str] = []
         self.assertIsNone(lock_tied_hook_pins(stale, lock, mismatches))
-        self.assertEqual(mismatches, ["test-semgrep-float-identity: pyyaml==0.0.1 != 6.0.3"])
+        self.assertEqual(mismatches, [f"test-semgrep-float-identity: pyyaml==0.0.1 != {pin}"])
         self.assertFalse(renovate_skips_lock_tied_hook_pins(stale, lock, renovate))
         pyyaml_spelled = config[:hook_anchor] + config[hook_anchor:].replace(
-            '"pyyaml==6.0.3"', '"PyYAML==6.0.3"', 1
+            f'"pyyaml=={pin}"', f'"PyYAML=={pin}"', 1
         )
         self.assertNotEqual(pyyaml_spelled, config)
         self.assertTrue(renovate_skips_lock_tied_hook_pins(pyyaml_spelled, lock, renovate))
-        dotted_hook = config.replace("- pytest-timeout==2.4.0", "- pytest.timeout==2.4.0", 1)
+        timeout = re.search(r"(?m)^ +- pytest-timeout==(\S+)$", config)
+        if timeout is None:
+            self.fail("no pytest-timeout hook pin")
+        dotted_hook = config.replace(
+            f"- pytest-timeout=={timeout.group(1)}", f"- pytest.timeout=={timeout.group(1)}", 1
+        )
         self.assertNotEqual(dotted_hook, config)
         self.assertTrue(renovate_skips_lock_tied_hook_pins(dotted_hook, lock, renovate))
 
