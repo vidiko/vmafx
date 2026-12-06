@@ -1148,6 +1148,7 @@ repos:
       # Defence: the commit-msg hook only sees commits made here. A review
       # bot's commit pulled from the pull request branch reached CI without a
       # sign-off on #3426; check every outgoing commit as the DCO job does.
+      # A release-bot lock refresh already on the branch passes (ADR-3658).
       - id: dco-sign-off
         name: DCO sign-off on every outgoing commit (ADR-2462)
         entry: python3 scripts/ci/check-dco.py --merge-base origin/master

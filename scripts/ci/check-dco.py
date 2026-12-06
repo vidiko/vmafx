@@ -72,19 +72,26 @@ Usage::
     python3 scripts/ci/check-dco.py --landed --landing-identity "Name <email>" \\
         --base <sha> --head <sha>
 
-    python3 scripts/ci/check-dco.py --merge-base origin/master [--head <rev>]
+    python3 scripts/ci/check-dco.py --merge-base origin/master [--head <rev>] \\
+        [--pushed-ref <rev>]
 
 ``--merge-base REF`` is the pre-push mode, named like the other pre-push hooks'
 option: it checks the commits the push adds on top of ``REF``, those reachable
 from the outgoing commit but not from ``REF``. The outgoing commit is
 ``--head``, else the ``PRE_COMMIT_TO_REF`` that pre-commit exports during a
 push, else ``HEAD``. It catches commits that never passed the local commit-msg
-hook, such as a review bot's commit pulled from the pull request branch.
+hook, such as a review bot's commit pulled from the pull request branch. A
+commit already on the remote branch (reachable from ``--pushed-ref``, else
+``PRE_COMMIT_FROM_REF``) passes the bot-opener check only when it is a
+release-bot lock refresh of excepted paths (ADR-3658); every other commit is
+judged as before.
 
 ``BASE_SHA``, ``HEAD_SHA``, ``PR_AUTHOR``, ``PR_AUTHOR_TYPE``,
-``DCO_RELEASE_PR``, ``PR_CREATED_AT`` and ``LANDING_IDENTITY`` are read when the flags
-are absent. ``--merge-base`` does not read ``HEAD_SHA``, so an inherited value
-cannot replace the pushed commit. ``--pr-body-from-event`` reads ``GITHUB_EVENT_PATH`` JSON in CI.
+``DCO_RELEASE_PR``, ``PR_CREATED_AT``, ``LANDING_IDENTITY``,
+``PRE_COMMIT_TO_REF`` and ``PRE_COMMIT_FROM_REF`` are read when the flags are
+absent (``PRE_COMMIT_TO_REF`` and ``PRE_COMMIT_FROM_REF`` only with
+``--merge-base``). ``--merge-base`` does not read ``HEAD_SHA``, so an inherited
+value cannot replace the pushed commit. ``--pr-body-from-event`` reads ``GITHUB_EVENT_PATH`` JSON in CI.
 Locally, ``--pr-body-file`` (alias ``--pr-body``) reads a UTF-8 file; otherwise
 ``PR_BODY`` supplies the body. Inputs exceeding named byte/line bounds are refused.
 Exit status: 0 all checks pass, 1 attribution or sign-off fails, 2 usage or git error.
@@ -284,6 +291,24 @@ def list_head_commit(head: str) -> list[Commit]:
     return parse_commits(out)
 
 
+def pushed_commits(base: str, pushed_ref: str) -> frozenset[str]:
+    """Return the full SHAs in ``base..pushed_ref``; empty ref returns empty without Git."""
+    if not pushed_ref:
+        return frozenset()
+    out = run_git(
+        [
+            "rev-list",
+            f"--max-count={MAX_COMMITS + 1}",
+            "--end-of-options",
+            f"{base}..{pushed_ref}",
+        ]
+    )
+    shas = out.splitlines()
+    if len(shas) > MAX_COMMITS:
+        raise UsageError(f"commits exceed the bound of {MAX_COMMITS}")
+    return frozenset(shas)
+
+
 def is_ancestor(base: str, head: str) -> bool:
     """Return True if base is an ancestor of head, False if not or not a valid object."""
     try:
@@ -356,24 +381,19 @@ def commit_changed_paths(sha: str) -> list[str]:
     return paths
 
 
-def is_exempt_opener_commit(
+def is_release_bot_refresh(
     sha: str,
     name: str,
     email: str,
-    author: str,
-    author_type: str,
     *,
-    pre_push: bool = False,
     root: Path = DEFAULT_ROOT,
     subject: str = "",
 ) -> bool:
-    """True when a Renovate PR commit is the release-bot refresh of excepted paths only.
+    """True when a commit has the release-bot identity and refreshes only excepted paths.
 
     Two classes: every path a live ``dco-bot-opener`` exception (no subject check), or the
     exact ``PYTHON_LOCK_SUBJECT`` with every path covered by a live exception.
     """
-    if pre_push or author != RENOVATE_BOT_LOGIN or author_type != "Bot":
-        return False
     if (name, email) != NORMALIZED_RELEASE_BOT:
         return False
     paths = commit_changed_paths(sha)
@@ -386,6 +406,53 @@ def is_exempt_opener_commit(
     )
 
 
+def is_exempt_opener_commit(
+    sha: str,
+    name: str,
+    email: str,
+    author: str,
+    author_type: str,
+    *,
+    pre_push: bool = False,
+    root: Path = DEFAULT_ROOT,
+    subject: str = "",
+) -> bool:
+    """True when a Renovate PR commit is the release-bot refresh of excepted paths only."""
+    if pre_push or author != RENOVATE_BOT_LOGIN or author_type != "Bot":
+        return False
+    return is_release_bot_refresh(sha, name, email, root=root, subject=subject)
+
+
+def is_exempt_bot_author(
+    commit: Commit,
+    name: str,
+    email: str,
+    author: str,
+    author_type: str,
+    *,
+    pre_push: bool = False,
+    pushed: frozenset[str] = frozenset(),
+    root: Path = DEFAULT_ROOT,
+) -> bool:
+    """True when PR opener rules or an already-pushed pre-push refresh exempt the bot author."""
+    if is_exempt_opener_commit(
+        commit.sha,
+        name,
+        email,
+        author,
+        author_type,
+        pre_push=pre_push,
+        root=root,
+        subject=commit.subject,
+    ):
+        return True
+    return (
+        pre_push
+        and commit.sha in pushed
+        and is_release_bot_refresh(commit.sha, name, email, root=root, subject=commit.subject)
+    )
+
+
 def pr_attribution_reason(
     commit: Commit,
     author: str,
@@ -393,6 +460,7 @@ def pr_attribution_reason(
     opener: tuple[str, str] | None = None,
     *,
     pre_push: bool = False,
+    pushed: frozenset[str] = frozenset(),
     root: Path = DEFAULT_ROOT,
 ) -> str | None:
     """Refuse bot authors outside their own branches, then apply shared attribution rules."""
@@ -406,15 +474,15 @@ def pr_attribution_reason(
     if (
         bot_author
         and not owns_branch
-        and not is_exempt_opener_commit(
-            commit.sha,
+        and not is_exempt_bot_author(
+            commit,
             name,
             email,
             author,
             author_type,
             pre_push=pre_push,
+            pushed=pushed,
             root=root,
-            subject=commit.subject,
         )
     ):
         return (
@@ -433,11 +501,12 @@ def judge(
     opener: tuple[str, str] | None = None,
     *,
     pre_push: bool = False,
+    pushed: frozenset[str] = frozenset(),
     root: Path = DEFAULT_ROOT,
 ) -> str | None:
     """Return None when the commit passes, else the reason it does not."""
     reason = pr_attribution_reason(
-        commit, author, author_type, opener, pre_push=pre_push, root=root
+        commit, author, author_type, opener, pre_push=pre_push, pushed=pushed, root=root
     )
     if reason:
         return reason
@@ -961,10 +1030,19 @@ def branch_opener(commits: list[Commit], pre_push: bool) -> tuple[str, str] | No
     return commits[0].author_name, commits[0].author_email
 
 
+def report_body_findings(body_findings: list[tuple[int, str]]) -> None:
+    """Print forbidden PR body lines and repair guidance when present."""
+    for number, reason in body_findings:
+        print(f"::error title=PR body attribution::line {number}: {reason}")
+    if body_findings:
+        print("  Edit the pull request body to remove model/tool attribution.")
+
+
 def check_pr(args: argparse.Namespace) -> int:
     """Enforce commit and body attribution on every PR, and commit sign-offs unless exempt."""
     commits = list_commits(args.base, args.head)
     pre_push = bool(args.merge_base)
+    pushed = pushed_commits(args.base, args.pushed_ref) if pre_push else frozenset()
     opener = branch_opener(commits, pre_push)
     root = Path(args.exceptions_root)
     exemption = pr_signoff_exemption(args)
@@ -977,6 +1055,7 @@ def check_pr(args: argparse.Namespace) -> int:
             author_type=args.author_type,
             opener=opener,
             pre_push=pre_push,
+            pushed=pushed,
             root=root,
         )
         kind = "release pull request" if args.release_pr else "grandfathered"
@@ -988,6 +1067,7 @@ def check_pr(args: argparse.Namespace) -> int:
             author_type=args.author_type,
             opener=opener,
             pre_push=pre_push,
+            pushed=pushed,
             root=root,
         )
         summary = ", every one signed off or exempt"
@@ -995,18 +1075,27 @@ def check_pr(args: argparse.Namespace) -> int:
     failures = [(c, reason) for c in commits if (reason := judge_commit(c)) is not None]
     if failures:
         report(failures)
-    for number, reason in body_findings:
-        print(f"::error title=PR body attribution::line {number}: {reason}")
-    if body_findings:
-        print("  Edit the pull request body to remove model/tool attribution.")
+    report_body_findings(body_findings)
     if failures or body_findings:
         return 1
     print(f"dco: PASS - {len(commits)} commit(s){summary}.")
     return 0
 
 
+def resolve_pushed_ref(value: str) -> str:
+    """Resolve the remote branch commit when present; fail closed to empty when absent."""
+    if not value.strip("0"):
+        return ""
+    try:
+        resolved = run_git(["rev-parse", "--verify", "--end-of-options", f"{value}^{{commit}}"])
+    except UsageError:
+        print(f"dco: pushed ref {value} does not resolve; every outgoing commit is judged as new.")
+        return ""
+    return resolved.strip()
+
+
 def resolve_push_range(args: argparse.Namespace) -> None:
-    """Point ``--base`` at REF and ``--head`` at the outgoing commit.
+    """Point ``--base`` at REF, ``--head`` at outgoing, and ``--pushed-ref`` at remote.
 
     ``REF..head`` is the merge-base range without its criss-cross caveat: it
     leaves out every commit reachable from REF, including those a branch took
@@ -1021,13 +1110,18 @@ def resolve_push_range(args: argparse.Namespace) -> None:
     args.head = args.head.strip()
     base = run_git(["rev-parse", "--verify", "--end-of-options", f"{args.merge_base}^{{commit}}"])
     args.base = base.strip()
+    pushed_ref = args.pushed_ref or os.environ.get("PRE_COMMIT_FROM_REF", "")
+    args.pushed_ref = resolve_pushed_ref(pushed_ref)
 
 
 def check(args: argparse.Namespace) -> int:
+    """Resolve pre-push revisions when requested and dispatch to landed or PR checks."""
     if args.merge_base:
         resolve_push_range(args)
         # Pre-push ownership comes only from eligible outgoing authors.
         args.author_type = ""
+    elif args.pushed_ref:
+        raise UsageError("--pushed-ref requires --merge-base")
     if args.landed:
         return check_landed(args)
     return check_pr(args)
@@ -1053,6 +1147,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     parser.add_argument("--landed", action="store_true")
     parser.add_argument("--merge-base", default="", metavar="REF")
+    parser.add_argument("--pushed-ref", default="", metavar="REV")
     parser.add_argument("--landing-identity", default=env("LANDING_IDENTITY", ""))
     args = parser.parse_args(argv)
     if args.head is None:
