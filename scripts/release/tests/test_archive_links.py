@@ -160,3 +160,57 @@ def test_cli_rewrites_in_place_and_prints_count(
     _, err = capsys.readouterr()
     assert rc == 1
     assert "archive_links:" in err
+
+
+def test_positive_footnotes_lists_and_containers() -> None:
+    """Rewrite inline links in footnotes, list continuations, and MkDocs containers."""
+    assert (
+        rewrite_for_archive("[^n]: See [guide](docs/guide.md).\n")
+        == "[^n]: See [guide](../../docs/guide.md).\n"
+    )
+    assert (
+        rewrite_for_archive("- item\n\n    see [x](docs/x.md)\n")
+        == "- item\n\n    see [x](../../docs/x.md)\n"
+    )
+    assert (
+        rewrite_for_archive("!!! note\n\n    see [x](docs/x.md)\n")
+        == "!!! note\n\n    see [x](../../docs/x.md)\n"
+    )
+    containers = (
+        "???+ warning\n\n    first\n\n    see [y](docs/y.md)\n\n"
+        '=== "Tab"\n\n    see [z](docs/z.md)\n'
+    )
+    expected = (
+        "???+ warning\n\n    first\n\n    see [y](../../docs/y.md)\n\n"
+        '=== "Tab"\n\n    see [z](../../docs/z.md)\n'
+    )
+    assert rewrite_for_archive(containers) == expected
+
+
+def test_negative_indented_code_blocks_unchanged() -> None:
+    """Keep space-indented, tab-indented, multi-chunk, and leading code blocks verbatim."""
+    after_prose = "[a](docs/a.md)\n\n    [example](docs/a.md)\n"
+    assert rewrite_for_archive(after_prose) == "[a](../../docs/a.md)\n\n    [example](docs/a.md)\n"
+
+    tab_code = "[a](docs/a.md)\n\n\t[example](docs/a.md)\n"
+    assert rewrite_for_archive(tab_code) == "[a](../../docs/a.md)\n\n\t[example](docs/a.md)\n"
+
+    split_code = "    [one](docs/one.md)\n\n    [two](docs/two.md)\n"
+    assert rewrite_for_archive(split_code) == split_code
+
+    leading_code = "    [start](docs/start.md)\n\n[after](docs/after.md)\n"
+    assert (
+        rewrite_for_archive(leading_code)
+        == "    [start](docs/start.md)\n\n[after](../../docs/after.md)\n"
+    )
+
+
+def test_boundary_three_space_indent_and_caret_labels() -> None:
+    """Rewrite 3-space-indented lines and non-footnote caret reference labels."""
+    three_space = "Lead.\n\n   [three](docs/three.md)\n"
+    assert rewrite_for_archive(three_space) == "Lead.\n\n   [three](../../docs/three.md)\n"
+
+    assert (
+        rewrite_for_archive("[^]: x\n[a^b]: docs/a.md\n")
+        == "[^]: ../../x\n[a^b]: ../../docs/a.md\n"
+    )

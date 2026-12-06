@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "docs"))
 from check_doc_links import (
     iter_link_target_spans,
     mask_fenced_code_blocks,
+    mask_indented_code_blocks,
     mask_inline_code_spans,
 )
 
@@ -55,7 +56,7 @@ def _non_overlapping_spans(spans: list[tuple[int, int]]) -> list[tuple[int, int]
 
 def _rewrite_with_count(text: str) -> tuple[str, int]:
     """Return text with archive-adjusted link targets and the rewritten target count."""
-    masked: str = mask_inline_code_spans(mask_fenced_code_blocks(text))
+    masked: str = mask_inline_code_spans(mask_indented_code_blocks(mask_fenced_code_blocks(text)))
     raw_spans: list[tuple[int, int]] = list(iter_link_target_spans(masked))
     spans = _non_overlapping_spans(raw_spans)
     if not spans:

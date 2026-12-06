@@ -63,6 +63,50 @@ def mask_inline_code_spans(text: str) -> str:
     return pattern.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
 
 
+_INDENTED_CODE_RE = re.compile(r"^(?: {4}| {0,3}\t)")
+_CONTAINER_CONTINUATION_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)]|!!!|\?\?\?\+?|===)\s")
+_NON_NEWLINE_RE = re.compile(r"[^\r\n]")
+
+
+def mask_indented_code_blocks(text: str) -> str:
+    """Replace indented code blocks with spaces, preserving length and newlines.
+
+    Follows CommonMark 0.31.2 section 4.4 ("Indented code blocks") with MkDocs
+    container awareness:
+    - A masked line starts with four or more spaces or a tab and is not blank.
+    - A run starts at the start of the text or after a blank line, and continues
+      across blank lines while the next non-blank line stays indented four or more.
+    - A run is not masked when the nearest preceding non-blank line is a list item
+      line (``^\\s*([-*+]|\\d+[.)])\\s``), is indented four or more spaces and was
+      not masked (list or container continuation), or is an admonition, details or
+      tab marker line (``^\\s*(!!!|\\?\\?\\?\\+?|===)\\s``).
+    """
+    out: list[str] = []
+    at_start_or_after_blank = True
+    in_masked_run = False
+    prev_blocks_code = False
+
+    # HISS-02: bounded by line count of text.
+    for line in text.splitlines(keepends=True):
+        content = line.rstrip("\r\n")
+        if not content.strip(" \t"):
+            at_start_or_after_blank = True
+            out.append(line)
+            continue
+
+        indented = _INDENTED_CODE_RE.match(content) is not None
+        masked_line = indented and (
+            in_masked_run or (at_start_or_after_blank and not prev_blocks_code)
+        )
+        in_masked_run = masked_line
+        is_container = _CONTAINER_CONTINUATION_RE.match(content) is not None
+        prev_blocks_code = (indented and not masked_line) or is_container
+        at_start_or_after_blank = False
+        out.append(_NON_NEWLINE_RE.sub(" ", line) if masked_line else line)
+
+    return "".join(out)
+
+
 def extract_anchors(path: Path) -> set[str]:
     """Extract heading slugs, explicit IDs, and HTML IDs from a Markdown file."""
     text = path.read_text(encoding="utf-8")
@@ -94,7 +138,7 @@ def extract_anchors(path: Path) -> set[str]:
     return anchors
 
 
-_REF_RE = re.compile(r"^[ ]{0,3}\[([^\]]+)\]:\s*(?:<([^>]+)>|([^\s>]+))(?:\s+.*)?$")
+_REF_RE = re.compile(r"^[ ]{0,3}\[(?!\^[^\]]+\])([^\]]+)\]:\s*(?:<([^>]+)>|([^\s>]+))(?:\s+.*)?$")
 _LINK_RE = re.compile(
     r"\[((?:[^\n\]]|\n(?!\s*\n))*)\]\(\s*(?:<([^>]+)>|([^\s>)]+))(?:\s+[\"'][^\"']*[\"'])?\s*\)"
 )

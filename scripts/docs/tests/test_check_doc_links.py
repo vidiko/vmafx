@@ -19,6 +19,7 @@ from scripts.docs.check_doc_links import (
     iter_link_target_spans,
     main,
     mask_fenced_code_blocks,
+    mask_indented_code_blocks,
     mask_inline_code_spans,
     parse_links,
 )
@@ -176,3 +177,57 @@ def test_parse_links_both_kinds_unchanged() -> None:
     ]
     assert parse_links(masked) == expected
     assert [sample[s:e] for s, e in iter_link_target_spans(masked)] == [t for _, t in expected]
+
+
+def test_parse_links_footnote_definition_skips_prose(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Verify footnote definitions yield only inline links, not leading prose."""
+    masked = mask_inline_code_spans(mask_fenced_code_blocks("[^n]: See [guide](docs/guide.md).\n"))
+    assert parse_links(masked) == [(1, "docs/guide.md")]
+    assert parse_links("[^]: x\n[a^b]: docs/a.md\n") == [(1, "x"), (2, "docs/a.md")]
+
+    docs_api = tmp_path / "docs" / "api"
+    docs_api.mkdir(parents=True)
+    (docs_api / "guide.md").write_text("# Guide\n", encoding="utf-8", newline="\n")
+    doc = docs_api / "page.md"
+    doc.write_text("Ref[^n].\n\n[^n]: See [guide](guide.md).\n", encoding="utf-8", newline="\n")
+    rc = main(["--root", str(tmp_path), str(doc)])
+    out, _ = capsys.readouterr()
+    assert rc == EXIT_SUCCESS
+    assert "1 links checked in 1 files" in out
+
+
+def test_parse_links_indented_code_unchanged() -> None:
+    """Verify parse_links() still reads indented blocks so MkDocs containers stay checked."""
+    sample = (
+        "Prose [a](docs/a.md).\n\n"
+        "    [code](docs/b.md)\n\n"
+        "!!! note\n\n"
+        "    [admonition](docs/c.md)\n"
+    )
+    masked = mask_inline_code_spans(mask_fenced_code_blocks(sample))
+    assert parse_links(masked) == [(1, "docs/a.md"), (3, "docs/b.md"), (7, "docs/c.md")]
+
+
+def test_mask_indented_code_blocks_preserves_length_and_newlines() -> None:
+    """Verify mask_indented_code_blocks() preserves exact length and LF/CRLF positions."""
+    lf_sample = (
+        "    [lead](docs/lead.md)\n\n"
+        "    [cont](docs/cont.md)\n\n"
+        "Prose [p](docs/p.md).\n\n"
+        "\t[tab](docs/tab.md)\n\n"
+        "- item\n\n"
+        "    [list](docs/list.md)\n\n"
+        "!!! note\n\n"
+        "    [adm](docs/adm.md)\n"
+    )
+    # HISS-02: bounded by the two line-ending variants (LF, CRLF).
+    for sample in (lf_sample, lf_sample.replace("\n", "\r\n")):
+        masked = mask_indented_code_blocks(sample)
+        assert len(masked) == len(sample)
+        assert [c for c in masked if c in "\r\n"] == [c for c in sample if c in "\r\n"]
+        assert masked.splitlines(keepends=False)[0] == " " * len("    [lead](docs/lead.md)")
+        assert "[lead]" not in masked and "[cont]" not in masked and "[tab]" not in masked
+        assert "    [list](docs/list.md)" in masked
+        assert "    [adm](docs/adm.md)" in masked
