@@ -153,7 +153,7 @@ change; see `T-HOOKS-WINDOWS-POSIX-FIXTURES-2026-09-30` in
 | Git event | Lefthook (`lefthook.yml`) | Dispatcher (`Framework` mode, default) | Dispatcher (`Native` mode) |
 | --- | --- | --- | --- |
 | `pre-commit` | `framework-hooks.sh pre-commit` plus governance checks | Configured formatters and checks | Three native formatters |
-| `commit-msg` | `framework-hooks.sh commit-msg` (Conventional Commits) | Conventional Commits validation and four checks of the message file | Same framework checks |
+| `commit-msg` | `framework-hooks.sh commit-msg` (Conventional Commits and DCO sign-off) | Conventional Commits validation, DCO sign-off and four checks of the message file | Same framework checks |
 | `pre-push` | `framework-hooks.sh pre-push {1} {2}` plus governance checks | All configured push checks | Same framework checks |
 | `pre-rebase` | Not declared (`make install-hooks` owns it) | Agent worktree drift guard | Same guard |
 
@@ -233,14 +233,16 @@ multi-line messages missing the blank separator line, and Git's default
 `Merge remote-tracking branch ...` and `Merge tag ...`,
 `conventional_pre_commit/format.py:74-82`).
 
-Five hooks run at `commit-msg`. Pre-commit uses a hook's `stages` from
+Six hooks run at `commit-msg`. Pre-commit uses a hook's `stages` from
 `.pre-commit-config.yaml` first, then its manifest `stages`, then the project's
 `default_stages: [pre-commit, pre-push, manual]`. Without `default_stages`,
 hooks with no configured or manifest stages run at every stage. Besides
 `conventional-pre-commit`, the stage runs `check-merge-conflict`,
 `mixed-line-ending`, `detect-private-key` and `check-old-org-refs` on the
-message file. `check-merge-conflict` reports markers only during a merge or
-rebase. For a CRLF message passed with `git commit -F`, Git's default cleanup
+message file, and `dco-sign-off-commit-msg` checks the message for a
+`Signed-off-by` line ([DCO sign-off](dco.md)). `check-merge-conflict`
+reports markers only during a merge or rebase. For a CRLF message passed
+with `git commit -F`, Git's default cleanup
 and `--cleanup=whitespace` strip trailing whitespace, including CR, before
 the hook reads the message. If cleanup preserves CR, for example with
 `--cleanup=verbatim` or `commit.cleanup = verbatim`, `mixed-line-ending` with
