@@ -16,7 +16,11 @@ from scripts.docs.check_doc_links import (
     EXIT_FINDINGS,
     EXIT_SUCCESS,
     EXIT_UNREADABLE,
+    iter_link_target_spans,
     main,
+    mask_fenced_code_blocks,
+    mask_inline_code_spans,
+    parse_links,
 )
 
 
@@ -145,3 +149,30 @@ def test_unreadable_input(tmp_path: Path, capsys: pytest.CaptureFixture[str]) ->
     assert rc == EXIT_UNREADABLE
     _, err = capsys.readouterr()
     assert "check_doc_links:" in err
+
+
+def test_parse_links_both_kinds_unchanged() -> None:
+    """Verify parse_links() output is unchanged for inline links and reference definitions."""
+    sample = (
+        "# Sample\n\n"
+        "Inline [plain](docs/a.md#sec) and [angled](<docs/b c.md>) and `[code](docs/skip.md)`.\n"
+        "Wrapped [multi\n"
+        'line](docs/wrapped.md "Title") and [ext](https://example.org).\n\n'
+        "```markdown\n"
+        "[fenced](docs/fenced.md)\n"
+        "[fref]: docs/fref.md\n"
+        "```\n\n"
+        "[ref1]: docs/ref1.md\n"
+        '[ref2]: <docs/ref two.md> "Ref title"\n'
+    )
+    masked = mask_inline_code_spans(mask_fenced_code_blocks(sample))
+    expected = [
+        (12, "docs/ref1.md"),
+        (13, "docs/ref two.md"),
+        (3, "docs/a.md#sec"),
+        (3, "docs/b c.md"),
+        (4, "docs/wrapped.md"),
+        (5, "https://example.org"),
+    ]
+    assert parse_links(masked) == expected
+    assert [sample[s:e] for s, e in iter_link_target_spans(masked)] == [t for _, t in expected]

@@ -15,6 +15,7 @@ import re
 import sys
 import unicodedata
 import urllib.parse
+from collections.abc import Iterator
 from pathlib import Path
 
 EXIT_SUCCESS = 0
@@ -93,24 +94,43 @@ def extract_anchors(path: Path) -> set[str]:
     return anchors
 
 
+_REF_RE = re.compile(r"^[ ]{0,3}\[([^\]]+)\]:\s*(?:<([^>]+)>|([^\s>]+))(?:\s+.*)?$")
+_LINK_RE = re.compile(
+    r"\[((?:[^\n\]]|\n(?!\s*\n))*)\]\(\s*(?:<([^>]+)>|([^\s>)]+))(?:\s+[\"'][^\"']*[\"'])?\s*\)"
+)
+
+
+def _iter_links(text: str) -> Iterator[tuple[int, int, int]]:
+    """Yield (lineno, start, end) for reference definitions and inline link targets."""
+    offset = 0
+    # HISS-02: bounded by line count of text.
+    for lineno, (line, raw_line) in enumerate(
+        zip(text.splitlines(), text.splitlines(keepends=True), strict=True), 1
+    ):
+        match = _REF_RE.match(line)
+        if match:
+            group = 2 if match.group(2) is not None else 3
+            yield (lineno, offset + match.start(group), offset + match.end(group))
+        offset += len(raw_line)
+
+    # Inline links may wrap inside [...], so lineno uses match.start(), not target start.
+    # HISS-02: bounded by regex match count in text.
+    for match in _LINK_RE.finditer(text):
+        lineno = text[: match.start()].count("\n") + 1
+        group = 2 if match.group(2) is not None else 3
+        yield (lineno, match.start(group), match.end(group))
+
+
+def iter_link_target_spans(text: str) -> Iterator[tuple[int, int]]:
+    """Yield (start, end) character spans of link targets in masked Markdown text."""
+    # HISS-02: bounded by _iter_links match count.
+    for _, start, end in _iter_links(text):
+        yield (start, end)
+
+
 def parse_links(text: str) -> list[tuple[int, str]]:
     """Parse reference definitions and inline links from masked Markdown text."""
-    links: list[tuple[int, str]] = []
-    ref_re = re.compile(r"^[ ]{0,3}\[([^\]]+)\]:\s*(?:<([^>]+)>|([^\s>]+))(?:\s+.*)?$")
-    for lineno, line in enumerate(text.splitlines(), 1):
-        match = ref_re.match(line)
-        if match:
-            target = match.group(2) or match.group(3)
-            links.append((lineno, target))
-
-    link_re = re.compile(
-        r"\[((?:[^\n\]]|\n(?!\s*\n))*)\]\(\s*(?:<([^>]+)>|([^\s>)]+))(?:\s+[\"'][^\"']*[\"'])?\s*\)"
-    )
-    for match in link_re.finditer(text):
-        lineno = text[: match.start()].count("\n") + 1
-        target = match.group(2) or match.group(3)
-        links.append((lineno, target))
-    return links
+    return [(lineno, text[start:end]) for lineno, start, end in _iter_links(text)]
 
 
 def check_target(

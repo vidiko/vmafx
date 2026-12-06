@@ -82,6 +82,8 @@ Archive path `docs/changelog-archive/X.Y.Z.md` exempt from 1 MB
 `check-added-large-files` gate (ADR-1345): exclusion
 `^docs/changelog-archive/[^/]+\.md$` in `.pre-commit-config.yaml`. Move
 archive path -> move exclusion in same PR; never widen it. T18 pins both.
+Archive cut rewrites relative links via `archive_links.py` (`../../` from
+`docs/changelog-archive/`); receipt `rendered_sha256` hashes pre-rewrite body.
 
 Test coverage:
 `scripts/release/tests/test-rollover-changelog-fragments.sh` (T14 runs
