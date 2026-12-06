@@ -1493,6 +1493,15 @@ class _StubSuspendedChild:
         self.call_order.append("close")
 
 
+class _StubKillRaisingSuspendedChild(_StubSuspendedChild):
+    """Suspended child stub whose kill raises PermissionError after exit."""
+
+    def kill(self) -> None:
+        """Record the kill, mark the child exited, and raise PermissionError."""
+        super().kill()
+        raise PermissionError(errno.EACCES, "access denied")
+
+
 class _StubJobKernel32:
     """Record the kernel32 job-object calls of ``_WindowsJob`` and report success."""
 
@@ -1804,6 +1813,42 @@ class WindowsSpawnContainmentTests(unittest.TestCase):
                 self.assertRaises(MemoryError),
             ):
                 await safe_subprocess._contain_windows_child(cast(Any, stub))
+            self.assertEqual(stub.call_order, ["kill", "close"])
+            self.assertIsNone(stub.windows_job)
+
+        asyncio.run(body())
+
+    def test_contain_windows_child_keeps_failure_when_kill_raises(self) -> None:
+        """Assert that a kill OSError does not replace the containment OSError."""
+
+        async def body() -> None:
+            """Fail containment with OSError while child kill raises PermissionError."""
+            stub = _StubKillRaisingSuspendedChild()
+            denied = OSError(errno.EACCES, "denied")
+            with (
+                mock.patch.object(safe_subprocess._WindowsJob, "contain", side_effect=denied),
+                self.assertRaises(OSError) as caught,
+            ):
+                await safe_subprocess._contain_windows_child(cast(Any, stub))
+            self.assertIs(caught.exception, denied)
+            self.assertEqual(stub.call_order, ["kill", "close"])
+            self.assertIsNone(stub.windows_job)
+
+        asyncio.run(body())
+
+    def test_contain_windows_child_keeps_any_failure_when_kill_raises(self) -> None:
+        """Assert that a kill OSError does not replace a non-OSError containment failure."""
+
+        async def body() -> None:
+            """Fail containment with MemoryError while child kill raises PermissionError."""
+            stub = _StubKillRaisingSuspendedChild()
+            failure = MemoryError()
+            with (
+                mock.patch.object(safe_subprocess._WindowsJob, "contain", side_effect=failure),
+                self.assertRaises(MemoryError) as caught,
+            ):
+                await safe_subprocess._contain_windows_child(cast(Any, stub))
+            self.assertIs(caught.exception, failure)
             self.assertEqual(stub.call_order, ["kill", "close"])
             self.assertIsNone(stub.windows_job)
 

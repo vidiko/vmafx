@@ -1350,6 +1350,19 @@ repos:
         files: '^(\.semgrep\.yml|\.pre-commit-config\.yaml|scripts/ci/(lint_exceptions|tests/test_semgrep_(float_identity|vendored_scope))\.py|\.config/lint-exceptions\.d/vmaf-test-float-identity-[a-z-]+\.toml|core/test/.+\.(c|h|cc|cpp|cxx|hh|hpp|hxx))$'
         pass_filenames: false
 
+      - id: test-semgrep-cleanup-process-control
+        name: Cleanup process-control rule reports unguarded kill and terminate (planted-defect recall)
+        # vmaf-py-cleanup-process-control-oserror refuses process-control calls
+        # in except or finally blocks that do not catch or suppress OSError
+        # (PR 3745). This plants reported cleanup calls, guarded forms, and an
+        # out-of-scope file, then scans both safe_subprocess copies.
+        entry: python3 -m unittest discover -s scripts/ci/tests -p test_semgrep_cleanup_process_control.py
+        language: python
+        additional_dependencies: ['semgrep>=1.186.0,<2.0; sys_platform != "darwin" or platform_machine != "x86_64"', 'semgrep>=1.186.0,<1.187; sys_platform == "darwin" and platform_machine == "x86_64"', "pyyaml==6.0.3"]
+        require_serial: true
+        files: '^(\.semgrep\.yml|\.pre-commit-config\.yaml|scripts/ci/tests/test_semgrep_(cleanup_process_control|vendored_scope)\.py|scripts/lib/safe_subprocess\.py|tools/rc1-tester/src/vmaf_rc1_tester/_safe_subprocess\.py)$'
+        pass_filenames: false
+
       # Codacy runs flawfinder on every pull request and fails it on a new
       # finding; nothing ran flawfinder before the push (#3216: two fopen()
       # calls in a Go test harness). This runs the same engine on the changed
