@@ -10,6 +10,8 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ROLLOVER="$SCRIPT_DIR/../rollover-changelog-fragments.sh"
 VERIFY="$SCRIPT_DIR/../verify-release-version.sh"
 CONCAT="$SCRIPT_DIR/../concat-changelog-fragments.sh"
+ARCHIVE_LINKS="$SCRIPT_DIR/../archive_links.py"
+CHECK_DOC_LINKS="$SCRIPT_DIR/../../docs/check_doc_links.py"
 
 pass=0
 fail=0
@@ -42,11 +44,14 @@ fixture() {
   local manifest_version="${2:-3.2.1}"
   local marker_version="${3:-3.2.1}"
   local release_as="${4:-3.2.1}"
-  mkdir -p "$root/scripts/release" "$root/changelog.d/added" \
-    "$root/changelog.d/fixed"
+  mkdir -p "$root/scripts/release" "$root/scripts/docs" "$root/docs" \
+    "$root/changelog.d/added" "$root/changelog.d/fixed"
   cp "$ROLLOVER" "$root/scripts/release/"
   cp "$CONCAT" "$root/scripts/release/"
+  cp "$ARCHIVE_LINKS" "$root/scripts/release/"
+  cp "$CHECK_DOC_LINKS" "$root/scripts/docs/"
   chmod +x "$root/scripts/release/"*.sh
+  printf '# Target\n' >"$root/docs/target.md"
   printf '{".":"%s"}\n' "$manifest_version" >"$root/.release-please-manifest.json"
   printf '%s\n' \
     '{' \
@@ -232,26 +237,33 @@ fi
 # T12: A body longer than --archive-over moves to docs/changelog-archive/ and
 # CHANGELOG.md keeps a per-section index. The first release renders ~27,500
 # lines from ~1,660 fragments; pasting that inline makes CHANGELOG.md unusable.
+link_fragment="- link check {#anchor}: [root](docs/target.md), [up](../docs/target.md), [ext](https://example.org/x), [self](#anchor), and \`[code](docs/target.md)\`."
+
 big="$scratch/archived"
 fixture "$big"
 for i in $(seq 1 60); do
   printf '%s\n' "- fixed entry $i" >"$big/changelog.d/fixed/fix$i.md"
 done
+printf '%s\n' "$link_fragment" >"$big/changelog.d/fixed/link.md"
 VMAFX_REPO_ROOT="$big" "$big/scripts/release/concat-changelog-fragments.sh" \
   --write >/dev/null 2>&1
+expected_big_sha="$(VMAFX_REPO_ROOT="$big" "$big/scripts/release/concat-changelog-fragments.sh" | sha256sum | cut -d' ' -f1)"
+archive="$big/docs/changelog-archive/3.2.1.md"
 if VMAFX_REPO_ROOT="$big" "$big/scripts/release/rollover-changelog-fragments.sh" \
   --version 3.2.1 --date 2026-08-02 --archive-over 20 >/dev/null 2>&1; then
-  archive="$big/docs/changelog-archive/3.2.1.md"
   # The index replaces the body, the archive holds every entry, and the count
   # in the index is the number actually archived.
   if [[ -f "$archive" ]] &&
     grep -q '^## \[3.2.1\] - 2026-08-02$' "$big/CHANGELOG.md" &&
     grep -q 'docs/changelog-archive/3.2.1.md' "$big/CHANGELOG.md" &&
-    # The fixture already ships one "- fixed entry", so 60 more makes 61.
-    grep -q '^| Fixed | 61 |$' "$big/CHANGELOG.md" &&
+    grep -Fq 'They are recorded in full in' "$big/CHANGELOG.md" &&
+    # The fixture ships one "- fixed entry"; 60 more plus link.md makes 62.
+    grep -q '^| Fixed | 62 |$' "$big/CHANGELOG.md" &&
     [[ "$(grep -c '^- fixed entry' "$archive")" -eq 61 ]] &&
     [[ "$(grep -c '^- fixed entry' "$big/CHANGELOG.md")" -eq 0 ]] &&
-    grep -q '^## \[3.2.0\] - 2026-08-01$' "$big/CHANGELOG.md"; then
+    grep -q '^## \[3.2.0\] - 2026-08-01$' "$big/CHANGELOG.md" &&
+    jq -e --arg sha "$expected_big_sha" '.rendered_sha256 == $sha' \
+      "$big/changelog.d/releases/3.2.1.json" >/dev/null; then
     check "long body is archived and indexed, prior release intact" pass
   else
     check "long body is archived and indexed, prior release intact" fail
@@ -259,21 +271,47 @@ if VMAFX_REPO_ROOT="$big" "$big/scripts/release/rollover-changelog-fragments.sh"
 else
   check "long body is archived and indexed, prior release intact" fail
 fi
+if [[ -f "$archive" ]] &&
+  [[ "$( (grep -Fo '](../../docs/target.md)' "$archive" || true) | wc -l)" -eq 2 ]] &&
+  grep -Fq '[ext](https://example.org/x)' "$archive" &&
+  grep -Fq '[self](#anchor)' "$archive" &&
+  grep -Fq "\`[code](docs/target.md)\`" "$archive"; then
+  check "archived rollover rewrites relative links and preserves URL, anchor, and code span" pass
+else
+  check "archived rollover rewrites relative links and preserves URL, anchor, and code span" fail
+fi
+if [[ -f "$archive" ]] &&
+  python3 "$big/scripts/docs/check_doc_links.py" --root "$big" "$archive" >/dev/null 2>&1; then
+  check "archived changelog passes check_doc_links.py" pass
+else
+  check "archived changelog passes check_doc_links.py" fail
+fi
 
 # T13: Under the threshold the body still lands inline, so ordinary releases
 # are unaffected by the archive path.
 small="$scratch/inline"
 fixture "$small"
+printf '%s\n' "$link_fragment" >"$small/changelog.d/fixed/link.md"
+VMAFX_REPO_ROOT="$small" "$small/scripts/release/concat-changelog-fragments.sh" \
+  --write >/dev/null 2>&1
+inline_ran=fail
 if VMAFX_REPO_ROOT="$small" "$small/scripts/release/rollover-changelog-fragments.sh" \
   --version 3.2.1 --date 2026-08-02 --archive-over 400 >/dev/null 2>&1; then
-  if [[ ! -d "$small/docs/changelog-archive" ]] &&
-    grep -q '^- fixed entry$' "$small/CHANGELOG.md"; then
-    check "short body stays inline and writes no archive" pass
-  else
-    check "short body stays inline and writes no archive" fail
-  fi
+  inline_ran=pass
+fi
+if [[ "$inline_ran" == pass ]] &&
+  [[ ! -d "$small/docs/changelog-archive" ]] &&
+  grep -q '^- fixed entry$' "$small/CHANGELOG.md"; then
+  check "short body stays inline and writes no archive" pass
 else
   check "short body stays inline and writes no archive" fail
+fi
+if [[ "$inline_ran" == pass ]] &&
+  grep -Fq -- "$link_fragment" "$small/CHANGELOG.md" &&
+  ! grep -Fq '](../../docs/target.md)' "$small/CHANGELOG.md"; then
+  check "short-body inline rollover leaves fragment links unchanged" pass
+else
+  check "short-body inline rollover leaves fragment links unchanged" fail
 fi
 
 # T14: A release candidate is cut like a release (ADR-1201). The tag-time
