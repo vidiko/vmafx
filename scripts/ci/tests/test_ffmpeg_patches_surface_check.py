@@ -1318,6 +1318,7 @@ class RealCheckoutGuardTests(_FixtureTree, unittest.TestCase):
                 f"Expected exit 0 on fixture tree, got {res.returncode}.\n"
                 f"stdout:\n{res.stdout}\nstderr:\n{res.stderr}",
             )
+            self.assertIn("series surface: zero vmaf-named filters/options", res.stdout)
 
     def test_boundary_sibling_directory_sharing_prefix(self) -> None:
         """Boundary: a sibling directory sharing ROOT's string prefix is accepted."""
