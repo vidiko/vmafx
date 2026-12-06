@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import ast
 import os
 import re
 import shutil
@@ -168,18 +169,23 @@ class FfmpegPatchesSurfaceCheckTests(_FixtureTree, unittest.TestCase):
     """Verify surface invariant checks on series, build configs, and docs."""
 
     def test_positive_on_clean_tree(self) -> None:
-        """On clean worktree, surface checks and public-surface gate pass."""
-        res = _run_script(SCRIPT, ROOT)
-        self.assertEqual(
-            res.returncode,
-            0,
-            f"Expected exit 0 on clean tree, got {res.returncode}.\nstdout:\n{res.stdout}\nstderr:\n{res.stderr}",
-        )
-        self.assertIn("series surface: zero vmaf-named filters/options", res.stdout)
-        self.assertIn("fork build configs: zero retired filters/options", res.stdout)
-        self.assertIn("docs examples: zero retired filters/options", res.stdout)
-        self.assertIn("patch tests: zero retired filters/options", res.stdout)
-        self.assertRegex(res.stdout, r"across [1-9][0-9]* scanned doc files")
+        """Clean fixture tree passes the surface checks and the public-surface gate."""
+        with tempfile.TemporaryDirectory() as td:
+            tmp = self._prepare_temp_worktree(Path(td))
+            res = _run_script(
+                tmp / "scripts" / "ci" / SCRIPT.name, tmp, REPO_ROOT=str(tmp), PR_BODY=""
+            )
+            self.assertEqual(
+                res.returncode,
+                0,
+                f"Expected exit 0 on clean tree, got {res.returncode}.\n"
+                f"stdout:\n{res.stdout}\nstderr:\n{res.stderr}",
+            )
+            self.assertIn("series surface: zero vmaf-named filters/options", res.stdout)
+            self.assertIn("fork build configs: zero retired filters/options", res.stdout)
+            self.assertIn("docs examples: zero retired filters/options", res.stdout)
+            self.assertIn("patch tests: zero retired filters/options", res.stdout)
+            self.assertRegex(res.stdout, r"across [1-9][0-9]* scanned doc files")
 
     def test_planted_negative_series_surface(self) -> None:
         """Planted vmaf_pre in a patch causes series surface check failure."""
@@ -258,6 +264,35 @@ class FfmpegPatchesSurfaceCheckTests(_FixtureTree, unittest.TestCase):
             res = _run_script(tmp / "scripts" / "ci" / SCRIPT.name, tmp, REPO_ROOT=str(tmp))
             self.assertNotEqual(res.returncode, 0, "Expected non-zero exit code")
             self.assertIn("patch test carries retired filter/option", res.stderr)
+
+    def test_no_script_run_uses_the_real_checkout(self) -> None:
+        """Every _run_script call has a second positional argument and never passes ROOT."""
+        min_positional_args = 2
+        tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+        checked = 0
+        offending_lines: list[int] = []
+        for node in ast.walk(tree):
+            if not (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "_run_script"
+            ):
+                continue
+            checked += 1
+            uses_root = (
+                len(node.args) >= min_positional_args
+                and isinstance(node.args[1], ast.Name)
+                and node.args[1].id == "ROOT"
+            )
+            if len(node.args) < min_positional_args or uses_root:
+                offending_lines.append(node.lineno)
+        offending_lines.sort()
+        self.assertGreater(checked, 0, "no _run_script calls found in test file")
+        self.assertEqual(
+            offending_lines,
+            [],
+            f"_run_script uses ROOT or <2 positional args at lines {offending_lines}",
+        )
 
 
 class SurfaceOnlyModeTests(_FixtureTree, unittest.TestCase):
@@ -388,12 +423,16 @@ class SurfaceOnlyModeTests(_FixtureTree, unittest.TestCase):
             "unknown option": ("--surface",),
             "second argument": ("--surface-only", "--surface-only"),
         }
-        for label, args in cases.items():
-            with self.subTest(label):
-                res = _run_script(SCRIPT, ROOT, *args)
-                self.assertEqual(res.returncode, 2, f"stderr:\n{res.stderr}")
-                self.assertIn("the only option is --surface-only", res.stderr)
-                self.assertNotIn("[PASS]", res.stdout)
+        with tempfile.TemporaryDirectory() as td:
+            tmp = self._prepare_temp_worktree(Path(td))
+            for label, args in cases.items():
+                with self.subTest(label):
+                    res = _run_script(
+                        tmp / "scripts" / "ci" / SCRIPT.name, tmp, *args, REPO_ROOT=str(tmp)
+                    )
+                    self.assertEqual(res.returncode, 2, f"stderr:\n{res.stderr}")
+                    self.assertIn("the only option is --surface-only", res.stderr)
+                    self.assertNotIn("[PASS]", res.stdout)
 
     def test_hook_runs_surface_only_on_every_tree_check_input(self) -> None:
         """The hook runs --surface-only, and its files pattern covers every path the checks read."""
