@@ -27,7 +27,7 @@ torcul may call the `vmaf` CLI instead
 | `pkg/ffencode` | Go port of `tools/vmaf-tune/src/vmaftune/encode.py`: shared FFmpeg encode driver for tuning subcommands | `cmd/vmafx-tune/cmd`, `pkg/corpus`, `pkg/corpusrow`, `pkg/encodeprofile`, `pkg/tune/executor` | torcul encode crate with one `Encoder` trait (torcul issue 13), encoder settings crate (torcul ADR-0002) | VMAFx builds an `ffmpeg` command line and runs the binary; torcul's encoder settings crate emits per-backend settings, not command lines. |
 | `pkg/codecadapter` | Per-codec quality knob, range, defaults, encoder name, preset table; see `pkg/codecadapter/codecadapter.go` and [ADR-0237](../adr/0237-quality-aware-encode-automation.md), [ADR-0294](../adr/0294-vmaf-tune-codec-adapter-svtav1.md), [ADR-0326](../adr/0326-vmaf-tune-phase-b-bisect.md) | `cmd/vmafx-tune/cmd`, `pkg/corpus`, `pkg/encodeprofile`, `pkg/ffencode`, `pkg/predictor`, `pkg/tune/auto`, `pkg/tune/codec` (alias slated for deletion in [#1249](https://github.com/vidiko/vmafx/issues/1249)) | torcul issue 4 (codec tiering), encoder settings crate (torcul ADR-0002) | VMAFx adapters yield FFmpeg arguments; torcul's settings crate yields libavcodec options or SVT-AV1 fields. |
 | `pkg/hdr` | HDR detection and codec-specific HDR encode flags; see `pkg/hdr/hdr.go` and [ADR-0300](../adr/0300-vmaf-tune-hdr-aware.md) | `pkg/corpus`, `pkg/ffencode` (test), `pkg/tune/auto` | torcul issue 8 | torcul issue 8 adds HDR10+ and Dolby Vision profile handling, which `pkg/hdr/hdr.go` does not have. |
-| `pkg/tune/auto` | Phase F adaptive recipe-aware tuning tree; see `pkg/tune/auto/auto.go` and [ADR-0397](../adr/0397-vmaf-tune-phase-f-auto.md) | `cmd/vmafx-tune/cmd`, `pkg/tune/executor` | torcul issue 3 | [ADR-3382](../adr/3382-encode-service-leaves-vmafx.md) decision 2 keeps `vmafx-tune auto` in VMAFx. Package retirement also requires the command's own tests to pass without this package. |
+| `pkg/tune/auto` | Phase F adaptive recipe-aware tuning tree; see `pkg/tune/auto/auto.go` and [ADR-0397](../adr/0397-vmaf-tune-phase-f-auto.md) | `cmd/vmafx-tune/cmd`, `pkg/tune/executor` | torcul issues 3 and 61 (61 is the one-shot job entry, [ADR-3640](../adr/3640-torcul-encode-boundary.md)) | [ADR-3382](../adr/3382-encode-service-leaves-vmafx.md) decision 2 keeps `vmafx-tune auto` in VMAFx. Package retirement also requires the command's own tests to pass without this package. |
 
 ## Retirement conditions
 
@@ -47,15 +47,20 @@ These apply to every package in the table:
    `Migration:` footer, because external Go code may import these paths
    (HISS-14 append-only ABI).
 
-**Open.** Issue [#3640](https://github.com/vidiko/vmafx/issues/3640) tracks how
-VMAFx Go code would call a Rust crate; the first affected Go caller is
-[`cmd/vmafx-tune/cmd/auto.go`](../../cmd/vmafx-tune/cmd/auto.go).
+**Calling path.** [ADR-3640](../adr/3640-torcul-encode-boundary.md) decides
+how VMAFx Go code reaches torcul: through a one-shot torcul job entry across
+a process boundary (a command per job or a local service per run), not a
+Rust crate linked into Go. The reverse direction is unchanged: torcul calls
+VMAFx through the Rust crate over `libvmafx.so.1` that [ADR-3382](../adr/3382-encode-service-leaves-vmafx.md)
+decision 3 asks VMAFx to ship. The first affected Go caller is
+[`cmd/vmafx-tune/cmd/auto.go`](../../cmd/vmafx-tune/cmd/auto.go); torcul
+issue 61 tracks the entry.
 
 Per-package extras:
 
 - **`pkg/tune/auto`.** [ADR-3382](../adr/3382-encode-service-leaves-vmafx.md)
   decision 2 keeps the `vmafx-tune auto` command in VMAFx. Retiring the package
-  requires both closing torcul issue 3 and showing that the command works
+  requires closing torcul issues 3 and 61 and showing that the command works
   without the package by passing its own tests in
   [`cmd/vmafx-tune/cmd/auto_test.go`](../../cmd/vmafx-tune/cmd/auto_test.go).
 - **`pkg/ffencode`:** `pkg/encoder` (Stage-1 bisect) imports `pkg/hwdevice`
