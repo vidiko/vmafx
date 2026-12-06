@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import ast
 import os
 import re
 import shutil
@@ -12,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml  # type: ignore[import-untyped]  # PyYAML ships no stubs in the hook env, as in test_clang_format_scope.py
 
@@ -41,11 +41,26 @@ PROBE_HEADER_WITH_SYM = (
     "#endif\n"
 )
 PROBE_HEADER_WITHOUT_SYM = "#ifndef VMAF_FIXTURE_PROBE_H_\n#define VMAF_FIXTURE_PROBE_H_\n#endif\n"
+SCRIPT_INPUT_VARS = (
+    "BASE_SHA",
+    "FORK_BUILD_CONFIGS",
+    "HEAD_SHA",
+    "MAX_DIFF_PATHS",
+    "MAX_PATCH_TREE_RECORDS",
+    "PATCHES_DIR",
+    "PR_BODY",
+    "PR_BODY_STDIN_FD",
+    "PR_BODY_STDIN_KIND",
+    "REPO_ROOT",
+)
+NOOP_SCRIPT = "#!/usr/bin/env bash\nexit 0\n"
 
 
 def _clean_env(**extra: str) -> dict[str, str]:
-    """Return the caller environment without GIT_* and with a fixture-only identity."""
+    """Return the caller environment without GIT_* or script inputs, with fixture identity."""
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    for name in SCRIPT_INPUT_VARS:
+        env.pop(name, None)
     env.update(
         GIT_CONFIG_GLOBAL=os.devnull,
         GIT_CONFIG_SYSTEM=os.devnull,
@@ -94,8 +109,20 @@ def _rev_parse(repo: Path, rev: str) -> str:
     return res.stdout.strip()
 
 
+def _refuse_real_checkout(name: str, value: str | Path) -> None:
+    """Raise AssertionError when an input resolves to ROOT or inside ROOT."""
+    resolved = Path(value).resolve()
+    checkout = ROOT.resolve()
+    if resolved.is_relative_to(checkout):
+        raise AssertionError(f"{name} points into real checkout {checkout}: {resolved}")
+
+
 def _run_script(script: Path, cwd: Path, *args: str, **extra: str) -> TextCommandResult:
-    """Run the surface check script with bash, the only executable allowed."""
+    """Run the surface check script with bash inside a fixture directory."""
+    _refuse_real_checkout("script", script)
+    _refuse_real_checkout("cwd", cwd)
+    if "REPO_ROOT" in extra:
+        _refuse_real_checkout("REPO_ROOT", extra["REPO_ROOT"])
     bash = _tool("bash")
     return run_command(
         [bash, str(script), *args],
@@ -264,35 +291,6 @@ class FfmpegPatchesSurfaceCheckTests(_FixtureTree, unittest.TestCase):
             res = _run_script(tmp / "scripts" / "ci" / SCRIPT.name, tmp, REPO_ROOT=str(tmp))
             self.assertNotEqual(res.returncode, 0, "Expected non-zero exit code")
             self.assertIn("patch test carries retired filter/option", res.stderr)
-
-    def test_no_script_run_uses_the_real_checkout(self) -> None:
-        """Every _run_script call has a second positional argument and never passes ROOT."""
-        min_positional_args = 2
-        tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
-        checked = 0
-        offending_lines: list[int] = []
-        for node in ast.walk(tree):
-            if not (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Name)
-                and node.func.id == "_run_script"
-            ):
-                continue
-            checked += 1
-            uses_root = (
-                len(node.args) >= min_positional_args
-                and isinstance(node.args[1], ast.Name)
-                and node.args[1].id == "ROOT"
-            )
-            if len(node.args) < min_positional_args or uses_root:
-                offending_lines.append(node.lineno)
-        offending_lines.sort()
-        self.assertGreater(checked, 0, "no _run_script calls found in test file")
-        self.assertEqual(
-            offending_lines,
-            [],
-            f"_run_script uses ROOT or <2 positional args at lines {offending_lines}",
-        )
 
 
 class SurfaceOnlyModeTests(_FixtureTree, unittest.TestCase):
@@ -1263,6 +1261,97 @@ class NulDelimitedPathListingTests(_FixtureTree, unittest.TestCase):
             err_lines = res.stderr.splitlines()
             self.assertEqual(len(err_lines), 1, res.stderr)
             self.assertIn(f"exceeds {PATCH_TREE_RECORD_CAP} tree entries", err_lines[0])
+
+
+class RealCheckoutGuardTests(_FixtureTree, unittest.TestCase):
+    """Verify _run_script refuses the real checkout and _clean_env scrubs CI inputs."""
+
+    def test_planted_cwd_is_real_checkout(self) -> None:
+        """Planted: _run_script refuses cwd=ROOT and names cwd."""
+        with tempfile.TemporaryDirectory() as td:
+            fixture_dir = Path(td)
+            fixture_script = fixture_dir / SCRIPT.name
+            fixture_script.write_text(NOOP_SCRIPT, encoding="utf-8", newline="\n")
+            with self.assertRaisesRegex(AssertionError, r"\bcwd\b"):
+                _run_script(fixture_script, ROOT, "--surface-only", REPO_ROOT=str(fixture_dir))
+
+    def test_planted_cwd_inside_real_checkout(self) -> None:
+        """Planted: _run_script refuses cwd=ROOT/'scripts' and names cwd."""
+        with tempfile.TemporaryDirectory() as td:
+            fixture_dir = Path(td)
+            fixture_script = fixture_dir / SCRIPT.name
+            fixture_script.write_text(NOOP_SCRIPT, encoding="utf-8", newline="\n")
+            with self.assertRaisesRegex(AssertionError, r"\bcwd\b"):
+                _run_script(
+                    fixture_script,
+                    ROOT / "scripts",
+                    "--surface-only",
+                    REPO_ROOT=str(fixture_dir),
+                )
+
+    def test_planted_script_in_real_checkout(self) -> None:
+        """Planted: _run_script refuses SCRIPT even when cwd and REPO_ROOT are fixtures."""
+        with tempfile.TemporaryDirectory() as td:
+            fixture_dir = Path(td)
+            with self.assertRaisesRegex(AssertionError, r"\bscript\b"):
+                _run_script(SCRIPT, fixture_dir, "--surface-only", REPO_ROOT=str(fixture_dir))
+
+    def test_planted_repo_root_is_real_checkout(self) -> None:
+        """Planted: _run_script refuses REPO_ROOT=str(ROOT) with fixture cwd and script."""
+        with tempfile.TemporaryDirectory() as td:
+            fixture_dir = Path(td)
+            fixture_script = fixture_dir / SCRIPT.name
+            fixture_script.write_text(NOOP_SCRIPT, encoding="utf-8", newline="\n")
+            with self.assertRaisesRegex(AssertionError, r"\bREPO_ROOT\b"):
+                _run_script(fixture_script, fixture_dir, "--surface-only", REPO_ROOT=str(ROOT))
+
+    def test_accepted_fixture_worktree(self) -> None:
+        """Accepted: fixture script, fixture cwd, and REPO_ROOT=str(tmp) exit 0."""
+        with tempfile.TemporaryDirectory() as td:
+            tmp = self._prepare_temp_worktree(Path(td))
+            res = _run_script(
+                tmp / "scripts" / "ci" / SCRIPT.name, tmp, REPO_ROOT=str(tmp), PR_BODY=""
+            )
+            self.assertEqual(
+                res.returncode,
+                0,
+                f"Expected exit 0 on fixture tree, got {res.returncode}.\n"
+                f"stdout:\n{res.stdout}\nstderr:\n{res.stderr}",
+            )
+
+    def test_boundary_sibling_directory_sharing_prefix(self) -> None:
+        """Boundary: a sibling directory sharing ROOT's string prefix is accepted."""
+        with tempfile.TemporaryDirectory() as td:
+            fake_root = Path(td) / "repo"
+            fake_root.mkdir()
+            sibling = Path(td) / "repo-sibling"
+            sibling.mkdir()
+            self.assertTrue(str(sibling).startswith(str(fake_root)))
+            tmp = self._prepare_temp_worktree(sibling, origin_master=False)
+            script = tmp / "scripts" / "ci" / SCRIPT.name
+            with mock.patch.object(sys.modules[__name__], "ROOT", fake_root):
+                res = _run_script(script, tmp, "--surface-only", REPO_ROOT=str(tmp))
+            self.assertEqual(res.returncode, 0, f"stdout:\n{res.stdout}\nstderr:\n{res.stderr}")
+
+    def test_planted_environment_ci_shas_scrubbed(self) -> None:
+        """Environment: ambient BASE_SHA and HEAD_SHA do not break clean-tree fixture run."""
+        ambient = {"BASE_SHA": "0" * 40, "HEAD_SHA": "f" * 40}
+        with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ, ambient):
+            tmp = self._prepare_temp_worktree(Path(td))
+            res = _run_script(
+                tmp / "scripts" / "ci" / SCRIPT.name, tmp, REPO_ROOT=str(tmp), PR_BODY=""
+            )
+            self.assertEqual(
+                res.returncode,
+                0,
+                f"Expected exit 0 under ambient BASE_SHA/HEAD_SHA, got {res.returncode}.\n"
+                f"stdout:\n{res.stdout}\nstderr:\n{res.stderr}",
+            )
+        poison = dict.fromkeys(SCRIPT_INPUT_VARS, "ambient")
+        with mock.patch.dict(os.environ, poison):
+            cleaned = _clean_env()
+        for name in SCRIPT_INPUT_VARS:
+            self.assertNotIn(name, cleaned)
 
 
 if __name__ == "__main__":
