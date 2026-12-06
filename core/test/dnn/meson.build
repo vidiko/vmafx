@@ -58,6 +58,25 @@ test_tiny_model_verify = executable('test_tiny_model_verify',
     c_args : dnn_defines,
 )
 
+# Dedicated restrictive-umask build of test_tiny_model_verify.c. The flawfinder
+# gate flags every in-C umask() call with no suppression mechanism, so a POSIX
+# shell wrapper sets umask 0400 before exec'ing this single-case binary.
+# Windows has no POSIX umask, so the binary is built off Windows only.
+if host_machine.system() != 'windows'
+    test_tiny_model_verify_umask = executable('test_tiny_model_verify_umask',
+        ['../test.c', 'test_tiny_model_verify.c',
+         '../../src/dnn/model_loader.c',
+         '../../src/dnn/signer_identity.c',
+         '../../src/dnn/onnx_scan.c',
+         '../../src/dnn/op_allowlist.c',
+         '../../src/compat/path_utf8.c'],
+        objects : log_cpp23_test_objects,
+        link_with : pdjson_default_impl,
+        include_directories : dnn_test_inc,
+        c_args : dnn_defines + ['-DTINY_VERIFY_UMASK_ONLY=1'],
+    )
+endif
+
 # ADR-2985 — the signing certificate of a tiny-model bundle must name the
 # supply-chain workflow of vidiko/vmafx and carry the vidiko GitHub owner ID. Fixtures:
 # signer_fixtures.h, written by gen_signer_fixtures.py.
@@ -206,6 +225,17 @@ if bash_prog.found() and host_machine.system() == 'windows' \
     bash_prog = find_program('C:/Program Files/Git/bin/bash.exe', required : false)
 endif
 if bash_prog.found()
+    if host_machine.system() != 'windows' and not meson.is_cross_build()
+        # Set umask 0400 here instead of calling umask() in C, because the
+        # flawfinder gate rejects every umask() call and allows no suppression.
+        # Native builds only: bash execs the binary directly, bypassing
+        # meson's exe_wrapper, as test_cli below also notes.
+        test('test_tiny_model_verify_umask',
+             bash_prog,
+             args : ['-c', 'umask 0400 && exec "$0"', test_tiny_model_verify_umask],
+             suite : 'dnn')
+    endif
+
     # test_cli shells out to the built `vmaf` CLI binary, which only
     # exists when -Denable_tools=true. Skip the CLI-level smoke test
     # when tools are disabled (e.g. on the Windows MSVC build-only

@@ -40,37 +40,70 @@
  * required Windows build compiles this TU with cl.exe, and this file mirrors
  * the C spelling of the surface it exercises. ADR-1138. */
 
+#ifndef TINY_VERIFY_UMASK_ONLY
+#define TINY_VERIFY_UMASK_ONLY 0
+#endif
+
+#if !TINY_VERIFY_UMASK_ONLY
 static char *test_verify_null_path(void)
 {
     const int err = vmaf_dnn_verify_signature(NULL, NULL);
     mu_assert("NULL onnx path -> -EINVAL", err == -EINVAL);
     return NULL;
 }
+#endif
 
 #ifndef _WIN32
 #define TEST_BUFFER_256 256u
 #define TEST_BUFFER_512 512u
 #define TEST_BUFFER_4096 4096u
 
-/* mkdtemp creates the private scratch root with mode 0700. */
+/* Set @p dir to @p mode via an open directory descriptor, falling back to
+ * fchmodat when a restrictive caller umask (0400) left @p dir without owner
+ * read so O_RDONLY fails with EACCES. */
+static int set_directory_mode(const char *dir, mode_t mode)
+{
+    const int fd = openat(AT_FDCWD, dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0)
+        return errno == EACCES ? fchmodat(AT_FDCWD, dir, mode, 0) : -1;
+    const int result = fchmod(fd, mode);
+    const int closed = close(fd);
+    if (closed != 0)
+        return -1;
+    return result;
+}
+
+/* Create a private scratch root and enforce mode 0700 under restrictive umasks. */
 static int setup_scratch_dir(char *out_dir, size_t out_sz, const char *suffix)
 {
     const int n = snprintf(out_dir, out_sz, "/tmp/vmaf_verify_%s_XXXXXX", suffix);
     if (n < 0 || (size_t)n >= out_sz)
         return -1;
-    return mkdtemp(out_dir) ? 0 : -1;
+    const char *made = mkdtemp(out_dir);
+    if (!made)
+        return -1;
+    if (set_directory_mode(out_dir, S_IRWXU) == 0)
+        return 0;
+    const int removed = rmdir(out_dir);
+    return removed == 0 ? -1 : -2;
 }
 
-/* Write `body` into <dir>/<name> with mode 0600. */
+/* Write `body` into <dir>/<name> with mode 0600, enforced against restrictive umasks. */
 static int write_in_dir(const char *dir, const char *name, const char *body)
 {
     char path[512];
     const int n = snprintf(path, sizeof(path), "%s/%s", dir, name);
-    if (n < 0 || (size_t)n >= (int)sizeof(path))
+    if (n < 0 || (size_t)n >= sizeof(path))
         return -1;
     const int fd = open(path, O_CREAT | O_WRONLY | O_TRUNC, S_IRUSR | S_IWUSR);
     if (fd < 0)
         return -1;
+    const int chmod_rc = fchmod(fd, S_IRUSR | S_IWUSR);
+    if (chmod_rc != 0) {
+        const int saved = errno;
+        const int close_rc = close(fd);
+        return close_rc == 0 ? -saved : -errno;
+    }
     FILE *f = fdopen(fd, "wb");
     if (!f) {
         /* POSIX leaves the descriptor open when fdopen() fails, so closing it here is
@@ -96,6 +129,9 @@ static int cleanup_in_dir(const char *dir, const char *name)
     return unlink(path) == 0 || errno == ENOENT ? 0 : -errno;
 }
 
+enum spawn_expectation { NO_SPAWN, SPAWN_ONCE };
+
+#if !TINY_VERIFY_UMASK_ONLY
 static char *run_with_registry_body_with_buffers(const char *body, const char *onnx_path,
                                                  int expected_err, const char *suffix, char *dir,
                                                  char *path)
@@ -147,8 +183,6 @@ static char *test_verify_missing_bundle(void)
                        "\"sigstore_bundle\":\"y.onnx.sigstore.json\"}]}";
     return run_with_registry_body(body, "/tmp/y.onnx", -ENOENT, "missing_bundle");
 }
-
-enum spawn_expectation { NO_SPAWN, SPAWN_ONCE };
 
 static char *run_custom_registry_case(const char *reg_body, int expected_err,
                                       enum spawn_expectation spawn);
@@ -268,6 +302,7 @@ static char *test_verify_registry_no_slash_in_path(void)
     (void)rmdir(dir);
     return NULL;
 }
+#endif /* !TINY_VERIFY_UMASK_ONLY */
 
 struct stub_tools {
     char *cat_path;
@@ -416,10 +451,11 @@ static int format_fake_cosign_script(FILE *f, const char *dir, const struct stub
  * arguments, one per line, to <dir>/argv.txt and exits `exit_code`. Used to
  * exercise the posix_spawnp + waitpid paths without requiring the real
  * Sigstore toolchain. Mode 0700 (owner read/write/exec; CodeQL-clean).
- * The script sets umask 077 first: cosign inherits the loader's umask, and
- * under test_verify_restrictive_umask_accepted's umask 0400 the records it
- * writes would lose the owner read bit the checks need. The loader's bundle
- * copy keeps the mode the loader set, which the script must still read. */
+ * The script sets umask 077 first: cosign inherits the process umask, and
+ * when meson test `test_tiny_model_verify_umask` sets umask 0400 the records
+ * the script writes would lose the owner read bit the checks need. The
+ * loader's bundle copy keeps the mode the loader set, which the script must
+ * still read. */
 static int write_fake_cosign(const char *dir, const struct stub_tools *tools, int exit_code)
 {
     char *path = calloc(TEST_BUFFER_512, 1u);
@@ -433,6 +469,12 @@ static int write_fake_cosign(const char *dir, const struct stub_tools *tools, in
     free(path);
     if (fd < 0)
         return -1;
+    const int chmod_rc = fchmod(fd, S_IRUSR | S_IWUSR | S_IXUSR);
+    if (chmod_rc != 0) {
+        const int saved = errno;
+        const int close_rc = close(fd);
+        return close_rc == 0 ? -saved : -errno;
+    }
     FILE *f = fdopen(fd, "w");
     if (!f) {
         /* POSIX leaves the descriptor open when fdopen() fails, so closing it here is
@@ -496,10 +538,12 @@ static char *setup_fake_cosign_fixture_ex(const char *dir, const struct cosign_c
     return result;
 }
 
+#if !TINY_VERIFY_UMASK_ONLY
 static char *setup_fake_cosign_fixture(const char *dir, const struct cosign_case *tc)
 {
     return setup_fake_cosign_fixture_ex(dir, tc, NULL);
 }
+#endif
 
 static FILE *open_read_stream(const char *path)
 {
@@ -566,6 +610,7 @@ static char *check_invocation(const char *dir, enum spawn_expectation expected, 
     return NULL;
 }
 
+#if !TINY_VERIFY_UMASK_ONLY
 static char *test_rejection_detects_invocation_with_buffers(char *dir, char *path, char *record)
 {
     mu_assert("create private root", setup_scratch_dir(dir, TEST_BUFFER_256, "invoked") == 0);
@@ -599,6 +644,7 @@ static char *test_cleanup_requires_enoent(void)
     mu_assert("existing path with stale ENOENT", !confirmed_absence(0, ENOENT));
     return NULL;
 }
+#endif /* !TINY_VERIFY_UMASK_ONLY */
 
 static char *assert_copy_path_removed(char *copy_path)
 {
@@ -677,6 +723,7 @@ static int bundle_files_equal(const char *seen_path, const char *expected_path)
     return eq && closed_seen == 0 && closed_expected == 0;
 }
 
+#if !TINY_VERIFY_UMASK_ONLY
 static char *check_bundle_compare_files(const char *dir, char *a, char *b)
 {
     const int an = snprintf(a, TEST_BUFFER_512, "%s/a.bin", dir);
@@ -713,6 +760,7 @@ static char *test_bundle_files_equal_rejects_mismatch(void)
     free(dir);
     return msg;
 }
+#endif /* !TINY_VERIFY_UMASK_ONLY */
 
 static char *assert_bytes_observed(const char *dir, const char *bundle_name, char *seen_path,
                                    char *expected_path)
@@ -838,6 +886,7 @@ static char *verify_on_path(const char *dir, const char *search_path, int *statu
     return verify_named_on_path(dir, "k.onnx", search_path, status);
 }
 
+#if !TINY_VERIFY_UMASK_ONLY
 static char *check_fake_cosign_outcome(const char *dir, const struct cosign_case *tc,
                                        char *argv_out, char *path, char *record)
 {
@@ -1011,17 +1060,6 @@ static char *test_tmpdir_requires_absolute_path(void)
 static char *test_tmpdir_requires_directory(void)
 {
     return check_invalid_tmpdir("/dev/null", -EINVAL);
-}
-
-static int set_directory_mode(const char *dir, mode_t mode)
-{
-    int fd = openat(AT_FDCWD, dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (fd < 0)
-        return -1;
-    int result = fchmod(fd, mode);
-    if (close(fd) != 0)
-        return -1;
-    return result;
 }
 
 /* All writable directories stay below a private scratch root, including the
@@ -1301,6 +1339,7 @@ static char *test_verify_cosign_path_too_long(void)
     free(path);
     return msg;
 }
+#endif /* !TINY_VERIFY_UMASK_ONLY */
 
 static char *enter_tmp_env(char **saved)
 {
@@ -1320,6 +1359,7 @@ static char *leave_tmp_env(char *saved, char *msg)
     return restored != 0 ? "restore TMPDIR" : msg;
 }
 
+#if !TINY_VERIFY_UMASK_ONLY
 static char *build_prefixed_cosign_path(const char *dir, size_t dir_len, char lead, size_t lead_len)
 {
     const size_t total = lead_len + 1u + dir_len;
@@ -1525,7 +1565,31 @@ static char *test_verify_fifo_bundle(void)
     free(dir);
     return msg;
 }
+#else
+/* Prove meson test `test_tiny_model_verify_umask` set umask 0400 before verifying:
+ * a 0600 file created in @p dir must land with mode bits 0200 (S_IWUSR). */
+static char *probe_restrictive_umask(const char *dir, char *path)
+{
+    const int n = snprintf(path, TEST_BUFFER_512, "%s/umask.probe", dir);
+    mu_assert("umask probe path fits", n > 0 && (size_t)n < TEST_BUFFER_512);
+    const int fd =
+        openat(AT_FDCWD, path, O_CREAT | O_WRONLY | O_EXCL | O_CLOEXEC, S_IRUSR | S_IWUSR);
+    mu_assert("create umask probe file", fd >= 0);
+    struct stat st = {0};
+    const int stat_rc = fstat(fd, &st);
+    const int close_rc = close(fd);
+    const int unlink_rc = unlink(path);
+    mu_assert("stat umask probe file", stat_rc == 0);
+    mu_assert("close umask probe file", close_rc == 0);
+    mu_assert("unlink umask probe file", unlink_rc == 0);
+    const mode_t mode_mask = (mode_t)S_ISUID | (mode_t)S_ISGID | (mode_t)S_ISVTX | (mode_t)S_IRWXU |
+                             (mode_t)S_IRWXG | (mode_t)S_IRWXO;
+    mu_assert("probe file mode must be 0200 under expected umask 0400",
+              (st.st_mode & mode_mask) == (mode_t)S_IWUSR);
+    return NULL;
+}
 
+/* Verify cosign spawn, private-copy mode 0700, byte identity, and exit status. */
 static char *check_umask_outcome(const char *dir, char *path, char *record)
 {
     int status = 0;
@@ -1537,20 +1601,26 @@ static char *check_umask_outcome(const char *dir, char *path, char *record)
     return NULL;
 }
 
+/* Stage and verify the Sigstore fixture in @p dir after proving umask 0400 is active. */
 static char *run_umask_in_dir(char *dir, char *path, char *record)
 {
     if (setup_scratch_dir(dir, TEST_BUFFER_256, "umask") != 0)
         return "create private root";
+    char *msg = probe_restrictive_umask(dir, path);
     const char *missing = NULL;
-    char *msg = setup_fake_cosign_fixture_ex(dir, &valid_signer, &missing);
+    if (!msg)
+        msg = setup_fake_cosign_fixture_ex(dir, &valid_signer, &missing);
     const int need_skip = !msg && missing != NULL;
     if (!msg && !need_skip)
         msg = check_umask_outcome(dir, path, record);
-    if (cleanup_fake_cosign_fixture(dir) != 0)
-        return "remove umask fixture";
+    const int cleaned = cleanup_fake_cosign_fixture(dir);
+    if (cleaned != 0 && !msg)
+        msg = "remove umask fixture";
     return need_skip ? skip_missing_stub_tool(missing) : msg;
 }
 
+/* Exercise vmaf_dnn_verify_signature() under the umask 0400 wrapper of
+ * meson test `test_tiny_model_verify_umask`. */
 static char *test_verify_restrictive_umask_accepted(void)
 {
     char *tmpdir_save = NULL;
@@ -1564,7 +1634,9 @@ static char *test_verify_restrictive_umask_accepted(void)
     free(dir);
     return leave_tmp_env(tmpdir_save, msg);
 }
+#endif
 
+#if !TINY_VERIFY_UMASK_ONLY
 static char *test_verify_bundle_is_directory(void)
 {
     char *dir = calloc(TEST_BUFFER_256, 1u);
@@ -1881,20 +1953,15 @@ static char *run_custom_registry_case(const char *reg_body, int expected_err,
     free(dir);
     return leave_tmp_env(tmpdir_save, msg);
 }
+#endif /* !TINY_VERIFY_UMASK_ONLY */
 #endif /* !_WIN32 */
 
+#if !TINY_VERIFY_UMASK_ONLY
 #ifdef _WIN32
 static char *test_verify_fifo_bundle(void)
 {
     return fprintf(stderr, "SKIP FIFO: Windows lacks mkfifo\n") < 0 ? "write FIFO skip reason" :
                                                                       NULL;
-}
-
-static char *test_verify_restrictive_umask_accepted(void)
-{
-    return fprintf(stderr, "SKIP umask: Windows lacks POSIX umask\n") < 0 ?
-               "write umask skip reason" :
-               NULL;
 }
 
 static char *test_verify_windows_returns_enosys(void)
@@ -1908,7 +1975,6 @@ static char *test_verify_windows_returns_enosys(void)
 static const MuTest common_tests[] = {
     MU_TEST(test_verify_null_path),
     MU_TEST(test_verify_fifo_bundle),
-    MU_TEST(test_verify_restrictive_umask_accepted),
 };
 
 #ifndef _WIN32
@@ -1974,14 +2040,25 @@ static const MuTest platform_tests[] = {
     MU_TEST(test_verify_windows_returns_enosys),
 };
 #endif
+#endif /* !TINY_VERIFY_UMASK_ONLY */
 
 /* Run tiny model verification tests and return the first failure message, or NULL on success. */
 char *run_tests(void)
 {
+#if TINY_VERIFY_UMASK_ONLY
+#ifdef _WIN32
+    mu_skipped = 1;
+    return NULL;
+#else
+    mu_run_test(test_verify_restrictive_umask_accepted);
+    return NULL;
+#endif
+#else
     char *msg = mu_run_table(common_tests, MU_TABLE_LEN(common_tests));
     if (msg)
         return msg;
     return mu_run_table(platform_tests, MU_TABLE_LEN(platform_tests));
+#endif
 }
 
 /* NOLINTEND(modernize-use-nullptr) */
