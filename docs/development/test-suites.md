@@ -285,7 +285,8 @@ For suites with a per-test timeout, the 900 s base cap (`--time-cap`) is multipl
 `min(4, 1 + max(load1, load5) / CPUs)`; if load is unavailable, the multiplier is 1.
 Suites without a per-test timeout retain the unscaled base cap. When the child
 environment sets `PYTEST_DISABLE_PLUGIN_AUTOLOAD`, the runner passes
-`-p pytest_timeout` ahead of `--timeout` so the plugin still loads. Where
+`-p pytest_timeout` ahead of `--timeout`, and `-p xdist.plugin` ahead of `-n`
+and `--dist`, so both plugins still load. Where
 `signal.SIGALRM` is missing (Windows), a suite whose timeout method is `signal`
 runs with `thread` instead, and the runner prints that substitution. With the
 `thread` method, pytest-timeout terminates pytest without writing JUnit results,
@@ -310,9 +311,12 @@ them and `--strict` turns that into a failure. One line per suite reports
 passed, failed and skipped counts and the duration.
 
 The registry fields it reads are `source_paths`, `install` (`python`, `locks`,
-`editable` or `venv_of`), `pytest` (`timeout`, `method`, `rewrite`) and
-`fail_on_skip`; every suite has an `install` or a `not_local` reason, which
-`suite_registry.py check` enforces. The CI jobs still spell their installs in
+`editable` or `venv_of`), `pytest` (`timeout`, `method`, `rewrite`, `workers`,
+`dist`) and `fail_on_skip`; every suite has an `install` or a `not_local`
+reason, which `suite_registry.py check` enforces. `workers` is an integer from
+1 to 16 and defaults to 1; `dist` is `load`, `loadfile` or `worksteal`, defaults
+to `loadfile`, and is used only when `workers` is above 1. Both the CI and the
+local runner read these two keys. The CI jobs still spell their installs in
 the workflow; a follow-up makes them read `install` too.
 
 ## Pre-commit hooks that run tests
