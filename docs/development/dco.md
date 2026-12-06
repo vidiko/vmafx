@@ -32,33 +32,41 @@ last block of the message, as git writes it.
 
 The `dco-sign-off-commit-msg` hook checks each message when a commit is made.
 It requires a sign-off matching the author or committer and refuses model or
-coding tool attribution. Merge commits are exempt. For a new commit use
-`git commit -s`; to repair the last commit use `git commit --amend -s --no-edit`.
+coding tool attribution. Merge commits are exempt. The hook cannot tell an
+amended merge from a normal commit and checks it. For a new commit use
+`git commit -s`; to repair the last commit or an amended merge use
+`git commit --amend -s --no-edit`.
 
 The hook reads `GIT_EDITOR`, which Git sets to `:` when no editor runs (`-m`,
 `-F`, `--no-edit`). Without an editor, every line is checked as Git stores it.
-With an editor, the sign-off is checked on the text Git keeps, which is the
-text above Git's first scissors line with `-v` or `commit.cleanup=scissors` and
-the whole text otherwise, with comment lines removed unless `commit.cleanup`
-keeps them. Attribution is checked on all text except a verbose diff suffix
-that `-v` writes (a scissors line, comment lines with the same prefix, and
-lines from `diff --git` onward that parse as Git diff output); a `diff --git`
-line directly below a scissors line or any suffix that breaks the diff grammar
-is still checked. With `-vv`, Git also writes one separator rule (the comment
-prefix, a space and 50 dashes) and one heading line between the staged and
-unstaged diffs; the hook accepts exactly one such pair, with the scissors
-line's comment prefix, and only between complete file diffs.
+With an editor, the sign-off is checked on the text Git keeps: the hook cuts at
+the first scissors line only when it sees the layout `-v` or `-vv` writes (the
+scissors line, two comment lines, and for `-vv` either a bare comment line or
+the 50-dash rule, followed by one heading line, then `diff --git`),
+`commit.verbose`, or `commit.cleanup=scissors`, and checks the whole text
+otherwise, with comment lines removed unless `commit.cleanup` keeps them.
+Attribution is checked on all text except a verbose diff suffix that `-v` or
+`-vv` writes (that scissors header with the same comment prefix and lines from
+`diff --git` onward that parse as Git diff output); any other comment sequence
+before `diff --git` or any suffix that breaks the diff grammar is still
+checked. With `-vv`, Git also writes one separator rule (the comment prefix, a
+space and 50 dashes) and one heading line between the staged and unstaged
+diffs; the hook accepts exactly one such pair, with the scissors line's comment
+prefix, and only between complete file diffs.
 Under `core.commentChar=auto`, the hook uses the comment string of Git's own
-template lines. The hook reads `commit.cleanup` from Git configuration. If you
-override it with `--cleanup=<mode>` (see `git help commit`), the hook can check
-more or less text than Git stores. For example, when you edit a message with
-`commit.cleanup=scissors` and `--cleanup=strip`, the hook can accept a sign-off
-above the scissors line even if Git keeps a later paragraph that moves the
-sign-off out of the final trailer block. The hook still checks attribution
-below a plain scissors line.
+template lines. The hook reads `commit.cleanup` and `commit.verbose` from Git
+configuration. If you override `commit.cleanup` with `--cleanup=<mode>` (see
+`git help commit`), the hook can check more or less text than Git stores. For
+example, when you edit a message with `commit.cleanup=scissors` and
+`--cleanup=strip`, the hook can accept a sign-off above the scissors line even
+if Git keeps a later paragraph that moves the sign-off out of the final trailer
+block. A hand-written copy of Git's `-v` or `-vv` layout without `-v`, `-vv`,
+`commit.verbose`, or `commit.cleanup=scissors` is likewise still cut by the
+hook while Git keeps it. The hook still checks attribution below a plain
+scissors line.
 The binding pull request range check, also run on pre-push, reads stored commit
 messages through `list_head_commit()` in `scripts/ci/check-dco.py`. It catches
-the misplaced sign-off and any forbidden attribution in the stored message.
+a misplaced sign-off or forbidden attribution in the stored message.
 
 Limits:
 
