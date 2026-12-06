@@ -27,13 +27,18 @@ from scripts.lib.safe_subprocess import (
 
 
 class ZeroReader(io.RawIOBase):
+    """Generate a fixed-length stream of zero bytes for archive fixtures."""
+
     def __init__(self, size: int) -> None:
+        """Set the number of zero bytes the fixture stream will supply."""
         self.remaining = size
 
     def readable(self) -> bool:
+        """Report that the fixture stream supports reading."""
         return True
 
     def readinto(self, buffer: Buffer) -> int:
+        """Fill a writable buffer with remaining zero bytes and return the count written."""
         view = memoryview(buffer).cast("B")
         count = min(len(view), self.remaining)
         self.remaining -= count
@@ -42,6 +47,7 @@ class ZeroReader(io.RawIOBase):
 
 
 def write_archive(path: Path, members: dict[str, bytes]) -> None:
+    """Write the given member names and byte contents to a gzip-compressed tar file."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with tarfile.open(path, "w:gz") as archive:
         for name, contents in members.items():
@@ -51,7 +57,10 @@ def write_archive(path: Path, members: dict[str, bytes]) -> None:
 
 
 class PackageChecks(unittest.TestCase):
+    """Exercise crate acceptance with temporary headers, archives, and stub tools."""
+
     def setUp(self) -> None:
+        """Prepare source and packaged headers, stub Rust tools, and a call log."""
         temporary = tempfile.TemporaryDirectory(prefix="test-rust-crate-")
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
@@ -83,6 +92,7 @@ class PackageChecks(unittest.TestCase):
         self.addCleanup(env_patcher.stop)
 
     def runner(self, command: list[str], **kwargs: Any) -> TextCommandResult:
+        """Record Rust tool calls and simulate packaging and isolated DOCS_RS builds."""
         cwd, env = kwargs["cwd"], kwargs["env"]
         self.calls.append((command, cwd, env))
         if Path(command[0]).name.split(".")[0] == "rustc" and command[1:3] == [
@@ -110,6 +120,7 @@ class PackageChecks(unittest.TestCase):
         return TextCommandResult(tuple(command), 0, stdout="", stderr="")
 
     def package_fixtures(self, package_dir: Path) -> None:
+        """Write both crate fixtures to the given directory, optionally omitting the sys header."""
         for name in check.CRATES:
             base = f"{name}-0.1.0"
             members = {f"{base}/Cargo.toml": f'[package]\nname = "{name}"\n'.encode()}
@@ -118,6 +129,7 @@ class PackageChecks(unittest.TestCase):
             write_archive(package_dir / f"{base}.crate", members)
 
     def test_packaged_docs_pass_with_stub_runner(self) -> None:
+        """Package both crates together and document them using the extracted sys dependency."""
         check.check_packages(self.root, self.runner)
         rustc_call = self.calls[0][0]
         self.assertTrue(Path(rustc_call[0]).is_absolute())
@@ -137,6 +149,7 @@ class PackageChecks(unittest.TestCase):
         self.assertIn(str(docs[0][1]), docs[1][0][-1])
 
     def test_doc_failure_is_named_and_refused(self) -> None:
+        """Reject a failed documentation build with the name of the affected crate."""
         for name in check.CRATES:
             with self.subTest(crate=name):
                 self.fail_docs = name
@@ -146,12 +159,16 @@ class PackageChecks(unittest.TestCase):
                     check.check_packages(self.root, self.runner)
 
     def test_planted_missing_packaged_header_is_refused(self) -> None:
+        """Reject the documentation build when the sys archive lacks its header."""
         self.omit_header = True
         with self.assertRaisesRegex(check.PackageError, "planted doc failure"):
             check.check_packages(self.root, self.runner)
 
     def test_package_failure_is_named_and_refused(self) -> None:
+        """Report a Cargo packaging failure with its stderr diagnostic."""
+
         def runner(command: list[str], **kwargs: Any) -> TextCommandResult:
+            """Raise a packaging failure with text stderr and delegate other commands."""
             if command[1] == "package":
                 result = TextCommandResult(
                     tuple(command), 101, stdout="", stderr="planted package failure"
@@ -163,7 +180,10 @@ class PackageChecks(unittest.TestCase):
             check.check_packages(self.root, runner)
 
     def test_command_timed_out_is_named_and_refused(self) -> None:
+        """Report a packaging timeout as a package error."""
+
         def runner(command: list[str], **kwargs: Any) -> TextCommandResult:
+            """Raise a timeout for packaging and delegate other commands."""
             if command[1] == "package":
                 raise CommandTimedOut(tuple(command), 600.0, stdout="", stderr="")
             return self.runner(command, **kwargs)
@@ -172,7 +192,10 @@ class PackageChecks(unittest.TestCase):
             check.check_packages(self.root, runner)
 
     def test_command_validation_error_is_named_and_refused(self) -> None:
+        """Preserve the validation diagnostic when refusing a packaging command."""
+
         def runner(command: list[str], **kwargs: Any) -> TextCommandResult:
+            """Reject the packaging command as invalid and delegate other commands."""
             if command[1] == "package":
                 raise CommandValidationError("invalid argument")
             return self.runner(command, **kwargs)
@@ -181,7 +204,10 @@ class PackageChecks(unittest.TestCase):
             check.check_packages(self.root, runner)
 
     def test_command_result_binary_output_is_decoded(self) -> None:
+        """Accept a successful sysroot lookup whose stdout contains bytes."""
+
         def runner(command: list[str], **kwargs: Any) -> CommandResult:
+            """Return the sysroot as bytes for rustc and delegate other commands."""
             if Path(command[0]).name.split(".")[0] == "rustc":
                 return CommandResult(
                     tuple(command), 0, stdout=str(self.root / "rust").encode(), stderr=b""
@@ -191,7 +217,10 @@ class PackageChecks(unittest.TestCase):
         check.check_packages(self.root, runner)
 
     def test_command_failed_binary_streams_are_decoded(self) -> None:
+        """Include decoded stderr in the error from a failed packaging command."""
+
         def runner(command: list[str], **kwargs: Any) -> CommandResult:
+            """Raise a packaging failure with binary stderr and delegate other commands."""
             if command[1] == "package":
                 result = CommandResult(
                     tuple(command), 101, stdout=b"", stderr=b"planted binary failure"
@@ -205,10 +234,12 @@ class PackageChecks(unittest.TestCase):
             check.check_packages(self.root, runner)
 
     def test_missing_artifact_is_refused(self) -> None:
+        """Reject a package directory with no archive for the requested crate."""
         with self.assertRaisesRegex(check.PackageError, "missing or ambiguous packaged crate"):
             check.packaged_crate(self.root, "vmafx-sys")
 
     def test_temporary_directory_inside_checkout_is_refused(self) -> None:
+        """Reject a temporary directory inside the checkout before invoking the runner."""
         with patch("tempfile.TemporaryDirectory") as temporary:
             temporary.return_value.__enter__.return_value = str(self.root / "inside")
             with self.assertRaisesRegex(check.PackageError, "outside the checkout"):
@@ -216,46 +247,55 @@ class PackageChecks(unittest.TestCase):
         self.assertEqual(self.calls, [])
 
     def sized_archive(self, size: int) -> Path:
+        """Create a file of the requested byte size and return its crate archive path."""
         archive = self.root / "vmafx-sys-0.1.0.crate"
         with archive.open("wb") as output:
             output.truncate(size)
         return archive
 
     def test_oversized_crate_is_refused(self) -> None:
+        """Reject an archive one byte above the size limit."""
         archive = self.sized_archive(check.MAX_CRATE_BYTES + 1)
         with self.assertRaisesRegex(check.PackageError, "oversized crate"):
             check.check_size(archive)
 
     def test_exactly_ten_mib_is_refused(self) -> None:
+        """Reject an archive exactly at the 10 MiB size limit."""
         archive = self.sized_archive(check.MAX_CRATE_BYTES)
         with self.assertRaisesRegex(check.PackageError, "oversized crate"):
             check.check_size(archive)
 
     def test_one_byte_below_ten_mib_is_accepted(self) -> None:
+        """Accept an archive one byte below the 10 MiB size limit."""
         check.check_size(self.sized_archive(check.MAX_CRATE_BYTES - 1))
 
     def test_synced_headers_match(self) -> None:
+        """Accept packaged headers that match their source copies."""
         check.sync_headers(self.root)
 
     def test_planted_header_drift_is_refused(self) -> None:
+        """Flag drift after the source header changes without a matching packaged update."""
         header = self.root / "core/include/libvmaf/libvmaf.h"
         header.write_bytes(b"/* changed upstream */")
         with self.assertRaisesRegex(check.PackageError, "header drift"):
             check.sync_headers(self.root)
 
     def test_missing_header_copy_is_refused(self) -> None:
+        """Flag a missing packaged header as drift."""
         header = self.root / "bindings/rust/vmafx-sys/include/libvmaf/libvmaf.h"
         header.unlink()
         with self.assertRaisesRegex(check.PackageError, "header drift"):
             check.sync_headers(self.root)
 
     def test_path_traversal_is_refused(self) -> None:
+        """Reject an archive member with parent segments that escape the crate root."""
         archive = self.root / "vmafx-sys-0.1.0.crate"
         write_archive(archive, {"vmafx-sys-0.1.0/../../escape": b"bad"})
         with self.assertRaisesRegex(check.PackageError, "unsafe crate member"):
             check.unpack_crate(archive, self.root / "extracted")
 
     def test_symlink_is_refused(self) -> None:
+        """Reject a symlink member even when its entry name is under the crate root."""
         archive = self.root / "vmafx-sys-0.1.0.crate"
         with tarfile.open(archive, "w:gz") as contents:
             member = tarfile.TarInfo("vmafx-sys-0.1.0/link")
@@ -266,6 +306,7 @@ class PackageChecks(unittest.TestCase):
             check.unpack_crate(archive, self.root / "extracted")
 
     def test_uncompressed_crate_size_exceeded_is_refused(self) -> None:
+        """Reject a compressed archive whose expanded size exceeds the unpacking limit."""
         archive = self.root / "vmafx-sys-0.1.0.crate"
         with tarfile.open(archive, "w:gz") as contents:
             limit = getattr(check, "MAX_UNCOMPRESSED_CRATE_BYTES", 64 * 1024 * 1024)
@@ -276,6 +317,7 @@ class PackageChecks(unittest.TestCase):
             check.unpack_crate(archive, self.root / "extracted")
 
     def test_too_many_crate_members_is_refused(self) -> None:
+        """Reject an archive one member over the count limit even with empty files."""
         archive = self.root / "vmafx-sys-0.1.0.crate"
         max_members = getattr(check, "MAX_CRATE_MEMBERS", 2048)
         with tarfile.open(archive, "w:gz") as contents:
@@ -287,38 +329,45 @@ class PackageChecks(unittest.TestCase):
             check.unpack_crate(archive, self.root / "extracted")
 
     def test_member_expanding_beyond_declared_size_is_refused(self) -> None:
+        """Reject a member stream that supplies more bytes than its declared size."""
         target = self.root / "extracted/file.txt"
         with self.assertRaisesRegex(check.PackageError, "member expanded beyond declared size"):
             check.extract_member(io.BytesIO(b"1234567890"), target, 5, "file.txt")
 
     def test_missing_rustc_is_refused(self) -> None:
+        """Name rustc in the error when the compiler lookup fails."""
         with patch.dict(os.environ, {}, clear=True), patch("shutil.which", return_value=None):
             with self.assertRaisesRegex(check.PackageError, "required executable not found.*rustc"):
                 check.check_packages(self.root, self.runner)
 
     def test_missing_cargo_is_refused(self) -> None:
+        """Name Cargo in the error when lookup cannot find an executable."""
         with patch.dict(os.environ, {}, clear=True), patch("shutil.which", return_value=None):
             with self.assertRaisesRegex(check.PackageError, "required executable not found.*cargo"):
                 check.resolve_cargo(Path("relative/bin"))
 
     def test_resolve_bare_compiler_override_through_path(self) -> None:
+        """Resolve a bare compiler override to the executable on PATH."""
         with patch.dict(os.environ, {"RUSTC": "rustc"}):
             resolved = check.resolve_executable("rustc")
             self.assertEqual(resolved, self.rustc.absolute())
             self.assertNotEqual(resolved, (Path.cwd() / "rustc").absolute())
 
     def test_bare_compiler_override_not_on_path_is_refused(self) -> None:
+        """Reject a bare compiler override that PATH cannot resolve."""
         with patch.dict(os.environ, {"RUSTC": "nonexistent_compiler"}):
             with self.assertRaisesRegex(check.PackageError, "required executable not found.*rustc"):
                 check.resolve_executable("rustc")
 
     def test_explicit_path_compiler_override_is_preserved(self) -> None:
+        """Preserve the absolute path supplied as the compiler override."""
         explicit = self.root / "custom/bin/rustc"
         with patch.dict(os.environ, {"RUSTC": str(explicit)}):
             resolved = check.resolve_executable("rustc")
             self.assertEqual(resolved, explicit.absolute())
 
     def test_packaged_docs_pass_without_system_rust(self) -> None:
+        """Use the fixture Rust tools for packaged docs when PATH lookup finds neither."""
         with patch(
             "shutil.which",
             side_effect=lambda x, **kw: (
