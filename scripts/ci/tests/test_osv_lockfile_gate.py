@@ -298,6 +298,31 @@ class OsvLockfileGateInProcess(unittest.TestCase):
         scan_argv = calls[-1]
         self.assertEqual(scan_argv[scan_argv.index("--config") + 1], str(custom))
 
+    def test_relative_scanner_config_resolves_from_the_caller_directory(self) -> None:
+        """Relative --scanner-config resolves against the caller's working directory."""
+        custom = self.tmp / "canary-osv-scanner.toml"
+        custom.write_text("", encoding="utf-8", newline="\n")
+        clean_payload = json.dumps(report((self.second.resolve(), [package("nox", "2026.4.10")])))
+        calls: list[list[str]] = []
+
+        def fake_run(cmd: list[str], _timeout: int) -> tuple[int, str, str]:
+            calls.append(cmd)
+            if cmd[1:] == ["--version"]:
+                return 0, f"osv-scanner version: {PINNED}\n", ""
+            return 0, clean_payload, ""
+
+        with (
+            contextlib.chdir(self.tmp),
+            mock.patch.object(self.gate, "run_scanner", side_effect=fake_run),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            status = self.gate.main(
+                ["--lock", str(self.second), "--scanner-config", "canary-osv-scanner.toml"]
+            )
+        self.assertEqual(status, 0)
+        scan_argv = calls[-1]
+        self.assertEqual(scan_argv[scan_argv.index("--config") + 1], str(custom.resolve()))
+
     def test_default_locks_are_every_manifest_output(self) -> None:
         manifest = json.loads((ROOT / "requirements/locks/manifest.json").read_text("utf-8"))
         expected = [ROOT / entry["output"] for entry in manifest["locks"]]

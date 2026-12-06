@@ -119,8 +119,10 @@ and then runs the gate twice. The first run is a canary: a lock in
 `--scanner-config`, so a scanner, database or parser change that stops
 reporting it turns the job red instead of the real run passing on nothing. The
 second run scans the manifest locks.
-`scripts/ci/test_security_workflow_contract.py` keeps that order, the pin and
-checksum check, and the required-aggregator entry.
+`scripts/ci/test_security_workflow_contract.py` keeps the step order, the pin
+and checksum check, and the job's `# required-aggregator` marker;
+`scripts/ci/check-aggregator-names.sh` keeps that name in the aggregator's
+required list.
 
 ### Moving one pin in every lock
 

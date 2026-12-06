@@ -313,7 +313,7 @@ def main(argv: list[str] | None = None) -> int:
     if not locks:
         print("osv-lockfile-gate: no lock to scan", file=sys.stderr)
         return 2
-    return scan(locks, args.scanner_config)
+    return scan(locks, args.scanner_config.resolve())
 
 
 if __name__ == "__main__":

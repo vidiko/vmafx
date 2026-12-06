@@ -2,6 +2,7 @@
 paths:
   - scripts/ci/osv-lockfile-gate.py
   - scripts/ci/tests/test_osv_lockfile_gate.py
+  - scripts/ci/test_security_workflow_contract.py
   - osv-scanner.toml
   - .github/workflows/security-scans.yml
 invariant: Fail closed on findings, missing locks/pins, bad JSON; canary keeps empty config; scanner pin from build-config.env.
