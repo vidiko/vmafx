@@ -2192,14 +2192,50 @@ def stamp_lock(
     temporary.replace(destination)
 
 
-def compile_entry(root: Path, resolved_uv: str, entry: dict[str, Any], generated: Path) -> None:
+def pins_any(lock: Path, packages: Sequence[str]) -> bool:
+    """Return whether the lock has an exact pin of one of the packages (PEP 503 names)."""
+    if not lock.is_file():
+        return False
+    wanted = {re.sub(r"[-_.]+", "-", name).lower() for name in packages}
+    for line in lock.read_text(encoding="utf-8").splitlines():
+        match = EXACT_REQUIREMENT_RE.match(line)
+        name = match[0].split("==", 1)[0].split("[", 1)[0] if match else ""
+        if name and re.sub(r"[-_.]+", "-", name).lower() in wanted:
+            return True
+    return False
+
+
+def compile_command(
+    root: Path, entry: dict[str, Any], generated: Path, upgrade: Sequence[str]
+) -> list[str]:
+    """Return the uv argv of one lock; with ``upgrade``, keep every other pin of the lock.
+
+    uv reads an existing ``-o`` file as its preferred versions, so seeding the
+    output with the current lock and naming ``--upgrade-package`` moves only
+    those packages (and what their new versions require).
+    """
+    command = ["pip", "compile", *entry["compile_args"], "-o", str(generated)]
+    if upgrade:
+        shutil.copyfile(root / entry["output"], generated)
+        for name in upgrade:
+            command += ["--upgrade-package", name]
+    return command
+
+
+def compile_entry(
+    root: Path,
+    resolved_uv: str,
+    entry: dict[str, Any],
+    generated: Path,
+    upgrade: Sequence[str] = (),
+) -> None:
     """Compile one manifest entry, preserving uv's diagnostic on failure."""
     compile_args = entry.get("compile_args")
     if not isinstance(compile_args, list) or not all(isinstance(arg, str) for arg in compile_args):
         raise ContractError(
             f"manifest lock entry {entry['output']!r} compile_args must be a list of str"
         )
-    command = ["pip", "compile", *compile_args, "-o", str(generated)]
+    command = compile_command(root, entry, generated, upgrade)
     result = _run_uv(resolved_uv, command, cwd=root)
     if result.returncode != 0:
         detail = result.stderr.strip() or result.stdout.strip()
@@ -2342,22 +2378,33 @@ def bootstrap_uv(root: Path, uv_binary: str, output: Path) -> int:
     return 0
 
 
-def write(root: Path, uv_binary: str) -> int:
-    """Regenerate all manifest lockfiles using uv and verify the updated locks."""
+def write(root: Path, uv_binary: str, upgrade: Sequence[str] = ()) -> int:
+    """Regenerate the manifest lockfiles using uv and verify the updated locks.
+
+    With ``upgrade``, only the locks that pin one of those packages are
+    regenerated, and only those packages move: the path for a transitive pin
+    with an advisory, since Renovate does not edit these locks.
+    """
     resolved_uv, manifest, actual = _generator_context(root, uv_binary)
     if actual != manifest["uv_version"]:
         raise ContractError(
             f"uv {actual} does not match reviewed generator {manifest['uv_version']}"
         )
+    written = 0
     with tempfile.TemporaryDirectory(prefix="vmafx-python-lock-") as temporary:
         temp_root = Path(temporary)
         for index, raw_entry in enumerate(manifest["locks"]):
             if not isinstance(raw_entry, dict):
                 raise ContractError("manifest lock entry is not an object")
+            if upgrade and not pins_any(root / raw_entry["output"], upgrade):
+                continue
             generated = temp_root / f"{index}.txt"
-            compile_entry(root, resolved_uv, raw_entry, generated)
+            compile_entry(root, resolved_uv, raw_entry, generated, upgrade)
             stamp_lock(root, manifest, raw_entry, generated)
             print(f"wrote {raw_entry['output']}")
+            written += 1
+    if upgrade and not written:
+        raise ContractError(f"no manifest lock pins {', '.join(upgrade)}")
     return check(root)
 
 
@@ -2386,6 +2433,13 @@ def parse_args() -> argparse.Namespace:
     bootstrap.add_argument("--output", type=Path, required=True)
     for command in (writer, bootstrap):
         command.add_argument("--uv", default=None)
+    writer.add_argument(
+        "--upgrade-package",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="regenerate only the locks that pin NAME and move only NAME (repeatable)",
+    )
     return parser.parse_args()
 
 
@@ -2397,7 +2451,7 @@ def main() -> int:
             uv_bin = args.uv or find_default_uv(root)
             if args.command == "bootstrap-uv":
                 return bootstrap_uv(root, uv_bin, args.output)
-            return write(root, uv_bin)
+            return write(root, uv_bin, args.upgrade_package)
         if args.command in ("outputs", "inputs"):
             listing = manifest_outputs(root) if args.command == "outputs" else manifest_inputs(root)
             print("\n".join(listing))

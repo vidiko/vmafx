@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright 2026 Lusoris
 # SPDX-License-Identifier: EUPL-1.2
-"""Guard the Security Scans concurrency and C/C++ extraction contracts."""
+"""Guard the Security Scans concurrency, C/C++ extraction and OSV gate contracts."""
 
 from __future__ import annotations
 
@@ -199,6 +199,29 @@ class SecurityWorkflowContractTest(unittest.TestCase):
         self.assertEqual(len(values), 1)
         actual = {purl.strip() for purl in values[0].split(",") if purl.strip()}
         self.assertEqual(actual, EXPECTED_DEPENDENCY_LICENSE_ALLOWLIST)
+
+    def test_osv_lockfile_gate_runs_pinned_and_proves_itself(self) -> None:
+        """The OSV job verifies its scanner, fails a planted lock, then gates."""
+        workflow = SECURITY_WORKFLOW.read_text(encoding="utf-8")
+        job = self._job_block(workflow, "osv-lockfiles")
+        self.assertIn("    # required-aggregator\n    name: OSV Lockfiles", job)
+        self.assertNotIn("continue-on-error", job)
+        self.assertNotIn("steps.impact.outputs", job)
+        install = job.index("- name: Install the pinned osv-scanner")
+        canary = job.index("- name: Gate fails on a planted vulnerable lock")
+        gate = job.index("- name: Python lock vulnerability gate")
+        self.assertLess(install, canary)
+        self.assertLess(canary, gate)
+        self.assertIn("OSV_SCANNER_VERSION", job[install:canary])
+        self.assertIn("OSV_SCANNER_SHA256", job[install:canary])
+        self.assertIn("| sha256sum -c -", job[install:canary])
+        canary_step = job[canary:gate]
+        self.assertIn("printf 'filelock==4.2.7\\n' > \"${RUNNER_TEMP}/", canary_step)
+        self.assertIn('if [[ "${status}" -ne 1 ]]; then', canary_step)
+        gate_step = job[gate:]
+        self.assertIn("run: python3 scripts/ci/osv-lockfile-gate.py", gate_step)
+        self.assertNotIn("--lock", gate_step)
+        self.assertNotIn("if:", job[install:])
 
 
 if __name__ == "__main__":

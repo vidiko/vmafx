@@ -8,7 +8,9 @@ triaged. Vulnerabilities in VMAFx's own code are reported through
 
 - **Python:** the dependency dashboard (issue #941, Renovate) lists OSV
   advisories against a declared dependency. It lists one entry per package that
-  declares the dependency.
+  declares the dependency. Advisories against a pin that only a hash lock
+  carries come from the Python lock gate below, in the `Security Scans`
+  workflow (`OSV Lockfiles` job) and `make osv-lockfile-gate`.
 - **Go:** the Go vulnerability database, through the govulncheck gate below,
   in the `Go CI` workflow and `make govulncheck`.
 
@@ -84,11 +86,70 @@ modules, the mail client and the helper among them, left the build
 ([ADR-1899](../adr/1899-govulncheck-symbol-gate-openvex.md)). Do not import
 the golusoris root package again; take its sub-packages.
 
+## The Python lock gate
+
+`scripts/ci/osv-lockfile-gate.py` scans every hash lock that
+`requirements/locks/manifest.json` names with osv-scanner
+(`OSV_SCANNER_VERSION` and `OSV_SCANNER_SHA256` in `build-config.env`) and the
+repository's `osv-scanner.toml`. It exists because Renovate never sees those
+pins: `renovate.json` lists `requirements/locks/*.txt` and `**/*-lock.txt` in
+`ignorePaths`, and its vulnerability alerts cover declared dependencies only.
+`filelock` 4.2.7, a pin no package declares, carried 30 advisories into nine
+locks until the master Scorecard run counted them; the gate reports each of
+those nine locks with all 30 advisory ids.
+
+| Result | Gate |
+| --- | --- |
+| no lock pins a version with a known advisory | exit 0, `OK (N locks, no known vulnerability)` |
+| a lock pins a version with an advisory | exit 1, one line per lock and package with the advisory ids |
+| osv-scanner exits with anything but 0 or 1, prints no JSON report, leaves a lock out of the report, reads no package from a lock, or reports findings that contradict its exit code | exit 2, never a pass |
+
+A scanner that is not the pinned version still runs, and the gate names it:
+`osv-scanner X runs instead of the pinned Y (build-config.env)`.
+
+Run it with `make osv-lockfile-gate`. It needs osv-scanner on `PATH` (or in
+`OSV_SCANNER`) and network access to the OSV database. `--lock <path>`
+(repeatable) scans those files instead of the manifest locks.
+
+The `OSV Lockfiles` job installs the pinned release binary, checks its SHA-256,
+and then runs the gate twice. The first run is a canary: a lock in
+`RUNNER_TEMP` that pins `filelock==4.2.7` must exit 1, so a scanner, database
+or parser change that stops reporting it turns the job red instead of the real
+run passing on nothing. The second run scans the manifest locks.
+`scripts/ci/test_security_workflow_contract.py` keeps that order, the pin and
+checksum check, and the required-aggregator entry.
+
+### Moving one pin in every lock
+
+When an advisory has a fixed release, move only that package:
+
+```bash
+python3 scripts/ci/check_python_dependency_locks.py write --upgrade-package filelock
+```
+
+`--upgrade-package` (repeatable) regenerates only the locks that pin the
+package. Each one starts from its current content and moves only that package,
+through the manifest's `compile_args` and the pinned uv (`uv_version` in the
+manifest), so the header stamp and every other pin stay as they were. A
+package that no lock pins is refused. On 2026-12-06 this command reproduced
+the `filelock` 4.3.3 bump byte for byte: the same nine locks, and
+`make python-locks-check` passes.
+
+When no fixed release exists, follow the triage above: record the statement
+under `security/vex/`, and add an `[[IgnoredVulns]]` entry with `id`,
+`ignoreUntil` and `reason` to `osv-scanner.toml`, which the gate reads, so the
+gate stops failing until the date the entry names. With osv-scanner 2.7.1
+(2026-12-06), entries for all 30 `filelock` 4.2.7 ids turn the planted lock
+from exit 1 to exit 0; entries for 29 of them leave exit 1 and the one id
+that is left.
+
 ## Checking a change locally
 
 ```bash
 python3 scripts/ci/check-torch-scope.py
 python3 -m unittest scripts/ci/tests/test_check_torch_scope.py scripts/ci/tests/test_openvex_documents.py
+make osv-lockfile-gate
+python3 -m pytest scripts/ci/tests/test_osv_lockfile_gate.py scripts/ci/tests/test_python_dependency_locks.py
 ```
 
 The check also runs as the `check-torch-scope` pre-commit hook, and the

@@ -3249,5 +3249,97 @@ class UvExecutionAndCompileArgsTests(unittest.TestCase):
         self.assertIn("cannot execute uv", str(ctx.exception))
 
 
+class UpgradePackageTests(unittest.TestCase):
+    """write --upgrade-package regenerates only the locks that pin the package."""
+
+    VERSION = "0.13.6"
+
+    def setUp(self) -> None:
+        self.checker = load_checker()
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.vulnerable = "filelock==4.2.7 \\\n    --hash=sha256:" + "0" * 64 + "\n"
+        (self.root / "a-lock.txt").write_text(self.vulnerable, encoding="utf-8")
+        (self.root / "b-lock.txt").write_text("nox==2026.4.10\n", encoding="utf-8")
+        self.manifest = {
+            "uv_version": self.VERSION,
+            "locks": [
+                {"output": "a-lock.txt", "inputs": ["a.in"], "compile_args": ["a.in"]},
+                {"output": "b-lock.txt", "inputs": ["b.in"], "compile_args": ["b.in"]},
+            ],
+        }
+        self.calls: list[tuple[list[str], str | None]] = []
+
+    def fake_uv(self, _binary: str, command: list[str], cwd: Path | None) -> Any:
+        """Record the uv argv and what the -o file held when uv started."""
+        output = Path(command[command.index("-o") + 1])
+        seeded = output.read_text(encoding="utf-8") if output.is_file() else None
+        self.calls.append((command, seeded))
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    def run_write(self, upgrade: list[str]) -> int:
+        with (
+            mock.patch.object(self.checker, "resolve_executable", return_value="uv"),
+            mock.patch.object(self.checker, "load_manifest", return_value=self.manifest),
+            mock.patch.object(self.checker, "check_uv_input_pins", return_value=[]),
+            mock.patch.object(self.checker, "uv_version", return_value=self.VERSION),
+            mock.patch.object(self.checker, "_run_uv", side_effect=self.fake_uv),
+            mock.patch.object(self.checker, "stamp_lock"),
+            mock.patch.object(self.checker, "check", return_value=0),
+            redirect_stderr(io.StringIO()),
+            mock.patch("sys.stdout", new_callable=io.StringIO),
+        ):
+            return cast(int, self.checker.write(self.root, "uv", upgrade))
+
+    def test_pins_any_matches_normalised_exact_pins_only(self) -> None:
+        lock = self.root / "names.txt"
+        cases = {
+            "FileLock==4.2.7\n": True,
+            "filelock[extra]==4.2.7\n": True,
+            "filelock-extra==1.0\n": False,
+            "    # via filelock==4.2.7\n": False,
+            "filelock>=4.2\n": False,
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                lock.write_text(text, encoding="utf-8")
+                self.assertIs(self.checker.pins_any(lock, ["filelock"]), expected)
+        lock.write_text("zope.interface==8.0\n", encoding="utf-8")
+        self.assertTrue(self.checker.pins_any(lock, ["nox", "Zope_Interface"]))
+        self.assertFalse(self.checker.pins_any(self.root / "absent.txt", ["filelock"]))
+
+    def test_upgrade_regenerates_only_the_locks_that_pin_it(self) -> None:
+        self.assertEqual(self.run_write(["filelock"]), 0)
+        self.assertEqual(len(self.calls), 1)
+        command, seeded = self.calls[0]
+        self.assertEqual(command[:3], ["pip", "compile", "a.in"])
+        self.assertEqual(command[-2:], ["--upgrade-package", "filelock"])
+        # uv keeps every other pin only when the output starts as the current lock.
+        self.assertEqual(seeded, self.vulnerable)
+
+    def test_upgrade_that_no_lock_pins_is_refused(self) -> None:
+        with self.assertRaisesRegex(self.checker.ContractError, "no manifest lock pins urllib3"):
+            self.run_write(["urllib3"])
+        self.assertEqual(self.calls, [])
+
+    def test_full_write_compiles_every_lock_from_scratch(self) -> None:
+        self.assertEqual(self.run_write([]), 0)
+        self.assertEqual([command[2] for command, _ in self.calls], ["a.in", "b.in"])
+        for command, seeded in self.calls:
+            self.assertNotIn("--upgrade-package", command)
+            self.assertIsNone(seeded)
+
+    def test_cli_passes_every_upgrade_package(self) -> None:
+        argv = ["check_python_dependency_locks.py", "--root", str(self.root), "write"]
+        argv += ["--uv", "uv", "--upgrade-package", "filelock", "--upgrade-package", "nox"]
+        with (
+            mock.patch.object(sys, "argv", argv),
+            mock.patch.object(self.checker, "write", return_value=0) as write,
+        ):
+            self.assertEqual(self.checker.main(), 0)
+        write.assert_called_once_with(self.root.resolve(), "uv", ["filelock", "nox"])
+
+
 if __name__ == "__main__":
     unittest.main()

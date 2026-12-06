@@ -1,4 +1,5 @@
-# Security scans: SAST (semgrep + CodeQL), secret scanning, dependency review.
+# Security scans: SAST (semgrep + CodeQL), secret scanning, dependency review,
+# Python lock vulnerability gate (osv-scanner).
 
 name: Security
 # Security — Semgrep / CodeQL / Gitleaks / Dependency Review.
@@ -337,6 +338,57 @@ jobs:
         with:
           sarif_file: gitleaks.sarif
           category: gitleaks
+
+  osv-lockfiles:
+    needs: tier
+    if: needs.tier.outputs.light == 'true'
+    # required-aggregator
+    name: OSV Lockfiles
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      # The hash locks of requirements/locks/manifest.json are in Renovate's
+      # ignorePaths, so this job is what catches an advisory against a
+      # transitive pin (docs/development/dependency-advisories.md).
+      - name: Install the pinned osv-scanner
+        shell: bash
+        run: |
+          version="$(sed -n 's/^OSV_SCANNER_VERSION="\(v[0-9.]*\)"$/\1/p' build-config.env)"
+          sha="$(sed -n 's/^OSV_SCANNER_SHA256="\([0-9a-f]\{64\}\)"$/\1/p' build-config.env)"
+          if [[ -z "${version}" || -z "${sha}" ]]; then
+            echo "::error::build-config.env needs OSV_SCANNER_VERSION and OSV_SCANNER_SHA256."
+            exit 1
+          fi
+          url="https://github.com/google/osv-scanner/releases/download/${version}/osv-scanner_linux_amd64"
+          mkdir -p "${RUNNER_TEMP}/osv-scanner"
+          curl -fsSL --retry 3 --retry-all-errors --max-time 300 -o "${RUNNER_TEMP}/osv-scanner/osv-scanner" "${url}"
+          echo "${sha}  ${RUNNER_TEMP}/osv-scanner/osv-scanner" | sha256sum -c -
+          chmod +x "${RUNNER_TEMP}/osv-scanner/osv-scanner"
+          echo "${RUNNER_TEMP}/osv-scanner" >> "${GITHUB_PATH}"
+      # Canary: the gate must fail on a lock that pins filelock 4.2.7, the pin
+      # that carried 30 advisories into nine locks. A scanner, database or
+      # parser change that stops reporting it turns this step red instead of
+      # the gate below passing on nothing. The lock lives in RUNNER_TEMP, never
+      # in the tree, so no scanner of the repository counts it.
+      - name: Gate fails on a planted vulnerable lock
+        shell: bash
+        run: |
+          printf 'filelock==4.2.7\n' > "${RUNNER_TEMP}/planted-requirements.txt"
+          set +e
+          python3 scripts/ci/osv-lockfile-gate.py --lock "${RUNNER_TEMP}/planted-requirements.txt"
+          status=$?
+          set -e
+          if [[ "${status}" -ne 1 ]]; then
+            echo "::error::osv-lockfile-gate exited ${status} on the planted filelock 4.2.7 lock, expected 1."
+            exit 1
+          fi
+      - name: Python lock vulnerability gate
+        run: python3 scripts/ci/osv-lockfile-gate.py
 
   dependency-review:
     needs: tier
