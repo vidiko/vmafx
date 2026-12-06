@@ -1774,6 +1774,7 @@ def main(argv: list[str]) -> int:
             "--base",
             "--head",
             "--merge-base",
+            "--pushed-ref",
             "--landed",
             "--pr-body-file",
             "--pr-body",

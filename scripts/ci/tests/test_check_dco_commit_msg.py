@@ -303,6 +303,8 @@ class CommitMessageTest(unittest.TestCase):
             ["--head", "x"],
             ["--head=x"],
             ["--merge-base=x"],
+            ["--pushed-ref", "x"],
+            ["--pushed-ref=x"],
             ["--landed"],
             ["--pr-body-file", "x"],
             ["--pr-body=x"],
