@@ -131,8 +131,12 @@ MAX_COMMIT_MESSAGE_BYTES = 70_469 * 4
 MAX_COMMIT_MESSAGE_LINES = 1_459 * 4
 # Git's scissors line; in editor mode, a verbose diff follows comment lines below it.
 SCISSORS_TAIL = b" ------------------------ >8 ------------------------"
+VERBOSE_SCISSORS_COMMENTS = 2
+VERBOSE_DOUBLE_COMMENTS = 4
+VERBOSE_DIFF_COMMENTS = (VERBOSE_SCISSORS_COMMENTS, VERBOSE_DOUBLE_COMMENTS)
+VERBOSE_COMMENT_INDEXES = (0, 1, 3)
 VERBOSE_DIFF_HEAD = b"diff --git "
-# Git's -vv rule between the staged and unstaged diffs (wt-status.c, git v2.56.1).
+# Git's -vv 50-dash separator rule before unstaged diffs (wt-status.c, git v2.56.1).
 VERBOSE_SPLIT_TAIL = b" " + b"-" * 50
 VERBOSE_SPLIT_PHASES = ("after_hunk", "after_binary", "ext_header")
 DIFF_EXTENDED_HEADERS = (
@@ -1078,7 +1082,7 @@ def check(args: argparse.Namespace) -> int:
 def message_identity(kind: str) -> tuple[str, str]:
     """Read the identity Git will use for this commit."""
     identity = run_git(["var", f"GIT_{kind}_IDENT"]).strip()
-    match = re.match(r"^(.*?)\s+<([^<>\s]+@[^<>\s]+)>\s+\d+\s+[+-]\d{4}$", identity)
+    match = re.match(r"^(.*?)\s+<([^<>]*)>\s+\d+\s+[+-]\d{4}$", identity)
     if not match:
         raise UsageError(f"git var GIT_{kind}_IDENT: unparseable identity")
     return match.group(1), match.group(2)
@@ -1128,6 +1132,21 @@ def cleanup_mode() -> str:
     return git_config_values(("commit.cleanup",)).get("commit.cleanup", "").lower()
 
 
+def commit_verbose() -> bool:
+    """Return True when Git configuration enables commit.verbose."""
+    args = ["config", "--type=bool-or-int", "--get", "commit.verbose"]
+    done = run_git_result(args)
+    if done.returncode == 1:
+        return False
+    if done.returncode != 0:
+        raise UsageError(f"git {' '.join(args)} exited {done.returncode}: {done.stderr.strip()}")
+    value = done.stdout.strip()
+    if value in ("true", "false"):
+        return value == "true"
+    # Git treats negative commit.verbose values as disabled (builtin/commit.c).
+    return int(value) > 0
+
+
 def scissors_prefix(raw: bytes, prefixes: tuple[str, ...]) -> str | None:
     """Return the comment prefix of a Git scissors line, or None when raw is not one."""
     line = raw.rstrip(b"\r\n")
@@ -1142,7 +1161,7 @@ def scissors_prefix(raw: bytes, prefixes: tuple[str, ...]) -> str | None:
 class _ScissorsBlock:
     start: int | None = None
     prefix: str = ""
-    has_comment: bool = False
+    comment_lines: int = 0
 
 
 @dataclass
@@ -1217,7 +1236,7 @@ def _step_hunk_line(line: bytes, state: _DiffState) -> bool:
         ok = state.can_noeol and 0 in (state.old_rem, state.new_rem)
         state.can_noeol = False
         return ok
-    delta = DIFF_HUNK_DELTAS.get(line[:1])
+    delta = (1, 1) if not line else DIFF_HUNK_DELTAS.get(line[:1])
     if delta is None or state.old_rem < delta[0] or state.new_rem < delta[1]:
         return False
     state.old_rem -= delta[0]
@@ -1402,6 +1421,13 @@ def _hunk_line_backed(
     return True
 
 
+def _diff_line_attributed(line: str) -> bool:
+    """Return True when any logical line in a decoded diff line triggers attribution."""
+    pieces = line.splitlines()
+    # Bounded by len(pieces) (at most MAX_COMMIT_LOG_BYTES + 1).
+    return any(line_attribution_reason(piece, "commit message") is not None for piece in pieces)
+
+
 def _diff_region_backed(
     stream: BinaryIO,
     first_pos: int,
@@ -1428,7 +1454,7 @@ def _diff_region_backed(
         # A verbose diff may show non-UTF-8 file bytes; a flagged line with a replacement
         # character never matches repository content, so the exemption fails closed.
         line = raw.removesuffix(b"\n").removesuffix(b"\r").decode("utf-8", errors="replace")
-        if line_attribution_reason(line, "commit message") is None:
+        if not _diff_line_attributed(line):
             continue
         attributed += 1
         if attributed > MAX_DIFF_ATTRIBUTION_LINES or not _hunk_line_backed(
@@ -1467,23 +1493,35 @@ def _finish_diff_or_tail(
     return data.decode("utf-8"), ""
 
 
+def _scissors_comment_matches(line: bytes, comment: bytes, seen: int) -> bool:
+    """Match comment line index seen in Git's -v or -vv scissors header."""
+    if seen in VERBOSE_COMMENT_INDEXES:
+        return line.startswith(comment)
+    if seen == VERBOSE_SCISSORS_COMMENTS:
+        return line in (comment, comment + VERBOSE_SPLIT_TAIL)
+    return False
+
+
 def _step_scissors_block(
     raw: bytes, block: _ScissorsBlock, data_len: int, prefixes: tuple[str, ...]
 ) -> int | None:
     """Update scissors-block state; return block start when raw begins a verbose diff."""
+    line = raw.removesuffix(b"\n").removesuffix(b"\r")
     if block.start is not None:
-        if block.has_comment and raw.startswith(VERBOSE_DIFF_HEAD):
+        if block.comment_lines in VERBOSE_DIFF_COMMENTS and line.startswith(VERBOSE_DIFF_HEAD):
             return block.start
-        block.has_comment = True
-        if not raw.startswith(block.prefix.encode("utf-8")):
+        comment = block.prefix.encode("utf-8")
+        if _scissors_comment_matches(line, comment, block.comment_lines):
+            block.comment_lines += 1
+        else:
             block.start = None
             block.prefix = ""
-            block.has_comment = False
+            block.comment_lines = 0
     matched = scissors_prefix(raw, prefixes)
     if matched is not None:
         block.start = data_len
         block.prefix = matched
-        block.has_comment = False
+        block.comment_lines = 0
     return None
 
 
@@ -1548,6 +1586,16 @@ def editor_signoff_text(text: str, q: str, cleanup: str, truncate: bool) -> str:
     return strip_comments(cut, q)
 
 
+def _non_editor_signoff_text(message: str) -> str:
+    """Clean non-editor sign-off text when commit.cleanup=strip drops comments."""
+    if cleanup_mode() != "strip":
+        return message
+    prefixes = comment_prefixes()
+    if len(prefixes) != 1:
+        return message
+    return strip_comments(message, prefixes[0])
+
+
 def check_message_file(path: str) -> int:
     """Check a pending commit message with Git's effective identities."""
     editor = os.environ.get("GIT_EDITOR") != ":"
@@ -1566,10 +1614,10 @@ def check_message_file(path: str) -> int:
     if editor:
         cleanup = cleanup_mode()
         q = selected_comment(text, prefixes, block_prefix)
-        truncate = bool(block_prefix) or cleanup == "scissors"
+        truncate = bool(block_prefix) or cleanup == "scissors" or commit_verbose()
         signoff_text = editor_signoff_text(text, q, cleanup, truncate)
     else:
-        signoff_text = message
+        signoff_text = _non_editor_signoff_text(message)
     stored = signoff_text.splitlines()
     subject = stored[0] if stored else ""
     commit = Commit(
