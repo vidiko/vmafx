@@ -1,7 +1,7 @@
 <!-- markdownlint-disable MD013 MD025 MD060 -->
 # ADR-3556: Trigger required checks and aggregator on merge-queue merge_group events
 
-- **Status**: Accepted (Superseded-in-part 2026-11-22 by [ADR-3610](3610-queue-fork-admission-reviewed-head.md) for queue admission of fork pull requests; 2026-12-06 by [ADR-3657](3657-merge-group-impact-route.md) for merge_group impact routing)
+- **Status**: Accepted (Superseded-in-part 2026-11-22 by [ADR-3610](3610-queue-fork-admission-reviewed-head.md) for queue admission of fork pull requests)
 - **Date**: 2026-11-16
 - **Deciders**: Project maintainer
 - **Tags**: ci, fork-local
@@ -49,3 +49,7 @@ Merge pull requests into `master` through a GitHub merge queue (the `master` rul
 - [CI overview: Merge queue](../development/ci.md#merge-queue).
 - `scripts/ci/tests/test_aggregator_event_scope.py` and `scripts/ci/tests/test_merge_group_workflow_contract.py`.
 - Source: maintainer request (paraphrased; vmafx-merge-throughput-queue-20261116, 2026-11-16, merge queue): add `merge_group` (`checks_requested` on `master`) to `required-aggregator.yml` and every workflow producing an owed `merge_group` context, exempt both Scorecard gates on `merge_group` while keeping tier `full` and existing `push` and `pull_request` behaviour, and keep publish steps on their prior events.
+
+### Status update 2026-12-06
+
+[ADR-3657](3657-merge-group-impact-route.md) supersedes the impact-plan half of Decision bullet 2 in part: `scripts/ci/plan-ci-impact.py` now plans a `merge_group` run from the group's own `base_sha..head_sha` diff and falls back to the full plan on a non-linear, missing or non-additive diff. The CI tier for `merge_group` stays `full`, and the trigger set, Scorecard exemptions and publish boundaries above are unchanged.
