@@ -3,10 +3,13 @@
 # SPDX-License-Identifier: EUPL-1.2
 """Rewrite relative Markdown link targets for docs/changelog-archive/.
 
-Fragments in ``changelog.d/`` write link targets relative to the repository root
-(or occasionally with a single ``../`` prefix). When an oversized release
-section is written under ``docs/changelog-archive/<version>.md``, relative
-targets need ``../../`` to resolve back to the repository root.
+Fragments in changelog.d/ write link targets relative to the repository root
+(or occasionally with a single ../ prefix). When an oversized release
+section is written under docs/changelog-archive/<version>.md, relative
+targets need ../../ to resolve back to the repository root.
+
+The CLI refuses any file that already carries the generated archive header
+(ARCHIVE_REWRITTEN_NOTE) and exits with status 2 without modifying files.
 """
 
 from __future__ import annotations
@@ -25,6 +28,8 @@ from check_doc_links import (
     mask_inline_code_spans,
 )
 
+ARCHIVE_REWRITTEN_NOTE = "Relative links are rewritten to resolve from this directory"
+EXIT_ALREADY_REWRITTEN = 2
 _SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 
 
@@ -88,26 +93,52 @@ def rewrite_for_archive(text: str) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     """Rewrite Markdown archive files in place and print per-file rewrite counts."""
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(
+        description=(
+            "Rewrite relative Markdown link targets for docs/changelog-archive/. "
+            "Refuses files that already carry the archive header (exit status 2)."
+        )
+    )
     parser.add_argument(
         "files",
         nargs="+",
         type=Path,
-        help="Markdown archive files to rewrite in place",
+        help=(
+            "pre-archive Markdown files to rewrite in place "
+            "(files already carrying the archive header are refused)"
+        ),
     )
     args = parser.parse_args(argv)
 
+    originals: list[tuple[Path, str]] = []
     # HISS-02: bounded by number of CLI file arguments.
     for file_path in args.files:
         try:
             with file_path.open("r", encoding="utf-8", newline="") as handle:
-                original = handle.read()
-            rewritten, count = _rewrite_with_count(original)
-            if rewritten != original:
-                file_path.write_text(rewritten, encoding="utf-8", newline="")
+                originals.append((file_path, handle.read()))
         except OSError as err:
             print(f"archive_links: {file_path}: {err}", file=sys.stderr)
             return 1
+
+    # HISS-02: bounded by len(originals).
+    for file_path, original in originals:
+        if ARCHIVE_REWRITTEN_NOTE in original:
+            print(
+                f"archive_links: {file_path}: already rewritten "
+                "(archive header present); rewrite the pre-archive body instead",
+                file=sys.stderr,
+            )
+            return EXIT_ALREADY_REWRITTEN
+
+    # HISS-02: bounded by len(originals).
+    for file_path, original in originals:
+        rewritten, count = _rewrite_with_count(original)
+        if rewritten != original:
+            try:
+                file_path.write_text(rewritten, encoding="utf-8", newline="")
+            except OSError as err:
+                print(f"archive_links: {file_path}: {err}", file=sys.stderr)
+                return 1
         print(f"{file_path}: {count} targets rewritten")
     return 0
 

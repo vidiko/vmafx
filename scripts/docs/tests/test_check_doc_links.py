@@ -231,3 +231,54 @@ def test_mask_indented_code_blocks_preserves_length_and_newlines() -> None:
         assert "[lead]" not in masked and "[cont]" not in masked and "[tab]" not in masked
         assert "    [list](docs/list.md)" in masked
         assert "    [adm](docs/adm.md)" in masked
+
+
+def test_parse_links_reference_title_and_prose_disambiguation() -> None:
+    """Ignore [label]: prose lines while keeping titled reference definitions."""
+    assert parse_links("[NOTE]: See [guide](docs/guide.md) for details.\n") == [
+        (1, "docs/guide.md")
+    ]
+    titled = '[a]: docs/a.md "T"\n' "[b]: docs/b.md 'T'\n" "[c]: docs/c.md (T)\n"
+    assert parse_links(titled) == [(1, "docs/a.md"), (2, "docs/b.md"), (3, "docs/c.md")]
+
+
+def test_parse_links_linked_image_and_plain_image() -> None:
+    """Extract both outer link and inner image targets from linked images."""
+    assert parse_links("[![icon](docs/icon.png)](docs/page.md)\n") == [
+        (1, "docs/page.md"),
+        (1, "docs/icon.png"),
+    ]
+    assert parse_links("![alt](docs/img.png)\n") == [(1, "docs/img.png")]
+
+
+def test_mask_indented_code_blocks_container_and_fence_boundaries() -> None:
+    """Check 3/4 and 7/8 column thresholds, tab stops, nested fences, and LF/CRLF invariants."""
+    lf_sample = (
+        "   [top3](docs/top3.md)\n\n"
+        "    [top4](docs/top4.md)\n\n"
+        "Prose.\n\n"
+        "- item\n"
+        "  cont\n\n"
+        "       [cont7](docs/cont7.md)\n\n"
+        "        [cont8](docs/cont8.md)\n\n"
+        "   \t   [tab7](docs/tab7.md)\n\n"
+        "   \t    [tab8](docs/tab8.md)\n\n"
+        "    ~~~md\n"
+        "    [fenced](docs/fenced.md)\n"
+        "    ~~~\n\n"
+        "    [after_fence](docs/after.md)\n"
+    )
+    # HISS-02: bounded by the two line-ending variants (LF, CRLF).
+    for sample in (lf_sample, lf_sample.replace("\n", "\r\n")):
+        masked = mask_indented_code_blocks(sample)
+        assert len(masked) == len(sample)
+        assert [c for c in masked if c in "\r\n"] == [c for c in sample if c in "\r\n"]
+        assert "[top3](docs/top3.md)" in masked
+        assert "[top4]" not in masked
+        assert "[cont7](docs/cont7.md)" in masked
+        assert "[cont8]" not in masked
+        assert "[tab7](docs/tab7.md)" in masked
+        assert "[tab8]" not in masked
+        assert "[fenced]" not in masked
+        assert "~~~" not in masked
+        assert "[after_fence](docs/after.md)" in masked

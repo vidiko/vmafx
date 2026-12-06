@@ -433,5 +433,39 @@ PYEOF_T18
 fi
 check 'rollover archive is exempt from the large-file gate, and only it' "$exempt_ok"
 
+# T19: If archive_links.rewrite_for_archive() fails during an archived cut,
+# rollover exits non-zero without writing an archive, consuming fragments, or
+# dirtying the tree (including Python bytecode caches).
+fail_arch="$scratch/archived-fail"
+fixture "$fail_arch"
+for i in $(seq 1 60); do
+  printf '%s\n' "- fixed entry $i" >"$fail_arch/changelog.d/fixed/fix$i.md"
+done
+printf '%s\n' "$link_fragment" >"$fail_arch/changelog.d/fixed/link.md"
+VMAFX_REPO_ROOT="$fail_arch" "$fail_arch/scripts/release/concat-changelog-fragments.sh" \
+  --write >/dev/null 2>&1
+cat >"$fail_arch/scripts/release/archive_links.py" <<'PYEOF_T19'
+ARCHIVE_REWRITTEN_NOTE = "Relative links are rewritten to resolve from this directory"
+
+
+def rewrite_for_archive(text: str) -> str:
+    raise RuntimeError("simulated archive_links failure")
+PYEOF_T19
+before_fail_arch="$(tree_hash "$fail_arch")"
+before_fragments="$(find "$fail_arch/changelog.d/added" "$fail_arch/changelog.d/fixed" -type f | LC_ALL=C sort)"
+rc_fail_arch=0
+VMAFX_REPO_ROOT="$fail_arch" "$fail_arch/scripts/release/rollover-changelog-fragments.sh" \
+  --version 3.2.1 --date 2026-08-02 --archive-over 20 >/dev/null 2>&1 || rc_fail_arch=$?
+after_fragments="$(find "$fail_arch/changelog.d/added" "$fail_arch/changelog.d/fixed" -type f | LC_ALL=C sort)"
+if [[ "$rc_fail_arch" -ne 0 ]] &&
+  [[ "$(tree_hash "$fail_arch")" == "$before_fail_arch" ]] &&
+  [[ ! -e "$fail_arch/docs/changelog-archive/3.2.1.md" ]] &&
+  [[ -f "$fail_arch/changelog.d/_pre_fragment_legacy.md" ]] &&
+  [[ "$after_fragments" == "$before_fragments" ]]; then
+  check 'archived rollover failure leaves tree and fragments unchanged' pass
+else
+  check 'archived rollover failure leaves tree and fragments unchanged' fail
+fi
+
 printf '\n=== Results: %d passed, %d failed ===\n' "$pass" "$fail"
 [[ "$fail" -eq 0 ]]

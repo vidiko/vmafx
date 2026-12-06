@@ -1072,6 +1072,8 @@ Relative links in the archived copy are rewritten with
 `scripts/release/archive_links.py` to resolve from `docs/changelog-archive/`,
 while the receipt's `rendered_sha256` still covers the rendered body before
 that rewrite.
+The script refuses a file that already carries the archive header, since a
+second pass would rewrite archive-relative targets again.
 The first release's archive holds the whole fragment history and is larger than
 the 1 MB `check-added-large-files` limit, so top-level Markdown files in that
 directory are exempt from it

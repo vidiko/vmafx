@@ -223,7 +223,7 @@ fi
 # per-section index behind. Nothing is discarded either way -- the archive is a
 # tracked file, and the receipt records the sha256 of the rendered body in both
 # cases.
-python3 - "$CHANGELOG" "$tmp_body" "$tmp_changelog" "$version" "$release_date" \
+python3 -B - "$CHANGELOG" "$tmp_body" "$tmp_changelog" "$version" "$release_date" \
   "$archive_path" "$REPO_ROOT" <<'PYEOF'
 import pathlib
 import re
@@ -286,7 +286,7 @@ else:
     new_lines = lines[: start + 1] + index + lines[end:]
 
     sys.path.insert(0, str(pathlib.Path(repo_root) / "scripts" / "release"))
-    from archive_links import rewrite_for_archive
+    from archive_links import ARCHIVE_REWRITTEN_NOTE, rewrite_for_archive
 
     archived_body = rewrite_for_archive(body)
     archive = pathlib.Path(repo_root) / archive_rel
@@ -295,7 +295,7 @@ else:
         f"<!-- markdownlint-disable -->\n"
         f"# Changelog archive — {version}\n\n"
         f"The complete changelog body for {version} ({date}). "
-        f"Relative links are rewritten to resolve from this directory; "
+        f"{ARCHIVE_REWRITTEN_NOTE}; "
         f"the receipt's sha256 covers the body before that rewrite.\n"
         f"[`CHANGELOG.md`](../../CHANGELOG.md) carries the per-section index.\n\n"
         f"---\n\n{archived_body}",

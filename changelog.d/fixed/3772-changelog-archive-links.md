@@ -7,3 +7,6 @@
   the existing [1.0.0-rc.1](docs/changelog-archive/1.0.0-rc.1.md) and
   [1.0.0-rc.3](docs/changelog-archive/1.0.0-rc.3.md) archives are rewritten to
   match ([release guide](docs/development/release.md)).
+  Running `archive_links.py` from the command line refuses a file that already
+  carries the archive header so archive-relative targets are not rewritten a
+  second time.

@@ -13,7 +13,12 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from scripts.lib.safe_subprocess import run as run_command
-from scripts.release.archive_links import main, rewrite_for_archive
+from scripts.release.archive_links import (
+    ARCHIVE_REWRITTEN_NOTE,
+    EXIT_ALREADY_REWRITTEN,
+    main,
+    rewrite_for_archive,
+)
 
 
 def test_positive_root_and_single_parent_inline_links() -> None:
@@ -214,3 +219,105 @@ def test_boundary_three_space_indent_and_caret_labels() -> None:
         rewrite_for_archive("[^]: x\n[a^b]: docs/a.md\n")
         == "[^]: ../../x\n[a^b]: ../../docs/a.md\n"
     )
+
+
+def test_r1_reference_prose_and_titled_definitions() -> None:
+    """Skip [label]: prose lines while rewriting titled reference definitions."""
+    assert (
+        rewrite_for_archive("[NOTE]: See [guide](docs/guide.md) for details.\n")
+        == "[NOTE]: See [guide](../../docs/guide.md) for details.\n"
+    )
+    assert rewrite_for_archive('[foo]: docs/foo.md "T"\n') == '[foo]: ../../docs/foo.md "T"\n'
+    assert rewrite_for_archive("[foo]: docs/foo.md 'T'\n") == "[foo]: ../../docs/foo.md 'T'\n"
+    assert rewrite_for_archive("[foo]: docs/foo.md (T)\n") == "[foo]: ../../docs/foo.md (T)\n"
+    assert rewrite_for_archive("[foo]: [bar](docs/bar.md)\n") == "[foo]: ../../[bar](docs/bar.md)\n"
+
+
+def test_r2_container_continuations_and_closing() -> None:
+    """Keep container context across continuations and close on unindented blocks."""
+    bold_list = "- **Title.** line 1\n  line 2\n\n    continuation [x](docs/x.md)\n"
+    assert (
+        rewrite_for_archive(bold_list)
+        == "- **Title.** line 1\n  line 2\n\n    continuation [x](../../docs/x.md)\n"
+    )
+    plain_list = "- item\n  more text\n\n    see [x](docs/x.md)\n"
+    assert (
+        rewrite_for_archive(plain_list) == "- item\n  more text\n\n    see [x](../../docs/x.md)\n"
+    )
+    footnote = "[^n]: para 1\n\n    para 2 [x](docs/x.md)\n"
+    assert rewrite_for_archive(footnote) == "[^n]: para 1\n\n    para 2 [x](../../docs/x.md)\n"
+    lazy_list = "- item\nlazy line\n\n    see [x](docs/x.md)\n"
+    assert rewrite_for_archive(lazy_list) == "- item\nlazy line\n\n    see [x](../../docs/x.md)\n"
+    closed_by_prose = "- item\n\nProse.\n\n    [code](docs/c.md)\n"
+    assert rewrite_for_archive(closed_by_prose) == closed_by_prose
+    closed_by_heading = "- item\n\n### Section\n\n    [code](docs/c.md)\n"
+    assert rewrite_for_archive(closed_by_heading) == closed_by_heading
+
+
+def test_r3_nested_fences_and_eight_space_code_in_containers() -> None:
+    """Mask nested fences and 8-column code in containers while rewriting 7-space prose."""
+    tilde_fence = "- item\n\n    ~~~md\n    [ex](docs/ex.md)\n    ~~~\n"
+    assert rewrite_for_archive(tilde_fence) == tilde_fence
+    backtick_fence = "- item\n\n    ```md\n    [ex](docs/ex.md)\n    ```\n"
+    assert rewrite_for_archive(backtick_fence) == backtick_fence
+    unclosed_fence = "- item\n\n    ~~~md\n    [ex](docs/ex.md)\n"
+    assert rewrite_for_archive(unclosed_fence) == unclosed_fence
+    eight_space = "- item\n\n        [code](docs/c.md)\n"
+    assert rewrite_for_archive(eight_space) == eight_space
+    seven_space = "- item\n\n       [seven](docs/s.md)\n"
+    assert rewrite_for_archive(seven_space) == "- item\n\n       [seven](../../docs/s.md)\n"
+
+
+def test_r4_linked_images_and_plain_images() -> None:
+    """Rewrite both outer link and inner image targets in linked and standalone images."""
+    assert (
+        rewrite_for_archive("[![icon](docs/icon.png)](docs/page.md)\n")
+        == "[![icon](../../docs/icon.png)](../../docs/page.md)\n"
+    )
+    assert rewrite_for_archive("![alt](docs/img.png)\n") == "![alt](../../docs/img.png)\n"
+
+
+def test_r5_cli_refuses_already_rewritten_and_handles_multi_or_zero(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Refuse already-rewritten archives atomically; support multiple and zero-change files."""
+    rewritable = tmp_path / "fresh.md"
+    rewritable_bytes = b"[a](docs/a.md)\n"
+    rewritable.write_bytes(rewritable_bytes)
+    already = tmp_path / "1.0.0-rc.1.md"
+    already_bytes = (
+        f"# Archive\n\n{ARCHIVE_REWRITTEN_NOTE}.\n\n---\n\n"
+        "[r](../development/release.md) [s](1.0.0-rc.1.md)\n"
+    ).encode("utf-8")
+    already.write_bytes(already_bytes)
+    rc = main([str(rewritable), str(already)])
+    out, err = capsys.readouterr()
+    assert rc == EXIT_ALREADY_REWRITTEN
+    assert out == ""
+    assert str(already) in err
+    assert "already rewritten (archive header present); rewrite the pre-archive body instead" in err
+    assert rewritable.read_bytes() == rewritable_bytes
+    assert already.read_bytes() == already_bytes
+
+    second = tmp_path / "second.md"
+    second.write_bytes(b"[b](docs/b.md) [c](../docs/c.md)\n")
+    rc_multi = main([str(rewritable), str(second)])
+    out_multi, err_multi = capsys.readouterr()
+    assert rc_multi == 0
+    assert err_multi == ""
+    assert out_multi.splitlines() == [
+        f"{rewritable}: 1 targets rewritten",
+        f"{second}: 2 targets rewritten",
+    ]
+    assert rewritable.read_text(encoding="utf-8") == "[a](../../docs/a.md)\n"
+    assert second.read_text(encoding="utf-8") == "[b](../../docs/b.md) [c](../../docs/c.md)\n"
+
+    unchanged = tmp_path / "unchanged.md"
+    unchanged_bytes = b"Plain text and [ext](https://example.org).\r\n"
+    unchanged.write_bytes(unchanged_bytes)
+    rc_zero = main([str(unchanged)])
+    out_zero, err_zero = capsys.readouterr()
+    assert rc_zero == 0
+    assert err_zero == ""
+    assert out_zero.splitlines() == [f"{unchanged}: 0 targets rewritten"]
+    assert unchanged.read_bytes() == unchanged_bytes
