@@ -128,8 +128,7 @@ Build from an **ARM64 Native Tools Command Prompt**, or after running
 
 ```bat
 cd <vmaf-repo-root>
-set CFLAGS=/experimental:c11atomics
-set CXXFLAGS=/experimental:c11atomics
+rem Meson adds /experimental:c11atomics to every cl.exe build (core/meson.build)
 meson setup build core --buildtype release ^
   --prefix %CD%\install ^
   --default-library=static ^
@@ -140,8 +139,10 @@ ninja -C build install
 python scripts\ci\run_meson_test.py -- -C build --suite fast
 ```
 
-`/experimental:c11atomics` is required on every MSVC build: libvmaf uses C11
-atomics, and MSVC's `<stdatomic.h>` refuses them without it.
+`/experimental:c11atomics` is required on every cl.exe build: libvmaf uses C11
+atomics, and MSVC's `<stdatomic.h>` refuses them without it. Meson adds the
+flag to every cl.exe build itself (`core/meson.build`), so it does not need
+setting here.
 
 To confirm the toolset:
 
@@ -219,8 +220,6 @@ builds it whenever a change reaches the C library or the patches
    without zimg, and PQ inputs then fail to score.
 
     ```bat
-    set CFLAGS=/experimental:c11atomics
-    set CXXFLAGS=/experimental:c11atomics
     meson setup core core\build --buildtype release ^
       --prefix %CD%\install --default-library=static -Dc_std=none ^
       -Denable_cuda=false -Denable_sycl=false
