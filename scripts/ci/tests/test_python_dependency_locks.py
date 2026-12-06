@@ -15,7 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from contextlib import redirect_stderr
 from pathlib import Path, PureWindowsPath
 from typing import Any, cast
@@ -3247,6 +3247,228 @@ class UvExecutionAndCompileArgsTests(unittest.TestCase):
             with self.assertRaises(self.checker.ContractError) as ctx:
                 self.checker._run_uv("uv", ["--version"])
         self.assertIn("cannot execute uv", str(ctx.exception))
+
+
+class UpgradePackageTests(unittest.TestCase):
+    """write --upgrade-package regenerates only the locks that pin the package."""
+
+    VERSION = "0.13.6"
+
+    def setUp(self) -> None:
+        self.checker = load_checker()
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.vulnerable = "filelock==4.2.7 \\\n    --hash=sha256:" + "0" * 64 + "\n"
+        (self.root / "a-lock.txt").write_text(self.vulnerable, encoding="utf-8")
+        (self.root / "b-lock.txt").write_text("nox==2026.4.10\n", encoding="utf-8")
+        self.manifest = {
+            "uv_version": self.VERSION,
+            "locks": [
+                {"output": "a-lock.txt", "inputs": ["a.in"], "compile_args": ["a.in"]},
+                {"output": "b-lock.txt", "inputs": ["b.in"], "compile_args": ["b.in"]},
+            ],
+        }
+        self.calls: list[tuple[list[str], str | None]] = []
+
+    def fake_uv(self, _binary: str, command: list[str], cwd: Path | None) -> Any:
+        """Record the uv argv and what the -o file held when uv started."""
+        output = Path(command[command.index("-o") + 1])
+        seeded = output.read_text(encoding="utf-8") if output.is_file() else None
+        self.calls.append((command, seeded))
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    def run_write(self, upgrade: list[str]) -> int:
+        with (
+            mock.patch.object(self.checker, "resolve_executable", return_value="uv"),
+            mock.patch.object(self.checker, "load_manifest", return_value=self.manifest),
+            mock.patch.object(self.checker, "check_uv_input_pins", return_value=[]),
+            mock.patch.object(self.checker, "uv_version", return_value=self.VERSION),
+            mock.patch.object(self.checker, "_run_uv", side_effect=self.fake_uv),
+            mock.patch.object(self.checker, "render_stamped_lock", return_value=b"# stamped\n"),
+            mock.patch.object(self.checker, "check", return_value=0),
+            redirect_stderr(io.StringIO()),
+            mock.patch("sys.stdout", new_callable=io.StringIO),
+        ):
+            return cast(int, self.checker.write(self.root, "uv", upgrade))
+
+    def test_pins_any_matches_normalised_exact_pins_only(self) -> None:
+        lock = self.root / "names.txt"
+        cases = {
+            "FileLock==4.2.7\n": True,
+            "filelock[extra]==4.2.7\n": True,
+            "    filelock==4.2.7\n": True,
+            "\tFileLock[extra]==4.2.7\n": True,
+            "filelock-extra==1.0\n": False,
+            "    # via filelock==4.2.7\n": False,
+            "filelock>=4.2\n": False,
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                lock.write_text(text, encoding="utf-8", newline="\n")
+                self.assertIs(self.checker.pins_any(lock, ["filelock"]), expected)
+        lock.write_text("zope.interface==8.0\n", encoding="utf-8", newline="\n")
+        self.assertTrue(self.checker.pins_any(lock, ["nox", "Zope_Interface"]))
+        self.assertFalse(self.checker.pins_any(self.root / "absent.txt", ["filelock"]))
+
+    def test_pins_any_matches_indented_pin_for_upgrade_selection(self) -> None:
+        """Indented exact pins match pins_any() just as lock validation accepts them."""
+        (self.root / "a-lock.txt").write_text(
+            "  " + self.vulnerable,
+            encoding="utf-8",
+            newline="\n",
+        )
+        self.assertTrue(self.checker.pins_any(self.root / "a-lock.txt", ["filelock"]))
+        self.assertEqual(self.run_write(["filelock"]), 0)
+        self.assertEqual(len(self.calls), 1)
+
+    def test_upgrade_regenerates_only_the_locks_that_pin_it(self) -> None:
+        self.assertEqual(self.run_write(["filelock"]), 0)
+        self.assertEqual(len(self.calls), 1)
+        command, seeded = self.calls[0]
+        self.assertEqual(command[:3], ["pip", "compile", "a.in"])
+        self.assertEqual(command[-2:], ["--upgrade-package", "filelock"])
+        # uv keeps every other pin only when the output starts as the current lock.
+        self.assertEqual(seeded, self.vulnerable)
+
+    def test_upgrade_of_names_pinned_in_different_locks_compiles_both(self) -> None:
+        """Upgrading two packages pinned in separate locks seeds and compiles both."""
+        self.assertEqual(self.run_write(["filelock", "nox"]), 0)
+        self.assertEqual([command[2] for command, _ in self.calls], ["a.in", "b.in"])
+        expected_tail = ["--upgrade-package", "filelock", "--upgrade-package", "nox"]
+        for command, _ in self.calls:
+            self.assertEqual(command[-4:], expected_tail)
+        self.assertEqual(self.calls[0][1], self.vulnerable)
+        self.assertEqual(self.calls[1][1], "nox==2026.4.10\n")
+
+    def test_upgrade_that_no_lock_pins_is_refused(self) -> None:
+        with self.assertRaisesRegex(self.checker.ContractError, "no manifest lock pins urllib3"):
+            self.run_write(["urllib3"])
+        self.assertEqual(self.calls, [])
+
+    def test_upgrade_with_one_unpinned_name_is_refused_before_compile(self) -> None:
+        """An unpinned package alongside a pinned one fails before uv runs."""
+        with self.assertRaisesRegex(self.checker.ContractError, "no manifest lock pins typo"):
+            self.run_write(["filelock", "typo"])
+        self.assertEqual(self.calls, [])
+
+    def test_full_write_compiles_every_lock_from_scratch(self) -> None:
+        self.assertEqual(self.run_write([]), 0)
+        self.assertEqual([command[2] for command, _ in self.calls], ["a.in", "b.in"])
+        for command, seeded in self.calls:
+            self.assertNotIn("--upgrade-package", command)
+            self.assertIsNone(seeded)
+
+    def test_cli_passes_every_upgrade_package(self) -> None:
+        argv = ["check_python_dependency_locks.py", "--root", str(self.root), "write"]
+        argv += ["--uv", "uv", "--upgrade-package", "filelock", "--upgrade-package", "nox"]
+        with (
+            mock.patch.object(sys, "argv", argv),
+            mock.patch.object(self.checker, "write", return_value=0) as write,
+        ):
+            self.assertEqual(self.checker.main(), 0)
+        write.assert_called_once_with(self.root.resolve(), "uv", ["filelock", "nox"])
+
+    def _seed_real_locks(self) -> tuple[Path, Path, str, str]:
+        """Populate a.in, b.in and hashed initial contents for both locks."""
+        (self.root / "a.in").write_text("filelock\n", encoding="utf-8", newline="\n")
+        (self.root / "b.in").write_text("nox\n", encoding="utf-8", newline="\n")
+        lock_a = self.root / "a-lock.txt"
+        lock_b = self.root / "b-lock.txt"
+        initial_a = "filelock==4.2.7 --hash=sha256:" + "0" * 64 + "\n"
+        initial_b = "nox==2026.4.10 --hash=sha256:" + "2" * 64 + "\n"
+        lock_a.write_text(initial_a, encoding="utf-8", newline="\n")
+        lock_b.write_text(initial_b, encoding="utf-8", newline="\n")
+        return lock_a, lock_b, initial_a, initial_b
+
+    def _write_with_compile(self, compile_fn: Any) -> int:
+        """Run write() with the real stamper/installer and a custom compile_entry."""
+        with (
+            mock.patch.object(self.checker, "resolve_executable", return_value="uv"),
+            mock.patch.object(self.checker, "load_manifest", return_value=self.manifest),
+            mock.patch.object(self.checker, "check_uv_input_pins", return_value=[]),
+            mock.patch.object(self.checker, "uv_version", return_value=self.VERSION),
+            mock.patch.object(self.checker, "compile_entry", side_effect=compile_fn),
+        ):
+            return cast(int, self.checker.write(self.root, "uv"))
+
+    def test_write_leaves_earlier_locks_unchanged_when_later_compile_fails(self) -> None:
+        """A compile failure on the second lock leaves the first lock's bytes untouched."""
+        lock_a, lock_b, _, _ = self._seed_real_locks()
+        original_a = lock_a.read_bytes()
+        original_b = lock_b.read_bytes()
+
+        def compile_first_then_fail(
+            _root: Path,
+            _uv: str,
+            entry: dict[str, Any],
+            generated: Path,
+            _upgrade: Sequence[str] = (),
+        ) -> None:
+            if entry["output"] == "a-lock.txt":
+                generated.write_text(
+                    "filelock==4.3.3 --hash=sha256:" + "1" * 64 + "\n",
+                    encoding="utf-8",
+                    newline="\n",
+                )
+                return
+            raise self.checker.ContractError("uv failed for b-lock.txt: boom")
+
+        with self.assertRaisesRegex(
+            self.checker.ContractError,
+            r"^uv failed for b-lock\.txt: boom$",
+        ):
+            self._write_with_compile(compile_first_then_fail)
+
+        self.assertEqual(lock_a.read_bytes(), original_a)
+        self.assertEqual(lock_b.read_bytes(), original_b)
+        self.assertEqual(list(self.root.glob("*.tmp")), [])
+
+    def test_write_aborts_and_cleans_staged_files_on_concurrent_lock_change(self) -> None:
+        """Rewriting a destination mid-run raises ContractError and removes every .tmp file."""
+        concurrent = b"# concurrent writer\n"
+        for mutated_name in ("a-lock.txt", "b-lock.txt"):
+            with self.subTest(mutated=mutated_name):
+                lock_a, lock_b, initial_a, initial_b = self._seed_real_locks()
+
+                def compile_and_clobber(
+                    _root: Path,
+                    _uv: str,
+                    entry: dict[str, Any],
+                    generated: Path,
+                    _upgrade: Sequence[str] = (),
+                    target_name: str = mutated_name,
+                ) -> None:
+                    pin = "filelock==4.3.3" if entry["output"] == "a-lock.txt" else "nox==2026.5.1"
+                    generated.write_text(
+                        f"{pin} --hash=sha256:" + "9" * 64 + "\n",
+                        encoding="utf-8",
+                        newline="\n",
+                    )
+                    if entry["output"] == "b-lock.txt":
+                        (self.root / target_name).write_bytes(concurrent)
+
+                with mock.patch.object(tempfile, "mkstemp", wraps=tempfile.mkstemp) as mkstemp_spy:
+                    with self.assertRaisesRegex(
+                        self.checker.ContractError,
+                        rf"^{re.escape(mutated_name)}: changed while regenerating; rerun write$",
+                    ):
+                        self._write_with_compile(compile_and_clobber)
+
+                self.assertEqual(mkstemp_spy.call_count, 2)
+                for call, expected_prefix in zip(
+                    mkstemp_spy.call_args_list,
+                    ("a-lock.txt.", "b-lock.txt."),
+                    strict=True,
+                ):
+                    self.assertEqual(call.kwargs["dir"], self.root)
+                    self.assertEqual(call.kwargs["prefix"], expected_prefix)
+                    self.assertEqual(call.kwargs["suffix"], ".tmp")
+                self.assertEqual((self.root / mutated_name).read_bytes(), concurrent)
+                other = lock_b if mutated_name == "a-lock.txt" else lock_a
+                other_text = initial_b if mutated_name == "a-lock.txt" else initial_a
+                self.assertEqual(other.read_bytes(), other_text.encode("utf-8"))
+                self.assertEqual(list(self.root.glob("*.tmp")), [])
 
 
 if __name__ == "__main__":
