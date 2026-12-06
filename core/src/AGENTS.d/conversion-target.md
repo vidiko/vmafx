@@ -6,18 +6,37 @@ paths:
   - core/src/conversion_policy.h
   - core/src/read_json_model.c
   - core/src/read_json_model.cpp
-invariant: Convert to model's conversion_target on host; input colour lives on context.
+invariant: Convert on host unless the frame already matches conversion_target; a matching device frame is scored in place.
 ---
 <!-- markdownlint-disable MD013 -->
 # Model conversion target and input colorimetry
 
+## Device frames already at the target
+
+- A frame whose pixel format, bit depth, size and colour equal the model's
+  `conversion_target` is scored in place. On the VMAFx frame API this includes
+  a CUDA or SYCL device frame submitted through `vmafx_submit()`: the engine
+  never reads it on the host and never copies it there. A device frame that
+  needs a conversion is refused with `-ENOTSUP`; convert it before submitting,
+  or submit host frames.
+- The legacy `vmaf_read_pictures_sycl()` zero-copy entry point carries no
+  per-frame colour and refuses every model with a `conversion_target`, even
+  when the imported format would match. Use the VMAFx frame API for an
+  in-place target-coloured device frame.
+- `vmafx_frame_pool_create()` keeps `VmafxFrameDesc.color` on every frame it
+  allocates, CPU or device (CUDA/SYCL). An imported device frame carries no
+  colour of its own and takes `vmafx_context_set_default_color()`.
+- `test_vmafx_frame_input_cuda` proves both: a target-coloured CUDA pool frame
+  submits, a source-coloured CUDA pool frame is refused without a host copy.
+
 ## `conversion_target` (Netflix/vmaf `1ddf81607`, `a6c0ba6d5`; ADR-2093)
 
 - `vmaf_read_pictures()` calls `vmaf_conversion_state_convert()` first, before
-  validation and before any device translation. Zimg reads host planes, so
-  device picture returns `-ENOTSUP`; do not move call behind CUDA
-  translation. failed conversion releases both pictures (ADR-1431); upstream
-  leaves them to caller.
+  validation and before any device translation. Zimg reads host planes, so a
+  device picture that needs a conversion returns `-ENOTSUP`; one that already
+  matches the target passes through (see above). Do not move the call behind
+  CUDA translation. failed conversion releases both pictures (ADR-1431);
+  upstream leaves them to caller.
 - source colour of each input is `VmafConversionState::ref_color` /
   `dist_color`, set by `vmaf_set_input_colorimetry()`. `VmafPicture` has no
   colour (ADR-1822): never read `pic->color`, never add member. policy

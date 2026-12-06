@@ -5765,6 +5765,22 @@ test('test_gpu_picture_pool', test_gpu_picture_pool,
 test('test_cuda_pic_preallocation', test_cuda_pic_preallocation,
     suite : ['fast', 'gpu'],
     is_parallel : false)
+
+# ADR-2093/2094: a device pool frame keeps the colour of its VmafxFrameDesc.
+# A pool whose colour is the model's conversion_target is scored in place; a
+# pool that would need a conversion is refused instead of copied to the host.
+test_vmafx_frame_input_cuda = executable('test_vmafx_frame_input_cuda',
+    ['test.c', 'test_vmafx_frame_input_cuda.c'],
+    include_directories : [libvmaf_inc, test_inc, include_directories('../src')],
+    link_with : vmafx_static_link,
+    c_args : vmafx_cuda_test_args,
+    dependencies : [math_lib, pthread_dependency, thread_lib, cuda_dependency],
+    kwargs : test_link_kwargs,
+)
+test('test_vmafx_frame_input_cuda', test_vmafx_frame_input_cuda,
+    suite : ['gpu', 'cuda'],
+    is_parallel : false,
+    timeout : 300)
 test('test_cuda_drain_batch', test_cuda_drain_batch, suite : ['fast'])
 
 # Error-path unwinds of the CUDA runtime (ADR-0982, restored after #504:
