@@ -457,8 +457,9 @@ VMAF_EXPORT const char *vmaf_dnn_session_attached_ep(VmafDnnSession *sess);
  *         registry or bundle exceeds 1 MiB, -EIO / -ENOMEM when the registry
  *         or bundle cannot be read or allocated, -ENAMETOOLONG when a
  *         derived path including its terminator exceeds `PATH_MAX` or PATH
- *         exceeds the cosign search limit, another negative errno
- *         when its private copy cannot be written, -ENOSYS on
+ *         exceeds the cosign search limit, another negative errno from
+ *         `openat`, `mkdtemp`, `write`, `posix_spawnp`, `waitpid`, `unlink` or
+ *         `rmdir` when the verifier cannot prepare or run cosign, -ENOSYS on
  *         Windows (the supply-chain workflow runs on Linux/macOS only),
  *         -EINVAL on a NULL @p onnx_path, a mismatched bundle name, a bundle
  *         that is a symlink, a registry or bundle that is not a regular file,

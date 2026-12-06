@@ -1293,9 +1293,20 @@ static int write_exact_file(const char *path, const char *buf, size_t len)
         openat(AT_FDCWD, path, O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC, S_IRUSR | S_IWUSR);
     if (fd < 0)
         return -1;
-    const ssize_t wrote = write(fd, buf, len);
+    int failed = 0;
+    size_t done = 0u;
+    while (done < len) {
+        const ssize_t wrote = write(fd, buf + done, len - done);
+        if (wrote < 0 && errno == EINTR)
+            continue;
+        if (wrote <= 0) {
+            failed = 1;
+            break;
+        }
+        done += (size_t)wrote;
+    }
     const int closed = close(fd);
-    if (wrote < 0 || (size_t)wrote != len || closed != 0)
+    if (failed || done != len || closed != 0)
         return -1;
     return 0;
 }
@@ -1379,6 +1390,13 @@ static char *test_verify_registry_over_cap_rejected(void)
                       "\"onnx\":\"k.onnx\",\"sha256\":\"00\"}]}";
     return run_padded_fixture("registry.json", reg, VMAF_DNN_SIGNATURE_JSON_MAX + 1u, NO_SPAWN,
                               -EFBIG);
+}
+
+static char *test_verify_registry_at_cap_accepted(void)
+{
+    const char *reg = "{\"models\":[{\"id\":\"k\",\"sigstore_bundle\":\"k.onnx.sigstore.json\","
+                      "\"onnx\":\"k.onnx\",\"sha256\":\"00\"}]}";
+    return run_padded_fixture("registry.json", reg, VMAF_DNN_SIGNATURE_JSON_MAX, SPAWN_ONCE, 0);
 }
 
 static char *test_verify_rejects_mismatched_bundle_name(void)
@@ -1505,6 +1523,7 @@ static const MuTest platform_tests[] = {
     MU_TEST(test_verify_bundle_over_cap_rejected),
     MU_TEST(test_verify_bundle_at_cap_accepted),
     MU_TEST(test_verify_registry_over_cap_rejected),
+    MU_TEST(test_verify_registry_at_cap_accepted),
     MU_TEST(test_verify_malformed_onnx_no_colon),
     MU_TEST(test_verify_malformed_onnx_no_open_quote),
     MU_TEST(test_verify_malformed_onnx_no_close_quote),
