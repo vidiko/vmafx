@@ -129,6 +129,8 @@ pub fn build_vendored(
     })
 }
 
+/// Use the supplied file check to locate the packaged header under the manifest directory.
+/// Return the include directory alone, or an error naming the missing header.
 fn find_docs_rs_paths(
     manifest: &Path,
     is_file: impl Fn(&Path) -> bool,
@@ -148,6 +150,8 @@ fn find_docs_rs_paths(
     })
 }
 
+/// Use the supplied checks to find the first prefix with both header and library.
+/// Return dynamic link paths or an error listing the searched prefixes.
 fn find_system_paths(
     prefixes: &[PathBuf],
     is_file: impl Fn(&Path) -> bool,

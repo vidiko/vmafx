@@ -37,10 +37,11 @@ func init() {
 	C.vmafx_go_pin_c_locale()
 }
 
-// ABI version of the VMAFx definition this binding was generated from.
-const ABIVersionMajor uint32 = 0
-const ABIVersionMinor uint32 = 1
-const ABIVersionPatch uint32 = 14
+// BindingABIVersion returns the ABI version of the VMAFx definition this binding
+// was generated from; ABIVersion returns the ABI version of the loaded library.
+func BindingABIVersion() (major, minor, patch uint32) {
+	return 0, 1, 14
+}
 
 // VmafxLogLevel values.
 const LogLevelNone uint32 = 0

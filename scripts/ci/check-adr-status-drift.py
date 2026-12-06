@@ -21,8 +21,11 @@ reason naming the missing part, and an expiry date. The check fails on
 
   * a drifted ADR without an exception,
   * an exception past its expiry date (valid through the date itself),
-  * an exception that no longer matches a drifted ADR (stale; delete it), and
-  * a malformed or duplicate entry.
+  * an exception that no longer matches a drifted ADR (stale; delete it),
+  * a malformed or duplicate entry, and
+  * a shallow clone: its history stops at the cut, so an implementing commit
+    below it cannot be read, and a drifted ADR would pass and a live exception
+    would read as stale. The check refuses it by name instead.
 
 Exit 0 only when none of those hold.
 """
@@ -33,13 +36,21 @@ import argparse
 import json
 import os
 import re
-import shutil
-import subprocess
 import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from scripts.lib.safe_subprocess import (  # noqa: E402
+    CommandFailed,
+    CommandOutputLimitExceeded,
+    CommandTimedOut,
+    CommandValidationError,
+)
+from scripts.lib.safe_subprocess import run as run_command  # noqa: E402
+
 RULE = "proposed-with-implementing-commit"
 EXCEPTIONS_FILE = ROOT / "scripts" / "ci" / "adr-status-exceptions.json"
 IMPLEMENTING = {"feat", "fix", "perf", "refactor", "build", "ci", "test"}
@@ -48,6 +59,9 @@ SUBJECT_TYPE_RE = re.compile(r"^(\w+)(?:\([^)]*\))?!?:")
 CITE_RE = re.compile(r"ADR-0*(\d+)\b")
 STATUS_SCAN_LINES = 15
 GIT_TIMEOUT_S = 120
+# One subject line per commit of the whole history (0.6 MB on 2026-12-03).
+GIT_MAX_OUTPUT_BYTES = 32 * 1_048_576
+GIT_DIAGNOSTIC_LIMIT = 2_000
 # A hook or a worktree exports these; they would point `git -C <repo>` at another repository.
 FOREIGN_GIT_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR")
 
@@ -66,22 +80,75 @@ def proposed_adrs(adr_dir: Path) -> dict[int, Path]:
     return found
 
 
+class ShallowHistoryError(RuntimeError):
+    """The clone's history is cut, so commits below the cut cannot be read."""
+
+
+class GitOperationError(RuntimeError):
+    """A Git operation failed while gathering repository history."""
+
+
+def git_diagnostic(stderr: str | bytes | None) -> str:
+    """Return a bounded, single-line Git diagnostic."""
+    detail = (stderr or "")[:GIT_DIAGNOSTIC_LIMIT]
+    if isinstance(detail, bytes):
+        detail = detail.decode("utf-8", errors="replace")
+    return " ".join(detail.split()) or "no diagnostic"
+
+
+def run_git(repo: Path, *args: str) -> str:
+    """Return UTF-8 output on success and preserve Git failure diagnostics."""
+    env = {k: v for k, v in os.environ.items() if k not in FOREIGN_GIT_ENV}
+    operation = f"git {' '.join(args)}"
+    try:
+        result = run_command(
+            ["git", "-C", str(repo), *args],
+            allowed_executables=("git",),
+            env=env,
+            capture_output=True,
+            check=True,
+            timeout_seconds=GIT_TIMEOUT_S,
+            max_output_bytes=GIT_MAX_OUTPUT_BYTES,
+        )
+    except CommandFailed as exc:
+        status = exc.result.returncode
+        raise GitOperationError(
+            f"{operation} failed (exit {status}): {git_diagnostic(exc.result.stderr)}"
+        ) from exc
+    except CommandTimedOut as exc:
+        raise GitOperationError(
+            f"{operation} timed out after {exc.timeout_seconds:g}s: {git_diagnostic(exc.stderr)}"
+        ) from exc
+    except CommandOutputLimitExceeded as exc:
+        raise GitOperationError(
+            f"{operation} exceeded {exc.max_output_bytes} captured bytes: {git_diagnostic(exc.stderr)}"
+        ) from exc
+    except (CommandValidationError, OSError, UnicodeError) as exc:
+        raise GitOperationError(f"{operation} failed: {git_diagnostic(str(exc))}") from exc
+    try:
+        return result.stdout.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise GitOperationError(f"{operation} returned non-UTF-8 output: {exc}") from exc
+
+
+def require_full_history(repo: Path) -> None:
+    """Raise ShallowHistoryError unless git reports the history of repo as complete."""
+    answer = run_git(repo, "rev-parse", "--is-shallow-repository").strip()
+    if answer != "false":
+        raise ShallowHistoryError(
+            f"{repo} is a shallow clone (git rev-parse --is-shallow-repository: {answer}): "
+            "commits below its cut cannot be read, so drifted ADRs and stale exceptions "
+            "cannot be told apart; fetch the full history (git fetch --unshallow) and run "
+            "the check again"
+        )
+
+
 def implementing_citations(
     repo: Path, ref: str, cutoff: datetime
 ) -> dict[int, list[tuple[str, str]]]:
     """Map ADR number to (short sha, subject) of old implementing commits citing it."""
-    git = shutil.which("git")
-    if git is None:
-        raise RuntimeError("git is not on PATH")
-    env = {k: v for k, v in os.environ.items() if k not in FOREIGN_GIT_ENV}
-    out = subprocess.run(  # noqa: S603 - fixed argv; ref comes from the operator's own command line
-        [git, "-C", str(repo), "log", ref, "--format=%h%x01%ct%x01%s"],
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=GIT_TIMEOUT_S,
-        env=env,
-    ).stdout
+    require_full_history(repo)
+    out = run_git(repo, "log", ref, "--encoding=UTF-8", "--format=%h%x01%ct%x01%s")
     cites: dict[int, list[tuple[str, str]]] = {}
     for row in out.splitlines():
         sha, stamp, subject = row.split("\x01", 2)
@@ -171,7 +238,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--today", type=date.fromisoformat, default=None, help="YYYY-MM-DD")
     args = parser.parse_args(argv)
     today = args.today or datetime.now(timezone.utc).date()
-    problems, rows = evaluate(args.repo, args.ref, args.min_age_days, args.exceptions, today)
+    try:
+        problems, rows = evaluate(args.repo, args.ref, args.min_age_days, args.exceptions, today)
+    except (ShallowHistoryError, GitOperationError) as exc:
+        print(f"check-adr-status-drift: ERROR: {exc}")
+        return 1
     for message in problems:
         print(f"check-adr-status-drift: {message}")
     print(

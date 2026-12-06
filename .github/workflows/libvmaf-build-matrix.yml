@@ -911,6 +911,10 @@ jobs:
         with:
           python-version: '3.14.10'
 
+      - name: Test Windows job-object process containment
+        if: steps.leg.outputs.run == 'true'
+        run: python -m unittest -v scripts.lib.test_safe_subprocess.ProcessTreeContainmentTests scripts.lib.test_safe_subprocess.WindowsJobObjectTests scripts.lib.test_safe_subprocess.WindowsSpawnContainmentTests scripts.lib.test_safe_subprocess.WindowsTreeTerminationTests scripts.lib.test_safe_subprocess.WindowsProcessProbeTests
+
       - name: Install meson and ninja
         if: steps.leg.outputs.run == 'true'
         run: python -m pip install --require-hashes -r requirements/locks/build.txt

@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import importlib.util
 import json
@@ -13,11 +14,13 @@ import posixpath
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from functools import partial
 from pathlib import Path
 from unittest import mock
@@ -2199,6 +2202,14 @@ class FailClosedCIContract(unittest.TestCase):
         self.assertIn("depends = py314", coverage)
         self.assertNotRegex(coverage, r"(?m)^\s*coverage (?:report|xml|html) .*\s-i(?:\s|$)")
 
+    def test_ort_cache_key_tracks_pin_catalog(self) -> None:
+        """Require a 40-hex commit pin on actions/cache and pin-catalog hash in key."""
+        workflow = (WORKFLOWS / "tests-and-quality-gates.yml").read_text(encoding="utf-8")
+        step = workflow_step(workflow_job(workflow, "coverage"), "Cache ONNX Runtime package")
+        cache = yaml.safe_load(step)[0]
+        self.assertRegex(cache["uses"], r"^actions/cache@[0-9a-f]{40}$")
+        self.assertIn("${{ hashFiles('scripts/ci/ort-nuget-pins.json') }}", cache["with"]["key"])
+
     def test_cpu_coverage_records_and_reasserts_pytest_failure(self) -> None:
         workflow = (WORKFLOWS / "tests-and-quality-gates.yml").read_text(encoding="utf-8")
         self.assertNotRegex(workflow, r"(?m)^    if: false\s*$")
@@ -2467,6 +2478,30 @@ class FailClosedCIContract(unittest.TestCase):
                 )
 
 
+def _drop_sigint(signum: int, frame: types.FrameType | None) -> None:
+    """Drop SIGINT in the test process; unlike SIG_IGN, a caught handler resets on execve."""
+    del signum, frame
+
+
+@contextlib.contextmanager
+def child_default_sigint() -> Generator[None, None, None]:
+    """Let child shells trap SIGINT even when the test process started with SIGINT ignored.
+
+    Background jobs of non-interactive shells inherit SIG_IGN across execve, whereas a caught
+    handler resets to SIG_DFL on execve so bash can install its INT trap. When the entry
+    disposition is SIG_IGN, installing _drop_sigint keeps the test process dropping SIGINT
+    while the child gets the default disposition.
+    """
+    if signal.getsignal(signal.SIGINT) is not signal.SIG_IGN:
+        yield
+        return
+    try:
+        signal.signal(signal.SIGINT, _drop_sigint)
+        yield
+    finally:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+
 class InstallStepContract(unittest.TestCase):
     """Keep LLVM installs off a single network source and MSYS2 inherit steps out of paccache."""
 
@@ -2577,7 +2612,7 @@ class InstallStepContract(unittest.TestCase):
         archive_install: int = 0,
         source: str | None = None,
         corrupt: bool = False,
-        signal: str = "",
+        fake_signal: str = "",
         source_files: bool = True,
     ) -> tuple[int, str, list[str]]:
         """Execute only controlled stub tools and the real checksum utility."""
@@ -2602,31 +2637,46 @@ class InstallStepContract(unittest.TestCase):
             if source is not None:
                 argv.append(source)
             # Tracked installer, isolated PATH, controlled stubs; no network or package changes.
-            result = subprocess.run(  # noqa: S603  # nosec B603
-                argv,
-                env={
-                    "PATH": directory,
-                    "CALLS": str(calls),
-                    "STUBS": directory,
-                    "APT_SOURCES_DIR": str(sources),
-                    "FAKE_APT_CACHE": str(apt_cache),
-                    "FAKE_WGET": str(wget),
-                    "FAKE_MISSING": missing,
-                    "FAKE_ARCHIVE_INSTALL": str(archive_install),
-                    "FAKE_PAYLOAD": "corrupt\n" if corrupt else payload,
-                    "FAKE_SIGNAL": signal,
-                },
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=10,
-            )
+            with child_default_sigint():
+                result = subprocess.run(  # noqa: S603  # nosec B603
+                    argv,
+                    env={
+                        "PATH": directory,
+                        "CALLS": str(calls),
+                        "STUBS": directory,
+                        "APT_SOURCES_DIR": str(sources),
+                        "FAKE_APT_CACHE": str(apt_cache),
+                        "FAKE_WGET": str(wget),
+                        "FAKE_MISSING": missing,
+                        "FAKE_ARCHIVE_INSTALL": str(archive_install),
+                        "FAKE_PAYLOAD": "corrupt\n" if corrupt else payload,
+                        "FAKE_SIGNAL": fake_signal,
+                    },
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=10,
+                )
             recorded = calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
             recorded = [line.replace(directory, "<stubs>") for line in recorded]
         return result.returncode, result.stdout + result.stderr, recorded
 
     def installer(self) -> str:
         return (ROOT / "scripts/ci/install-llvm.sh").read_text(encoding="utf-8")
+
+    def test_installer_fixture_keeps_lf_with_windows_default(self) -> None:
+        write_text = Path.write_text
+
+        def windows_write(
+            path: Path, data: str, *, encoding: str, newline: str | None = None
+        ) -> int:
+            if path.name == "install-llvm.sh" and newline is None:
+                newline = "\r\n"
+            return write_text(path, data, encoding=encoding, newline=newline)
+
+        with mock.patch.object(Path, "write_text", windows_write):
+            status, output, _ = self.run_installer("printf %s ok\n")
+        self.assertEqual((status, output), (0, "ok"))
 
     def test_runner_sources_removed_before_refresh_in_both_modes(self) -> None:
         for source in ("--source=archive-first", "--source=apt.llvm.org"):
@@ -2749,10 +2799,11 @@ class InstallStepContract(unittest.TestCase):
         self.assertIn("rm -f <stubs>/installer", calls)
 
     def test_cleanup_after_fetch_failure_and_signals(self) -> None:
-        for signal, expected in (("INT", 130), ("TERM", 143)):
-            with self.subTest(signal=signal):
+        """Remove the temporary installer on failed fetch or INT and TERM signals."""
+        for fake_signal, expected in (("INT", 130), ("TERM", 143)):
+            with self.subTest(signal=fake_signal):
                 status, _, calls = self.run_installer(
-                    self.installer(), apt_cache=100, signal=signal
+                    self.installer(), apt_cache=100, fake_signal=fake_signal
                 )
                 self.assertEqual(status, expected)
                 self.assertIn("rm -f <stubs>/installer", calls)
@@ -2760,6 +2811,25 @@ class InstallStepContract(unittest.TestCase):
         status, _, calls = self.run_installer(self.installer(), apt_cache=100, wget=8)
         self.assertEqual(status, 8)
         self.assertIn("rm -f <stubs>/installer", calls)
+
+    def test_signal_cleanup_when_started_with_sigint_ignored(self) -> None:
+        """A background job of a non-interactive shell starts with SIGINT ignored."""
+        previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
+        self.addCleanup(signal.signal, signal.SIGINT, previous)
+        self.test_cleanup_after_fetch_failure_and_signals()
+        self.assertIs(signal.getsignal(signal.SIGINT), signal.SIG_IGN)
+
+    def test_child_default_sigint_keeps_the_test_process_ignoring_sigint(self) -> None:
+        """A SIGINT that reaches the test process inside the block is dropped, not raised."""
+        previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
+        self.addCleanup(signal.signal, signal.SIGINT, previous)
+        try:
+            with child_default_sigint():
+                self.assertIsNot(signal.getsignal(signal.SIGINT), signal.SIG_IGN)
+                signal.raise_signal(signal.SIGINT)
+        except KeyboardInterrupt:
+            self.fail("SIGINT raised KeyboardInterrupt while the test process ignored it")
+        self.assertIs(signal.getsignal(signal.SIGINT), signal.SIG_IGN)
 
     def test_explicit_llvm_org_source_bypasses_archive(self) -> None:
         status, _, calls = self.run_installer(self.installer(), source="--source=apt.llvm.org")

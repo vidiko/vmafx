@@ -165,12 +165,66 @@ static char *test_mkdirp_normalize_double_slash(void)
     return NULL;
 }
 
+#ifdef _WIN32
+/* With the cwd at X:\, the old walk resolves X: to the root, where mkdir
+ * fails with EACCES. This reproduces issue 3724 on Windows even when the
+ * original cwd and the temp directory share a drive. */
+static char *drive_root_cwd_case(char *parent, char *saved_cwd, char *path)
+{
+    mu_assert("mkdtemp must succeed", MKDTEMP(parent, MAX_PATH) != NULL);
+
+    const char drive = parent[0];
+    const int has_drive_letter = (drive >= 'A' && drive <= 'Z') || (drive >= 'a' && drive <= 'z');
+    mu_assert("temp directory must have a drive letter", has_drive_letter && parent[1] == ':');
+
+    mu_assert("_getcwd must save the current directory", _getcwd(saved_cwd, MAX_PATH) != NULL);
+
+    const char root[] = {drive, ':', '\\', '\0'};
+    const int chdir_rc = _chdir(root);
+    const int n = snprintf(path, MAX_PATH, "%s\\leaf", parent);
+    const int path_fits = n >= 0 && (size_t)n < MAX_PATH;
+    const int rc = chdir_rc == 0 && path_fits ? mkdirp(path, 0770) : -1;
+    const int restore_rc = _chdir(saved_cwd);
+
+    mu_assert("_chdir must switch to the temp drive root", chdir_rc == 0);
+    mu_assert("_chdir must restore the current directory", restore_rc == 0);
+    mu_assert("leaf path must fit in the buffer", path_fits);
+    mu_assert("mkdirp of an absolute path must succeed with the cwd at its drive root", rc == 0);
+
+    struct stat st;
+    const int rc_stat = stat(path, &st);
+    mu_assert("mkdirp must actually create the directory", rc_stat == 0 && S_ISDIR(st.st_mode));
+
+    const int remove_leaf_rc = _rmdir(path);
+    const int remove_parent_rc = _rmdir(parent);
+    mu_assert("test directories must be removed", remove_leaf_rc == 0 && remove_parent_rc == 0);
+    return NULL;
+}
+
+static char *test_mkdirp_from_drive_root_cwd(void)
+{
+    char *parent = (char *)malloc(MAX_PATH);
+    char *saved_cwd = (char *)malloc(MAX_PATH);
+    char *path = (char *)malloc(MAX_PATH);
+    char *message = "test buffers must be allocated";
+    if (parent != NULL && saved_cwd != NULL && path != NULL)
+        message = drive_root_cwd_case(parent, saved_cwd, path);
+    free(path);
+    free(saved_cwd);
+    free(parent);
+    return message;
+}
+#endif
+
 char *run_tests(void)
 {
     mu_run_test(test_mkdirp_null_path);
     mu_run_test(test_mkdirp_single_level);
     mu_run_test(test_mkdirp_idempotent_eexist);
     mu_run_test(test_mkdirp_normalize_double_slash);
+#ifdef _WIN32
+    mu_run_test(test_mkdirp_from_drive_root_cwd);
+#endif
     return NULL;
 }
 

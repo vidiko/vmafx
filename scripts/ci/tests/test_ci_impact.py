@@ -700,6 +700,10 @@ class MsvcLegRouting(unittest.TestCase):
                 self.assertTrue(plan.selectors[self.SELECTOR])
                 self.assertTrue(plan.selectors[self.SYCL_ZIP_SELECTOR])
 
+    def test_safe_subprocess_tests_select_the_msvc_leg(self) -> None:
+        plan = _plan_for(["scripts/lib/test_safe_subprocess.py"])
+        self.assertTrue(plan.selectors[self.SELECTOR])
+
     def test_docs_only_change_leaves_both_sycl_legs_off(self) -> None:
         plan = _plan_for(["docs/index.md"])
         self.assertFalse(plan.selectors[self.SELECTOR])

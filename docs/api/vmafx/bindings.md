@@ -376,6 +376,31 @@ export CGO_LDFLAGS="-L/path/to/build/src -lvmafx"
 export LD_LIBRARY_PATH="/path/to/build/src"
 ```
 
+### Checking the ABI version
+
+`vmafx.BindingABIVersion()` returns the ABI version of the `core/api/vmafx.toml`
+the binding was generated from, and `vmafx.ABIVersion()` returns the ABI version
+of the loaded `libvmafx.so.1`. The check mirrors the C one in
+[Versioning and the ABI](versioning.md#checking-the-abi-version):
+
+```go
+major, minor, patch := vmafx.ABIVersion()
+wantMajor, wantMinor, wantPatch := vmafx.BindingABIVersion()
+if major != wantMajor || minor < wantMinor {
+    log.Fatalf("incompatible VMAFx ABI: loaded %d.%d.%d, generated for %d.%d.%d",
+        major, minor, patch, wantMajor, wantMinor, wantPatch)
+}
+```
+
+The binding version is a function, not constants, because the Go API
+compatibility gate (`tools/apicompat/gate/main.go`) counts a changed constant
+value as an incompatible change: with constants, every ABI version bump would
+be a Go API break. Earlier versions of the package exported the constants
+`ABIVersionMajor`, `ABIVersionMinor` and `ABIVersionPatch`; replace them with
+the three results of `BindingABIVersion()`, in the same order.
+[ADR-3651](../../adr/3651-go-binding-abi-version-func.md) records the decision
+and the alternatives.
+
 ### Scoring
 
 Create a `Context` with `vmafx.New(config)` (or `vmafx.New(nil)` for defaults)

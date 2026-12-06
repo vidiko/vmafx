@@ -36,8 +36,10 @@ MAX_TEXT_BYTES = 8 * 1_048_576
 BINARY_SAMPLE_BYTES = 8192
 
 
-EXPIRY = dt.date(2026, 11, 30)
-ENTRY = dt.date(2026, 11, 20)
+# MEL category C (10 days). First entered 2026-11-20, renewed on 2026-12-01;
+# revisit when the vidiko image tags publish.
+EXPIRY = dt.date(2026, 12, 11)
+ENTRY = dt.date(2026, 12, 1)
 INLINE_MARKER = "old-org-" "ok"
 
 
@@ -95,20 +97,14 @@ EXCEPTIONS = (
     ),
     ExceptionRule(
         (
-            ".github/workflows/e2e-k8s.yml",
             ".github/workflows/helm-chart.yml",
             "api/vmafx-platform.toml",
             "deploy/helm/vmafx/AGENTS.md",
             "deploy/helm/vmafx/templates/NOTES.txt",
             "deploy/helm/vmafx/values.yaml",
-            "docker/Dockerfile.e2e-driver",
             "docs/development/k8s-deployment.md",
-            "docs/k8s/integration-tests.md",
-            "scripts/ci/test_e2e_runtime_contract.py",
             "scripts/ci/tests/test_helm_controller_auth.py",
             "scripts/ci/tests/test_helm_controller_workload.py",
-            "test/e2e/controller-ha/driver.yaml",
-            "test/e2e/kind-cluster.sh",
         ),
         "k8s and chart image references switch in the follow-up PR once vidiko image tags exist",
         match_pattern=GHCR_REF,
@@ -122,6 +118,7 @@ EXCEPTIONS = (
         ),
         match_pattern=GHCR_REF,
         expiry=dt.date(2027, 3, 20),
+        entry=dt.date(2026, 11, 20),
         mel="D",
     ),
     ExceptionRule(
@@ -172,20 +169,7 @@ EXCEPTIONS = (
     ),
 )
 MARKER_RULE = ExceptionRule(
-    (
-        ".codex/rules.md",
-        ".cursor/rules/hiss-invariants.mdc",
-        ".gemini/GEMINI.md",
-        ".github/copilot-instructions.md",
-        ".windsurfrules",
-        "AGENTS.md",
-        "AGENTS.readonly.md",
-        "CLAUDE.md",
-        "docs/api/pelorus-interop.md",
-        "docs/state.md",
-        "scripts/ci/check-issue-reference-provenance.py",
-        "scripts/ci/tests/test_issue_reference_provenance.py",
-    ),
+    ("docs/api/pelorus-interop.md",),
     INLINE_MARKER,
     expiry=EXPIRY,
     entry=ENTRY,

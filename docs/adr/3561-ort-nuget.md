@@ -78,3 +78,46 @@ Replace `1.30.0` with the version to measure.
 - [Installer](../../scripts/ci/ort_nuget_install.py),
   [pins](../../scripts/ci/ort-nuget-pins.json), and
   [guard](../../scripts/ci/check_ort_tarball_pins.py).
+
+### Status update 2026-11-28
+
+Workflow files checked by `scripts/ci/check_ort_tarball_pins.py` are read with
+a YAML parser: step boundaries, the step `env:` mapping and the `run:` script
+come from the parsed document, and a file that does not parse is refused.
+Dynamic `ORT_VERSION` and NuGet package variables bind only from the step's
+own `env:` key. A step whose `run:` script names an ONNX Runtime marker or
+`ORT_VERSION` must use a literal block (`run: |`) or a one-line plain scalar,
+must run under bash, must keep every shell line closed (after joining
+backslash continuations, no open quote, backtick, `$(` or `${`, and no
+heredoc), and must spell each marker as one shell word. Inside such a step a
+`#` comment boundary is trusted only when the text before it on that line
+holds no quote, backtick, `$` or backslash, and never on a continued line.
+Container helper calls no longer accept the `[ORT_VERSION=<literal>]` prefix
+listed under Consequences. Download lines and ONNX Runtime marker checks
+percent-decode up to three rounds (refusing text that still changes), always
+reject direct ONNX Runtime package names even alongside unrelated NuGet URLs,
+and refuse NuGet paths with `.` or `..` segments or malformed static package
+identifiers. Workflow files holding an ONNX Runtime marker after decoding
+refuse any YAML anchor, alias, or `<<` merge key in the bounded event stream
+and require each `run` scalar to start on its own `run:` key line. ONNX Runtime
+workflow steps may not use flow-style step mappings or flow-style `steps`
+sequences, and step binding resolution refuses any slice that does not parse to
+a single step matching the enclosing step's start line.
+
+### Status update 2026-11-29
+
+The guard refuses workflow YAML nested deeper than 64 levels before the parser
+composes it, and reports a parser recursion error as the same finding instead
+of a traceback. NuGet path rules (dot segments, package identifiers) apply only
+to URLs whose host, after any userinfo and before any port, is `nuget.org` or
+one of its subdomains; the same text in another host's path is not a NuGet
+download. The NuGet and ONNX Runtime download checks read each line with
+quotes and backslashes removed, as Bash quote removal joins a word, so a quoted
+or escaped character inside an address no longer hides it, in workflow and
+container files alike. A one-line plain `run:` value is scanned as the YAML
+parser returns it, so a YAML comment after the value is not part of the script
+and an `ORT_VERSION` named in it is not a binding site; the `#` comment
+boundary rule above applies to `run: |` lines. The shell of an
+ONNX Runtime step is the step's `shell`, else the job's `defaults.run.shell`,
+else the workflow's; the step is refused when that shell is not `bash` or when
+a `defaults`, `run` or `shell` key on that path repeats.

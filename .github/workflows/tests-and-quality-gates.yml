@@ -604,10 +604,10 @@ jobs:
     # required-aggregator
     name: Tooling Tests
     runs-on: ubuntu-26.04
-    # docs/development/ci.md (ADR-3367) adds the step caps (20 min) to 1.25 x the
+    # docs/development/ci.md (ADR-3367) adds the step caps (30 min) to 1.25 x the
     # longest healthy run of the uncapped steps (34.3 min in run 45516254253).
-    # 20 + 1.25 x 34.3 = 62.9 min, rounded up to 63. Pytest still limits each test to 300 s.
-    timeout-minutes: 63
+    # 30 + 1.25 x 34.3 = 72.9 min, rounded up to 73. Pytest still limits each test to 300 s.
+    timeout-minutes: 73
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -644,9 +644,22 @@ jobs:
         with:
           path: ${{ runner.temp }}/apt-archives
           key: apt-${{ runner.os }}-${{ runner.arch }}-tooling-tests-${{ hashFiles('.github/apt/tooling-tests.txt') }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        timeout-minutes: 5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Install the pinned lefthook
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          . ./build-config.env
+          GOBIN="${RUNNER_TEMP}/lh" go install "github.com/evilmartians/lefthook/v2@${LEFTHOOK_VERSION:?}"
+          echo "${RUNNER_TEMP}/lh" >> "${GITHUB_PATH}"
       - name: Run the tooling suite
         env:
           VMAFX_CLANG_FORMAT: clang-format
+          VMAFX_REQUIRE_LEFTHOOK: "1"
         run: python scripts/ci/suite_registry.py run tooling
 
   # ===== Python package suites (ADR-1528) =====
