@@ -80,6 +80,21 @@ constexpr char kPathSep = '/';
 }
 #endif
 
+[[nodiscard]] static bool path_is_directory(const std::string &path) noexcept
+{
+    VmafPathInfo info{};
+#ifdef _WIN32
+    /* _wstat64("C:") fails because the drive-relative form has no unique
+     * directory entry; stat the rooted form instead. */
+    if (path.size() == 2 && path[1] == ':' &&
+        ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z'))) {
+        const std::string root = std::string(1, path[0]) + ":\\";
+        return vmaf_path_info_utf8(root.c_str(), &info) == 0 && info.is_directory;
+    }
+#endif
+    return vmaf_path_info_utf8(path.c_str(), &info) == 0 && info.is_directory;
+}
+
 /*
  * Collapse consecutive path separators to a single separator.
  * Returns the normalized path, or an empty string on allocation failure.
@@ -134,7 +149,9 @@ extern "C" int mkdirp(const char *path, mode_t mode)
     for (std::size_t pos = 1; pos <= pathname.size(); ++pos) {
         if (pos < pathname.size() && pathname[pos] != kPathSep)
             continue;
-        /* Create the prefix [0, pos). */
+        /* Create the prefix [0, pos).  An existing directory is already the
+         * desired state; skip mkdir so Windows cannot report EACCES for a
+         * directory another process is scanning. */
         const std::string prefix = pathname.substr(0, pos);
 #ifdef _WIN32
         /* A bare drive designator names that drive's current directory, which
@@ -144,9 +161,21 @@ extern "C" int mkdirp(const char *path, mode_t mode)
         if (is_drive_designator(prefix))
             continue;
 #endif
+        if (path_is_directory(prefix))
+            continue;
         const int rc = vmaf_mkdir_utf8(prefix.c_str(), mode);
-        if (rc != 0 && errno != EEXIST)
+        if (rc != 0) {
+            const int mkdir_errno = errno;
+            /* A concurrent creator (or a scanner holding the new directory)
+             * can make mkdir fail after the directory exists.  Accept that
+             * state, but keep the original error for a file or a real failure. */
+            if (path_is_directory(prefix))
+                continue;
+            /* A file in the middle of the path is ENOTDIR for the full path, as
+             * `mkdir -p` reports it; the leaf itself keeps EEXIST. */
+            errno = (mkdir_errno == EEXIST && pos < pathname.size()) ? ENOTDIR : mkdir_errno;
             return -1;
+        }
     }
     return 0;
 }

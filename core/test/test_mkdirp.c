@@ -44,6 +44,7 @@
 
 #include "feature/mkdirp.h"
 #include "test.h"
+#include "test_fopen.h"
 
 /* Portable mkdtemp replacement: MSYS2/MinGW64 in GitHub Actions does not
  * expose a usable /tmp from the MINGW64 shell.  On _WIN32 we query
@@ -60,8 +61,12 @@ static char *portable_mkdtemp(char *tmpl, size_t tmpl_len)
     DWORD baselen = GetTempPathA((DWORD)sizeof(base), base);
     if (baselen == 0 || baselen >= (DWORD)sizeof(base))
         return NULL;
-    int n =
-        snprintf(tmpl, tmpl_len, "%svmaf_mkdirp_%lu", base, (unsigned long)GetCurrentProcessId());
+    /* Windows can defer the delete of a parent until after _rmdir returns.
+     * A per-call sequence keeps later tests from colliding with that
+     * delete-pending name even when the PID is unchanged. */
+    static unsigned long mkdtemp_seq;
+    int n = snprintf(tmpl, tmpl_len, "%svmaf_mkdirp_%lu_%lu", base,
+                     (unsigned long)GetCurrentProcessId(), ++mkdtemp_seq);
     if (n <= 0 || (size_t)n >= tmpl_len)
         return NULL;
     if (!CreateDirectoryA(tmpl, NULL))
@@ -108,6 +113,33 @@ static char *test_mkdirp_single_level(void)
     /* Cleanup. */
     RMDIR(path);
     RMDIR(parent);
+    return NULL;
+}
+
+static char *test_mkdirp_existing_drive_root(void)
+{
+#ifdef _WIN32
+    /* A drive root already exists, but _wmkdir("C:\\") reports EACCES rather
+     * than EEXIST.  mkdirp must recognize the directory instead of trusting
+     * the mkdir errno.  Use the drive that owns the Windows directory so the
+     * case is deterministic without creating a temporary parent. */
+    char *windir = (char *)malloc(MAX_PATH);
+    mu_assert("allocating the Windows directory buffer must succeed", windir != NULL);
+    UINT n = GetWindowsDirectoryA(windir, (UINT)MAX_PATH);
+    mu_assert("GetWindowsDirectoryA must succeed", n > 2 && n < (UINT)MAX_PATH);
+    mu_assert("Windows directory must start with a drive letter", windir[1] == ':');
+
+    char *root = (char *)malloc(4);
+    mu_assert("allocating the drive-root buffer must succeed", root != NULL);
+    root[0] = windir[0];
+    root[1] = ':';
+    root[2] = '\\';
+    root[3] = '\0';
+    int rc = mkdirp(root, 0770);
+    free(root);
+    free(windir);
+    mu_assert("mkdirp on an existing drive root must return 0", rc == 0);
+#endif
     return NULL;
 }
 
@@ -165,6 +197,90 @@ static char *test_mkdirp_normalize_double_slash(void)
     return NULL;
 }
 
+static int prepare_regular_file_prefix_case(char **tmpl_out, char **file_out, char **below_out)
+{
+    char *tmpl = (char *)malloc(260);
+    if (tmpl == NULL)
+        return -1;
+
+    if (MKDTEMP(tmpl, 260) == NULL) {
+        free(tmpl);
+        return -1;
+    }
+
+    char *file = (char *)malloc(512);
+    if (file == NULL) {
+        free(tmpl);
+        return -1;
+    }
+
+    char *below = (char *)malloc(512);
+    if (below == NULL) {
+        free(file);
+        free(tmpl);
+        return -1;
+    }
+    (void)snprintf(file, 512, "%s/file", tmpl);
+    (void)snprintf(below, 512, "%s/file/leaf", tmpl);
+
+    FILE *fp = vmaf_test_fopen(file, "w");
+    if (fp == NULL) {
+        free(file);
+        free(below);
+        free(tmpl);
+        return -1;
+    }
+    if (fclose(fp) != 0) {
+        (void)remove(file);
+        free(file);
+        free(below);
+        free(tmpl);
+        return -1;
+    }
+
+    *tmpl_out = tmpl;
+    *file_out = file;
+    *below_out = below;
+    return 0;
+}
+
+static void cleanup_regular_file_prefix_case(char *tmpl, char *file, char *below)
+{
+    (void)remove(file);
+    RMDIR(tmpl);
+    free(file);
+    free(below);
+    free(tmpl);
+}
+
+static char *test_mkdirp_regular_file_prefix(void)
+{
+    /* A regular file is not a directory: mkdirp must fail on the file itself
+     * (EEXIST, as `mkdir -p` reports) and on any path below it (ENOTDIR).
+     * Keep setup and teardown in helpers so every failure path owns no
+     * buffer and the test body stays within the tidy branch threshold. */
+    char *tmpl = NULL;
+    char *file = NULL;
+    char *below = NULL;
+    const int setup = prepare_regular_file_prefix_case(&tmpl, &file, &below);
+    mu_assert("preparing the regular-file prefix case must succeed", setup == 0);
+
+    errno = 0;
+    const int rc_file = mkdirp(file, 0770);
+    const int errno_file = errno;
+    errno = 0;
+    const int rc_below = mkdirp(below, 0770);
+    const int errno_below = errno;
+
+    cleanup_regular_file_prefix_case(tmpl, file, below);
+
+    mu_assert("mkdirp on a regular file must fail with EEXIST",
+              rc_file == -1 && errno_file == EEXIST);
+    mu_assert("mkdirp below a regular file must fail with ENOTDIR",
+              rc_below == -1 && errno_below == ENOTDIR);
+    return NULL;
+}
+
 #ifdef _WIN32
 /* With the cwd at X:\, the old walk resolves X: to the root, where mkdir
  * fails with EACCES. This reproduces issue 3724 on Windows even when the
@@ -219,9 +335,11 @@ static char *test_mkdirp_from_drive_root_cwd(void)
 char *run_tests(void)
 {
     mu_run_test(test_mkdirp_null_path);
+    mu_run_test(test_mkdirp_existing_drive_root);
     mu_run_test(test_mkdirp_single_level);
     mu_run_test(test_mkdirp_idempotent_eexist);
     mu_run_test(test_mkdirp_normalize_double_slash);
+    mu_run_test(test_mkdirp_regular_file_prefix);
 #ifdef _WIN32
     mu_run_test(test_mkdirp_from_drive_root_cwd);
 #endif
