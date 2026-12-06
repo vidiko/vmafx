@@ -3,12 +3,12 @@
 # SPDX-License-Identifier: EUPL-1.2
 
 # ADR-1874: `vmaf --list-backends` reports, as JSON, every backend in the order
-# cpu, cuda, sycl, hip, metal, with `compiled` equal to this build's
+# cpu, cuda, sycl, hip, metal, vulkan, with `compiled` equal to this build's
 # configuration. A backend that is not compiled in is never usable; cpu always
 # is. Which compiled GPU backends are usable depends on the machine, so the
 # test checks only that the field is a boolean.
 #
-#   test_vmaf_list_backends.sh cuda=<bool> sycl=<bool> hip=<bool> metal=<bool>
+#   test_vmaf_list_backends.sh cuda=<bool> sycl=<bool> hip=<bool> metal=<bool> vulkan=<bool>
 set -eu
 
 out="list_backends.json"
@@ -28,7 +28,7 @@ doc = json.load(open(path, encoding="utf-8"))
 rows = doc["backends"]
 names = [row["name"] for row in rows]
 problems = []
-if names != ["cpu", "cuda", "sycl", "hip", "metal"]:
+if names != ["cpu", "cuda", "sycl", "hip", "metal", "vulkan"]:
     problems.append(f"backend order {names}")
 for row in rows:
     name = row["name"]

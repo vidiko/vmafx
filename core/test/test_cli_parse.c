@@ -190,6 +190,15 @@ static char *test_nflx_ctc_v1_0(void)
  * picks the CUDA extractors because gpumask is 0. Earlier revisions
  * set gpumask = 1 here, which silently routed every "CUDA" run
  * through the CPU path. */
+static char *expect_cuda_disables_other_backends(const CLISettings *settings)
+{
+    mu_assert("cli_parse: --backend cuda must set no_sycl = true", settings->no_sycl);
+    mu_assert("cli_parse: --backend cuda must set no_hip = true", settings->no_hip);
+    mu_assert("cli_parse: --backend cuda must set no_metal = true", settings->no_metal);
+    mu_assert("cli_parse: --backend cuda must set no_vulkan = true", settings->no_vulkan);
+    return NULL;
+}
+
 static char *test_backend_cuda_engages_cuda(void)
 {
     char *argv[8] = {"vmaf", "-r", "ref.y4m", "-d", "dis.y4m", "--backend", "cuda"};
@@ -201,9 +210,7 @@ static char *test_backend_cuda_engages_cuda(void)
               settings.use_gpumask);
     mu_assert("cli_parse: --backend cuda must set gpumask = 0 (any nonzero DISABLES CUDA)",
               settings.gpumask == 0);
-    mu_assert("cli_parse: --backend cuda must set no_sycl = true", settings.no_sycl);
-    mu_assert("cli_parse: --backend cuda must set no_hip = true", settings.no_hip);
-    mu_assert("cli_parse: --backend cuda must set no_metal = true", settings.no_metal);
+    mu_assert_msg(expect_cuda_disables_other_backends(&settings));
     mu_assert("cli_parse: --backend cuda must NOT set no_cuda", !settings.no_cuda);
     mu_assert("cli_free must release every option dictionary", release_parsed(&settings) == 0);
     return NULL;
@@ -272,12 +279,11 @@ static char *test_backend_sycl(void)
     mu_assert("cli_parse: --backend sycl must set no_cuda = true", settings.no_cuda);
     mu_assert("cli_parse: --backend sycl must set no_hip = true", settings.no_hip);
     mu_assert("cli_parse: --backend sycl must set no_metal = true", settings.no_metal);
+    mu_assert("cli_parse: --backend sycl must set no_vulkan = true", settings.no_vulkan);
     mu_assert("cli_parse: --backend sycl must default sycl_device to 0", settings.sycl_device == 0);
     mu_assert("cli_free must release every option dictionary", release_parsed(&settings) == 0);
     return NULL;
 }
-
-/* test_backend_vulkan removed — ADR-0726: Vulkan backend dropped. */
 
 static char *test_backend_hip(void)
 {
@@ -289,6 +295,7 @@ static char *test_backend_hip(void)
     mu_assert("cli_parse: --backend hip must set no_cuda = true", settings.no_cuda);
     mu_assert("cli_parse: --backend hip must set no_sycl = true", settings.no_sycl);
     mu_assert("cli_parse: --backend hip must set no_metal = true", settings.no_metal);
+    mu_assert("cli_parse: --backend hip must set no_vulkan = true", settings.no_vulkan);
     mu_assert("cli_parse: --backend hip must NOT set no_hip", !settings.no_hip);
     mu_assert("cli_parse: --backend hip must default hip_device to 0", settings.hip_device == 0);
     mu_assert("cli_free must release every option dictionary", release_parsed(&settings) == 0);
@@ -305,6 +312,7 @@ static char *test_backend_metal(void)
     mu_assert("cli_parse: --backend metal must set no_cuda = true", settings.no_cuda);
     mu_assert("cli_parse: --backend metal must set no_sycl = true", settings.no_sycl);
     mu_assert("cli_parse: --backend metal must set no_hip = true", settings.no_hip);
+    mu_assert("cli_parse: --backend metal must set no_vulkan = true", settings.no_vulkan);
     mu_assert("cli_parse: --backend metal must NOT set no_metal", !settings.no_metal);
     mu_assert("cli_parse: --backend metal must default metal_device to 0",
               settings.metal_device == 0);
@@ -488,7 +496,6 @@ static char *run_backend_selection_tests(void)
     mu_run_test(test_backend_cuda_engages_cuda);
     mu_run_test(test_backend_cuda_preserves_explicit_gpumask);
     mu_run_test(test_backend_sycl);
-    /* test_backend_vulkan removed — ADR-0726 */
     mu_run_test(test_backend_hip);
     mu_run_test(test_backend_metal);
     mu_run_test(test_list_backends_needs_no_inputs);

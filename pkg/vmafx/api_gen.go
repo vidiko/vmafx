@@ -40,7 +40,7 @@ func init() {
 // BindingABIVersion returns the ABI version of the VMAFx definition this binding
 // was generated from; ABIVersion returns the ABI version of the loaded library.
 func BindingABIVersion() (major, minor, patch uint32) {
-	return 0, 1, 14
+	return 0, 1, 15
 }
 
 // VmafxLogLevel values.

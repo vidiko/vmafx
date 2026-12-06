@@ -12,7 +12,7 @@ pub type VmafxStatus = i32;
 
 pub const VMAFX_ABI_VERSION_MAJOR: u32 = 0;
 pub const VMAFX_ABI_VERSION_MINOR: u32 = 1;
-pub const VMAFX_ABI_VERSION_PATCH: u32 = 14;
+pub const VMAFX_ABI_VERSION_PATCH: u32 = 15;
 
 pub const VMAFX_OK: VmafxStatus = 0;
 pub const VMAFX_PENDING: VmafxStatus = 1;

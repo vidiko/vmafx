@@ -269,3 +269,38 @@ category = "A"
 entered = 2026-11-02
 reason = "Category A, interval to the stated expiry. Reference harness the Go tests of pkg/libvmaf compile with cc against the Meson-built library, so it is in no Meson compile database and no lane reads it. Clean under the repository .clang-tidy when run by hand. Rectify by building it from a compile database a lane reads."
 expires = 2027-02-27
+
+[[exception]]
+path = "core/src/compat/libvmaf/backend_absent_vulkan.c"
+category = "A"
+entered = 2026-12-02
+reason = "Category A, interval to the stated expiry. New C translation unit compiled in the CPU lane; the lanes' measured_sources change only when a tidy baseline is re-measured, and that re-measure adds this file. It is clean in the CPU build; remove this entry when the baseline is re-measured."
+expires = 2027-01-14
+
+[[exception]]
+path = "core/src/vulkan/stubs.c"
+category = "A"
+entered = 2026-12-02
+reason = "Category A, interval to the stated expiry. New C translation unit compiled in the CPU lane; the lanes' measured_sources change only when a tidy baseline is re-measured, and that re-measure adds this file. It is clean in the CPU build; remove this entry when the baseline is re-measured."
+expires = 2027-01-14
+
+[[exception]]
+path = "core/src/feature/vulkan/integer_adm_vulkan.c"
+category = "A"
+entered = 2026-12-02
+reason = "Category A, interval to the stated expiry. Built only with -Denable_vulkan=true (core/src/meson.build); the hosted Tidy Ratchet CPU lane deliberately configures Vulkan off and there is no Vulkan tidy lane yet. The lane lands with the Vulkan backend and re-measures this file; remove this entry then."
+expires = 2027-03-31
+
+[[exception]]
+path = "core/src/vulkan/common.c"
+category = "A"
+entered = 2026-12-02
+reason = "Category A, interval to the stated expiry. Built only with -Denable_vulkan=true (core/src/vulkan/meson.build); the hosted Tidy Ratchet CPU lane deliberately configures Vulkan off and there is no Vulkan tidy lane yet. The lane lands with the Vulkan backend and re-measures this file; remove this entry then."
+expires = 2027-03-31
+
+[[exception]]
+path = "core/test/test_vulkan_adm_parity.c"
+category = "A"
+entered = 2026-12-02
+reason = "Category A, interval to the stated expiry. Built only with -Denable_vulkan=true (core/test/meson.build); the hosted Tidy Ratchet CPU lane deliberately configures Vulkan off and there is no Vulkan tidy lane yet. The lane lands with the Vulkan backend and re-measures this file; remove this entry then."
+expires = 2027-03-31

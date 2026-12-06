@@ -17,9 +17,9 @@ pub const ABI_VERSION_MAJOR: u32 = 0;
 /// Minor ABI version of the `VMAFx` definition this binding was generated from.
 pub const ABI_VERSION_MINOR: u32 = 1;
 /// Patch ABI version of the `VMAFx` definition this binding was generated from.
-pub const ABI_VERSION_PATCH: u32 = 14;
+pub const ABI_VERSION_PATCH: u32 = 15;
 /// ABI version `(major, minor, patch)` of the `VMAFx` definition.
-pub const ABI_VERSION: (u32, u32, u32) = (0, 1, 14);
+pub const ABI_VERSION: (u32, u32, u32) = (0, 1, 15);
 
 /// Log verbosity (values equal enum VmafLogLevel).
 pub struct LogLevel;
