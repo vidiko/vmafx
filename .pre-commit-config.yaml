@@ -691,7 +691,7 @@ repos:
           - cfgv==3.5.0
           - colorama==0.4.6
           - distlib==0.4.4
-          - filelock==4.2.7
+          - filelock==4.3.3
           - flawfinder==2.0.20
           - identify==2.6.20
           - iniconfig==2.3.1
