@@ -33,6 +33,17 @@ spec.loader.exec_module(gate)
 SIGNED = "fix: example\n\nSigned-off-by: Ada <ada@example.org>\n"
 
 
+def with_config(env: dict[str, str], pairs: dict[str, str]) -> dict[str, str]:
+    """Return env plus command-scoped Git config (GIT_CONFIG_COUNT/KEY_n/VALUE_n) for pairs."""
+    out = dict(env)
+    out["GIT_CONFIG_COUNT"] = str(len(pairs))
+    # HISS-02: bounded by len(pairs), the caller's fixed config entries.
+    for index, (key, value) in enumerate(pairs.items()):
+        out[f"GIT_CONFIG_KEY_{index}"] = key
+        out[f"GIT_CONFIG_VALUE_{index}"] = value
+    return out
+
+
 class CommitMessageTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -64,17 +75,24 @@ class CommitMessageTest(unittest.TestCase):
             timeout_seconds=30,
         )
 
-    def run_gate(self, text: str, *args: str, editor: bool = False) -> Any:
-        """Run --message-file with GIT_EDITOR=':' unless editor leaves GIT_EDITOR unset."""
+    def run_gate(
+        self,
+        text: str,
+        *args: str,
+        editor: bool = False,
+        cwd: Path | None = None,
+        env: dict[str, str] | None = None,
+    ) -> Any:
+        """Run --message-file in cwd with env, setting GIT_EDITOR=':' unless editor is True."""
         self.message.write_text(text, encoding="utf-8", newline="")
-        env = dict(self.env)
+        run_env = dict(self.env if env is None else env)
         if not editor:
-            env["GIT_EDITOR"] = ":"
+            run_env["GIT_EDITOR"] = ":"
         return run(
             [sys.executable, str(GATE), "--message-file", str(self.message), *args],
             allowed_executables=(sys.executable,),
-            cwd=self.root,
-            env=env,
+            cwd=self.root if cwd is None else cwd,
+            env=run_env,
             text=True,
             capture_output=True,
             check=False,
@@ -84,7 +102,9 @@ class CommitMessageTest(unittest.TestCase):
     def install_hook(self) -> None:
         hook = self.root / ".git/hooks/commit-msg"
         hook.write_text(
-            f'#!/bin/sh\nexec "{sys.executable}" "{GATE}" --message-file "$1"\n', encoding="utf-8"
+            f'#!/bin/sh\nexec "{sys.executable}" "{GATE}" --message-file "$1"\n',
+            encoding="utf-8",
+            newline="\n",
         )
         hook.chmod(0o755)
 
@@ -98,19 +118,19 @@ class CommitMessageTest(unittest.TestCase):
     ) -> tuple[int, int, str]:
         """Run git commit with the hook, store the message if refused, and run range check."""
         tracked = self.root / "file"
-        tracked.write_text("base\n", encoding="utf-8")
+        tracked.write_text("base\n", encoding="utf-8", newline="\n")
         self.git("add", "file")
         self.git("commit", "-q", "-s", "-m", "chore: base")
         base = self.git("rev-parse", "HEAD").stdout.strip()
-        tracked.write_text(staged, encoding="utf-8")
+        tracked.write_text(staged, encoding="utf-8", newline="\n")
         self.git("add", "file")
         # HISS-02: bounded by caller-supplied fixture file map.
         for rel_path, content in tuple((extra_staged or {}).items())[:8]:
-            (self.root / rel_path).write_text(content, encoding="utf-8")
+            (self.root / rel_path).write_text(content, encoding="utf-8", newline="\n")
             self.git("add", rel_path)
         # HISS-02: bounded by caller-supplied fixture file map.
         for rel_path, content in tuple((unstaged or {}).items())[:8]:
-            (self.root / rel_path).write_text(content, encoding="utf-8")
+            (self.root / rel_path).write_text(content, encoding="utf-8", newline="\n")
         self.install_hook()
         hook_done = run(
             [GIT, "commit", *args],
@@ -1247,6 +1267,154 @@ class CommitMessageTest(unittest.TestCase):
                     self.git("commit", "-q", "-a", "-s", "-m", "chore: advance")
                 self.assertEqual((hook_rc, range_rc), (0, 0), stored)
                 self.assertNotIn("diff --git", stored)
+
+    def test_multi_char_comment_string_double_slash(self) -> None:
+        """Strip multi-character core.commentString '//' comments in editor mode."""
+        self.git("config", "core.commentString", "//")
+        passed = self.run_gate(f"{SIGNED}\n// note\n", editor=True)
+        self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
+        commented_signoff = "fix: example\n\n// Signed-off-by: Ada <ada@example.org>\n"
+        refused = self.run_gate(commented_signoff, editor=True)
+        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+        self.assertIn("no 'Signed-off-by:", refused.stdout)
+
+    def test_verbose_cuts_scissors_under_whitespace_and_verbatim_cleanup(self) -> None:
+        """Cut at typed scissors when commit.verbose is true under whitespace or verbatim."""
+        paragraph = "Trailing paragraph after typed scissors."
+        msg = self.root / "verbose_cleanup.txt"
+        scissors = "# ------------------------ >8 ------------------------\n"
+        msg.write_text(f"{SIGNED}{scissors}\n{paragraph}\n", encoding="utf-8", newline="\n")
+        env = {**self.env, "GIT_EDITOR": f'"{sys.executable}" -c pass'}
+        self.git("config", "commit.verbose", "true")
+        # HISS-02: bounded by 2 commit.cleanup modes.
+        for mode in ("whitespace", "verbatim"):
+            with self.subTest(cleanup=mode):
+                self.git("config", "commit.cleanup", mode)
+                commit_args = ["-q", "-e", "-F", str(msg)]
+                hook_rc, range_rc, stored = self.commit_both_ways(commit_args, env)
+                self.assertEqual((hook_rc, range_rc), (0, 0), stored)
+                self.assertNotIn(paragraph, stored)
+
+    def test_single_paragraph_broken_diff_refused_without_verbose(self) -> None:
+        """Refuse single-paragraph sign-off followed by scissors diff broken by a comment."""
+        msg = self.root / "broken_diff.txt"
+        msg.write_text(
+            "fix: example\n"
+            + "Signed-off-by: Ada <ada@example.org>\n"
+            + "# ------------------------ >8 ------------------------\n"
+            + "# Do not modify or remove the line above.\n"
+            + "# Everything below it will be ignored.\n"
+            + "diff --git a/f b/f\n"
+            + "@@ -0,0 +1 @@\n"
+            + "+x\n"
+            + "# trailing comment\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        env = {**self.env, "GIT_EDITOR": f'"{sys.executable}" -c pass'}
+        hook_rc, range_rc, stored = self.commit_both_ways(["-q", "-e", "-F", str(msg)], env)
+        self.assertNotEqual(hook_rc, 0, stored)
+        self.assertNotEqual(range_rc, 0, stored)
+
+    def test_disabled_commit_verbose_values_do_not_cut_scissors(self) -> None:
+        """Keep sign-off below a typed scissors line when commit.verbose is disabled."""
+        message = (
+            "fix: example\n\n"
+            + "# ------------------------ >8 ------------------------\n\n"
+            + "Signed-off-by: Ada <ada@example.org>\n"
+        )
+        # HISS-02: bounded by 3 disabled commit.verbose values.
+        for verbose_val in ("false", "0", "-1"):
+            with self.subTest(verbose=verbose_val):
+                self.git("config", "commit.verbose", verbose_val)
+                result = self.run_gate(message, editor=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_linked_worktree_merge_head_exemption(self) -> None:
+        """Exempt a linked worktree merge via its own gitdir without exempting main worktree."""
+        (self.root / "base.txt").write_text("base\n", encoding="utf-8", newline="\n")
+        self.git("add", "base.txt")
+        self.git("commit", "-q", "-s", "-m", "chore: base")
+        wt_tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(wt_tmp.cleanup)
+        linked = Path(wt_tmp.name) / "linked"
+        self.git("worktree", "add", "-q", "-b", "linked-branch", str(linked))
+        git_path = run(
+            [GIT, "rev-parse", "--git-path", "MERGE_HEAD"],
+            allowed_executables=(GIT,),
+            cwd=linked,
+            env=self.env,
+            text=True,
+            capture_output=True,
+            check=True,
+            timeout_seconds=30,
+        ).stdout.strip()
+        merge_head = Path(git_path)
+        if not merge_head.is_absolute():
+            merge_head = linked / merge_head
+        merge_head.write_text("a" * 40 + "\n", encoding="utf-8", newline="\n")
+        exempt = self.run_gate("fix: unsigned\n", cwd=linked)
+        self.assertEqual(exempt.returncode, 0, exempt.stdout + exempt.stderr)
+        self.assertIn("dco: merge commit is exempt.", exempt.stdout)
+        refused = self.run_gate("fix: unsigned\n")
+        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+
+    def test_sequencer_heads_not_exempt_as_merge(self) -> None:
+        """Refuse unsigned messages under CHERRY_PICK_HEAD or REVERT_HEAD without MERGE_HEAD."""
+        self.assertFalse((self.root / ".git/MERGE_HEAD").exists())
+        # HISS-02: bounded by 2 sequencer head pseudo-refs.
+        for head_name in ("CHERRY_PICK_HEAD", "REVERT_HEAD"):
+            with self.subTest(head=head_name):
+                pseudo_ref = self.root / ".git" / head_name
+                pseudo_ref.write_text("a" * 40 + "\n", encoding="utf-8", newline="\n")
+                try:
+                    result = self.run_gate("fix: unsigned\n")
+                finally:
+                    pseudo_ref.unlink()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("no 'Signed-off-by:", result.stdout)
+
+    def test_config_only_identity_and_author_section_override(self) -> None:
+        """Resolve user.* and author.* config identities without GIT_AUTHOR/COMMITTER_* env."""
+        cfg_env = dict(self.env)
+        # HISS-02: bounded by 6 Git author and committer environment variables.
+        for key in (
+            "GIT_AUTHOR_NAME",
+            "GIT_AUTHOR_EMAIL",
+            "GIT_AUTHOR_DATE",
+            "GIT_COMMITTER_NAME",
+            "GIT_COMMITTER_EMAIL",
+            "GIT_COMMITTER_DATE",
+        ):
+            cfg_env.pop(key, None)
+        # Command-scoped config, never written to a config file (git fixture isolation rule).
+        user_cfg = {"user.name": "Ada", "user.email": "ada@example.org"}
+        user_env = with_config(cfg_env, user_cfg)
+        ada_ok = self.run_gate(SIGNED, env=user_env)
+        self.assertEqual(ada_ok.returncode, 0, ada_ok.stdout + ada_ok.stderr)
+        bob_signed = "fix: example\n\nSigned-off-by: Bob <bob@example.org>\n"
+        bob_refused = self.run_gate(bob_signed, env=user_env)
+        self.assertEqual(bob_refused.returncode, 1, bob_refused.stdout + bob_refused.stderr)
+        author_cfg = {**user_cfg, "author.email": "bob@example.org", "author.name": "Bob"}
+        bob_ok = self.run_gate(bob_signed, env=with_config(cfg_env, author_cfg))
+        self.assertEqual(bob_ok.returncode, 0, bob_ok.stdout + bob_ok.stderr)
+
+    def test_non_utf8_message_exits_usage_error(self) -> None:
+        """Exit 2 and name the message file when it contains invalid UTF-8 bytes."""
+        self.message.write_bytes(b"fix: x\n\n\xff\n")
+        env = {**self.env, "GIT_EDITOR": ":"}
+        result = run(
+            [sys.executable, str(GATE), "--message-file", str(self.message)],
+            allowed_executables=(sys.executable,),
+            cwd=self.root,
+            env=env,
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout_seconds=30,
+        )
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn(str(self.message), result.stderr)
 
 
 class HookContractTest(unittest.TestCase):

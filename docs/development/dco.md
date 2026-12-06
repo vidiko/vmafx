@@ -38,7 +38,11 @@ amended merge from a normal commit and checks it. For a new commit use
 `git commit --amend -s --no-edit`.
 
 The hook reads `GIT_EDITOR`, which Git sets to `:` when no editor runs (`-m`,
-`-F`, `--no-edit`). Without an editor, every line is checked as Git stores it.
+`-F`, `--no-edit`). Without an editor, attribution is checked on all
+`git stripspace` lines (including comment lines that `commit.cleanup=strip`
+drops), while the sign-off is read from those same lines unless
+`commit.cleanup=strip` is set with a fixed comment prefix (not `auto`), where
+lines starting with that prefix are stripped first to match what Git stores.
 With an editor, the sign-off is checked on the text Git keeps: the hook cuts at
 the first scissors line only when it sees the layout `-v` or `-vv` writes (the
 scissors line, two comment lines, and for `-vv` either a bare comment line or
@@ -80,6 +84,10 @@ Limits:
   tracked file, the index, `HEAD`, or `HEAD^` into a hunk body stays exempt in
   the hook, and the range check (`list_head_commit()`) still reads the stored
   message and catches it.
+- Under `core.commentChar=auto`, if the author deletes Git's template comment
+  lines, the hook infers the comment character from the remaining lines and can
+  pick a character that starts a kept paragraph (for example `;` or `@`), so it
+  may treat that paragraph as a comment.
 - Git 2.56 deprecates `core.commentChar=auto` (removal planned for Git 3.0).
 
 ## Check before you push
