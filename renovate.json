@@ -655,6 +655,18 @@
     },
     {
       "customType": "regex",
+      "description": "lefthook v2 release owned by build-config.env (LEFTHOOK_VERSION) and installed with go install by the standards-gate Windows lefthook job and the Tooling Tests job. The /v2 module path pins the major version; a v3 needs a module path change by hand.",
+      "managerFilePatterns": [
+        "/^build-config\\.env$/"
+      ],
+      "matchStrings": [
+        "(?:^|\\n)LEFTHOOK_VERSION=\"(?<currentValue>v[0-9.]+)\""
+      ],
+      "datasourceTemplate": "go",
+      "depNameTemplate": "github.com/evilmartians/lefthook/v2"
+    },
+    {
+      "customType": "regex",
       "description": "Intel compute-runtime (NEO) release shared by the dev container GPU runtime and the ocloc every SYCL build host installs. build-config.env owns the version; consumers source it directly. Tracks github.com/intel/compute-runtime releases. See ADR-0605, ADR-1360.",
       "managerFilePatterns": [
         "/^build-config\\.env$/"

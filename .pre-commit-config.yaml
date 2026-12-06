@@ -4,6 +4,13 @@
 
 minimum_pre_commit_version: "3.5.0"
 default_install_hook_types: [pre-commit, commit-msg, pre-push]
+# A hook without `stages` runs at these. Without this line pre-commit runs it
+# at every stage, commit-msg included, where the history checks then read a
+# squash judge's depth-1 clone and refuse every message. commit-msg runs
+# conventional-pre-commit and the hooks below that read the message file,
+# each of which lists commit-msg in its own `stages`
+# (scripts/githooks/tests/test_commit_msg_stage.py).
+default_stages: [pre-commit, pre-push, manual]
 fail_fast: false
 # Pin node hooks (markdownlint-cli2) to build-config.env's NODE_VERSION. Without
 # a pin, pre-commit on Windows always builds a nodeenv at "latest", the head of
@@ -41,6 +48,7 @@ repos:
       - id: end-of-file-fixer
         exclude: '\.patch$|^subprojects/|^core/test/data/|^model/|^python/test/resource/|^compat/python-vmaf/resource/|^compat/python-vmaf/matlab/|(^|/)testdata/|\.(pkl|mexa64|mexw64|mexmaci64|onnx|onnx\.data|bin|yuv|npy|so|a|dylib|dll)$|^core/test/fuzz/[^/]*(_corpus|_known_crashes)/|^\.devcontainer/praetor-source\.[0-9]+\.b64$|^\.config/archetypes/|^docs/assets/fonts/|^docs/assets/charts/|^docs/javascripts/vendor/'
       - id: check-merge-conflict
+        stages: [pre-commit, pre-push, commit-msg, manual]
       - id: check-yaml
         # mkdocs.yml uses `!!python/name:...` tags (Material extensions, pymdownx
         # superfences) which the default SafeLoader can't resolve.
@@ -70,6 +78,7 @@ repos:
         exclude: '^docs/changelog-archive/[^/]+\.md$'
       - id: mixed-line-ending
         args: ["--fix=lf"]
+        stages: [pre-commit, pre-push, commit-msg, manual]
         # Same binary-file exclusions as trailing-whitespace / end-of-file-fixer
         # above — mixed-line-ending's built-in binary detection misfires on
         # some ONNX / .bin payloads and rewrites bytes inside the serialized
@@ -77,6 +86,7 @@ repos:
         # .onnx.data added alongside .onnx (external tensor sidecar; raw bytes).
         exclude: '\.patch$|^subprojects/|^core/test/data/|^model/|^python/test/resource/|^compat/python-vmaf/resource/|^compat/python-vmaf/matlab/|(^|/)testdata/|\.(pkl|mexa64|mexw64|mexmaci64|onnx|onnx\.data|bin|yuv|npy|so|a|dylib|dll)$|^core/test/fuzz/[^/]*(_corpus|_known_crashes)/|^\.devcontainer/praetor-source\.[0-9]+\.b64$|^\.config/archetypes/|^docs/assets/fonts/|^docs/assets/charts/|^docs/javascripts/vendor/'
       - id: detect-private-key
+        stages: [pre-commit, pre-push, commit-msg, manual]
       # forbid-new-submodules: the fork pulls upstream Netflix code via
       # subprojects/ wraps (Meson dependency mechanism) and ffmpeg-patches/
       # (out-of-tree patch series), never via .gitmodules. Any attempt to
@@ -752,6 +762,7 @@ repos:
         entry: python3 -B scripts/ci/check-old-org-refs.py
         language: system
         types: [text]
+        stages: [pre-commit, pre-push, commit-msg, manual]
 
       - id: check-aggregator-names
         name: Check required CI checks aggregator list matches workflows

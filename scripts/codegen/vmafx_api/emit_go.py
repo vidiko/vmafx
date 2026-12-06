@@ -202,11 +202,14 @@ def _api_header(api: Api) -> str:
 
 def _abi_and_enums(api: Api) -> str:
     major, minor, patch = api.abi_version
+    # A function, not constants: the Go API gate counts a changed constant value as an
+    # incompatible change, so constants would turn every ABI version bump into a Go API break.
     out = [
-        "\n// ABI version of the VMAFx definition this binding was generated from.\n",
-        f"const ABIVersionMajor uint32 = {major}\n",
-        f"const ABIVersionMinor uint32 = {minor}\n",
-        f"const ABIVersionPatch uint32 = {patch}\n",
+        "\n// BindingABIVersion returns the ABI version of the VMAFx definition this binding\n",
+        "// was generated from; ABIVersion returns the ABI version of the loaded library.\n",
+        "func BindingABIVersion() (major, minor, patch uint32) {\n",
+        f"\treturn {major}, {minor}, {patch}\n",
+        "}\n",
     ]
     for item in api.enums:
         out.append(f"\n// {item.name} values.\n")

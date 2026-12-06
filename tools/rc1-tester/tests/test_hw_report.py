@@ -14,7 +14,11 @@ _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE.parent / "src"))
 
 from vmaf_rc1_tester import hw_equiv, hw_facts, hw_reference, hw_report, hw_suites
-from vmaf_rc1_tester.safe_process import CommandResult, CommandTimedOut
+from vmaf_rc1_tester.safe_process import (
+    CommandOutputLimitExceeded,
+    CommandResult,
+    CommandTimedOut,
+)
 
 FIXTURE = {"id": "f1", "ref": "r.yuv", "dis": "d.yuv", "width": 16, "height": 16,
            "pixel_format": "420", "bitdepth": 8}  # fmt: skip
@@ -363,6 +367,109 @@ def test_unit_test_timeout_keeps_the_cases_it_printed(tmp_path: Path) -> None:
     result = hw_suites.run_unit_tests(manifest(tmp_path, ["t"]), timeout_seconds=1, runner=run)
     assert result["failed"] == 1 and result["cases"]["t"] == {"test_a": "pass", "test_b": "fail"}
     assert result["reason"] == "t: timed out after 1 s during case test_b"
+
+
+def _stopped(error: Exception, cleanup: str | None) -> Exception:
+    """error as run_bounded raises it: chained from the runner's error, itself chained from
+    the failure to end the job when there was one."""
+    runner_error = RuntimeError("runner limit")
+    runner_error.__cause__ = None if cleanup is None else RuntimeError(cleanup)
+    error.__cause__ = runner_error
+    return error
+
+
+def test_unit_test_timeout_reports_a_failed_job_cleanup(tmp_path: Path) -> None:
+    printed = "test_a: pass\n@case test_a pass\ntest_b: "
+    seen: list[str] = []
+
+    def run(argv, **_kwargs):
+        raise _stopped(CommandTimedOut(1, "", printed), "unable to end\nthe job of process 4242")
+
+    result = hw_suites.run_unit_tests(
+        manifest(tmp_path, ["t"]),
+        timeout_seconds=1,
+        runner=run,
+        observe=lambda _name, output: seen.append(output),
+    )
+    assert result["cases"]["t"] == {"test_a": "pass", "test_b": "fail"}
+    assert result["reason"] == (
+        "t: timed out after 1 s during case test_b; "
+        "job cleanup failed: unable to end the job of process 4242"
+    )
+    assert seen[0].endswith(
+        "\nrc1-tester: job cleanup failed: unable to end the job of process 4242"
+    )
+
+
+def test_long_case_name_keeps_the_cleanup_failure(tmp_path: Path) -> None:
+    printed = "test_a: pass\n@case test_a pass\ntest_" + "b" * 260 + ": "
+
+    def run(argv, **_kwargs):
+        raise _stopped(CommandTimedOut(1, "", printed), "unable to end the job of process 4242")
+
+    result = hw_suites.run_unit_tests(manifest(tmp_path, ["t"]), timeout_seconds=1, runner=run)
+    reason = result["reason"]
+    assert len(reason) == hw_suites.MAX_CASE_MESSAGE
+    assert reason.startswith("t: timed out after 1 s during case test_bbb")
+    assert reason.endswith("; job cleanup failed: unable to end the job of process 4242")
+
+
+def test_long_cleanup_diagnostic_is_bounded(tmp_path: Path) -> None:
+    def run(argv, **_kwargs):
+        raise _stopped(CommandOutputLimitExceeded(64, "x", ""), "denied " * 80)
+
+    result = hw_suites.run_unit_tests(manifest(tmp_path, ["t"]), timeout_seconds=1, runner=run)
+    reason = result["reason"]
+    assert len(reason) <= hw_suites.MAX_CASE_MESSAGE
+    assert reason.startswith("t: was stopped at the output limit; job cleanup failed: denied")
+    note = reason[reason.index("; job cleanup failed: ") :]
+    assert len(note) <= hw_suites.MAX_CLEANUP_NOTE
+
+
+def test_unit_test_output_limit_reports_a_failed_job_cleanup(tmp_path: Path) -> None:
+    def run(argv, **_kwargs):
+        raise _stopped(CommandOutputLimitExceeded(64, "x", ""), "access denied")
+
+    result = hw_suites.run_unit_tests(manifest(tmp_path, ["t"]), timeout_seconds=1, runner=run)
+    assert (
+        result["reason"] == "t: was stopped at the output limit; job cleanup failed: access denied"
+    )
+
+
+def test_unit_test_limit_with_an_ended_job_names_no_cleanup(tmp_path: Path) -> None:
+    def run(argv, **_kwargs):
+        raise _stopped(CommandTimedOut(1, "", ""), None)
+
+    result = hw_suites.run_unit_tests(manifest(tmp_path, ["t"]), timeout_seconds=1, runner=run)
+    assert result["reason"] == "t: timed out after 1 s"
+
+
+def test_cleanup_line_printed_by_a_test_is_not_a_cleanup_failure(tmp_path: Path) -> None:
+    def run(argv, **_kwargs):
+        return CommandResult(1, "rc1-tester: job cleanup failed: printed by the test", "")
+
+    result = hw_suites.run_unit_tests(manifest(tmp_path, ["t"]), timeout_seconds=1, runner=run)
+    assert result["reason"] == "t: exited with status 1 and printed no failing case"
+
+
+@pytest.mark.parametrize(
+    ("error", "how"),
+    [
+        (CommandTimedOut(1, "rc1-tester: job cleanup failed: printed", ""), "timed out after 1 s"),
+        (
+            CommandOutputLimitExceeded(64, "rc1-tester: job cleanup failed: printed", ""),
+            "was stopped at the output limit",
+        ),
+    ],
+)
+def test_cleanup_line_printed_by_a_stopped_test_is_not_a_cleanup_failure(
+    tmp_path: Path, error: Exception, how: str
+) -> None:
+    def run(argv, **_kwargs):
+        raise _stopped(error, None)
+
+    result = hw_suites.run_unit_tests(manifest(tmp_path, ["t"]), timeout_seconds=1, runner=run)
+    assert result["reason"] == f"t: {how}"
 
 
 def test_unit_test_reasons_of_several_tests_are_joined(tmp_path: Path) -> None:

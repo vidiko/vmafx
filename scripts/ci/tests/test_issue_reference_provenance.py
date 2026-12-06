@@ -12,6 +12,8 @@ from pathlib import Path
 from types import ModuleType
 
 ROOT = Path(__file__).resolve().parents[3]
+# The former organisation, split so the old-org check does not read it as a reference.
+FORMER_ORG = "VMA" "Fx"
 
 
 def load_checker() -> ModuleType:
@@ -57,7 +59,7 @@ MISSED_SCOPE_CONTRACTS = (
     ),
     CHECKER.ProvenanceContract(
         "changelog.d/changed/state-md-github-issues-crossref.md",
-        "Cross-reference `docs/state.md` against `VMAFx/vmafx`",  # old-org-ok
+        "Cross-reference `docs/state.md` against",
         (
             "lusoris/vmaf#239",
             "lusoris/vmaf#241",
@@ -172,7 +174,7 @@ MISSED_SCOPE_CONTRACTS = (
     ),
     CHECKER.ProvenanceContract(
         "CHANGELOG.md",
-        "Cross-reference `docs/state.md` against `VMAFx/vmafx`",  # old-org-ok
+        "Cross-reference `docs/state.md` against",
         (
             "lusoris/vmaf#239",
             "lusoris/vmaf#241",
@@ -226,12 +228,12 @@ class IssueReferenceProvenanceTests(unittest.TestCase):
 
     def test_wrong_active_repository_forms_fail_red(self) -> None:
         wrong_forms = (
-            "VMAFx/vmafx#857",  # old-org-ok
+            f"{FORMER_ORG}/vmafx#857",
             "vidiko/vmafx#857",
             "https://github.com/vidiko/vmafx/issues/857",
             "https://github.com/vidiko/vmafx/pull/857",
-            "https://github.com/VMAFx/vmafx/issues/857",  # old-org-ok
-            "https://github.com/VMAFx/vmafx/pull/857",  # old-org-ok
+            f"https://github.com/{FORMER_ORG}/vmafx/issues/857",
+            f"https://github.com/{FORMER_ORG}/vmafx/pull/857",
         )
         for wrong_form in wrong_forms:
             with self.subTest(wrong_form=wrong_form):

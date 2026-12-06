@@ -3,6 +3,11 @@
 # .github/workflows/standards-gate.yml) through .config/lefthook/engine.sh, never the
 # praetorctl on PATH, and fail closed: a failing engine, a pin that cannot be read or
 # installed, or two different pins block the commit or push.
+
+# Sourced by every lefthook hook shim before lefthook starts so Git's commit-msg
+# argument reaches framework-hooks.sh as data via VMAFX_GIT_HOOK_ARG1 (ADR-2012).
+rc: .config/lefthook/hook-args.rc
+
 agent-checkpoint-tool:
   commands:
     checkpoint:
@@ -43,6 +48,19 @@ pre-commit:
       run: sh .config/lefthook/engine.sh hiss coverage --verify
     dedupe-scan:
       run: sh .config/lefthook/engine.sh dedupe scan .
+
+commit-msg:
+  commands:
+    framework-hooks:
+      # ADR-1249: lefthook owns commit-msg and delegates to the commit-msg stage
+      # in .pre-commit-config.yaml, which runs the five hooks listed in
+      # docs/development/pre-commit-hooks.md.
+      # Lefthook substitutes git args into sh -c without shell-escaping custom
+      # templates, so the bridge reads Git's argument from VMAFX_GIT_HOOK_ARG1
+      # exported by rc: and no path enters shell source (ADR-2012).
+      # Allow for first-run framework environment installation. Lefthook fails the job on expiry.
+      timeout: 300s
+      run: bash scripts/git-hooks/framework-hooks.sh commit-msg
 
 post-commit:
   commands:
