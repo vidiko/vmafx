@@ -18,8 +18,9 @@ import signal
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from functools import partial
 from pathlib import Path
 from unittest import mock
@@ -2477,18 +2478,25 @@ class FailClosedCIContract(unittest.TestCase):
                 )
 
 
+def _drop_sigint(signum: int, frame: types.FrameType | None) -> None:
+    """Drop SIGINT in the test process; unlike SIG_IGN, a caught handler resets on execve."""
+    del signum, frame
+
+
 @contextlib.contextmanager
-def child_default_sigint() -> Iterator[None]:
+def child_default_sigint() -> Generator[None, None, None]:
     """Let child shells trap SIGINT even when the test process started with SIGINT ignored.
 
     Background jobs of non-interactive shells inherit SIG_IGN across execve, whereas a caught
-    handler resets to SIG_DFL on execve so bash can install its INT trap.
+    handler resets to SIG_DFL on execve so bash can install its INT trap. When the entry
+    disposition is SIG_IGN, installing _drop_sigint keeps the test process dropping SIGINT
+    while the child gets the default disposition.
     """
     if signal.getsignal(signal.SIGINT) is not signal.SIG_IGN:
         yield
         return
     try:
-        signal.signal(signal.SIGINT, signal.default_int_handler)
+        signal.signal(signal.SIGINT, _drop_sigint)
         yield
     finally:
         signal.signal(signal.SIGINT, signal.SIG_IGN)
@@ -2809,6 +2817,18 @@ class InstallStepContract(unittest.TestCase):
         previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
         self.addCleanup(signal.signal, signal.SIGINT, previous)
         self.test_cleanup_after_fetch_failure_and_signals()
+        self.assertIs(signal.getsignal(signal.SIGINT), signal.SIG_IGN)
+
+    def test_child_default_sigint_keeps_the_test_process_ignoring_sigint(self) -> None:
+        """A SIGINT that reaches the test process inside the block is dropped, not raised."""
+        previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
+        self.addCleanup(signal.signal, signal.SIGINT, previous)
+        try:
+            with child_default_sigint():
+                self.assertIsNot(signal.getsignal(signal.SIGINT), signal.SIG_IGN)
+                signal.raise_signal(signal.SIGINT)
+        except KeyboardInterrupt:
+            self.fail("SIGINT raised KeyboardInterrupt while the test process ignored it")
         self.assertIs(signal.getsignal(signal.SIGINT), signal.SIG_IGN)
 
     def test_explicit_llvm_org_source_bypasses_archive(self) -> None:
