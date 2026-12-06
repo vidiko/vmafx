@@ -124,11 +124,12 @@ name would also produce ([ADR-2985](../adr/2985-signer-owner-id-binding.md)).
 The second command reads the owner ID from the bundle's signing
 certificate. Run the commands in steps 5 and 6 from the download
 directory of step 4. Copy `u2netp_mirror_v1.onnx.bundle` once into a
-private directory from `mktemp -d`:
+private directory from `mktemp -d` in a base directory you own whose
+path other users cannot rename or write to:
 
 ```bash
 cd ~/Downloads/u2netp-mirror
-work=$(mktemp -d)
+work=$(mktemp -d "${XDG_RUNTIME_DIR:-$HOME}/u2netp-verify.XXXXXX") || exit 1
 trap 'rm -rf "$work"' EXIT
 cp u2netp_mirror_v1.onnx.bundle "$work/u2netp_mirror_v1.onnx.bundle"
 cosign verify-blob \

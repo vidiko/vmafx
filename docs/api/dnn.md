@@ -492,7 +492,9 @@ int vmaf_dnn_verify_signature(const char *onnx_path, const char *registry_path);
 
 The function:
 
-1. Reads the registry and finds the entry for the model's basename.
+1. Reads the full registry and finds the first direct object element of the
+   top-level `models` array whose decoded `onnx` field equals the model's
+   basename.
 2. Appends `.sigstore.json` to the basename of `onnx_path` and checks that
    `sigstore_bundle` equals that name exactly. It opens the derived regular
    file in the registry directory without following a bundle symlink.
@@ -507,7 +509,7 @@ The function:
 | --- | --- |
 | `0` | Verification passed. |
 | `-ENOENT` | Registry, model entry, bundle field or bundle file missing. |
-| `-EBADMSG` | Malformed registry JSON: the registry does not parse, `models` is not an array, or an entry field is repeated or has the wrong type. |
+| `-EBADMSG` | Malformed registry JSON: the registry does not parse to the end, `models` is not an array of objects, or an entry field is repeated or has the wrong type. |
 | `-EACCES` | Cosign is unavailable on `PATH`, or temporary-directory permissions prevent access or creation. The resolved `TMPDIR` (default `/tmp`) and each ancestor must belong to root or the effective user. Group- or other-writable directories require the sticky bit. |
 | `-EPROTO` | Preflight rejected the bundle format, certificate owner ID or workflow identity before cosign ran, or cosign failed to verify the signature. |
 | `-EFBIG` | Registry or bundle file exceeds the 1 MiB size limit. |

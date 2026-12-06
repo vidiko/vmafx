@@ -1179,93 +1179,166 @@ int vmaf_dnn_validate_onnx(const char *path, size_t max_bytes)
  * extern declaration here to match the actual usage site. */
 extern char **environ;
 
-struct registry_string {
-    const char *ptr;
-    size_t len;
-};
+#define REGISTRY_ROOT_DEPTH 1u
+#define REGISTRY_MODELS_DEPTH 2u
+#define REGISTRY_ENTRY_DEPTH 3u
 
 struct registry_entry {
-    struct registry_string onnx;
-    struct registry_string bundle;
+    bool has_onnx;
+    bool onnx_matches;
+    bool has_bundle;
+    bool bundle_matches;
 };
 
-/* Keep the wire bytes of the value, including any escapes, for exact comparison. */
-static int read_registry_string(json_stream *stream, const char *doc, size_t len, int missing_colon,
-                                struct registry_string *value)
+struct registry_scan {
+    const char *doc;
+    size_t doc_len;
+    const char *base;
+    size_t base_len;
+    const char *bundle;
+    size_t bundle_len;
+    struct registry_entry entry;
+    bool has_models;
+    bool in_models;
+    bool matched;
+    int match_result;
+};
+
+static bool json_key_equals(const char *key, size_t size, const char *lit, size_t lit_size)
+{
+    return size == lit_size && memcmp(key, lit, lit_size) == 0;
+}
+
+/* pdjson's string_fill includes the terminating NUL pushed at the closing quote,
+ * so raw_size - 1u is the decoded byte length; reject interior NUL bytes too. */
+static bool decoded_string_equals(const json_stream *stream, const char *expected,
+                                  size_t expected_len)
+{
+    size_t raw_size = 0u;
+    const char *val = json_get_string(stream, &raw_size);
+    if (raw_size == 0u || raw_size - 1u != expected_len)
+        return false;
+    if (memchr(val, '\0', expected_len) != NULL)
+        return false;
+    return memcmp(val, expected, expected_len) == 0;
+}
+
+static int read_entry_string(json_stream *stream, const struct registry_scan *scan,
+                             int missing_colon, const char *expected, size_t expected_len,
+                             bool *seen, bool *matches)
 {
     const size_t pos = json_get_position(stream);
-    if (pos > len || value->ptr)
+    if (pos > scan->doc_len || *seen)
         return -EBADMSG;
-    // SAFETY: pos <= len, and the slurped buffer has a terminator at doc[len].
-    const char *end = doc + len;
+    // SAFETY: pos <= scan->doc_len, and the slurped buffer has a terminator at doc[doc_len].
+    const char *end = scan->doc + scan->doc_len;
     // SAFETY: pos indexes the byte after the key's closing quote.
-    const char *colon = skip_spaces(doc + pos, end);
+    const char *colon = skip_spaces(scan->doc + pos, end);
     if (colon == end || *colon != ':')
-        return missing_colon;
-    // SAFETY: colon precedes end, so colon + 1 lies within the buffer.
-    const char *quote = skip_spaces(colon + 1, end);
+        return scan->matched ? -EBADMSG : missing_colon;
     if (json_next(stream) != JSON_STRING)
         return -EBADMSG;
-    const size_t after = json_get_position(stream);
-    if (after > len || quote == end)
-        return -EBADMSG;
-    // SAFETY: pdjson consumed a quoted string at quote and stopped after its closing quote.
-    value->ptr = quote + 1;
-    // SAFETY: doc[after - 1] is the closing quote, at or after value->ptr.
-    value->len = (size_t)(&doc[after - 1u] - value->ptr);
+    *seen = true;
+    *matches = decoded_string_equals(stream, expected, expected_len);
     return 0;
 }
 
-/* Descend into the models array only. Skip all unrelated values as complete
- * JSON values, so keys in nested metadata cannot become registry fields. */
-static int read_registry_field(json_stream *stream, const char *doc, size_t len,
-                               struct registry_entry *entry)
+static int read_entry_field(json_stream *stream, const char *key, size_t size,
+                            struct registry_scan *scan)
 {
-    size_t size = 0u;
-    const char *key = json_get_string(stream, &size);
-    if (size == sizeof("models") && memcmp(key, "models", size) == 0 &&
-        json_get_depth(stream) == 1u)
-        return json_next(stream) == JSON_ARRAY ? 0 : -EBADMSG;
-    if (size == sizeof("onnx") && memcmp(key, "onnx", size) == 0)
-        return read_registry_string(stream, doc, len, -ENOENT, &entry->onnx);
-    if (size == sizeof("sigstore_bundle") && memcmp(key, "sigstore_bundle", size) == 0)
-        return read_registry_string(stream, doc, len, -EBADMSG, &entry->bundle);
+    if (json_key_equals(key, size, "onnx", sizeof("onnx"))) {
+        return read_entry_string(stream, scan, -ENOENT, scan->base, scan->base_len,
+                                 &scan->entry.has_onnx, &scan->entry.onnx_matches);
+    }
+    if (json_key_equals(key, size, "sigstore_bundle", sizeof("sigstore_bundle"))) {
+        return read_entry_string(stream, scan, -EBADMSG, scan->bundle, scan->bundle_len,
+                                 &scan->entry.has_bundle, &scan->entry.bundle_matches);
+    }
     return json_skip(stream) == JSON_ERROR ? -EBADMSG : 0;
 }
 
-static bool registry_basename_matches(const struct registry_string *onnx, const char *base,
-                                      size_t len)
+/* Descend only into the root object's models array and its direct object
+ * elements; skip every other value as a complete JSON subtree. */
+static int read_registry_field(json_stream *stream, struct registry_scan *scan)
 {
-    return onnx->ptr && onnx->len == len && memcmp(onnx->ptr, base, len) == 0;
+    size_t size = 0u;
+    const char *key = json_get_string(stream, &size);
+    const size_t depth = json_get_depth(stream);
+    if (depth == REGISTRY_ROOT_DEPTH && json_key_equals(key, size, "models", sizeof("models"))) {
+        if (scan->has_models || json_next(stream) != JSON_ARRAY)
+            return -EBADMSG;
+        scan->has_models = true;
+        scan->in_models = true;
+        return 0;
+    }
+    if (scan->in_models && depth == REGISTRY_ENTRY_DEPTH)
+        return read_entry_field(stream, key, size, scan);
+    return json_skip(stream) == JSON_ERROR ? -EBADMSG : 0;
 }
 
-static int scan_registry(json_stream *stream, const char *doc, size_t len, const char *base,
-                         size_t base_len, struct registry_string *bundle)
+static void record_entry_match(struct registry_scan *scan)
 {
-    struct registry_entry entry = {0};
-    for (size_t token = 0u; token <= len; token++) {
-        switch (json_next(stream)) {
-        case JSON_OBJECT:
-            entry = (struct registry_entry){0};
-            break;
-        case JSON_STRING: {
-            const int err = read_registry_field(stream, doc, len, &entry);
-            if (err != 0)
-                return err;
-            break;
+    if (!scan->matched && scan->entry.has_onnx && scan->entry.onnx_matches) {
+        scan->matched = true;
+        if (!scan->entry.has_bundle) {
+            scan->match_result = -ENOENT;
+        } else if (!scan->entry.bundle_matches) {
+            scan->match_result = -EINVAL;
+        } else {
+            scan->match_result = 0;
         }
-        case JSON_OBJECT_END:
-            if (registry_basename_matches(&entry.onnx, base, base_len)) {
-                *bundle = entry.bundle;
-                return bundle->ptr ? 0 : -ENOENT;
-            }
-            break;
-        case JSON_ARRAY_END:
-        case JSON_DONE:
-            return -ENOENT;
-        default:
+    }
+    scan->entry = (struct registry_entry){0};
+}
+
+static int close_registry_container(enum json_type tok, size_t depth, struct registry_scan *scan)
+{
+    if (tok == JSON_OBJECT_END) {
+        if (scan->in_models && depth == REGISTRY_MODELS_DEPTH)
+            record_entry_match(scan);
+        return 0;
+    }
+    if (!scan->in_models || depth != REGISTRY_ROOT_DEPTH)
+        return -EBADMSG;
+    scan->in_models = false;
+    return 0;
+}
+
+static int step_registry_token(json_stream *stream, enum json_type tok, struct registry_scan *scan)
+{
+    const size_t depth = json_get_depth(stream);
+    switch (tok) {
+    case JSON_OBJECT:
+        if (!scan->in_models || depth != REGISTRY_ENTRY_DEPTH)
             return -EBADMSG;
+        scan->entry = (struct registry_entry){0};
+        return 0;
+    case JSON_STRING:
+        return (scan->in_models && depth != REGISTRY_ENTRY_DEPTH) ?
+                   -EBADMSG :
+                   read_registry_field(stream, scan);
+    case JSON_OBJECT_END:
+    case JSON_ARRAY_END:
+        return close_registry_container(tok, depth, scan);
+    default:
+        return -EBADMSG;
+    }
+}
+
+static int scan_registry(json_stream *stream, struct registry_scan *scan)
+{
+    if (json_next(stream) != JSON_OBJECT)
+        return -EBADMSG;
+    for (size_t token = 0u; token <= scan->doc_len; token++) {
+        const enum json_type tok = json_next(stream);
+        if (tok == JSON_DONE) {
+            if (json_get_error(stream) != NULL || scan->in_models || json_get_depth(stream) != 0u)
+                return -EBADMSG;
+            return scan->matched ? scan->match_result : -ENOENT;
         }
+        const int err = step_registry_token(stream, tok, scan);
+        if (err != 0)
+            return err;
     }
     return -EBADMSG;
 }
@@ -1492,19 +1565,25 @@ static int derive_bundle_name(const char *doc, size_t len, const char *base, cha
     const size_t base_len = strnlen(base, cap);
     if (base_len == cap)
         return -ENAMETOOLONG;
-    json_stream stream;
-    json_open_buffer(&stream, doc, len);
-    struct registry_string bundle = {0};
-    const int err = scan_registry(&stream, doc, len, base, base_len, &bundle);
-    json_close(&stream);
-    if (err != 0)
-        return err;
+    if (strchr(base, '\\') != NULL)
+        return -EINVAL;
     const int n = snprintf(name, cap, "%s.sigstore.json", base);
     if (n < 0 || (size_t)n >= cap)
         return -ENAMETOOLONG;
-    if (bundle.len != (size_t)n || memcmp(bundle.ptr, name, bundle.len) != 0 || strchr(name, '\\'))
-        return -EINVAL;
-    return 0;
+    struct registry_scan scan = {
+        .doc = doc,
+        .doc_len = len,
+        .base = base,
+        .base_len = base_len,
+        .bundle = name,
+        .bundle_len = (size_t)n,
+    };
+    json_stream stream;
+    json_open_buffer(&stream, doc, len);
+    json_set_streaming(&stream, false);
+    const int err = scan_registry(&stream, &scan);
+    json_close(&stream);
+    return err;
 }
 
 static int read_registry_bundle(int dir_fd, const char *registry, size_t prefix_len,
@@ -1675,8 +1754,9 @@ static void private_dir_remove(const char *dir)
         vmaf_log(VMAF_LOG_LEVEL_WARNING, "cannot remove temporary directory: %s\n", dir);
 }
 
-/* mkdtemp(3) "<base>/vmafx-bundle-XXXXXX" into @p dir and write its "bundle"
- * path to @p out; 0, or a negative errno with the directory removed. */
+/* mkdtemp(3) "<base>/vmafx-bundle-XXXXXX" into @p dir, set mode 0700 against
+ * restrictive umasks, and write its "bundle" path to @p out; 0, or a negative
+ * errno with the directory removed. */
 static int private_dir_create(const char *base, char *dir, size_t dir_sz, char *out, size_t out_sz)
 {
     int n = snprintf(dir, dir_sz, "%s/vmafx-bundle-XXXXXX", base);
@@ -1684,12 +1764,28 @@ static int private_dir_create(const char *base, char *dir, size_t dir_sz, char *
         return -ENAMETOOLONG;
     if (mkdtemp(dir) == NULL)
         return -errno;
+    if (fchmodat(AT_FDCWD, dir, S_IRWXU, 0) != 0) {
+        const int err = -errno;
+        private_dir_remove(dir);
+        return err;
+    }
     n = snprintf(out, out_sz, "%s/bundle", dir);
     if (n < 0 || (size_t)n >= out_sz) {
         private_dir_remove(dir);
         return -ENAMETOOLONG;
     }
     return 0;
+}
+
+static void cleanup_failed_bundle(int fd, const char *out, const char *dir)
+{
+    if (fd >= 0) {
+        if (close(fd) != 0)
+            vmaf_log(VMAF_LOG_LEVEL_WARNING, "cannot close temporary bundle: %s\n", out);
+        if (unlink(out) != 0)
+            vmaf_log(VMAF_LOG_LEVEL_WARNING, "cannot remove temporary bundle: %s\n", out);
+    }
+    private_dir_remove(dir);
 }
 
 /* Open the new directory @p dir relative to the checked @p base_fd (no
@@ -1706,19 +1802,15 @@ static int private_file_open(int base_fd, const char *dir, const char *out, uid_
         private_dir_remove(dir);
         return dirfd;
     }
-    int fd = openat(dirfd, "bundle", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
-                    S_IRUSR | S_IWUSR);
+    const int fd = openat(dirfd, "bundle", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                          S_IRUSR | S_IWUSR);
     int err = fd < 0 ? -errno : 0;
+    if (err == 0 && fchmod(fd, S_IRUSR | S_IWUSR) != 0)
+        err = -errno;
     if (close(dirfd) != 0 && err == 0)
         err = -errno;
     if (err != 0) {
-        if (fd >= 0) {
-            if (close(fd) != 0)
-                vmaf_log(VMAF_LOG_LEVEL_WARNING, "cannot close temporary bundle: %s\n", out);
-            if (unlink(out) != 0)
-                vmaf_log(VMAF_LOG_LEVEL_WARNING, "cannot remove temporary bundle: %s\n", out);
-        }
-        private_dir_remove(dir);
+        cleanup_failed_bundle(fd, out, dir);
         return err;
     }
     return fd;

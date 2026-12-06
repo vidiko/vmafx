@@ -27,6 +27,7 @@
 #endif
 
 #include "compat/crt_portable.h"
+#include "compat/path_utf8.h"
 #include "mu_table.h"
 #include "test.h"
 
@@ -147,16 +148,60 @@ static char *test_verify_missing_bundle(void)
     return run_with_registry_body(body, "/tmp/y.onnx", -ENOENT, "missing_bundle");
 }
 
+enum spawn_expectation { NO_SPAWN, SPAWN_ONCE };
+
+static char *run_custom_registry_case(const char *reg_body, int expected_err,
+                                      enum spawn_expectation spawn);
+
 static char *test_verify_ignores_next_objects_bundle(void)
 {
-    const char *body = "{\"models\":[{\"onnx\":\"x.onnx\"},{\"sigstore_bundle\":\"other\","
-                       "\"onnx\":\"y.onnx\"}]}";
-    return run_with_registry_body(body, "x.onnx", -ENOENT, "next_bundle");
+    const char *body = "{\"models\":[{\"onnx\":\"x.onnx\"},"
+                       "{\"sigstore_bundle\":\"x.onnx.sigstore.json\",\"onnx\":\"y.onnx\"}]}";
+    return run_custom_registry_case(body, -ENOENT, NO_SPAWN);
 }
 
 static char *test_verify_whitespace_to_end(void)
 {
-    return run_with_registry_body("{\"onnx\": \t\n  ", "x.onnx", -EBADMSG, "whitespace");
+    return run_with_registry_body("{\"models\":[{\"onnx\": \t\n  ", "x.onnx", -EBADMSG,
+                                  "whitespace");
+}
+
+static char *test_verify_escaped_registry_names_accepted(void)
+{
+    const char *body = "{\"models\":[{\"id\":\"x\",\"onnx\":\"x\\u002eonnx\","
+                       "\"sigstore_bundle\":\"x\\u002eonnx\\u002esigstore\\u002ejson\","
+                       "\"sha256\":\"00\"}]}";
+    return run_custom_registry_case(body, 0, SPAWN_ONCE);
+}
+
+static char *test_verify_ignores_root_object_fields(void)
+{
+    const char *body = "{\"onnx\":\"x.onnx\",\"sigstore_bundle\":\"x.onnx.sigstore.json\"}";
+    return run_custom_registry_case(body, -ENOENT, NO_SPAWN);
+}
+
+/* Root-level onnx and sigstore_bundle keys are skipped whatever their value
+ * type, before and after models; only direct models entries are read. */
+static char *test_verify_ignores_root_non_string_fields(void)
+{
+    const char *body = "{\"onnx\":3,\"models\":[{\"id\":\"x\",\"onnx\":\"x.onnx\","
+                       "\"sigstore_bundle\":\"x.onnx.sigstore.json\",\"sha256\":\"00\"}],"
+                       "\"sigstore_bundle\":{\"onnx\":\"x.onnx\"}}";
+    return run_custom_registry_case(body, 0, SPAWN_ONCE);
+}
+
+static char *test_verify_ignores_nested_entry_object(void)
+{
+    const char *body = "{\"models\":[{\"nested\":{\"onnx\":\"x.onnx\","
+                       "\"sigstore_bundle\":\"x.onnx.sigstore.json\"}}]}";
+    return run_custom_registry_case(body, -ENOENT, NO_SPAWN);
+}
+
+static char *test_verify_truncated_after_match_rejected(void)
+{
+    const char *body =
+        "{\"models\":[{\"onnx\":\"x.onnx\",\"sigstore_bundle\":\"x.onnx.sigstore.json\"}";
+    return run_custom_registry_case(body, -EBADMSG, NO_SPAWN);
 }
 
 static char *test_verify_entry_without_bundle(void)
@@ -224,17 +269,168 @@ static char *test_verify_registry_no_slash_in_path(void)
     return NULL;
 }
 
+struct stub_tools {
+    char *cat_path;
+    char *stat_path;
+    const char *missing;
+};
+
+static void copy_bytes_terminated(char *dst, const char *src, size_t len)
+{
+    for (size_t i = 0u; i < len; i++)
+        dst[i] = src[i];
+    dst[len] = '\0';
+}
+
+static int executable_tool_abs(const char *cand, char *out)
+{
+    struct stat st;
+    if (strchr(cand, '\'') != NULL || fstatat(AT_FDCWD, cand, &st, 0) != 0 || !S_ISREG(st.st_mode))
+        return 0;
+    if (faccessat(AT_FDCWD, cand, X_OK, 0) != 0)
+        return 0;
+    if (cand[0] == '/') {
+        const size_t n = strnlen(cand, PATH_MAX);
+        if (n == PATH_MAX)
+            return 0;
+        copy_bytes_terminated(out, cand, n);
+        return 1;
+    }
+    if (vmaf_fullpath_utf8(cand, out, PATH_MAX) == NULL || strchr(out, '\'') != NULL)
+        return 0;
+    return 1;
+}
+
+static int probe_tool_segment(const char *seg, size_t seg_len, const char *name, size_t name_len,
+                              char *cand, char *out)
+{
+    if (seg_len == 0u || seg_len + 1u + name_len >= PATH_MAX)
+        return 0;
+    copy_bytes_terminated(cand, seg, seg_len);
+    cand[seg_len] = '/';
+    // SAFETY: seg_len + 1u + name_len < PATH_MAX, the capacity of cand.
+    copy_bytes_terminated(cand + seg_len + 1u, name, name_len);
+    return executable_tool_abs(cand, out);
+}
+
+static int scan_path_for_tool(const char *path_env, size_t len, const char *name, size_t name_len,
+                              char *cand, char *out)
+{
+    size_t offset = 0u;
+    for (size_t step = 0u; offset < len && step < VMAF_DNN_COSIGN_PATH_MAX; step++) {
+        // SAFETY: offset < len, within path_env.
+        const char *seg = path_env + offset;
+        const char *colon = memchr(seg, ':', len - offset);
+        // SAFETY: a non-NULL colon lies within [seg, seg + len - offset).
+        const size_t seg_len = colon ? (size_t)(colon - seg) : len - offset;
+        if (probe_tool_segment(seg, seg_len, name, name_len, cand, out))
+            return 1;
+        offset += seg_len + 1u;
+    }
+    return 0;
+}
+
+static int resolve_tool_on_path(const char *path_env, const char *name, char **resolved)
+{
+    *resolved = NULL;
+    if (!path_env || path_env[0] == '\0')
+        return 0;
+    char *cand = calloc(PATH_MAX, 1u);
+    char *out = calloc(PATH_MAX, 1u);
+    if (!cand || !out) {
+        free(cand);
+        free(out);
+        return -ENOMEM;
+    }
+    const size_t len = strnlen(path_env, VMAF_DNN_COSIGN_PATH_MAX);
+    const size_t name_len = strnlen(name, TEST_BUFFER_256);
+    const int found = scan_path_for_tool(path_env, len, name, name_len, cand, out);
+    free(cand);
+    if (found) {
+        *resolved = out;
+    } else {
+        free(out);
+    }
+    return found;
+}
+
+static void free_stub_tools(struct stub_tools *tools)
+{
+    free(tools->cat_path);
+    free(tools->stat_path);
+    tools->cat_path = NULL;
+    tools->stat_path = NULL;
+}
+
+static int resolve_stub_tools(struct stub_tools *tools)
+{
+    *tools = (struct stub_tools){0};
+    const char *path_env = vmaf_getenv_portable("PATH");
+    const int got_cat = resolve_tool_on_path(path_env, "cat", &tools->cat_path);
+    if (got_cat < 0)
+        return got_cat;
+    const int got_stat = resolve_tool_on_path(path_env, "stat", &tools->stat_path);
+    if (got_stat < 0) {
+        free_stub_tools(tools);
+        return got_stat;
+    }
+    if (!got_cat) {
+        tools->missing = "cat";
+    } else if (!got_stat) {
+        tools->missing = "stat";
+    }
+    return 0;
+}
+
+static char *skip_missing_stub_tool(const char *tool)
+{
+    if (fprintf(stderr, "skipped: %s not found\n", tool) < 0)
+        return "write skip line";
+    mu_skipped = 1;
+    return NULL;
+}
+
+static int format_fake_cosign_script(FILE *f, const char *dir, const struct stub_tools *tools,
+                                     int exit_code)
+{
+    if (tools->missing) {
+        return fprintf(f, "#!/bin/sh\numask 077\nprintf 1 >> '%s/invoked' || exit 2\nexit %d\n",
+                       dir, exit_code);
+    }
+    return fprintf(
+        f,
+        "#!/bin/sh\n"
+        "umask 077\n"
+        "printf 1 >> '%s/invoked' || exit 2\n"
+        "printf '%%s\\n' \"$@\" > '%s/argv.txt' || exit 2\n"
+        "p=\n"
+        "for arg in \"$@\"; do case \"$arg\" in --bundle=*) p=${arg#--bundle=};; esac; done\n"
+        "d=${p%%/*}\n"
+        "('%s' -c '%%a' \"$d\" 2>/dev/null || '%s' -f '%%Lp' \"$d\") > '%s/mode.txt' || exit 2\n"
+        "'%s' \"$p\" > '%s/seen.bundle' || exit 2\n"
+        "exit %d\n",
+        dir, dir, tools->stat_path, tools->stat_path, dir, tools->cat_path, dir, exit_code);
+}
+
 /* Build a fake `cosign` shell script under <dir>/cosign that writes its
  * arguments, one per line, to <dir>/argv.txt and exits `exit_code`. Used to
  * exercise the posix_spawnp + waitpid paths without requiring the real
- * Sigstore toolchain. Mode 0700 (owner read/write/exec; CodeQL-clean). */
-static int write_fake_cosign(const char *dir, int exit_code)
+ * Sigstore toolchain. Mode 0700 (owner read/write/exec; CodeQL-clean).
+ * The script sets umask 077 first: cosign inherits the loader's umask, and
+ * under test_verify_restrictive_umask_accepted's umask 0400 the records it
+ * writes would lose the owner read bit the checks need. The loader's bundle
+ * copy keeps the mode the loader set, which the script must still read. */
+static int write_fake_cosign(const char *dir, const struct stub_tools *tools, int exit_code)
 {
-    char path[512];
-    const int n = snprintf(path, sizeof(path), "%s/cosign", dir);
-    if (n < 0 || (size_t)n >= (int)sizeof(path))
+    char *path = calloc(TEST_BUFFER_512, 1u);
+    if (!path)
         return -1;
-    const int fd = open(path, O_CREAT | O_WRONLY | O_TRUNC, S_IRUSR | S_IWUSR | S_IXUSR);
+    const int n = snprintf(path, TEST_BUFFER_512, "%s/cosign", dir);
+    const int fd = (n > 0 && (size_t)n < TEST_BUFFER_512) ?
+                       openat(AT_FDCWD, path, O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC,
+                              S_IRUSR | S_IWUSR | S_IXUSR) :
+                       -1;
+    free(path);
     if (fd < 0)
         return -1;
     FILE *f = fdopen(fd, "w");
@@ -247,23 +443,10 @@ static int write_fake_cosign(const char *dir, int exit_code)
         /* cppcheck-suppress doubleFree ; see the note above */
         return close(fd) == 0 ? -saved : -errno;
     }
-    /* Minimal shebang stub: record argv for the identity checks, then exit. */
-    const int wrote = fprintf(
-        f,
-        "#!/bin/sh\nprintf 1 >> '%s/invoked' || exit 2\n"
-        "printf '%%s\\n' \"$@\" > '%s/argv.txt'\n"
-        "for arg in \"$@\"; do case \"$arg\" in --bundle=*) p=${arg#--bundle=};; esac; done\n"
-        "d=$(/usr/bin/dirname \"$p\")\n"
-        "(/usr/bin/stat -c '%%a' \"$d\" 2>/dev/null || "
-        "/usr/bin/stat -f '%%Lp' \"$d\") > '%s/mode.txt'\n"
-        "/usr/bin/cmp -s \"$p\" '%s/k.onnx.sigstore.json' && printf same > '%s/bytes.txt'\n"
-        "exit %d\n",
-        dir, dir, dir, dir, dir, exit_code);
+    const int wrote = format_fake_cosign_script(f, dir, tools, exit_code);
     const int closed = fclose(f);
     return wrote < 0 || closed != 0 ? -1 : 0;
 }
-
-enum spawn_expectation { NO_SPAWN, SPAWN_ONCE };
 
 struct cosign_case {
     const char *bundle;
@@ -278,29 +461,44 @@ struct cosign_case {
 static const char k_bundle_name[] = "k.onnx.sigstore.json";
 static const struct cosign_case valid_signer = {k_bundle_tag, k_bundle_name, 0, 0, SPAWN_ONCE};
 
-static char *setup_fake_cosign_fixture_with_buffers(const char *dir, const struct cosign_case *tc,
-                                                    char *reg_body)
+static char *stage_fake_cosign_files(const char *dir, const char *reg_body, const char *onnx_name,
+                                     const char *bundle_name, const char *bundle_body,
+                                     int exit_code, const char **missing_tool)
 {
-    const int n = snprintf(reg_body, TEST_BUFFER_256,
-                           "{\"models\":[{\"id\":\"k\",\"sigstore_bundle\":\"%s\","
-                           "\"onnx\":\"k.onnx\",\"sha256\":\"00\"}]}",
-                           tc->registry_name);
-    mu_assert("registry fits", n > 0 && (size_t)n < TEST_BUFFER_256);
+    struct stub_tools tools = {0};
+    mu_assert("resolve stub tools", resolve_stub_tools(&tools) == 0);
+    if (missing_tool)
+        *missing_tool = tools.missing;
+    const int wrote_cosign = write_fake_cosign(dir, &tools, exit_code);
+    free_stub_tools(&tools);
     mu_assert("write registry", write_in_dir(dir, "registry.json", reg_body) == 0);
-    mu_assert("write bundle", write_in_dir(dir, k_bundle_name, tc->bundle) == 0);
-    mu_assert("write onnx", write_in_dir(dir, "k.onnx", "fake") == 0);
-    mu_assert("write fake cosign", write_fake_cosign(dir, tc->exit_code) == 0);
+    mu_assert("write bundle", write_in_dir(dir, bundle_name, bundle_body) == 0);
+    mu_assert("write onnx", write_in_dir(dir, onnx_name, "fake") == 0);
+    mu_assert("write fake cosign", wrote_cosign == 0);
     return NULL;
 }
 
-static char *setup_fake_cosign_fixture(const char *dir, const struct cosign_case *tc)
+static char *setup_fake_cosign_fixture_ex(const char *dir, const struct cosign_case *tc,
+                                          const char **missing_tool)
 {
     char *reg_body = calloc(TEST_BUFFER_256, 1u);
     if (!reg_body)
         return "allocation failed";
-    char *result = setup_fake_cosign_fixture_with_buffers(dir, tc, reg_body);
+    const int n = snprintf(reg_body, TEST_BUFFER_256,
+                           "{\"models\":[{\"id\":\"k\",\"sigstore_bundle\":\"%s\","
+                           "\"onnx\":\"k.onnx\",\"sha256\":\"00\"}]}",
+                           tc->registry_name);
+    char *result = (n > 0 && (size_t)n < TEST_BUFFER_256) ?
+                       stage_fake_cosign_files(dir, reg_body, "k.onnx", k_bundle_name, tc->bundle,
+                                               tc->exit_code, missing_tool) :
+                       "registry fits";
     free(reg_body);
     return result;
+}
+
+static char *setup_fake_cosign_fixture(const char *dir, const struct cosign_case *tc)
+{
+    return setup_fake_cosign_fixture_ex(dir, tc, NULL);
 }
 
 static FILE *open_read_stream(const char *path)
@@ -430,6 +628,7 @@ static char *check_private_copy_removed_with_buffers(const char *dir, char *argv
     int n = snprintf(path, TEST_BUFFER_512, "%.*s", (int)(end - copy), copy);
     mu_assert("copy path fits", n > 0 && (size_t)n < TEST_BUFFER_512);
     mu_assert("different bundle path", strstr(path, "k.onnx.sigstore.json") == NULL);
+    mu_assert("different bundle path", strstr(path, ".sigstore.json") == NULL);
     return assert_copy_path_removed(path);
 }
 
@@ -446,17 +645,89 @@ static char *check_private_copy_removed(const char *dir, char *argv_out)
     return result;
 }
 
-static char *assert_bytes_observed(const char *dir, char *mode_path)
+static int streams_equal(FILE *a, FILE *b, char *buf_a, char *buf_b)
 {
-    int bn = snprintf(mode_path, TEST_BUFFER_512, "%s/bytes.txt", dir);
-    mu_assert("bytes path fits", bn > 0 && (size_t)bn < TEST_BUFFER_512);
-    struct stat st;
-    mu_assert("checked bytes passed to cosign", fstatat(AT_FDCWD, mode_path, &st, 0) == 0);
+    const size_t max_chunks = (VMAF_DNN_SIGNATURE_JSON_MAX / TEST_BUFFER_4096) + 2u;
+    for (size_t chunk = 0u; chunk < max_chunks; chunk++) {
+        const size_t na = fread(buf_a, 1u, TEST_BUFFER_4096, a);
+        const size_t nb = fread(buf_b, 1u, TEST_BUFFER_4096, b);
+        if (ferror(a) || ferror(b) || na != nb)
+            return 0;
+        if (na > 0u && memcmp(buf_a, buf_b, na) != 0)
+            return 0;
+        if (na < TEST_BUFFER_4096)
+            return feof(a) && feof(b);
+    }
+    return 0;
+}
+
+static int bundle_files_equal(const char *seen_path, const char *expected_path)
+{
+    FILE *seen = open_read_stream(seen_path);
+    if (!seen)
+        return 0;
+    FILE *expected = open_read_stream(expected_path);
+    char *buf_a = expected ? calloc(TEST_BUFFER_4096, 1u) : NULL;
+    char *buf_b = expected ? calloc(TEST_BUFFER_4096, 1u) : NULL;
+    const int eq = (buf_a && buf_b) ? streams_equal(seen, expected, buf_a, buf_b) : 0;
+    free(buf_a);
+    free(buf_b);
+    const int closed_expected = expected ? fclose(expected) : 0;
+    const int closed_seen = fclose(seen);
+    return eq && closed_seen == 0 && closed_expected == 0;
+}
+
+static char *check_bundle_compare_files(const char *dir, char *a, char *b)
+{
+    const int an = snprintf(a, TEST_BUFFER_512, "%s/a.bin", dir);
+    const int bn = snprintf(b, TEST_BUFFER_512, "%s/b.bin", dir);
+    mu_assert("compare paths fit",
+              an > 0 && (size_t)an < TEST_BUFFER_512 && bn > 0 && (size_t)bn < TEST_BUFFER_512);
+    mu_assert("write first compare file", write_in_dir(dir, "a.bin", "abcd") == 0);
+    mu_assert("write mismatch compare file", write_in_dir(dir, "b.bin", "abce") == 0);
+    mu_assert("identical file matches", bundle_files_equal(a, a));
+    mu_assert("differing byte fails", !bundle_files_equal(a, b));
+    mu_assert("write shorter compare file", write_in_dir(dir, "b.bin", "abc") == 0);
+    mu_assert("differing length fails", !bundle_files_equal(a, b));
     return NULL;
 }
 
-static char *check_copy_observation_with_buffers(const char *dir, char *observation,
-                                                 char *mode_path, char *argv_out)
+static char *test_bundle_files_equal_rejects_mismatch(void)
+{
+    char *dir = calloc(TEST_BUFFER_256, 1u);
+    char *a = calloc(TEST_BUFFER_512, 1u);
+    char *b = calloc(TEST_BUFFER_512, 1u);
+    char *msg = "allocation failed";
+    if (dir && a && b) {
+        msg = "create compare root";
+        if (setup_scratch_dir(dir, TEST_BUFFER_256, "cmp") == 0) {
+            msg = check_bundle_compare_files(dir, a, b);
+            const int ca = cleanup_in_dir(dir, "a.bin");
+            const int cb = cleanup_in_dir(dir, "b.bin");
+            if (ca != 0 || cb != 0 || rmdir(dir) != 0)
+                msg = "clean up compare root";
+        }
+    }
+    free(b);
+    free(a);
+    free(dir);
+    return msg;
+}
+
+static char *assert_bytes_observed(const char *dir, const char *bundle_name, char *seen_path,
+                                   char *expected_path)
+{
+    const int sn = snprintf(seen_path, TEST_BUFFER_512, "%s/seen.bundle", dir);
+    mu_assert("seen bundle path fits", sn > 0 && (size_t)sn < TEST_BUFFER_512);
+    const int en = snprintf(expected_path, TEST_BUFFER_512, "%s/%s", dir, bundle_name);
+    mu_assert("expected bundle path fits", en > 0 && (size_t)en < TEST_BUFFER_512);
+    mu_assert("checked bytes passed to cosign", bundle_files_equal(seen_path, expected_path));
+    return NULL;
+}
+
+static char *check_copy_observation_with_buffers(const char *dir, const char *bundle_name,
+                                                 char *observation, char *mode_path,
+                                                 char *expected_path, char *argv_out)
 {
     int mn = snprintf(mode_path, TEST_BUFFER_512, "%s/mode.txt", dir);
     mu_assert("mode path fits", mn > 0 && (size_t)mn < TEST_BUFFER_512);
@@ -468,29 +739,36 @@ static char *check_copy_observation_with_buffers(const char *dir, char *observat
     mu_assert("close mode", close_rc == 0);
     mu_assert("private directory mode", strcmp(observation, "700\n") == 0);
     char *msg = check_private_copy_removed(dir, argv_out);
-    return msg ? msg : assert_bytes_observed(dir, mode_path);
+    return msg ? msg : assert_bytes_observed(dir, bundle_name, mode_path, expected_path);
+}
+
+static char *check_copy_observation_named(const char *dir, const char *bundle_name, char *argv_out)
+{
+    char *observation = calloc(TEST_BUFFER_512, 1u);
+    char *mode_path = calloc(TEST_BUFFER_512, 1u);
+    char *expected_path = calloc(TEST_BUFFER_512, 1u);
+    char *result = (observation && mode_path && expected_path) ?
+                       check_copy_observation_with_buffers(dir, bundle_name, observation, mode_path,
+                                                           expected_path, argv_out) :
+                       "allocation failed";
+    free(expected_path);
+    free(mode_path);
+    free(observation);
+    return result;
 }
 
 static char *check_copy_observation(const char *dir, char *argv_out)
 {
-    char *observation = calloc(TEST_BUFFER_512, 1u);
-    char *mode_path = calloc(TEST_BUFFER_512, 1u);
-    if (!observation || !mode_path) {
-        free(observation);
-        free(mode_path);
-        return "allocation failed";
-    }
-    char *result = check_copy_observation_with_buffers(dir, observation, mode_path, argv_out);
-    free(observation);
-    free(mode_path);
-    return result;
+    return check_copy_observation_named(dir, k_bundle_name, argv_out);
 }
 
 static int cleanup_fake_cosign_fixture(const char *dir)
 {
     static const char *const files[] = {
-        "registry.json", k_bundle_name, TEST_BUNDLE_TARGET, "k.onnx",    "cosign",
-        "invoked",       "argv.txt",    "mode.txt",         "bytes.txt",
+        "registry.json",    k_bundle_name, "x.onnx.sigstore.json",
+        TEST_BUNDLE_TARGET, "k.onnx",      "x.onnx",
+        "cosign",           "invoked",     "argv.txt",
+        "mode.txt",         "seen.bundle",
     };
     int err = 0;
     for (size_t i = 0u; i < MU_TABLE_LEN(files); i++) {
@@ -517,15 +795,15 @@ static int restore_env(const char *name, char *saved)
     return rc;
 }
 
-static char *verify_on_path(const char *dir, const char *search_path, int *status)
+static char *verify_named_on_path_with_buffers(const char *dir, const char *onnx_name,
+                                               const char *search_path, int *status,
+                                               char *onnx_path, char *reg_path)
 {
-    char onnx_path[512];
-    const int n = snprintf(onnx_path, sizeof(onnx_path), "%s/k.onnx", dir);
-    if (n <= 0 || (size_t)n >= sizeof(onnx_path))
+    const int n = snprintf(onnx_path, TEST_BUFFER_512, "%s/%s", dir, onnx_name);
+    if (n <= 0 || (size_t)n >= TEST_BUFFER_512)
         return "snprintf onnx_path";
-    char reg_path[512];
-    const int rn = snprintf(reg_path, sizeof(reg_path), "%s/registry.json", dir);
-    if (rn <= 0 || (size_t)rn >= sizeof(reg_path))
+    const int rn = snprintf(reg_path, TEST_BUFFER_512, "%s/registry.json", dir);
+    if (rn <= 0 || (size_t)rn >= TEST_BUFFER_512)
         return "snprintf reg_path";
 
     char *path_save = NULL;
@@ -541,27 +819,52 @@ static char *verify_on_path(const char *dir, const char *search_path, int *statu
     return NULL;
 }
 
+static char *verify_named_on_path(const char *dir, const char *onnx_name, const char *search_path,
+                                  int *status)
+{
+    char *onnx_path = calloc(TEST_BUFFER_512, 1u);
+    char *reg_path = calloc(TEST_BUFFER_512, 1u);
+    char *msg = (onnx_path && reg_path) ?
+                    verify_named_on_path_with_buffers(dir, onnx_name, search_path, status,
+                                                      onnx_path, reg_path) :
+                    "allocation failed";
+    free(reg_path);
+    free(onnx_path);
+    return msg;
+}
+
+static char *verify_on_path(const char *dir, const char *search_path, int *status)
+{
+    return verify_named_on_path(dir, "k.onnx", search_path, status);
+}
+
+static char *check_fake_cosign_outcome(const char *dir, const struct cosign_case *tc,
+                                       char *argv_out, char *path, char *record)
+{
+    int err = 0;
+    mu_assert_msg(verify_on_path(dir, dir, &err));
+    mu_assert_msg(check_invocation(dir, tc->spawn, path, record));
+    if (tc->spawn == SPAWN_ONCE)
+        mu_assert_msg(check_copy_observation(dir, argv_out));
+    mu_assert("verify_signature returned expected status", err == tc->expected_err);
+    return NULL;
+}
+
 static char *run_with_fake_cosign_current_tmpdir_with_buffers(const struct cosign_case *tc,
                                                               char *argv_out, char *dir, char *path,
                                                               char *record)
 {
     mu_assert("create fake cosign directory",
               setup_scratch_dir(dir, TEST_BUFFER_256, "cosign") == 0);
-    char *msg = setup_fake_cosign_fixture(dir, tc);
-    int err = 0;
-    if (!msg)
-        msg = verify_on_path(dir, dir, &err);
-    if (!msg)
-        msg = check_invocation(dir, tc->spawn, path, record);
-    if (!msg && tc->spawn == SPAWN_ONCE)
-        msg = check_copy_observation(dir, argv_out);
+    const char *missing = NULL;
+    char *msg = setup_fake_cosign_fixture_ex(dir, tc, &missing);
+    const int need_skip = !msg && tc->spawn == SPAWN_ONCE && missing != NULL;
+    if (!msg && !need_skip)
+        msg = check_fake_cosign_outcome(dir, tc, argv_out, path, record);
 
     const int removed = cleanup_fake_cosign_fixture(dir);
     mu_assert("remove fake cosign fixture", removed == 0);
-    if (msg)
-        return msg;
-    mu_assert("verify_signature returned expected status", err == tc->expected_err);
-    return NULL;
+    return need_skip ? skip_missing_stub_tool(missing) : msg;
 }
 
 static char *run_with_fake_cosign_current_tmpdir(const struct cosign_case *tc, char *argv_out)
@@ -646,8 +949,12 @@ static char *test_verify_suffix_identity_rejected(void)
 static char *test_verify_cosign_gets_anchored_identity_with_buffers(char *argv_seen,
                                                                     char *copy_path)
 {
+    const int skipped_before = mu_skipped;
+    mu_skipped = 0;
     char *msg = run_with_fake_cosign(&valid_signer, argv_seen);
-    if (msg)
+    const int did_skip = mu_skipped;
+    mu_skipped = mu_skipped || skipped_before;
+    if (msg || did_skip)
         return msg;
     mu_assert("anchored identity regexp",
               strstr(argv_seen, "\n^https://github\\.com/vidiko/vmafx/\\.github/workflows/"
@@ -1029,13 +1336,13 @@ static char *build_prefixed_cosign_path(const char *dir, size_t dir_len, char le
 
 static char *make_cosign_test_path(const char *dir, char lead, size_t fixed_lead_len)
 {
+    _Static_assert(VMAF_DNN_COSIGN_PATH_MAX > TEST_BUFFER_256,
+                   "cosign PATH limit must exceed scratch dir buffer");
     const size_t dir_len = strnlen(dir, TEST_BUFFER_256);
     if (dir_len == 0u || dir_len >= TEST_BUFFER_256)
         return NULL;
     if (fixed_lead_len != 0u)
         return build_prefixed_cosign_path(dir, dir_len, lead, fixed_lead_len);
-    if (VMAF_DNN_COSIGN_PATH_MAX <= dir_len)
-        return NULL;
     const size_t lead_len = VMAF_DNN_COSIGN_PATH_MAX - dir_len - 1u;
     return build_prefixed_cosign_path(dir, dir_len, lead, lead_len);
 }
@@ -1051,19 +1358,28 @@ static char *check_cosign_found_on_path(const char *dir, const char *search_path
     return NULL;
 }
 
+static char *build_and_check_cosign_found(const char *dir, char lead, size_t fixed_lead_len,
+                                          char *path, char *record)
+{
+    char *search_path = make_cosign_test_path(dir, lead, fixed_lead_len);
+    if (!search_path)
+        return "build cosign search PATH";
+    char *msg = check_cosign_found_on_path(dir, search_path, path, record);
+    free(search_path);
+    return msg;
+}
+
 static char *run_cosign_found_in_dir(char lead, size_t fixed_lead_len, char *dir, char *path,
                                      char *record)
 {
     mu_assert("setup scratch dir", setup_scratch_dir(dir, TEST_BUFFER_256, "found") == 0);
-    char *msg = setup_fake_cosign_fixture(dir, &valid_signer);
-    char *search_path = msg ? NULL : make_cosign_test_path(dir, lead, fixed_lead_len);
-    if (!msg && !search_path)
-        msg = "build cosign search PATH";
-    if (!msg)
-        msg = check_cosign_found_on_path(dir, search_path, path, record);
-    free(search_path);
+    const char *missing = NULL;
+    char *msg = setup_fake_cosign_fixture_ex(dir, &valid_signer, &missing);
+    const int need_skip = !msg && missing != NULL;
+    if (!msg && !need_skip)
+        msg = build_and_check_cosign_found(dir, lead, fixed_lead_len, path, record);
     mu_assert("remove found fixture", cleanup_fake_cosign_fixture(dir) == 0);
-    return msg;
+    return need_skip ? skip_missing_stub_tool(missing) : msg;
 }
 
 static char *verify_cosign_found_prefixed(char lead, size_t fixed_lead_len)
@@ -1094,22 +1410,22 @@ static char *test_verify_cosign_skips_overlong_segment(void)
 
 static char *test_verify_malformed_onnx_no_colon(void)
 {
-    /* `"onnx"` key with no ':' after it -> -ENOENT (read_registry_string). */
-    const char *body = "{\"onnx\" \"x.onnx\"}";
+    /* `"onnx"` key with no ':' after it -> -ENOENT (read_entry_string). */
+    const char *body = "{\"models\":[{\"onnx\" \"x.onnx\"}]}";
     return run_with_registry_body(body, "/tmp/x.onnx", -ENOENT, "mal_nocolon.json");
 }
 
 static char *test_verify_malformed_onnx_no_open_quote(void)
 {
-    /* `"onnx":` followed by a non-quoted token -> -EBADMSG (read_registry_string). */
-    const char *body = "{\"onnx\": x.onnx}";
+    /* `"onnx":` followed by a non-quoted token -> -EBADMSG (read_entry_string). */
+    const char *body = "{\"models\":[{\"onnx\": x.onnx}]}";
     return run_with_registry_body(body, "/tmp/x.onnx", -EBADMSG, "mal_noopen.json");
 }
 
 static char *test_verify_malformed_onnx_no_close_quote(void)
 {
-    /* `"onnx": "value` with no closing quote -> -EBADMSG (read_registry_string). */
-    const char *body = "{\"onnx\": \"x.onnx";
+    /* `"onnx": "value` with no closing quote -> -EBADMSG (read_entry_string). */
+    const char *body = "{\"models\":[{\"onnx\": \"x.onnx";
     return run_with_registry_body(body, "/tmp/x.onnx", -EBADMSG, "mal_noclose.json");
 }
 
@@ -1208,6 +1524,45 @@ static char *test_verify_fifo_bundle(void)
     free(path);
     free(dir);
     return msg;
+}
+
+static char *check_umask_outcome(const char *dir, char *path, char *record)
+{
+    int status = 0;
+    char *msg = verify_on_path(dir, dir, &status);
+    mu_assert_msg(msg);
+    mu_assert_msg(check_invocation(dir, SPAWN_ONCE, path, record));
+    mu_assert_msg(check_copy_observation(dir, NULL));
+    mu_assert("restrictive umask status", status == 0);
+    return NULL;
+}
+
+static char *run_umask_in_dir(char *dir, char *path, char *record)
+{
+    if (setup_scratch_dir(dir, TEST_BUFFER_256, "umask") != 0)
+        return "create private root";
+    const char *missing = NULL;
+    char *msg = setup_fake_cosign_fixture_ex(dir, &valid_signer, &missing);
+    const int need_skip = !msg && missing != NULL;
+    if (!msg && !need_skip)
+        msg = check_umask_outcome(dir, path, record);
+    if (cleanup_fake_cosign_fixture(dir) != 0)
+        return "remove umask fixture";
+    return need_skip ? skip_missing_stub_tool(missing) : msg;
+}
+
+static char *test_verify_restrictive_umask_accepted(void)
+{
+    char *tmpdir_save = NULL;
+    mu_assert_msg(enter_tmp_env(&tmpdir_save));
+    char *dir = calloc(TEST_BUFFER_256, 1u);
+    char *path = calloc(TEST_BUFFER_512, 1u);
+    char *record = calloc(1u, sizeof("1"));
+    char *msg = (dir && path && record) ? run_umask_in_dir(dir, path, record) : "allocation failed";
+    free(record);
+    free(path);
+    free(dir);
+    return leave_tmp_env(tmpdir_save, msg);
 }
 
 static char *test_verify_bundle_is_directory(void)
@@ -1327,20 +1682,31 @@ static char *check_padded_outcome(const char *dir, enum spawn_expectation spawn,
     return NULL;
 }
 
+static char *write_and_check_padded(const char *dir, const char *target_file, const char *prefix,
+                                    size_t len, enum spawn_expectation spawn, int expected_err,
+                                    char *path, char *record)
+{
+    if (write_padded_in_dir(dir, target_file, prefix, len) != 0)
+        return "write padded JSON fixture";
+    return check_padded_outcome(dir, spawn, expected_err, path, record);
+}
+
 static char *run_padded_fixture_in_dir(const char *target_file, const char *prefix, size_t len,
                                        enum spawn_expectation spawn, int expected_err, char *dir,
                                        char *path, char *record)
 {
     if (setup_scratch_dir(dir, TEST_BUFFER_256, "cap") != 0)
         return "create padded fixture dir";
-    char *msg = setup_fake_cosign_fixture(dir, &valid_signer);
-    if (!msg && write_padded_in_dir(dir, target_file, prefix, len) != 0)
-        msg = "write padded JSON fixture";
-    if (!msg)
-        msg = check_padded_outcome(dir, spawn, expected_err, path, record);
+    const char *missing = NULL;
+    char *msg = setup_fake_cosign_fixture_ex(dir, &valid_signer, &missing);
+    const int need_skip = !msg && spawn == SPAWN_ONCE && missing != NULL;
+    if (!msg && !need_skip) {
+        msg = write_and_check_padded(dir, target_file, prefix, len, spawn, expected_err, path,
+                                     record);
+    }
     if (cleanup_fake_cosign_fixture(dir) != 0)
-        msg = "remove padded fixture";
-    return msg;
+        return "remove padded fixture";
+    return need_skip ? skip_missing_stub_tool(missing) : msg;
 }
 
 static char *run_padded_fixture(const char *target_file, const char *prefix, size_t len,
@@ -1414,8 +1780,9 @@ static char *test_verify_bundle_suffix_overflow_with_buffers(char *rel, char *bo
     const int suffix_len = snprintf(rel + stem_len, remaining, ".onnx");
     mu_assert("ONNX suffix fits", suffix_len >= 0 && (size_t)suffix_len < remaining);
     const size_t cap = (size_t)PATH_MAX * 3u;
-    const int n =
-        snprintf(body, cap, "{\"onnx\":\"%s\",\"sigstore_bundle\":\"%s.sigstore.json\"}", rel, rel);
+    const int n = snprintf(
+        body, cap, "{\"models\":[{\"onnx\":\"%s\",\"sigstore_bundle\":\"%s.sigstore.json\"}]}", rel,
+        rel);
     mu_assert("registry body fits", n > 0 && (size_t)n < cap);
     return run_with_registry_body(body, rel, -ENAMETOOLONG, "long_bundle.json");
 }
@@ -1438,7 +1805,8 @@ static char *test_verify_bundle_suffix_overflow(void)
 static char *check_registry_join_overflow(char *dir, char *path)
 {
     mu_assert("create private root", setup_scratch_dir(dir, TEST_BUFFER_256, "long_join") == 0);
-    const char *body = "{\"onnx\":\"x.onnx\",\"sigstore_bundle\":\"x.onnx.sigstore.json\"}";
+    const char *body =
+        "{\"models\":[{\"onnx\":\"x.onnx\",\"sigstore_bundle\":\"x.onnx.sigstore.json\"}]}";
     char *msg = "write registry";
     if (write_in_dir(dir, "r", body) == 0) {
         /* Redundant slashes keep both leaf names short enough for the filesystem. */
@@ -1467,6 +1835,52 @@ static char *test_verify_bundle_join_overflow(void)
     free(dir);
     return msg;
 }
+
+static char *check_custom_registry_outcome(const char *dir, int expected_err,
+                                           enum spawn_expectation spawn, char *path, char *record)
+{
+    int status = 0;
+    mu_assert_msg(verify_named_on_path(dir, "x.onnx", dir, &status));
+    mu_assert_msg(check_invocation(dir, spawn, path, record));
+    if (spawn == SPAWN_ONCE)
+        mu_assert_msg(check_copy_observation_named(dir, "x.onnx.sigstore.json", NULL));
+    mu_assert("unexpected custom registry verification status", status == expected_err);
+    return NULL;
+}
+
+static char *run_custom_registry_in_dir(const char *reg_body, int expected_err,
+                                        enum spawn_expectation spawn, char *dir, char *path,
+                                        char *record)
+{
+    if (setup_scratch_dir(dir, TEST_BUFFER_256, "custom_reg") != 0)
+        return "create custom registry directory";
+    const char *missing = NULL;
+    char *msg = stage_fake_cosign_files(dir, reg_body, "x.onnx", "x.onnx.sigstore.json",
+                                        k_bundle_tag, 0, &missing);
+    const int need_skip = !msg && spawn == SPAWN_ONCE && missing != NULL;
+    if (!msg && !need_skip)
+        msg = check_custom_registry_outcome(dir, expected_err, spawn, path, record);
+    if (cleanup_fake_cosign_fixture(dir) != 0)
+        return "remove custom registry fixture";
+    return need_skip ? skip_missing_stub_tool(missing) : msg;
+}
+
+static char *run_custom_registry_case(const char *reg_body, int expected_err,
+                                      enum spawn_expectation spawn)
+{
+    char *tmpdir_save = NULL;
+    mu_assert_msg(enter_tmp_env(&tmpdir_save));
+    char *dir = calloc(TEST_BUFFER_256, 1u);
+    char *path = calloc(TEST_BUFFER_512, 1u);
+    char *record = calloc(1u, sizeof("1"));
+    char *msg = (dir && path && record) ?
+                    run_custom_registry_in_dir(reg_body, expected_err, spawn, dir, path, record) :
+                    "allocation failed";
+    free(record);
+    free(path);
+    free(dir);
+    return leave_tmp_env(tmpdir_save, msg);
+}
 #endif /* !_WIN32 */
 
 #ifdef _WIN32
@@ -1474,6 +1888,13 @@ static char *test_verify_fifo_bundle(void)
 {
     return fprintf(stderr, "SKIP FIFO: Windows lacks mkfifo\n") < 0 ? "write FIFO skip reason" :
                                                                       NULL;
+}
+
+static char *test_verify_restrictive_umask_accepted(void)
+{
+    return fprintf(stderr, "SKIP umask: Windows lacks POSIX umask\n") < 0 ?
+               "write umask skip reason" :
+               NULL;
 }
 
 static char *test_verify_windows_returns_enosys(void)
@@ -1487,6 +1908,7 @@ static char *test_verify_windows_returns_enosys(void)
 static const MuTest common_tests[] = {
     MU_TEST(test_verify_null_path),
     MU_TEST(test_verify_fifo_bundle),
+    MU_TEST(test_verify_restrictive_umask_accepted),
 };
 
 #ifndef _WIN32
@@ -1497,6 +1919,11 @@ static const MuTest platform_tests[] = {
     MU_TEST(test_verify_entry_without_bundle),
     MU_TEST(test_verify_ignores_next_objects_bundle),
     MU_TEST(test_verify_whitespace_to_end),
+    MU_TEST(test_verify_escaped_registry_names_accepted),
+    MU_TEST(test_verify_ignores_root_object_fields),
+    MU_TEST(test_verify_ignores_root_non_string_fields),
+    MU_TEST(test_verify_ignores_nested_entry_object),
+    MU_TEST(test_verify_truncated_after_match_rejected),
     MU_TEST(test_verify_default_registry_missing),
     MU_TEST(test_verify_default_registry_no_slash_in_onnx),
     MU_TEST(test_verify_registry_no_slash_in_path),
@@ -1518,6 +1945,7 @@ static const MuTest platform_tests[] = {
     MU_TEST(test_verify_cosign_skips_overlong_segment),
     MU_TEST(test_rejection_detects_invocation),
     MU_TEST(test_cleanup_requires_enoent),
+    MU_TEST(test_bundle_files_equal_rejects_mismatch),
     MU_TEST(test_verify_copy_uses_private_directory),
     MU_TEST(test_verify_cosign_success),
     MU_TEST(test_verify_cosign_nonzero_exit),

@@ -353,6 +353,14 @@ def test_consistency_check_rejects_wrong_bundle_name(tmp_path: Path) -> None:
         ]
 
 
+def test_schema_rejects_onnx_with_directory() -> None:
+    """Reject ONNX entries that include a directory component."""
+    errors = VMR._jsonschema_errors(
+        {"schema_version": 1, "models": [_entry(onnx="sub/x.onnx")]}, _SCHEMA
+    )
+    assert any("onnx" in error for error in errors)
+
+
 def test_schema_rejects_invalid_bundle_name() -> None:
     for value in (
         "sub/x.onnx.sigstore.json",

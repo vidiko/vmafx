@@ -425,10 +425,11 @@ VMAF_EXPORT const char *vmaf_dnn_session_attached_ep(VmafDnnSession *sess);
 
 /**
  * Verify the Sigstore bundle for a tiny model against the model registry
- * (T6-9 / ADR-0211). Looks up @p onnx_path's basename in the registry,
+ * (T6-9 / ADR-0211). Looks up @p onnx_path's basename among the direct
+ * object elements of the top-level `models` array in the registry,
  * derives `<onnx file name>.sigstore.json`
  * in the registry directory and compares the name byte for byte with the
- * entry's `sigstore_bundle`. For example, `sub/x.onnx.sigstore.json` returns
+ * entry's decoded `sigstore_bundle`. For example, `sub/x.onnx.sigstore.json` returns
  * -EINVAL. The verifier opens the derived regular file without following a symlink,
  * checks the bundle's signing certificate (the supply-chain workflow of
  * vidiko/vmafx and the vidiko GitHub owner ID; ADR-2985) and shells out to
@@ -448,8 +449,9 @@ VMAF_EXPORT const char *vmaf_dnn_session_attached_ep(VmafDnnSession *sess);
  *
  * @return 0 on successful verification, -ENOENT on missing registry /
  *         missing bundle / no matching entry, -EBADMSG on malformed registry
- *         JSON (the registry does not parse, `models` is not an array, or an
- *         entry field is repeated or has the wrong type), -EACCES when
+ *         JSON (the registry does not parse to the end, `models` is not an
+ *         array of objects, or an entry field is repeated or has the wrong
+ *         type), -EACCES when
  *         `cosign` is unavailable on PATH or the temporary directory fails
  *         ownership, permission or sticky-bit checks, -EPROTO when the
  *         bundle is not a valid v0.3 bundle or its certificate names another

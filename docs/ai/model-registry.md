@@ -51,7 +51,7 @@ schema rejects unknown properties (`additionalProperties: false`).
 | --- | --- | --- |
 | `id` | yes | Stable identifier, `^[a-z0-9][a-z0-9_-]*$`, at most 64 characters. |
 | `kind` | yes | `fr`, `nr` or `filter`. |
-| `onnx` | yes | ONNX path relative to `model/tiny/`. |
+| `onnx` | yes | ONNX file name in `model/tiny/`, with no directory part. |
 | `sha256` | yes | Lowercase hex, 64 characters, of the exact ONNX bytes. A mismatch against the on-disk file is a hard error. |
 | `teacher` | yes | VMAF model id under `model/`; `none` = trained without a VMAF teacher; `unknown` = the tree holds no record of one. |
 | `opset` | non-smoke | ONNX opset of the default domain, 7 to 21, as the graph's `opset_import` declares it; the sidecar `opset` carries the same value. The validator checks both against the file and its int8 sibling. |
@@ -120,8 +120,9 @@ vmaf -r ref.y4m -d dis.y4m \
 
 The loader runs these steps:
 
-1. Look up the model's basename in `model/tiny/registry.json` (alongside the
-   `.onnx` by default).
+1. Parse the full `model/tiny/registry.json` (alongside the `.onnx` by
+   default; `-EBADMSG` if it does not parse to the end) and look up the
+   model's basename among the direct elements of the top-level `models` array.
 2. Append `.sigstore.json` to the caller's ONNX file name. Require
    `sigstore_bundle` to match that name exactly (`-EINVAL` on mismatch),
    then resolve the derived name inside the registry directory.
