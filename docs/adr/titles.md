@@ -10,7 +10,7 @@ hide:
 <!-- markdownlint-disable MD013 MD024 MD025 MD038 -->
 # ADR titles
 
-Every ADR, one heading each (1473), so the site search finds an ADR by its title; ADR bodies are not in the search index ([ADR-1512](1512-docs-search-user-pages-only.md)).
+Every ADR, one heading each (1474), so the site search finds an ADR by its title; ADR bodies are not in the search index ([ADR-1512](1512-docs-search-user-pages-only.md)).
 
 ## ADR-0001: Treat uncommitted benchmark result JSON as noise
 
@@ -5903,3 +5903,7 @@ Every ADR, one heading each (1473), so the site search finds an ADR by its title
 ## ADR-3648: ADR guard passes merged-in and carried ADRs and fails own duplicates
 
 [3648-adr-guard-merged-and-carried](3648-adr-guard-merged-and-carried.md)
+
+## ADR-3651: Return the Go binding's ABI version from a function, not constants
+
+[3651-go-binding-abi-version-func](3651-go-binding-abi-version-func.md)
