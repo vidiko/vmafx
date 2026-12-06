@@ -1329,6 +1329,12 @@ class CommitMessageTest(unittest.TestCase):
                 self.git("config", "commit.verbose", verbose_val)
                 result = self.run_gate(message, editor=True)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertNotIn("no 'Signed-off-by:", result.stdout)
+        # Contrast: an enabled commit.verbose cuts the sign-off away and is refused.
+        self.git("config", "commit.verbose", "true")
+        cut = self.run_gate(message, editor=True)
+        self.assertEqual(cut.returncode, 1, cut.stdout + cut.stderr)
+        self.assertIn("no 'Signed-off-by:", cut.stdout)
 
     def test_linked_worktree_merge_head_exemption(self) -> None:
         """Exempt a linked worktree merge via its own gitdir without exempting main worktree."""
