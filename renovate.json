@@ -265,6 +265,10 @@
     },
     {
       "description": "Group uv across pip_requirements and custom.regex into one pull request: uv generates every hash lock, its two pins (requirements/locks/tooling-tests.in and uv_version in requirements/locks/manifest.json) must move in one pull request (scripts/ci/check_python_dependency_locks.py refuses a mismatch, as on pull request 3484), and the lock refresh regenerates the locks after the bump, so it is reviewed rather than auto-merged.",
+      "matchManagers": [
+        "pip_requirements",
+        "custom.regex"
+      ],
       "matchPackageNames": [
         "uv"
       ],
@@ -277,7 +281,10 @@
       ],
       "groupName": "uv (lock generator, all managers)",
       "minimumGroupSize": 2,
-      "automerge": false
+      "automerge": false,
+      "addLabels": [
+        "hold"
+      ]
     },
     {
       "description": "Group clang-format across pre-commit and pip after their manager groups: scripts/codegen/tests/test_vmafx_api_layout.py requires the hook rev and tooling pin to agree.",

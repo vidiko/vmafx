@@ -272,9 +272,11 @@ block in [`renovate.json`](../../renovate.json) (`automerge: false` without
 presets' settings) do not receive `hold`, and the checker does not inspect
 them.
 
-The numpy rule names its PyPI managers and datasource, and the OpenSSF Scorecard
-action rule names its GitHub tag and digest datasources, so the hold test can
-prove them disjoint from the Go, Cargo and Docker automerge rules.
+The numpy rule names its PyPI managers and datasource, the uv rule names the
+`pip_requirements` and `custom.regex` managers and the PyPI datasource, and the
+OpenSSF Scorecard action rule names its GitHub tag and digest datasources, so
+the hold test can prove them disjoint from the Go, Cargo and Docker automerge
+rules.
 
 ```sh
 python3 -m unittest discover -s scripts/ci/tests -p 'test_renovate_review_hold.py'
