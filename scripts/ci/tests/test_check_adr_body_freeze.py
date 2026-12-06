@@ -223,6 +223,86 @@ class FreezeTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertNotIn("frozen", result.stdout)
 
+    def test_nested_list_heading_appended_to_references_is_a_new_entry(self) -> None:
+        """Positive: an appended list item is a new reference entry, as master treats it."""
+        self.check_change(BASE + "\n- ### Status update 2026-11-20\n    New policy.\n", 0)
+
+    def test_nested_list_heading_cannot_open_an_update_section(self) -> None:
+        """Negative: a heading inside a list item is prose to the section walker."""
+        body = BASE.replace("\n## References\n[Source](old.md)\n", "")
+        self.write(ADR, body)
+        self.commit()
+        self.base = self.git("rev-parse", "HEAD").strip()
+        self.check_change(body + "\n- ### Status update 2026-11-20\n    New policy.\n", 1)
+
+    def test_list_reference_append_is_a_new_entry(self) -> None:
+        """Positive: 1,452 frozen ADRs append their references as list items."""
+        self.check_change(BASE + "- [New source](new.md)\n", 0)
+
+    def test_list_heading_inside_context_cannot_unfreeze(self) -> None:
+        """Negative: a list-item ## References inside ## Context keeps the body frozen."""
+        self.check_change(
+            BASE.replace("## Context\nOld context.", "## Context\n- ## References\nOld context."), 1
+        )
+
+    def test_repeated_reference_label_does_not_crash(self) -> None:
+        """Positive: a label defined twice is marked from duplicate_refs, no traceback."""
+        body = BASE.replace(
+            "## References\n[Source](old.md)\n", "## References\n[a]: x.md\n[a]: y.md\n"
+        )
+        self.write(ADR, body)
+        self.commit()
+        self.base = self.git("rev-parse", "HEAD").strip()
+        self.check_change(body + "- [New source](new.md)\n", 0)
+
+    def test_appended_definition_is_a_new_entry(self) -> None:
+        """Positive: 11 frozen ADRs append a definition to References."""
+        self.check_change(BASE + "\n[new]: new.md\n", 0)
+
+    def test_definition_target_repair_is_allowed(self) -> None:
+        """Positive: a standalone definition keeps its title while the target is repaired."""
+        body = BASE.replace("[Source](old.md)\n", "[ref]: old.md (Kept)\n")
+        self.write(ADR, body)
+        self.commit()
+        self.base = self.git("rev-parse", "HEAD").strip()
+        self.check_change(body.replace("[ref]: old.md (Kept)\n", "[ref]: new.md (Kept)\n"), 0)
+
+    def test_line_out_of_an_indented_code_block_is_refused(self) -> None:
+        """Negative: a line moved out of an indented code block becomes rendered content."""
+        body = BASE.replace("## Context\nOld context.\n", "## Context\n\n    reject()\n")
+        self.write(ADR, body)
+        self.commit()
+        self.base = self.git("rev-parse", "HEAD").strip()
+        self.check_change(body.replace("    reject()\n", "reject()\n"), 1, "## Context")
+
+    def test_prose_line_cannot_become_a_definition(self) -> None:
+        """Negative: a visible line of prose must not become a hidden definition."""
+        self.check_change(
+            BASE.replace(
+                "## Context\nOld context.\n",
+                "## Context\nOld context.\n\n[ref]:\n    old.md\n",
+            ),
+            1,
+        )
+
+    def test_definition_cannot_split_into_visible_prose(self) -> None:
+        """Negative: a hidden title must not become visible prose."""
+        self.write(ADR, BASE.replace("[Source](old.md)\n", '[ref]: old.md\n    "Title"\n'))
+        self.commit()
+        self.base = self.git("rev-parse", "HEAD").strip()
+        self.check_change(BASE.replace("[Source](old.md)\n", '[ref]: old.md\n\n"Title"\n'), 1)
+
+    def test_directive_inside_pre_block_is_ignorable(self) -> None:
+        """Boundary: an HTML comment does not render inside <pre>, so it is not content."""
+        body = BASE.replace(
+            "## Context\nOld context.\n",
+            "## Context\n<pre>\n<!-- markdownlint-disable MD013 -->\nOld context.\n</pre>\n",
+        )
+        self.write(ADR, body)
+        self.commit()
+        self.base = self.git("rev-parse", "HEAD").strip()
+        self.check_change(body.replace("MD013", "MD060"), 0)
+
     def reflow(self, changed: bool) -> TextCommandResult:
         self.write(ADR, BASE.replace("Old context.", "One two three\nfour five six."))
         self.commit()
@@ -905,7 +985,18 @@ class FreezeTests(unittest.TestCase):
         self.commit()
         self.base = self.git("rev-parse", "HEAD").strip()
         self.check_change(original.replace("[bad]: old prose", "[bad]: new prose"), 1)
-        self.check_change(original.replace("[ref]: old.md (Kept)", "[ref]: new.md (Kept)"), 0)
+        self.check_change(original.replace("[ref]: old.md (Kept)", "[ref]: new.md (Kept)"), 1)
+
+    def test_html_comment_does_not_open_a_fence(self) -> None:
+        addition = "\n### Status update 2026-11-20\n<!--\n```\n-->\n## Decision\nNew decision.\n"
+        self.check_change(BASE + addition, 1)
+
+    def test_indented_code_block_dedent_is_content(self) -> None:
+        original = BASE.replace("Old context.", "    if ready:\n        log()\n        reject()")
+        self.write(ADR, original)
+        self.commit()
+        self.base = self.git("rev-parse", "HEAD").strip()
+        self.check_change(original.replace("\n        reject()", "\n    reject()"), 1, "## Context")
 
     def test_link_title_escaped_delimiter_is_kept(self) -> None:
         original = BASE.replace(

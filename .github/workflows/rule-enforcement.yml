@@ -785,9 +785,17 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: >-
-          python3 scripts/ci/check-adr-body-freeze.py
-          --base "${BASE_SHA}" --head "${HEAD_SHA}"
+        run: |
+          set -euo pipefail
+          # The checker parses frozen ADR bodies with markdown-it-py, which the
+          # host python3 does not carry; install the pinned pair from the
+          # developer lock in a disposable venv (same shape as the squash-
+          # message step in this file).
+          python3 -m venv "$RUNNER_TEMP/adr"
+          "$RUNNER_TEMP/adr/bin/pip" install --quiet --require-hashes \
+            -r requirements/locks/dev-linters.txt
+          "$RUNNER_TEMP/adr/bin/python" -B scripts/ci/check-adr-body-freeze.py \
+            --base "${BASE_SHA}" --head "${HEAD_SHA}"
 
       - name: Check for ADR number collisions with open PRs (ADR-0628)
         env:
