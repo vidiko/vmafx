@@ -3318,6 +3318,16 @@ class UpgradePackageTests(unittest.TestCase):
         # uv keeps every other pin only when the output starts as the current lock.
         self.assertEqual(seeded, self.vulnerable)
 
+    def test_upgrade_of_names_pinned_in_different_locks_compiles_both(self) -> None:
+        """Upgrading two packages pinned in separate locks seeds and compiles both."""
+        self.assertEqual(self.run_write(["filelock", "nox"]), 0)
+        self.assertEqual([command[2] for command, _ in self.calls], ["a.in", "b.in"])
+        expected_tail = ["--upgrade-package", "filelock", "--upgrade-package", "nox"]
+        for command, _ in self.calls:
+            self.assertEqual(command[-4:], expected_tail)
+        self.assertEqual(self.calls[0][1], self.vulnerable)
+        self.assertEqual(self.calls[1][1], "nox==2026.4.10\n")
+
     def test_upgrade_that_no_lock_pins_is_refused(self) -> None:
         with self.assertRaisesRegex(self.checker.ContractError, "no manifest lock pins urllib3"):
             self.run_write(["urllib3"])

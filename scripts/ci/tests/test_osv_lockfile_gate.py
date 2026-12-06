@@ -177,6 +177,13 @@ class OsvLockfileGate(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("the scan did not complete", result.stderr)
 
+    def test_package_row_without_a_package_is_exit_2(self) -> None:
+        """A package row missing its package mapping exits 2 on a clean scanner code."""
+        payload = report((self.first, [{}]), (self.second, [package("nox", "2026.4.10")]))
+        result = self.run_gate(json.dumps(payload), 0)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("the scan did not complete", result.stderr)
+
     def test_lock_missing_from_the_report_is_exit_2(self) -> None:
         payload = report((self.first, [package("filelock", "4.3.3")]))
         result = self.run_gate(json.dumps(payload), 0)
@@ -280,6 +287,37 @@ class OsvLockfileGateInProcess(unittest.TestCase):
         )
         self.assertEqual(gaps, [])
 
+    def test_judge_prints_one_line_per_lock_and_package(self) -> None:
+        """Repeated locks and duplicate package rows produce one finding or gap per lock."""
+        first = Path("/x/first.txt")
+        third = Path("/x/third.txt")
+        payload = report(
+            (first, [package("filelock", "4.2.7", [FILELOCK_IDS[0]])]),
+            (first, [package("filelock", "4.2.7", FILELOCK_IDS)]),
+        )
+        findings, gaps = self.gate.judge(payload, [first, first])
+        self.assertEqual(
+            findings,
+            [f"{first}: filelock==4.2.7 has 2 advisories: {' '.join(FILELOCK_IDS)}"],
+        )
+        self.assertEqual(gaps, [])
+        self.assertEqual(
+            self.gate.judge(report(), [third, third]),
+            ([], [f"{third}: not in the report, or no package read from it"]),
+        )
+
+    def test_repeated_lock_is_scanned_once(self) -> None:
+        """Repeating --lock for the same file scans its resolved path once."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "lock.txt"
+            path.write_text("nox==2026.4.10\n", encoding="utf-8", newline="\n")
+            with mock.patch.object(self.gate, "scan", return_value=0) as scan:
+                self.assertEqual(
+                    self.gate.main(["--lock", str(path), "--lock", str(path)]),
+                    0,
+                )
+            scan.assert_called_once_with([path.resolve()])
+
     def test_manifest_contract_error_is_exit_2(self) -> None:
         """A manifest ContractError exits 2 rather than crashing with exit 1."""
         with (
@@ -293,12 +331,16 @@ class OsvLockfileGateInProcess(unittest.TestCase):
             self.assertEqual(self.gate.main([]), 2)
 
     def test_empty_manifest_is_exit_2(self) -> None:
-        """An empty manifest lock list exits 2."""
+        """An empty manifest lock list exits 2 before invoking scan()."""
+        stderr = io.StringIO()
         with (
             mock.patch.object(self.gate, "manifest_outputs", return_value=[]),
-            contextlib.redirect_stderr(io.StringIO()),
+            mock.patch.object(self.gate, "scan") as scan,
+            contextlib.redirect_stderr(stderr),
         ):
             self.assertEqual(self.gate.main([]), 2)
+        scan.assert_not_called()
+        self.assertIn("osv-lockfile-gate: no lock to scan", stderr.getvalue())
 
     def test_version_note_accepts_crlf_version_line(self) -> None:
         """Windows CRLF --version output matches the pin and names any other version."""

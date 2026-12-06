@@ -109,7 +109,8 @@ A scanner that is not the pinned version still runs, and the gate names it:
 
 Run it with `make osv-lockfile-gate`. It needs osv-scanner on `PATH` (or in
 `OSV_SCANNER`) and network access to the OSV database. `--lock <path>`
-(repeatable) scans those files instead of the manifest locks.
+(repeatable) scans those files instead of the manifest locks; a path given more
+than once is scanned once.
 
 The `OSV Lockfiles` job installs the pinned release binary, checks its SHA-256,
 and then runs the gate twice. The first run is a canary: a lock in

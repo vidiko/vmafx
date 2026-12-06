@@ -121,23 +121,34 @@ def sources(report: dict[str, Any]) -> dict[Path, list[dict[str, Any]]]:
     return found
 
 
+def lock_advisories(entries: list[dict[str, Any]]) -> dict[tuple[str, str], set[str]]:
+    """Group one lock's package rows by (name, version) and union their advisory ids."""
+    merged: dict[tuple[str, str], set[str]] = {}
+    for entry in entries:
+        package = entry["package"]
+        ids = merged.setdefault((package["name"], package["version"]), set())
+        ids.update(v["id"] for v in entry.get("vulnerabilities") or [])
+    return merged
+
+
 def judge(report: dict[str, Any], locks: list[Path]) -> tuple[list[str], list[str]]:
     """Return (findings, scan gaps) of a JSON report for the requested locks."""
     scanned = sources(report)
-    gaps = [
-        f"{lock}: not in the report, or no package read from it"
-        for lock in locks
-        if not scanned.get(lock.resolve())
-    ]
-    findings: list[str] = []
+    unique_locks: dict[Path, Path] = {}
     for lock in locks:
-        for entry in scanned.get(lock.resolve(), []):
-            ids = sorted(v["id"] for v in entry.get("vulnerabilities") or [])
-            if ids:
-                package = entry["package"]
+        unique_locks.setdefault(lock.resolve(), lock)
+    gaps: list[str] = []
+    findings: list[str] = []
+    for resolved, lock in unique_locks.items():
+        entries = scanned.get(resolved)
+        if not entries:
+            gaps.append(f"{lock}: not in the report, or no package read from it")
+            continue
+        for (name, version), advisories in lock_advisories(entries).items():
+            if advisories:
+                ids = sorted(advisories)
                 findings.append(
-                    f"{lock}: {package['name']}=={package['version']} has "
-                    f"{len(ids)} advisories: {' '.join(ids)}"
+                    f"{lock}: {name}=={version} has {len(ids)} advisories: {' '.join(ids)}"
                 )
     return findings, gaps
 
@@ -204,7 +215,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     try:
-        locks = [lock.resolve() for lock in args.lock] or default_locks()
+        raw_locks = args.lock or default_locks()
+        locks = list(dict.fromkeys(lock.resolve() for lock in raw_locks))
     except (ContractError, OSError, ValueError, KeyError) as error:
         print(
             f"osv-lockfile-gate: cannot read the lock manifest: {error}",
