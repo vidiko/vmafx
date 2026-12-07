@@ -1397,15 +1397,34 @@ def _lock_outputs_by_target(manifest: dict[str, Any]) -> dict[str, str]:
     return outputs
 
 
-def _lock_pins(path: Path, output: str) -> dict[str, set[str]]:
-    """Map each package one lock pins, by canonical name, to the versions it pins."""
-    pins: dict[str, set[str]] = {}
+def _lock_pins(path: Path, output: str) -> dict[str, set[tuple[str, str]]]:
+    """Map each package one lock pins, by canonical name, to its (version, marker) pins."""
+    pins: dict[str, set[tuple[str, str]]] = {}
     for line, content in _requirements_file_lines(_read_lock(path), output):
         requirement, _ = _split_hash_options(content, output, line)
         match = EXACT_INPUT_PIN_RE.fullmatch(requirement)
         if match:
-            pins.setdefault(_canonical_name(match[1]), set()).add(match[2])
+            marker = " ".join(requirement.partition(";")[2].split())
+            pins.setdefault(_canonical_name(match[1]), set()).add((match[2], marker))
     return pins
+
+
+def _pin_conflict(first: set[tuple[str, str]], second: set[tuple[str, str]]) -> str:
+    """Describe why two locks' pins of one package cannot install together, else ''.
+
+    Different version sets conflict. Equal sets of one version agree whatever
+    their markers say. Equal sets of several versions agree only when every
+    version carries the same marker in both locks: reversed markers pick
+    different versions on one platform, and comparing markers by text fails
+    closed.
+    """
+    first_versions = sorted({version for version, _ in first})
+    second_versions = sorted({version for version, _ in second})
+    if first_versions != second_versions:
+        return f"to {', '.join(first_versions)} and {', '.join(second_versions)}"
+    if len(first_versions) > 1 and first != second:
+        return f"to {', '.join(first_versions)} under different environment markers"
+    return ""
 
 
 def _co_install_findings(
@@ -1416,7 +1435,7 @@ def _co_install_findings(
     pip resolves every requirement file of one command together, so two hash
     locks that pin one package to different versions make the install fail
     with ResolutionImpossible. A package pinned per environment marker counts
-    as all of its pinned versions, so the comparison fails closed.
+    as all of its pinned versions, and _pin_conflict fails closed on markers.
     """
     targets = [_normalize_install_target(t.strip("\"'")) for t in _requirement_targets(tokens)]
     if len(targets) <= 1:
@@ -1432,11 +1451,11 @@ def _co_install_findings(
     for index, first in enumerate(locks):
         for second in locks[index + 1 :]:
             for name in sorted(pins[first].keys() & pins[second].keys()):
-                if pins[first][name] != pins[second][name]:
+                conflict = _pin_conflict(pins[first][name], pins[second][name])
+                if conflict:
                     findings.append(
                         f"{display_path}:{line}: pip install installs {first} and {second} "
-                        f"together, but they pin {name} to {', '.join(sorted(pins[first][name]))} "
-                        f"and {', '.join(sorted(pins[second][name]))}; align the lock inputs"
+                        f"together, but they pin {name} {conflict}; align the lock inputs"
                     )
     return findings
 

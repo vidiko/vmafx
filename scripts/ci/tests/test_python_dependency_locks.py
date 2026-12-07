@@ -401,6 +401,37 @@ class InstallCommandTests(unittest.TestCase):
         self.assertEqual(len(findings), 1)
         self.assertIn("pin numpy to 2.2.6, 2.5.3 and 2.5.3", findings[0])
 
+    def test_co_install_conflict_is_found_for_reversed_markers(self) -> None:
+        first = [
+            "packaging==26.3 ; sys_platform == 'linux'",
+            "packaging==26.4 ; sys_platform != 'linux'",
+        ]
+        second = [
+            "packaging==26.4 ; sys_platform == 'linux'",
+            "packaging==26.3 ; sys_platform != 'linux'",
+        ]
+        findings = self.co_install_findings(first, second, self.CO_INSTALL)
+        self.assertEqual(len(findings), 1)
+        self.assertIn(
+            "pin packaging to 26.3, 26.4 under different environment markers", findings[0]
+        )
+
+    def test_co_installed_locks_with_matching_marker_pins_are_accepted(self) -> None:
+        pins = [
+            "packaging==26.3 ; sys_platform == 'linux'",
+            "packaging==26.4 ; sys_platform  !=  'linux'",
+        ]
+        second = [
+            "packaging==26.3 ; sys_platform == 'linux'",
+            "packaging==26.4 ; sys_platform != 'linux'",
+        ]
+        self.assertEqual(self.co_install_findings(pins, second, self.CO_INSTALL), [])
+
+    def test_co_installed_locks_with_one_version_under_other_markers_are_accepted(self) -> None:
+        first = ["colorama==0.4.6 ; sys_platform == 'win32'"]
+        second = ["colorama==0.4.6 ; os_name == 'nt' or sys_platform == 'win32'"]
+        self.assertEqual(self.co_install_findings(first, second, self.CO_INSTALL), [])
+
     def test_co_install_conflict_is_found_with_joined_requirement_option(self) -> None:
         text = (
             "run: pip install --require-hashes --requirement=requirements/locks/first.txt "
