@@ -519,6 +519,10 @@ The function:
 | `-ENOSYS` | Windows build: the supply-chain path needs POSIX process spawning. |
 | `-EINVAL` | `onnx_path` is `NULL` (checked on every platform), the bundle name differs, the bundle is a symlink, the registry or bundle is not a regular file, or `TMPDIR` is relative, missing or not a directory. |
 
+Other negative `errno` values from `openat`, `mkdtemp`, `write`,
+`posix_spawnp`, `waitpid`, `unlink` or `rmdir` pass through unchanged when the
+verifier cannot prepare or run cosign.
+
 There is no error-text out parameter; the CLI prints the negated errno. Any
 cosign diagnostics go to the process's own stderr.
 
