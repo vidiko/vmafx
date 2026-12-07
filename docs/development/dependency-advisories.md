@@ -137,8 +137,12 @@ package. Each one starts from its current content and moves the named packages,
 plus any pins their new releases require, while other compatible pins stay,
 through the manifest's `compile_args` and the pinned uv (`uv_version` in the
 manifest), so the header stamp stays current. A package that no lock pins is
-refused. On 2026-12-06 this command reproduced the `filelock` 4.3.3 bump byte
-for byte: the same nine locks, and `make python-locks-check` passes.
+refused. An exact pin in a lock's input file still wins: uv keeps that version,
+so the lock does not move. When an input under `requirements/locks/` pins the
+package (for example `nox==2026.10.20` in `requirements/locks/nox.in`), change
+that pin to the fixed release first, then run the command. On 2026-12-06 this
+command reproduced the `filelock` 4.3.3 bump byte for byte: the same nine locks,
+and `make python-locks-check` passes.
 
 When no fixed release exists, follow the triage above: record the statement
 under `security/vex/`, and add an `[[IgnoredVulns]]` entry with `id`,
