@@ -333,6 +333,110 @@ class InstallCommandTests(unittest.TestCase):
         paths = self.checker.tracked_consumer_paths(ROOT)
         self.assertIn(Path("Makefile"), paths)
 
+    def _co_install_root(self, root: Path, first: list[str], second: list[str]) -> None:
+        """Write a manifest with locks first.txt and second.txt holding the given pins."""
+        digest = " --hash=sha256:" + "a" * 64
+        locks = root / "requirements/locks"
+        locks.mkdir(parents=True)
+        entries = [
+            {
+                "output": f"requirements/locks/{name}.txt",
+                "inputs": [f"requirements/locks/{name}.in"],
+                "compile_args": [f"requirements/locks/{name}.in"],
+            }
+            for name in ("first", "second")
+        ]
+        (locks / "manifest.json").write_text(
+            json.dumps({"uv_version": "0.12.18", "locks": entries}), encoding="utf-8"
+        )
+        for name, pins in (("first", first), ("second", second)):
+            body = "".join(f"{pin}{digest}\n" for pin in pins)
+            (locks / f"{name}.txt").write_text(body, encoding="utf-8")
+
+    def co_install_findings(
+        self, first: list[str], second: list[str], text: str, path: str = ".github/workflows/x.yml"
+    ) -> list[str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._co_install_root(root, first, second)
+            return self.findings(text, path, root=root)
+
+    CO_INSTALL = (
+        "run: python -m pip install --require-hashes "
+        "-r requirements/locks/first.txt -r requirements/locks/second.txt\n"
+    )
+
+    def test_co_installed_locks_with_matching_pins_are_accepted(self) -> None:
+        pins = ["packaging==26.4", "wheel==0.48.0"]
+        self.assertEqual(self.co_install_findings(pins, pins, self.CO_INSTALL), [])
+
+    def test_co_installed_locks_with_disjoint_packages_are_accepted(self) -> None:
+        findings = self.co_install_findings(["wheel==0.48.0"], ["twine==6.2.0"], self.CO_INSTALL)
+        self.assertEqual(findings, [])
+
+    def test_co_installed_locks_with_conflicting_pin_are_rejected(self) -> None:
+        findings = self.co_install_findings(
+            ["packaging==26.3", "wheel==0.48.0"],
+            ["packaging==26.4", "wheel==0.48.0"],
+            self.CO_INSTALL,
+        )
+        self.assertEqual(len(findings), 1)
+        self.assertIn(".github/workflows/x.yml:1:", findings[0])
+        self.assertIn("requirements/locks/first.txt and requirements/locks/second.txt", findings[0])
+        self.assertIn("pin packaging to 26.3 and 26.4", findings[0])
+
+    def test_co_install_conflict_compares_canonical_names(self) -> None:
+        findings = self.co_install_findings(
+            ["Typing_Extensions==4.14.0"], ["typing.extensions==4.15.0"], self.CO_INSTALL
+        )
+        self.assertEqual(len(findings), 1)
+        self.assertIn("pin typing-extensions to 4.14.0 and 4.15.0", findings[0])
+
+    def test_co_install_conflict_counts_every_marker_pin(self) -> None:
+        first = [
+            "numpy==2.2.6 ; python_version < '3.11'",
+            "numpy==2.5.3 ; python_version >= '3.11'",
+        ]
+        findings = self.co_install_findings(first, ["numpy==2.5.3"], self.CO_INSTALL)
+        self.assertEqual(len(findings), 1)
+        self.assertIn("pin numpy to 2.2.6, 2.5.3 and 2.5.3", findings[0])
+
+    def test_co_install_conflict_is_found_with_joined_requirement_option(self) -> None:
+        text = (
+            "run: pip install --require-hashes --requirement=requirements/locks/first.txt "
+            "-r=requirements/locks/second.txt\n"
+        )
+        findings = self.co_install_findings(["packaging==26.3"], ["packaging==26.4"], text)
+        self.assertEqual(len(findings), 1)
+
+    def test_co_install_conflict_is_found_in_nox_session(self) -> None:
+        text = (
+            "def tests(session):\n"
+            '    session.install("--require-hashes", "-r", "requirements/locks/first.txt", '
+            '"-r", "requirements/locks/second.txt")\n'
+        )
+        findings = self.co_install_findings(
+            ["packaging==26.3"], ["packaging==26.4"], text, "noxfile.py"
+        )
+        self.assertEqual(len(findings), 1)
+        self.assertIn("noxfile.py:2:", findings[0])
+
+    def test_single_lock_install_is_not_compared(self) -> None:
+        text = (
+            "run: pip install --require-hashes -r requirements/locks/first.txt "
+            "-r requirements/locks/first.txt\n"
+        )
+        findings = self.co_install_findings(["packaging==26.3"], ["packaging==26.4"], text)
+        self.assertEqual(findings, [])
+
+    def test_separate_installs_are_not_compared(self) -> None:
+        text = (
+            "run: pip install --require-hashes -r requirements/locks/first.txt\n"
+            "run: pip install --require-hashes -r requirements/locks/second.txt\n"
+        )
+        findings = self.co_install_findings(["packaging==26.3"], ["packaging==26.4"], text)
+        self.assertEqual(findings, [])
+
     def test_hash_install_with_injected_package_is_rejected(self) -> None:
         text = "run: pip install --require-hashes -r requirements/locks/build.txt malicious-pkg\n"
         self.assertEqual(len(self.findings(text)), 1)

@@ -231,6 +231,14 @@ To support pure sdists (e.g. `mkdocs-minify-plugin` dependencies) securely:
   lock exactly. Dynamic Nox arguments and unmanifested requirement paths fail
   closed. Plain and annotated aliases plus literal `getattr(session, "install")`
   aliases stay in the same scan.
+- **Co-install pin agreement**: when one pip command, or one literal
+  `session.install(...)` call in `noxfile.py`, installs two or more hash locks
+  with repeated `-r` options, every package those locks share must have the
+  same pinned version in each of them. pip resolves all requirement files of
+  one command together, so two different pins stop the install with
+  `ResolutionImpossible` (issue 3788: `package-build.txt` pinned `packaging`
+  26.3 and `twine.txt` pinned 26.4 in the release wheels dry run). A package
+  pinned per environment marker counts as all of its pinned versions.
 - **Workflow checkout-order scanner**: repo-local requirements, packages, helper
   scripts and local actions must follow an unconditional root checkout pinned to
   a full commit SHA. Without PyYAML, the fallback parser accepts only its

@@ -487,6 +487,11 @@ def _manifest_input_paths(manifest: dict[str, Any]) -> list[str]:
     return list(seen)
 
 
+def _canonical_name(name: str) -> str:
+    """Normalize a distribution name as PEP 503 does."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
 def _requirements_file_lines(text: str, source: str) -> Iterator[tuple[int, str]]:
     """Join physical lines before stripping pip comments, preserving the first line number."""
     lines = text.splitlines()
@@ -550,7 +555,7 @@ def find_uv_input_pins(root: Path, inputs: Iterable[str]) -> list[tuple[str, int
             raise ContractError(f"{relative}: {error}") from error
         for location, requirement in _input_requirements(relative, text):
             match = EXACT_INPUT_PIN_RE.fullmatch(requirement.strip())
-            if match and re.sub(r"[-_.]+", "-", match[1]).lower() == "uv":
+            if match and _canonical_name(match[1]) == "uv":
                 pins.append((relative, location, match[2]))
     return pins
 
@@ -951,6 +956,18 @@ def _is_valid_lock_target(target: str, valid_lock_outputs: set[str] | None = Non
     return _normalize_install_target(t) in {_normalize_install_target(item) for item in targets}
 
 
+def _requirement_targets(tokens: list[str]) -> list[str]:
+    """Return the -r and --requirement file arguments of one pip command, in order."""
+    targets: list[str] = []
+    for index, token in enumerate(tokens):
+        t_low = token.lower()
+        if t_low in {"-r", "--requirement"} and index + 1 < len(tokens):
+            targets.append(tokens[index + 1])
+        elif t_low.startswith(("-r=", "--requirement=")):
+            targets.append(token.split("=", 1)[1])
+    return targets
+
+
 def _is_secure_hash_install(
     tokens: list[str], lowered: list[str], valid_lock_outputs: set[str] | None = None
 ) -> bool:
@@ -964,13 +981,7 @@ def _is_secure_hash_install(
         or _has_constraint_flags(lowered)
     ):
         return False
-    req_targets: list[str] = []
-    for index, token in enumerate(tokens):
-        t_low = token.lower()
-        if t_low in {"-r", "--requirement"} and index + 1 < len(tokens):
-            req_targets.append(tokens[index + 1])
-        elif t_low.startswith(("-r=", "--requirement=")):
-            req_targets.append(token.split("=", 1)[1])
+    req_targets = _requirement_targets(tokens)
     if not req_targets:
         return False
     return all(_is_valid_lock_target(t, valid_lock_outputs) for t in req_targets)
@@ -1329,6 +1340,7 @@ def scan_install_commands(
             if tokens is not None and _is_secure_install(
                 tokens, valid_lock_outputs, root=search_root, consumer_path=path
             ):
+                findings.extend(_co_install_findings(display_path, line, tokens, search_root))
                 continue
             findings.append(
                 f"{display_path}:{line}: nox session.install must use literal arguments and the "
@@ -1346,6 +1358,7 @@ def scan_install_commands(
         for tokens in _pip_install_tokens(command):
             findings.extend(_system_install_findings(path, line, tokens))
             if _is_secure_install(tokens, targets, root=search_root, consumer_path=path):
+                findings.extend(_co_install_findings(display_path, line, tokens, search_root))
                 continue
             findings.append(
                 f"{display_path}:{line}: pip install must use --require-hashes with a lock file, "
@@ -1372,6 +1385,60 @@ def _system_install_findings(path: Path, line: int, tokens: list[str]) -> list[s
         f"{_format_repo_path(path)}:{line}: pip install with --break-system-packages must also pass "
         "--ignore-installed: pip cannot uninstall a package the distribution installed"
     ]
+
+
+def _lock_outputs_by_target(manifest: dict[str, Any]) -> dict[str, str]:
+    """Map each lock output and install alias, normalized, to the lock output it installs."""
+    outputs: dict[str, str] = {}
+    for entry in manifest["locks"]:
+        outputs[_normalize_install_target(entry["output"])] = entry["output"]
+        for alias_spec in entry.get("install_aliases") or []:
+            outputs[_normalize_install_target(alias_spec["alias"])] = entry["output"]
+    return outputs
+
+
+def _lock_pins(path: Path, output: str) -> dict[str, set[str]]:
+    """Map each package one lock pins, by canonical name, to the versions it pins."""
+    pins: dict[str, set[str]] = {}
+    for line, content in _requirements_file_lines(_read_lock(path), output):
+        requirement, _ = _split_hash_options(content, output, line)
+        match = EXACT_INPUT_PIN_RE.fullmatch(requirement)
+        if match:
+            pins.setdefault(_canonical_name(match[1]), set()).add(match[2])
+    return pins
+
+
+def _co_install_findings(
+    display_path: str, line: int, tokens: list[str], search_root: Path
+) -> list[str]:
+    """Report a package that two locks installed by one pip command pin differently.
+
+    pip resolves every requirement file of one command together, so two hash
+    locks that pin one package to different versions make the install fail
+    with ResolutionImpossible. A package pinned per environment marker counts
+    as all of its pinned versions, so the comparison fails closed.
+    """
+    targets = [_normalize_install_target(t.strip("\"'")) for t in _requirement_targets(tokens)]
+    if len(targets) <= 1:
+        return []
+    try:
+        by_target = _lock_outputs_by_target(load_manifest(search_root))
+        locks = list(dict.fromkeys(by_target[t] for t in targets if t in by_target))
+        pins = {output: _lock_pins(search_root / output, output) for output in locks}
+    except (ContractError, OSError, UnicodeError):
+        # check() reports an unreadable manifest or lock through load_manifest and validate_lock.
+        return []
+    findings: list[str] = []
+    for index, first in enumerate(locks):
+        for second in locks[index + 1 :]:
+            for name in sorted(pins[first].keys() & pins[second].keys()):
+                if pins[first][name] != pins[second][name]:
+                    findings.append(
+                        f"{display_path}:{line}: pip install installs {first} and {second} "
+                        f"together, but they pin {name} to {', '.join(sorted(pins[first][name]))} "
+                        f"and {', '.join(sorted(pins[second][name]))}; align the lock inputs"
+                    )
+    return findings
 
 
 def _is_repo_local_target(target: str, root: Path | None = None) -> bool:
@@ -2332,7 +2399,7 @@ def _check_bootstrap_pin(output: Path, version: str) -> None:
             problems.append(
                 f"{output}:{number}: found {requirement}, expected {pin} and exact pins"
             )
-        elif re.sub(r"[-_.]+", "-", match[1]).lower() == "uv":
+        elif _canonical_name(match[1]) == "uv":
             uv_pins.append("uv" + requirement.removeprefix(match[1]))
     if uv_pins != [pin]:
         found = ", ".join(uv_pins) or "no uv pin"
