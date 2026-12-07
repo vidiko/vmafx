@@ -1358,7 +1358,7 @@ repos:
         # out-of-scope file, then scans both safe_subprocess copies.
         entry: python3 -m unittest discover -s scripts/ci/tests -p test_semgrep_cleanup_process_control.py
         language: python
-        additional_dependencies: ['semgrep>=1.186.0,<2.0; sys_platform != "darwin" or platform_machine != "x86_64"', 'semgrep>=1.186.0,<1.187; sys_platform == "darwin" and platform_machine == "x86_64"', "pyyaml==6.0.3"]
+        additional_dependencies: ['semgrep>=1.186.0,<2.0; sys_platform != "darwin" or platform_machine != "x86_64"', 'semgrep>=1.186.0,<1.187; sys_platform == "darwin" and platform_machine == "x86_64"', "pyyaml==6.0.4"]
         require_serial: true
         files: '^(\.semgrep\.yml|\.pre-commit-config\.yaml|scripts/ci/tests/test_semgrep_(cleanup_process_control|vendored_scope)\.py|scripts/lib/safe_subprocess\.py|tools/rc1-tester/src/vmaf_rc1_tester/_safe_subprocess\.py)$'
         pass_filenames: false
