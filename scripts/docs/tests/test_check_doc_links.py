@@ -282,3 +282,93 @@ def test_mask_indented_code_blocks_container_and_fence_boundaries() -> None:
         assert "[fenced]" not in masked
         assert "~~~" not in masked
         assert "[after_fence](docs/after.md)" in masked
+
+
+def test_mask_indented_code_blocks_f1_nested_containers() -> None:
+    """Verify F1 container depth across nested lists, dedents, and nested admonitions."""
+    lf_sample = (
+        "- outer\n\n"
+        "    - inner\n\n"
+        "        [p_inner](docs/p_inner.md)\n\n"
+        "            [code_inner](docs/code_inner.md)\n\n"
+        "    back [p_outer](docs/p_outer.md)\n\n"
+        "        [code_outer](docs/code_outer.md)\n\n"
+        "- a\n\n"
+        "    - b\n\n"
+        "        - c\n\n"
+        "            [p_third](docs/p_third.md)\n\n"
+        "- top\n\n"
+        "    !!! note\n\n"
+        "        [p_adm](docs/p_adm.md)\n"
+    )
+    # HISS-02: bounded by the two line-ending variants (LF, CRLF).
+    for sample in (lf_sample, lf_sample.replace("\n", "\r\n")):
+        masked = mask_indented_code_blocks(sample)
+        assert len(masked) == len(sample)
+        assert [c for c in masked if c in "\r\n"] == [c for c in sample if c in "\r\n"]
+        assert "[p_inner](docs/p_inner.md)" in masked
+        assert "[code_inner]" not in masked
+        assert "back [p_outer](docs/p_outer.md)" in masked
+        assert "[code_outer]" not in masked
+        assert "[p_third](docs/p_third.md)" in masked
+        assert "[p_adm](docs/p_adm.md)" in masked
+
+
+def test_mask_indented_code_blocks_f1_second_level_boundaries_and_tabs() -> None:
+    """Verify 11/12 column boundaries and 4-column tab stops inside second-level items."""
+    lf_sample = (
+        "- outer\n\n"
+        "    - inner\n\n"
+        "           [col11](docs/col11.md)\n\n"
+        "            [col12](docs/col12.md)\n\n"
+        "       \t   [tab11](docs/tab11.md)\n\n"
+        "       \t    [tab12](docs/tab12.md)\n"
+    )
+    # HISS-02: bounded by the two line-ending variants (LF, CRLF).
+    for sample in (lf_sample, lf_sample.replace("\n", "\r\n")):
+        masked = mask_indented_code_blocks(sample)
+        assert len(masked) == len(sample)
+        assert [c for c in masked if c in "\r\n"] == [c for c in sample if c in "\r\n"]
+        assert "[col11](docs/col11.md)" in masked
+        assert "[col12]" not in masked
+        assert "[tab11](docs/tab11.md)" in masked
+        assert "[tab12]" not in masked
+
+
+def test_parse_links_f2_multiline_and_quoted_reference_definitions() -> None:
+    """Verify F2 reference definitions with inner quotes, line wraps, and negative forms."""
+    assert parse_links('[x]: docs/x.md "A \\"quoted\\" title"\n\nSee [x].\n') == [(1, "docs/x.md")]
+    assert parse_links("[x]: docs/s.md 'A \\'single\\' title'\n[y]: docs/p.md (a (b) c)\n") == [
+        (1, "docs/s.md"),
+        (2, "docs/p.md"),
+    ]
+    assert parse_links('[x]: docs/x.md\n    "Title"\n\nSee [x].\n') == [(1, "docs/x.md")]
+    assert parse_links("[x]:\n    docs/x.md\n\nSee [x].\n") == [(1, "docs/x.md")]
+    assert parse_links("[x\ny]: docs/x.md\n\nSee [x\ny].\n") == [(1, "docs/x.md")]
+    assert parse_links("Lead.\n\n[x\ny]: docs/x.md\n") == [(3, "docs/x.md")]
+    assert parse_links("[x]: docs/x.md\nsome prose\n\nSee [x].\n") == [(1, "docs/x.md")]
+    assert parse_links('[x]: docs/x.md "A\ntitle"\n\nSee [x].\n') == []
+    assert parse_links("[x]: docs/x.md trailing prose\n\nSee [x].\n") == []
+    assert parse_links("[NOTE]: See [guide](docs/guide.md) for details.\n") == [
+        (1, "docs/guide.md")
+    ]
+    assert parse_links("[x\n   \ny]: docs/x.md\n") == []
+    assert parse_links("[x]:\n\n    docs/x.md\n") == []
+    assert parse_links('[x]: docs/x.md\n\n    "Title"\n') == [(1, "docs/x.md")]
+    assert parse_links('[x\r\ny]:\r\n    docs/x.md\r\n    "Title"\r\n') == [(1, "docs/x.md")]
+
+
+def test_parse_links_f3_escaped_brackets() -> None:
+    """Verify F3 backslash-run parity before opening brackets and inside link labels."""
+    assert parse_links("\\[example](docs/a.md)\n") == []
+    assert parse_links("\\\\[example](docs/a.md)\n") == [(1, "docs/a.md")]
+    assert parse_links("\\\\\\[example](docs/a.md)\n") == []
+    assert parse_links("[example](docs/a.md)\n") == [(1, "docs/a.md")]
+    assert parse_links("\\\\\\\\[example](docs/a.md)\n") == [(1, "docs/a.md")]
+    assert parse_links("Prose \\[skip](docs/a.md) and \\\\[keep](docs/b.md)\n") == [
+        (1, "docs/b.md")
+    ]
+    # Python-Markdown 3.11 renders '<p><a href="docs/i.md">outer [x</a> more](docs/o.md)</p>'.
+    assert parse_links("[outer \\[x](docs/i.md) more](docs/o.md)\n") == [(1, "docs/i.md")]
+    assert parse_links("\\[x]: docs/x.md\n\nSee [x].\n") == []
+    assert parse_links("\\\\[x]: docs/x.md\n\nSee [x].\n") == []

@@ -321,3 +321,27 @@ def test_r5_cli_refuses_already_rewritten_and_handles_multi_or_zero(
     assert err_zero == ""
     assert out_zero.splitlines() == [f"{unchanged}: 0 targets rewritten"]
     assert unchanged.read_bytes() == unchanged_bytes
+
+
+def test_r6_f1_nested_list_paragraph_rewritten() -> None:
+    """Rewrite relative link targets in paragraphs inside nested list items."""
+    nested_list = "- outer\n\n    - inner\n\n        [x](docs/x.md)\n"
+    assert (
+        rewrite_for_archive(nested_list)
+        == "- outer\n\n    - inner\n\n        [x](../../docs/x.md)\n"
+    )
+
+
+def test_r6_f2_escaped_title_definition_rewritten() -> None:
+    """Rewrite reference definitions whose single-line title contains inner quotes."""
+    escaped_title = '[x]: docs/x.md "A \\"quoted\\" title"\n\nSee [x].\n'
+    assert (
+        rewrite_for_archive(escaped_title)
+        == '[x]: ../../docs/x.md "A \\"quoted\\" title"\n\nSee [x].\n'
+    )
+
+
+def test_r6_f3_escaped_bracket_stays_verbatim() -> None:
+    """Leave backslash-escaped opening brackets untouched during archive rewrite."""
+    escaped_bracket = "\\[example](docs/a.md)\n"
+    assert rewrite_for_archive(escaped_bracket) == escaped_bracket

@@ -72,7 +72,6 @@ _NESTED_FENCE_RE = re.compile(r"^(`{3,}|~{3,})")
 _NON_NEWLINE_RE = re.compile(r"[^\r\n]")
 _TAB_STOP = 4
 _TOP_CODE_COLUMNS = 4
-_CONTAINER_CODE_COLUMNS = 8
 
 
 def _leading_columns(content: str) -> tuple[int, str]:
@@ -94,10 +93,10 @@ def _leading_columns(content: str) -> tuple[int, str]:
 
 @dataclass
 class _IndentedMaskState:
-    """Line-by-line container, nested-fence, and code-run state for masking."""
+    """Line-by-line container-depth, nested-fence, and code-run state for masking."""
 
     after_blank: bool = True
-    in_container: bool = False
+    container_depth: int = 0
     in_masked_run: bool = False
     fence_char: str = ""
     fence_len: int = 0
@@ -123,32 +122,27 @@ class _IndentedMaskState:
         if self._try_open_nested_fence(col, rest):
             return _NON_NEWLINE_RE.sub(" ", line)
 
-        threshold = _CONTAINER_CODE_COLUMNS if self.in_container else _TOP_CODE_COLUMNS
+        threshold = _TOP_CODE_COLUMNS * (self.container_depth + 1)
         masked = col >= threshold and (self.in_masked_run or self.after_blank)
         self.in_masked_run = masked
         self.after_blank = False
         return _NON_NEWLINE_RE.sub(" ", line) if masked else line
 
     def _update_container(self, content: str, col: int) -> None:
-        """Update container open/close state for a non-blank line."""
-        if (
-            not self.in_container
-            and col >= _TOP_CODE_COLUMNS
-            and (self.in_masked_run or self.after_blank)
-        ):
+        """Update container depth for a non-blank, non-code line."""
+        threshold = _TOP_CODE_COLUMNS * (self.container_depth + 1)
+        if col >= threshold and (self.in_masked_run or self.after_blank):
             return
-        opens = _CONTAINER_OPEN_RE.match(content) is not None
-        closes = _ATX_HEADING_RE.match(content) is not None or (
-            col == 0 and self.after_blank and not opens
-        )
-        if closes:
-            self.in_container = False
-        elif opens:
-            self.in_container = True
+        if _ATX_HEADING_RE.match(content) is not None:
+            self.container_depth = 0
+        elif _CONTAINER_OPEN_RE.match(content) is not None:
+            self.container_depth = col // _TOP_CODE_COLUMNS + 1
+        elif self.after_blank and col < _TOP_CODE_COLUMNS * self.container_depth:
+            self.container_depth = col // _TOP_CODE_COLUMNS
 
     def _try_open_nested_fence(self, col: int, rest: str) -> bool:
         """Open a nested fence when inside a container at >= 4 columns."""
-        if not self.in_container or col < _TOP_CODE_COLUMNS:
+        if self.container_depth < 1 or col < _TOP_CODE_COLUMNS:
             return False
         match = _NESTED_FENCE_RE.match(rest)
         if match is None:
@@ -161,21 +155,21 @@ class _IndentedMaskState:
 def mask_indented_code_blocks(text: str) -> str:
     r"""Replace indented code blocks and nested container fences with spaces.
 
-    Preserves string length and all \r and \n characters. Follows
-    CommonMark 0.31.2 section 4.4 ("Indented code blocks") and section 5.2
-    ("List items"), adapted to the Python-Markdown four-space list indent and
-    MkDocs container extensions:
-    - A container context opens on a list item (^\s*(?:[-*+]|\d+[.)])\s),
-      admonition/details/tab marker (^\s*(?:!!!|\?\?\?\+?|===)\s), or
-      footnote definition (^[ ]{0,3}\[\^[^\]]+\]:), stays open across blank
-      and continuation lines (including lazy unindented lines), and closes on
-      an unindented non-container line after a blank line or an unindented ATX
-      heading (^#{1,6}(?:\s|$)).
-    - Indented code starts at column >= 4 outside a container or >= 8 inside one
-      (tabs advance to multiples of 4) at text start or after a blank line, and
-      continues across blank lines while indented at least that threshold.
-    - Inside a container, a line at column >= 4 starting with three or more
-      backticks or tildes masks a nested fence through its matching close or EOF.
+    Preserves string length and all \r and \n characters. Tracks integer
+    container depth in four-column steps for Python-Markdown and MkDocs
+    container extensions:
+    - A container-opening line at column c — list item (^\s*(?:[-*+]|\d+[.)])\s),
+      admonition/details/tab marker (^\s*(?:!!!|\?\?\?\+?|===)\s), or footnote
+      definition (^[ ]{0,3}\[\^[^\]]+\]:) — sets depth to c // 4 + 1.
+    - After a blank line, a non-opening line at column c < 4 * depth sets depth
+      to c // 4 (column 0 closes all containers); an unindented ATX heading
+      (^#{1,6}(?:\s|$)) also sets depth to 0; lazy continuations without a
+      preceding blank line leave depth unchanged.
+    - Indented code starts at column >= 4 * (depth + 1) (tabs advance to
+      multiples of 4) at text start or after a blank line, continues across
+      blank lines while indented at least that far, and leaves depth unchanged.
+    - At depth >= 1, a line at column >= 4 starting with three or more backticks
+      or tildes masks a nested fence through its matching close or EOF.
     """
     state = _IndentedMaskState()
     out: list[str] = []
@@ -216,12 +210,17 @@ def extract_anchors(path: Path) -> set[str]:
     return anchors
 
 
+_REF_TITLE_PAT = r"""(?:"[^\r\n]*"|'[^\r\n]*'|\([^\r\n]*\))"""
 _REF_RE = re.compile(
-    r"^[ ]{0,3}\[(?!\^[^\]]+\])([^\]]+)\]:\s*(?:<([^>]+)>|([^\s>]+))"
-    r"""(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*$"""
+    r"^[ ]{0,3}\[(?!\^[^\[\]\r\n]+\])"
+    r"([^\[\]\r\n]*(?:\r?\n(?![ \t]*\r?(?:\n|$))[^\[\]\r\n]*)*)\]:"
+    r"[ \t]*(?:\r?\n[ \t]*)?(?:<([^>\r\n]+)>|([^\s>]+))"
+    rf"(?:[ \t]+{_REF_TITLE_PAT}[ \t]*|[ \t]*(?:\r?\n[ \t]*{_REF_TITLE_PAT}[ \t]*)?)\r?$",
+    re.MULTILINE,
 )
+_LABEL_ATOM_PAT = r"(?:[^\n\[\]\\]|\\[\[\]\\]|\\(?![\[\]\\]))"
 _LINK_RE = re.compile(
-    r"\[((?:[^\n\[\]]|\[[^\n\[\]]*\]|\n(?!\s*\n))*)\]\("
+    rf"(?<!\\)(?:\\\\)*\[((?:{_LABEL_ATOM_PAT}|\[{_LABEL_ATOM_PAT}*\]|\n(?!\s*\n))*)\]\("
     r"""\s*(?:<([^>]+)>|([^\s>)]+))(?:\s+["'][^"']*["'])?\s*\)"""
 )
 
@@ -234,26 +233,22 @@ def _match_target_span(match: re.Match[str], offset: int = 0) -> tuple[int, int]
 
 def _iter_links(text: str) -> Iterator[tuple[int, int, int]]:
     """Yield (lineno, start, end) for reference definitions and inline link targets."""
-    offset = 0
-    # HISS-02: bounded by line count of text.
-    for lineno, (line, raw_line) in enumerate(
-        zip(text.splitlines(), text.splitlines(keepends=True), strict=True), 1
-    ):
-        match = _REF_RE.match(line)
-        if match:
-            start, end = _match_target_span(match, offset)
-            yield (lineno, start, end)
-        offset += len(raw_line)
+    # Reference labels may wrap across lines, so lineno uses match.start().
+    # HISS-02: bounded by regex match count in text.
+    for match in _REF_RE.finditer(text):
+        lineno = text.count("\n", 0, match.start()) + 1
+        start, end = _match_target_span(match)
+        yield (lineno, start, end)
 
     # Inline links may wrap inside [...], so lineno uses match.start(), not target start.
     # HISS-02: bounded by regex match count in text.
     for match in _LINK_RE.finditer(text):
-        lineno = text[: match.start()].count("\n") + 1
+        lineno = text.count("\n", 0, match.start()) + 1
         start, end = _match_target_span(match)
         yield (lineno, start, end)
         # HISS-02: bounded by regex match count inside the outer link label.
         for inner in _LINK_RE.finditer(text, match.start(1), match.end(1)):
-            inner_lineno = text[: inner.start()].count("\n") + 1
+            inner_lineno = text.count("\n", 0, inner.start()) + 1
             inner_start, inner_end = _match_target_span(inner)
             yield (inner_lineno, inner_start, inner_end)
 
