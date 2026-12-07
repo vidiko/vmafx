@@ -1,6 +1,6 @@
 # VMAFx hash lock; regenerate with: make python-locks-write
 # vmafx-uv-version: 0.13.6
-# vmafx-input-sha256: 7d491c346bf8f90c2a7748074ed4ce68ce2ca2713093953765301bac4852df2e
+# vmafx-input-sha256: e187191ed5dd00a5421ec1c28d8520f41871f96c9c033b1c455f8fef387ea8a4
 # vmafx-inputs: tools/ensemble-training-kit/pyproject.toml, requirements/locks/package-build.in, requirements/locks/ensemble-kit-dev.in
 build==1.6.1 \
     --hash=sha256:51cc11666391ab6f092070437ac747002ff46f3e4113a3622177ee6b488bfc53 \
