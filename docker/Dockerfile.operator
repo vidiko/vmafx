@@ -56,7 +56,7 @@ ARG VMAFX_VERSION=dev
 # these lines, then run that script with --write.
 ARG RELEASE_GO_BASE="golang:1.27-trixie@sha256:430985542100b871e108ccc00e8dcc5eef08ca14ee5825e98ebf563d8ffec4ee"
 ARG RELEASE_RUNTIME_STATIC="gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5"
-ARG RELEASE_PYTHON_BASE="python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604"
+ARG RELEASE_PYTHON_BASE="python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e"
 
 FROM ${RELEASE_GO_BASE} AS go-builder
 
