@@ -106,13 +106,13 @@ static int write_in_dir(const char *dir, const char *name, const char *body)
     }
     FILE *f = fdopen(fd, "wb");
     if (!f) {
-        /* POSIX leaves the descriptor open when fdopen() fails, so closing it here is
-         * required.  cppcheck's posix.cfg lists fdopen as a deallocator of the fd
-         * unconditionally, so 2.13 — the version CI installs from apt — reads this as a
-         * second free.  2.21 no longer does. */
+        /* POSIX leaves the descriptor open when fdopen() fails, so closing it here is required.
+         * CI cppcheck (2.19 from apt) models fdopen as releasing fd, and close(fd) must stay its
+         * own statement so the return expression does not name the released descriptor. */
         const int saved = errno;
         /* cppcheck-suppress doubleFree ; see the note above */
-        return close(fd) == 0 ? -saved : -errno;
+        const int close_rc = close(fd);
+        return close_rc == 0 ? -saved : -errno;
     }
     const int wrote = fputs(body, f);
     const int closed = fclose(f);
@@ -477,13 +477,13 @@ static int write_fake_cosign(const char *dir, const struct stub_tools *tools, in
     }
     FILE *f = fdopen(fd, "w");
     if (!f) {
-        /* POSIX leaves the descriptor open when fdopen() fails, so closing it here is
-         * required.  cppcheck's posix.cfg lists fdopen as a deallocator of the fd
-         * unconditionally, so 2.13 — the version CI installs from apt — reads this as a
-         * second free.  2.21 no longer does. */
+        /* POSIX leaves the descriptor open when fdopen() fails, so closing it here is required.
+         * CI cppcheck (2.19 from apt) models fdopen as releasing fd, and close(fd) must stay its
+         * own statement so the return expression does not name the released descriptor. */
         const int saved = errno;
         /* cppcheck-suppress doubleFree ; see the note above */
-        return close(fd) == 0 ? -saved : -errno;
+        const int close_rc = close(fd);
+        return close_rc == 0 ? -saved : -errno;
     }
     const int wrote = format_fake_cosign_script(f, dir, tools, exit_code);
     const int closed = fclose(f);

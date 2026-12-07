@@ -1191,6 +1191,7 @@ struct registry_entry {
 };
 
 struct registry_scan {
+    json_stream *stream;
     const char *doc;
     size_t doc_len;
     const char *base;
@@ -1211,11 +1212,9 @@ static bool json_key_equals(const char *key, size_t size, const char *lit, size_
 
 /* pdjson's string_fill includes the terminating NUL pushed at the closing quote,
  * so raw_size - 1u is the decoded byte length; reject interior NUL bytes too. */
-static bool decoded_string_equals(const json_stream *stream, const char *expected,
+static bool decoded_string_equals(const char *val, size_t raw_size, const char *expected,
                                   size_t expected_len)
 {
-    size_t raw_size = 0u;
-    const char *val = json_get_string(stream, &raw_size);
     if (raw_size == 0u || raw_size - 1u != expected_len)
         return false;
     if (memchr(val, '\0', expected_len) != NULL)
@@ -1223,11 +1222,10 @@ static bool decoded_string_equals(const json_stream *stream, const char *expecte
     return memcmp(val, expected, expected_len) == 0;
 }
 
-static int read_entry_string(json_stream *stream, const struct registry_scan *scan,
-                             int missing_colon, const char *expected, size_t expected_len,
-                             bool *seen, bool *matches)
+static int read_entry_string(const struct registry_scan *scan, int missing_colon,
+                             const char *expected, size_t expected_len, bool *seen, bool *matches)
 {
-    const size_t pos = json_get_position(stream);
+    const size_t pos = json_get_position(scan->stream);
     if (pos > scan->doc_len || *seen)
         return -EBADMSG;
     // SAFETY: pos <= scan->doc_len, and the slurped buffer has a terminator at doc[doc_len].
@@ -1236,44 +1234,45 @@ static int read_entry_string(json_stream *stream, const struct registry_scan *sc
     const char *colon = skip_spaces(scan->doc + pos, end);
     if (colon == end || *colon != ':')
         return scan->matched ? -EBADMSG : missing_colon;
-    if (json_next(stream) != JSON_STRING)
+    if (json_next(scan->stream) != JSON_STRING)
         return -EBADMSG;
+    size_t raw_size = 0u;
+    const char *val = json_get_string(scan->stream, &raw_size);
     *seen = true;
-    *matches = decoded_string_equals(stream, expected, expected_len);
+    *matches = decoded_string_equals(val, raw_size, expected, expected_len);
     return 0;
 }
 
-static int read_entry_field(json_stream *stream, const char *key, size_t size,
-                            struct registry_scan *scan)
+static int read_entry_field(const char *key, size_t size, struct registry_scan *scan)
 {
     if (json_key_equals(key, size, "onnx", sizeof("onnx"))) {
-        return read_entry_string(stream, scan, -ENOENT, scan->base, scan->base_len,
-                                 &scan->entry.has_onnx, &scan->entry.onnx_matches);
+        return read_entry_string(scan, -ENOENT, scan->base, scan->base_len, &scan->entry.has_onnx,
+                                 &scan->entry.onnx_matches);
     }
     if (json_key_equals(key, size, "sigstore_bundle", sizeof("sigstore_bundle"))) {
-        return read_entry_string(stream, scan, -EBADMSG, scan->bundle, scan->bundle_len,
+        return read_entry_string(scan, -EBADMSG, scan->bundle, scan->bundle_len,
                                  &scan->entry.has_bundle, &scan->entry.bundle_matches);
     }
-    return json_skip(stream) == JSON_ERROR ? -EBADMSG : 0;
+    return json_skip(scan->stream) == JSON_ERROR ? -EBADMSG : 0;
 }
 
 /* Descend only into the root object's models array and its direct object
  * elements; skip every other value as a complete JSON subtree. */
-static int read_registry_field(json_stream *stream, struct registry_scan *scan)
+static int read_registry_field(struct registry_scan *scan)
 {
     size_t size = 0u;
-    const char *key = json_get_string(stream, &size);
-    const size_t depth = json_get_depth(stream);
+    const char *key = json_get_string(scan->stream, &size);
+    const size_t depth = json_get_depth(scan->stream);
     if (depth == REGISTRY_ROOT_DEPTH && json_key_equals(key, size, "models", sizeof("models"))) {
-        if (scan->has_models || json_next(stream) != JSON_ARRAY)
+        if (scan->has_models || json_next(scan->stream) != JSON_ARRAY)
             return -EBADMSG;
         scan->has_models = true;
         scan->in_models = true;
         return 0;
     }
     if (scan->in_models && depth == REGISTRY_ENTRY_DEPTH)
-        return read_entry_field(stream, key, size, scan);
-    return json_skip(stream) == JSON_ERROR ? -EBADMSG : 0;
+        return read_entry_field(key, size, scan);
+    return json_skip(scan->stream) == JSON_ERROR ? -EBADMSG : 0;
 }
 
 static void record_entry_match(struct registry_scan *scan)
@@ -1304,9 +1303,9 @@ static int close_registry_container(enum json_type tok, size_t depth, struct reg
     return 0;
 }
 
-static int step_registry_token(json_stream *stream, enum json_type tok, struct registry_scan *scan)
+static int step_registry_token(enum json_type tok, struct registry_scan *scan)
 {
-    const size_t depth = json_get_depth(stream);
+    const size_t depth = json_get_depth(scan->stream);
     switch (tok) {
     case JSON_OBJECT:
         if (!scan->in_models || depth != REGISTRY_ENTRY_DEPTH)
@@ -1314,9 +1313,8 @@ static int step_registry_token(json_stream *stream, enum json_type tok, struct r
         scan->entry = (struct registry_entry){0};
         return 0;
     case JSON_STRING:
-        return (scan->in_models && depth != REGISTRY_ENTRY_DEPTH) ?
-                   -EBADMSG :
-                   read_registry_field(stream, scan);
+        return (scan->in_models && depth != REGISTRY_ENTRY_DEPTH) ? -EBADMSG :
+                                                                    read_registry_field(scan);
     case JSON_OBJECT_END:
     case JSON_ARRAY_END:
         return close_registry_container(tok, depth, scan);
@@ -1325,18 +1323,19 @@ static int step_registry_token(json_stream *stream, enum json_type tok, struct r
     }
 }
 
-static int scan_registry(json_stream *stream, struct registry_scan *scan)
+static int scan_registry(struct registry_scan *scan)
 {
-    if (json_next(stream) != JSON_OBJECT)
+    if (json_next(scan->stream) != JSON_OBJECT)
         return -EBADMSG;
     for (size_t token = 0u; token <= scan->doc_len; token++) {
-        const enum json_type tok = json_next(stream);
+        const enum json_type tok = json_next(scan->stream);
         if (tok == JSON_DONE) {
-            if (json_get_error(stream) != NULL || scan->in_models || json_get_depth(stream) != 0u)
+            if (json_get_error(scan->stream) != NULL || scan->in_models ||
+                json_get_depth(scan->stream) != 0u)
                 return -EBADMSG;
             return scan->matched ? scan->match_result : -ENOENT;
         }
-        const int err = step_registry_token(stream, tok, scan);
+        const int err = step_registry_token(tok, scan);
         if (err != 0)
             return err;
     }
@@ -1570,7 +1569,9 @@ static int derive_bundle_name(const char *doc, size_t len, const char *base, cha
     const int n = snprintf(name, cap, "%s.sigstore.json", base);
     if (n < 0 || (size_t)n >= cap)
         return -ENAMETOOLONG;
+    json_stream stream;
     struct registry_scan scan = {
+        .stream = &stream,
         .doc = doc,
         .doc_len = len,
         .base = base,
@@ -1578,10 +1579,9 @@ static int derive_bundle_name(const char *doc, size_t len, const char *base, cha
         .bundle = name,
         .bundle_len = (size_t)n,
     };
-    json_stream stream;
     json_open_buffer(&stream, doc, len);
     json_set_streaming(&stream, false);
-    const int err = scan_registry(&stream, &scan);
+    const int err = scan_registry(&scan);
     json_close(&stream);
     return err;
 }
