@@ -53,7 +53,8 @@ Gate: `Signed-off-by:` trailer on each non-merge PR commit; model/tool attributi
     Empty/all-zero ref = nothing pushed; unresolvable ref = notice + judge all (fail closed).
     `--pushed-ref` outside `--merge-base` -> exit 2. PR-mode opener check = second barrier.
 
-10. **Message-file mode.** Merge commits exempt; shared sign-off helper; Git failures exit 2.
+11. **Message-file mode.** Merge commits exempt; shared sign-off helper; Git failures exit 2;
+    `--pushed-ref` refused like every other range option (exit 2).
 
 Required context `DCO Sign-off` = job `dco-sign-off` in `rule-enforcement.yml`; one entry in
 `required-aggregator.yml` list (`check-aggregator-names.sh`).
