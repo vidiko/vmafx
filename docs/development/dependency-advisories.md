@@ -144,6 +144,16 @@ that pin to the fixed release first, then run the command. On 2026-12-06 this
 command reproduced the `filelock` 4.3.3 bump byte for byte: the same nine locks,
 and `make python-locks-check` passes.
 
+Editing an input that other locks share leaves those locks stale when they do
+not pin the package: their source fingerprint covers the edited file, but the
+selective command skips them, so its closing check reports a stale source
+fingerprint. For example, `ai/pyproject.toml` pins `jsonschema==4.26.0` and
+feeds both `ai/requirements-dev-lock.txt`, which pins `jsonschema`, and
+`ai/requirements-runtime-lock.txt`, which does not. In that case run
+`make python-locks-write` instead. It regenerates every lock from its inputs
+without keeping the current pins, so other packages can move too: review the
+lock diff before you commit it.
+
 When no fixed release exists, follow the triage above: record the statement
 under `security/vex/`, and add an `[[IgnoredVulns]]` entry with `id`,
 `ignoreUntil` and `reason` to `osv-scanner.toml`, which the gate reads, so the
