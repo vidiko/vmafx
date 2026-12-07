@@ -44,6 +44,13 @@ Gate: `Signed-off-by:` trailer on each non-merge PR commit; model/tool attributi
    Engine `bannedCoauthorsRegex`: same 11 word tokens, word-boundary matching.
    E-mail + `[bot]` entries: Python-only. Token change -> update praetor tuple + local tuple;
    word-token change -> update engine regex word list together.
+10. **Pre-push pushed refresh ([ADR-3658](../../../docs/adr/3658-dco-prepush-pushed-release-bot.md)).**
+    `--merge-base` mode only: commit reachable from `--pushed-ref` (else `PRE_COMMIT_FROM_REF`)
+    passes when release-bot identity + refresh shape of `is_exempt_opener_commit` hold (live
+    `dco-bot-opener` paths or exact `PYTHON_LOCK_SUBJECT`); opener login not checked (forge-only).
+    Pulled review-bot commits + every outgoing commit: judged unchanged (#3426 case stays refused).
+    Empty/all-zero ref = nothing pushed; unresolvable ref = notice + judge all (fail closed).
+    `--pushed-ref` outside `--merge-base` -> exit 2. PR-mode opener check = second barrier.
 
 Required context `DCO Sign-off` = job `dco-sign-off` in `rule-enforcement.yml`; one entry in
 `required-aggregator.yml` list (`check-aggregator-names.sh`).

@@ -302,8 +302,8 @@ class PythonLockOpenerTest(unittest.TestCase):
         rc, out = self.gate(repo)
         self.assert_refused(rc, out, sha, "disallowed Co-authored-by")
 
-    def test_boundary_pre_push_mode_never_exempts(self) -> None:
-        """The pre-push mode keeps refusing the release-bot commit."""
+    def test_boundary_pre_push_mode_refuses_outgoing_refresh(self) -> None:
+        """The pre-push mode keeps refusing an outgoing release-bot commit (no pushed ref)."""
         self.repo.git(["checkout", "-q", "-b", "renovate/locks"])
         sha = self.lock_commit()
         res = run_gate(
@@ -319,6 +319,26 @@ class PythonLockOpenerTest(unittest.TestCase):
             include_range=False,
         )
         self.assert_refused(res.returncode, res.stdout + res.stderr, sha)
+
+    def test_positive_pushed_python_lock_refresh_passes_pre_push(self) -> None:
+        """An already-pushed Python lock refresh commit passes in pre-push mode."""
+        self.repo.git(["checkout", "-q", "-b", "renovate/locks"])
+        sha = self.lock_commit()
+        res = run_gate(
+            self.repo,
+            "--merge-base",
+            "main",
+            "--author",
+            fx.BOT_LOGIN,
+            "--author-type",
+            "Bot",
+            exc_root=self.exc_root,
+            today=TODAY,
+            include_range=False,
+            from_ref=sha,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("PASS - 1 commit(s)", res.stdout)
 
     def test_repository_wiring_has_30_exact_category_d_entries(self) -> None:
         """Every entry is unique, exact, and has the granted dates."""

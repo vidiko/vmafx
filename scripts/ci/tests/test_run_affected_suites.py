@@ -645,6 +645,80 @@ class MissingResultsTests(unittest.TestCase):
                 )
 
 
+class FailureDetailTests(unittest.TestCase):
+    def test_message_and_traceback_tail_are_bounded(self) -> None:
+        detail = runner.JunitFailure(
+            (("failure", "x" * 500, "\n".join(f"line {number}" for number in range(40))),)
+        )
+        lines = runner._format_failure_detail(detail)
+        message = next(line for line in lines if "failure message:" in line)
+        self.assertEqual("x" * runner.MAX_FAILURE_MESSAGE_CHARS + "...", message.split(": ", 1)[1])
+        self.assertEqual(
+            [f"    line {number}" for number in range(20, 40)],
+            [line for line in lines if line.startswith("    line ")],
+        )
+        self.assertTrue(any("failure traceback (last 20 lines):" in line for line in lines))
+
+    def test_a_long_traceback_line_is_char_bounded(self) -> None:
+        detail = runner.JunitFailure((("error", "", "z" * 10000),))
+        lines = runner._format_failure_detail(detail)
+        payload = "".join(line[4:] for line in lines if line.startswith("    ")).lstrip(".")
+        self.assertEqual("z" * runner.MAX_FAILURE_TRACEBACK_CHARS, payload)
+
+    def test_failure_and_error_payloads_are_both_kept(self) -> None:
+        xml = (
+            "<testsuites><testsuite><testcase classname='pkg' name='test_both'>"
+            "<failure message='body message'>body traceback</failure>"
+            "<error message='teardown message'>teardown traceback</error>"
+            "</testcase></testsuite></testsuites>"
+        )
+        with tempfile.TemporaryDirectory(prefix="junit-both-") as tmp:
+            path = Path(tmp) / "results.xml"
+            path.write_text(xml, encoding="utf-8")
+            parts = runner.parse_junit(path).failure_details[0].parts
+        self.assertEqual([part[0] for part in parts], ["failure", "error"])
+        self.assertEqual([part[1] for part in parts], ["body message", "teardown message"])
+        self.assertEqual([part[2] for part in parts], ["body traceback", "teardown traceback"])
+
+    def test_call_failure_and_teardown_error_are_merged(self) -> None:
+        xml = (
+            "<testsuites><testsuite>"
+            "<testcase classname='pkg' name='test_both'>"
+            "<failure message='body message'>body traceback</failure></testcase>"
+            "<testcase classname='pkg' name='test_both'>"
+            "<error message='teardown message'>teardown traceback</error>"
+            "</testcase></testsuite></testsuites>"
+        )
+        with tempfile.TemporaryDirectory(prefix="junit-split-both-") as tmp:
+            path = Path(tmp) / "results.xml"
+            path.write_text(xml, encoding="utf-8")
+            summary = runner.parse_junit(path)
+        self.assertEqual(summary.failed, 1)
+        self.assertEqual(summary.failures, ["pkg::test_both"])
+        parts = summary.failure_details[0].parts
+        self.assertEqual([part[0] for part in parts], ["failure", "error"])
+        self.assertEqual([part[1] for part in parts], ["body message", "teardown message"])
+        self.assertEqual([part[2] for part in parts], ["body traceback", "teardown traceback"])
+        formatted = "\n".join(runner._format_failure_detail(summary.failure_details[0]))
+        self.assertIn("body message", formatted)
+        self.assertIn("teardown message", formatted)
+
+    def test_payloads_beyond_the_listed_failures_are_not_kept(self) -> None:
+        cases = "".join(
+            f"<testcase classname='pkg' name='test_{index}'>"
+            f"<failure message='m{index}'>t{index}</failure></testcase>"
+            for index in range(runner.LISTED_FAILURES + 1)
+        )
+        xml = f"<testsuites><testsuite>{cases}</testsuite></testsuites>"
+        with tempfile.TemporaryDirectory(prefix="junit-limit-") as tmp:
+            path = Path(tmp) / "results.xml"
+            path.write_text(xml, encoding="utf-8")
+            summary = runner.parse_junit(path)
+        self.assertEqual(len(summary.failures), runner.LISTED_FAILURES + 1)
+        self.assertEqual(len(summary.failure_details), runner.LISTED_FAILURES)
+        self.assertIsNotNone(summary.failure_details[-1])
+
+
 class SkipPolicyTests(unittest.TestCase):
     def suite(self, fail_on_skip: str | None) -> registry_lib.Suite:
         return registry_lib.Suite("s", ("t/",), ("c",), fail_on_skip=fail_on_skip)
@@ -687,6 +761,7 @@ class ParseArgsTests(unittest.TestCase):
             runner.parse_args,
             runner._suite_cap,
             runner._failure_details,
+            runner._format_failure_detail,
             runner._missing_results_details,
             runner._positive_finite,
         )
@@ -803,6 +878,34 @@ class RunTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("pkg: FAILED: 0 passed, 1 failed", result.stdout)
         self.assertIn("test_bad", result.stderr)
+
+    def test_failure_message_and_traceback_reach_the_log(self) -> None:
+        body = "def test_bad():\n    assert False, 'distinct-3755-assertion'\n"
+        self.build({"pkg/tests/test_bad.py": body})
+        result = self.run_script("--files", "pkg/tests/test_bad.py")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("distinct-3755-assertion", result.stderr)
+        self.assertIn("failure message:", result.stderr)
+        self.assertIn("failure traceback (last 20 lines):", result.stderr)
+        self.assertIn("assert False, 'distinct-3755-assertion'", result.stderr)
+
+    def test_setup_error_message_reaches_the_log(self) -> None:
+        body = (
+            "import pytest\n"
+            "\n"
+            "@pytest.fixture\n"
+            "def broken():\n"
+            "    raise RuntimeError('distinct-3755-setup')\n"
+            "\n"
+            "def test_error(broken):\n"
+            "    pass\n"
+        )
+        self.build({"pkg/tests/test_error.py": body})
+        result = self.run_script("--files", "pkg/tests/test_error.py")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("distinct-3755-setup", result.stderr)
+        self.assertIn("error message:", result.stderr)
+        self.assertIn("RuntimeError", result.stderr)
 
     def test_missing_dependency_skip_fails_the_run(self) -> None:
         body = "import pytest\n\ndef test_dep():\n    pytest.importorskip('no_such_pkg_vmafx')\n"

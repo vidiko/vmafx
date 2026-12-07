@@ -1806,6 +1806,9 @@ Contributed by luoye-cpu.
   when a script exits nonzero without a declared failure.
 
 
+- **Go binding (breaking)**: `pkg/vmafx` returns the ABI version it was generated from with `BindingABIVersion() (major, minor, patch uint32)` instead of the constants `ABIVersionMajor`, `ABIVersionMinor` and `ABIVersionPatch`, so an ABI version bump no longer counts as a Go API break in the API compatibility gate. Replace the constants with the three results of `BindingABIVersion()`; `ABIVersion()` still returns the ABI version of the loaded library. See [Language bindings](docs/api/vmafx/bindings.md#checking-the-abi-version).
+
+
 - **The route for Go saliency inference is decided.** [ADR-2377](docs/adr/2377-go-saliency-through-mobilesal-binding.md)
   records that `vmafx-tune` runs the saliency model through the core's MobileSal extractor and the
   generated Go binding, with no second ONNX Runtime integration. No code changes yet; RC5 implements
@@ -1953,6 +1956,13 @@ Contributed by luoye-cpu.
 - **The Windows icx-cl and icpx builds no longer print an override warning on every compile.** The strict floating-point line of `intel-llvm-cl` is `/fp:precise /clang:-fno-fast-math /clang:-fcomplex-arithmetic=full /clang:-ffp-contract=off` instead of `/fp:precise /Qfma-`, and the SYCL compiles and device link of the MSVC build take the `-fno-fast-math -fcomplex-arithmetic=full` reset the Linux icpx already has. Same arithmetic: equal compiler front-end arguments apart from the complex-arithmetic token, equal predefined macros, byte-identical objects and device bitcode ([Research-2170](docs/research/2170-windows-strict-fp-spelling-2026-10-07.md), [ADR-2170](docs/adr/2170-warnings-are-errors-per-leg.md)).
 
 
+- **LLVM tests pin refresh aborts and fallback only on archive package errors.**
+  Fallback covers a missing package or failed archive install.
+  `test_refresh_check_rejects_a_fallback_on_refresh_failure` and
+  `test_fallback_check_rejects_unguarded_archive_steps` reject planted mutants.
+  The hosted runner note now points to `scripts/ci/install-llvm.sh`.
+
+
 - **Fix lane briefs now name the changelog directive hook.** `.config/lane-brief.yaml` makes the lane launcher refuse a `task: fix` brief that does not name `changelog-fragment-no-lint-directive`, the pre-commit hook that refuses a `markdownlint` directive in a `changelog.d/` fragment. `scripts/ci/tests/test_lane_brief_config.py` pins the clause and replays planted briefs against the launcher's reader; see [Lane brief requirements](docs/development/agent-reference.md).
 
 
@@ -1960,6 +1970,13 @@ Contributed by luoye-cpu.
 
 
 - **Fix lane briefs now carry a `markdownlint-cli2` check line.** `.config/lane-brief.yaml` makes the lane launcher refuse a `task: fix` brief that lacks `*.md change: markdownlint-cli2`, so every fix brief either names the touched Markdown files linted by the pre-commit hook or records that none apply. `scripts/ci/tests/test_lane_brief_config.py` pins the clause and replays planted briefs against the launcher's reader; see [Lane brief requirements](docs/development/agent-reference.md).
+
+
+- The local Git hooks guide now says to run `lefthook install` once after
+  pulling a change to `lefthook.yml` and names every Git hook stage that
+  Lefthook manages. A hooks test fails when `lefthook.yml` declares a Git hook
+  stage that the guide's upgrade paragraph does not name, so a new stage
+  cannot land without the guide naming it.
 
 
 - **`M_PI` and `M_E` come from `<math.h>` on every platform (Netflix/vmaf
@@ -3211,6 +3228,9 @@ Contributed by luoye-cpu.
   `cpp/world-writable-file-creation` (1500) and `cpp/unused-static-variable` (1499): `test_read_pictures_convert` creates its model file owner-only and defines the 16-bit target only where zimg uses it.
 
 
+- **Hooks:** the `commit-msg` stage runs only `conventional-pre-commit` and the four checks that read the message file (`check-merge-conflict`, `mixed-line-ending`, `detect-private-key`, `check-old-org-refs`). The project default now limits hooks with no configured or manifest stages to `pre-commit`, `pre-push` and `manual` ([`.pre-commit-config.yaml`](.pre-commit-config.yaml), [`scripts/githooks/tests/test_commit_msg_stage.py`](scripts/githooks/tests/test_commit_msg_stage.py)). The ADR drift check refuses every shallow clone before reading any commits and explains Git failures ([`scripts/ci/check-adr-status-drift.py`](scripts/ci/check-adr-status-drift.py), [`scripts/ci/tests/test_check_adr_status_drift.py`](scripts/ci/tests/test_check_adr_status_drift.py)). The ADR citation check fails on an absent retirement commit after looking it up again once it has read whether the clone is shallow, names its ADR and full SHA, and advises `git fetch --unshallow` only when the clone is shallow. Git refuses `--unshallow` in a complete repository. The citation check reports lookup failures with Git's diagnostic when available. The source ADR citation check requires UTF-8 names for all tracked paths and reports the escaped filename bytes when it rejects a name. It also rejects a name whose bytes change when spelled in the filesystem encoding. It also rejects a name that Windows would read as a different path: a backslash, a drive prefix, a colon, a trailing dot or space, or a reserved device name such as `NUL`. It also rejects two names that differ only in ASCII letter case, such as `A.c` and `a.c`, and two names that the checkout stores as one file, as a case-insensitive Windows or macOS checkout can, because it would count that file's citations twice; the error names both ([`scripts/ci/check-source-adr-citations.py`](scripts/ci/check-source-adr-citations.py), [`scripts/ci/tests/test_check_source_adr_citations.py`](scripts/ci/tests/test_check_source_adr_citations.py)). A capture that exceeds its bound now closes the child’s pipes ([`scripts/lib/safe_subprocess.py`](scripts/lib/safe_subprocess.py), [`scripts/lib/test_safe_subprocess.py`](scripts/lib/test_safe_subprocess.py)). The shared runner handles asyncio timeouts on Python 3.10, waits for stdin closure within the deadline, finishes process-group cleanup after repeated cancellation, and ends the process group when cancellation arrives after a clean child exit. On Windows the child now starts inside its own job object, so timeout, output overflow and cancellation also end descendants that outlive the direct child.
+
+
 - **The controller no longer writes its job queue into the working directory.**
   With `VMAFX_DB_PATH` unset, `vmafx-controller` opened `vmafx-controller.db`
   relative to the directory it started in, which is how three queue files ended
@@ -3547,6 +3567,13 @@ Contributed by luoye-cpu.
   the index pollution and the test failed on the framework update.
 
 
+- Tests: the installer signal-cleanup test failed when a hook or launcher
+  started it with SIGINT ignored, because the child shell inherited the
+  ignored signal and could not trap it. The test now gives its child shell
+  the default SIGINT handling for the run and restores the inherited setting
+  afterwards.
+
+
 - **Integer ADM sizes detail sub-band working buffers for the low-resolution scale.**
   `init_buffers()` in `integer_adm.c` previously allocated full scale-0 buffers (`buf_sz_one`)
   for all 18 scale 1..3 integer detail bands. Sizing them with `buf_sz_s1` based on
@@ -3572,6 +3599,20 @@ Contributed by luoye-cpu.
   slope of exactly zero. NumPy's `Polynomial.convert()` trims a trailing zero
   coefficient, so such a line came back as one coefficient; it is now padded back to
   intercept and slope.
+
+
+- **Hooks:** a direct `lefthook run commit-msg --no-tty FILE` (no Git hook
+  shim, as a landing tool's commit message judge runs it in a fresh clone) no
+  longer stops with `commit-msg needs the message file`. On Linux,
+  `scripts/git-hooks/framework-hooks.sh` reads FILE from the lefthook process
+  that started it (`/proc/<pid>/cmdline`, NUL-separated data, never shell
+  source), accepts only the known `lefthook run` flags and exactly one file,
+  resolves a relative file against lefthook's working directory and refuses a
+  symlink. The same path keeps a shim installed before `rc:` working on Linux;
+  on macOS and Windows a direct run still stops with the error. CI installs the
+  lefthook release named by `LEFTHOOK_VERSION` in `build-config.env` (tracked
+  by Renovate) in the Windows lefthook job and in Tooling Tests, whose new
+  regression tests run the real lefthook.
 
 
 - **Hooks:** run the Conventional Commits `commit-msg` stage from
@@ -3776,6 +3817,40 @@ Contributed by luoye-cpu.
   [`test_check_old_org_refs.py`](scripts/ci/tests/test_check_old_org_refs.py)).
 
 
+- **CI:** the agent instruction files (`AGENTS.md` and the seven files
+  `praetorctl compile-context` renders from it) no longer name the former
+  organisation's repository, so the old-organisation check drops them from
+  its dated inline-marker exception: an old-organisation reference in any
+  of them is a finding even with the marker on its line, before the
+  exception window ends on 2026-12-11 (checker
+  [`check-old-org-refs.py`](scripts/ci/check-old-org-refs.py), tests
+  [`test_check_old_org_refs.py`](scripts/ci/tests/test_check_old_org_refs.py)).
+
+
+- **CI:** the Kubernetes end-to-end harness builds, loads and installs its
+  `e2e-test` images under the `ghcr.io/vidiko/` names instead of the former
+  organisation's. Both kuttl cases set the chart's image repositories to
+  those local tags, and the runtime contract test checks that every
+  repository they set is one the workflow builds and loads. The
+  old-organisation check drops the six harness files from its image
+  exception; the chart defaults stay in it until the release images are
+  published under `vidiko`.
+
+
+- **CI:** the issue-reference provenance checker
+  ([`check-issue-reference-provenance.py`](scripts/ci/check-issue-reference-provenance.py))
+  and its tests
+  ([`test_issue_reference_provenance.py`](scripts/ci/tests/test_issue_reference_provenance.py))
+  no longer spell the former organisation's repository path: the two
+  contracts for the `docs/state.md` cross-reference entry anchor on the
+  entry's title without the repository name, and the tests build the
+  former-organisation forms from a split constant. The old-organisation
+  check drops the checker, its tests and `docs/state.md` from its dated
+  inline-marker exception (`MARKER_RULE` in
+  [`check-old-org-refs.py`](scripts/ci/check-old-org-refs.py)) before
+  that window ends on 2026-12-11.
+
+
 - Correct fork links after the organisation moves and reject obsolete GitHub organisation references with a documented pre-commit check.
 
 
@@ -3915,6 +3990,12 @@ Contributed by luoye-cpu.
   `d141862c430b`, whose API gate builds go-apidiff in a pinned build module with x/tools v0.51.0.
 
 
+- Tests: under load, the PR-body input test reported a slow ffmpeg surface
+  check as hung. Each gate now has 120 seconds to finish before the test
+  reports a hang (`hang_bound_s` in
+  [`test-pr-body-input-selection.sh`](https://github.com/vidiko/vmafx/blob/master/scripts/ci/tests/test-pr-body-input-selection.sh)).
+
+
 - Local Git hooks: pre-commit's node hooks (`markdownlint-cli2`) now run on
   Node.js 24.22.1, the `NODE_VERSION` in `build-config.env`. Unpinned,
   pre-commit on Windows built them at the newest entry of the Node.js index,
@@ -4044,6 +4125,21 @@ Contributed by luoye-cpu.
 - **CI:** Renovate skips Python pre-commit hook dependency pins mirrored from `requirements/locks/tooling-tests.txt`, so it no longer opens pre-commit hook updates that break the tooling lock tests.
 
 
+- **Renovate groups both uv pins, and the lock check rejects one-sided updates.**
+  `test_checked_in_config_owns_uv_pins` checks that Renovate keeps both
+  files visible and groups the `tooling-tests.in` pin with the lock
+  manifest’s `uv_version`; `test_uv_group_requires_both_updates` checks
+  the `minimumGroupSize` threshold. One-sided rejection is covered by
+  `test_check_rejects_manifest_only_bump` and
+  `test_check_rejects_tooling_input_only_bump` for `check`,
+  `test_write_rejects_mismatch_before_running_uv` for `write`, and
+  `test_mismatched_input_refused_before_uv_runs` for `bootstrap-uv`.
+  The refresh job runs `bootstrap-uv` with the old uv to prepare the
+  reviewed uv before regenerating the locks
+  (`test_stale_tooling_lock_regenerates_after_bootstrap`).
+  `test_checked_in_workflow_has_the_required_shape` checks the step order.
+
+
 - **The report field `fps` is documented per platform.** `docs/usage/cli.md` said `fps` is always CPU time. It comes from the C library's `clock()`, which counts process CPU time on Linux and macOS but elapsed wall time with the Microsoft C runtime on Windows, so `fps` values from different platforms are not comparable; `wall_fps` is the field to compare. The hardware coverage page now says that a GPU row counts matching devices, not reports.
 
 
@@ -4119,6 +4215,15 @@ Contributed by luoye-cpu.
   With no `sudo` prefix, `DEBIAN_FRONTEND=noninteractive` became the command
   name and the install stopped with "command not found"; the variable now goes
   through `env`. The header names the 26.04 codename correctly (Resolute).
+
+
+- **Tests:** the node readiness test stub closes a sidecar connection that
+  `Accept` returns while the stub is stopping, so
+  `TestSidecarReadiness_NotReadyAfterListenerCloses` no longer times out when
+  the client stays connected; `TestUnixSidecarStubClosesConnAcceptedDuringStop`
+  pins the race. The test stubs also report close errors at cleanup instead
+  of dropping them (`TestUnixSidecarStubCleanupReportsCloseError`, in
+  [readiness_test.go](cmd/vmafx-node/readiness_test.go)).
 
 
 - Tests: the sidecar test that replaces a stale socket no longer fails at

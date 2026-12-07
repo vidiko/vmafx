@@ -1138,6 +1138,12 @@ under `changelog.d/releases/`. The removals are recoverable from Git
 history. A second identical invocation is a no-op.
 
 A long body goes to `docs/changelog-archive/X.Y.Z.md` (see `--archive-over`).
+Relative links in the archived copy are rewritten with
+`scripts/release/archive_links.py` to resolve from `docs/changelog-archive/`,
+while the receipt's `rendered_sha256` still covers the rendered body before
+that rewrite.
+The script refuses a file that already carries the archive header, since a
+second pass would rewrite archive-relative targets again.
 The first release's archive holds the whole fragment history and is larger than
 the 1 MB `check-added-large-files` limit, so top-level Markdown files in that
 directory are exempt from it
@@ -1577,7 +1583,7 @@ index linking to it:
 ## [1.0.0-rc.1] - 2026-09-27
 
 This release collects 2790 changelog entries.
-They are recorded in full, unedited, in
+They are recorded in full in
 [`docs/changelog-archive/1.0.0-rc.1.md`](docs/changelog-archive/1.0.0-rc.1.md) — too long to read inline here.
 
 | Section | Entries |
@@ -1589,6 +1595,7 @@ They are recorded in full, unedited, in
 | Security | 56 |
 ```
 
-Nothing is discarded: the archive is tracked, and the rollover receipt still
-records the sha256 of the complete rendered body. Pass `--archive-over 0` to
-force the old inline behaviour.
+Nothing is discarded: the archive is tracked with relative links rewritten to
+resolve from `docs/changelog-archive/`, and the rollover receipt still records
+the sha256 of the complete rendered body before that rewrite. Pass
+`--archive-over 0` to force the old inline behaviour.

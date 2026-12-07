@@ -223,7 +223,7 @@ fi
 # per-section index behind. Nothing is discarded either way -- the archive is a
 # tracked file, and the receipt records the sha256 of the rendered body in both
 # cases.
-python3 - "$CHANGELOG" "$tmp_body" "$tmp_changelog" "$version" "$release_date" \
+python3 -B - "$CHANGELOG" "$tmp_body" "$tmp_changelog" "$version" "$release_date" \
   "$archive_path" "$REPO_ROOT" <<'PYEOF'
 import pathlib
 import re
@@ -270,7 +270,7 @@ else:
         f"## [{version}] - {date}",
         "",
         f"This release collects {sum(c for _, c in sections)} changelog entries.",
-        "They are recorded in full, unedited, in",
+        "They are recorded in full in",
         # CHANGELOG.md sits at the repository root, so the link is the path
         # as-is; stripping the leading "docs/" would break it.
         f"[`{archive_rel}`]({archive_rel}) — too long to read inline here.",
@@ -285,22 +285,29 @@ else:
 
     new_lines = lines[: start + 1] + index + lines[end:]
 
+    sys.path.insert(0, str(pathlib.Path(repo_root) / "scripts" / "release"))
+    from archive_links import ARCHIVE_REWRITTEN_NOTE, rewrite_for_archive
+
+    archived_body = rewrite_for_archive(body)
     archive = pathlib.Path(repo_root) / archive_rel
     archive.parent.mkdir(parents=True, exist_ok=True)
     archive.write_text(
         f"<!-- markdownlint-disable -->\n"
         f"# Changelog archive — {version}\n\n"
-        f"The complete, unedited changelog body for {version} ({date}).\n"
+        f"The complete changelog body for {version} ({date}). "
+        f"{ARCHIVE_REWRITTEN_NOTE}; "
+        f"the receipt's sha256 covers the body before that rewrite.\n"
         f"[`CHANGELOG.md`](../../CHANGELOG.md) carries the per-section index.\n\n"
-        f"---\n\n{body}",
+        f"---\n\n{archived_body}",
         encoding="utf-8",
+        newline="\n",
     )
 
 # A first release has no older section below Unreleased, so the archived index
 # would end the file with its trailing blank line; end-of-file-fixer rejects it.
 while new_lines and not new_lines[-1].strip():
     new_lines.pop()
-pathlib.Path(out_file).write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+pathlib.Path(out_file).write_text("\n".join(new_lines) + "\n", encoding="utf-8", newline="\n")
 PYEOF
 
 if [[ "$(grep -Ec "^## \\[${escaped_version}\\] - ${release_date}$" "$tmp_changelog")" -ne 1 ]]; then

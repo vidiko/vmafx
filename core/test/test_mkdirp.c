@@ -32,12 +32,6 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <direct.h> /* _rmdir */
-/* MSVC / MinGW's <sys/stat.h> ships _S_IFMT / _S_IFDIR but not the POSIX
- * S_ISDIR macro that this test uses to introspect mode bits. Define it
- * here so the cross-platform stat()-result check below compiles. */
-#ifndef S_ISDIR
-#define S_ISDIR(mode) (((mode) & _S_IFMT) == _S_IFDIR)
-#endif
 #else
 #include <unistd.h>
 #endif
@@ -75,11 +69,16 @@ static char *portable_mkdtemp(char *tmpl, size_t tmpl_len)
 #endif
 }
 #define MKDTEMP(tmpl, len) portable_mkdtemp(tmpl, len)
+
+static int remove_dir(const char *p)
+{
 #ifdef _WIN32
-#define RMDIR(p) (void)_rmdir(p)
+    return _rmdir(p);
 #else
-#define RMDIR(p) (void)rmdir(p)
+    return rmdir(p);
 #endif
+}
+#define RMDIR(p) (void)remove_dir(p)
 
 static char *test_mkdirp_null_path(void)
 {
@@ -101,13 +100,10 @@ static char *test_mkdirp_single_level(void)
     int rc = mkdirp(path, 0770);
     mu_assert("mkdirp single-level must succeed", rc == 0);
 
-    struct stat st;
-    int rc_stat = stat(path, &st);
-    mu_assert("mkdirp must actually create the directory", rc_stat == 0 && S_ISDIR(st.st_mode));
-
     /* Cleanup. */
-    RMDIR(path);
+    const int rc_rm = remove_dir(path);
     RMDIR(parent);
+    mu_assert("mkdirp must actually create the directory", rc_rm == 0);
     return NULL;
 }
 
@@ -149,19 +145,18 @@ static char *test_mkdirp_normalize_double_slash(void)
     char clean[512];
     (void)snprintf(clean, sizeof(clean), "%s/a/b/c", parent);
 
-    struct stat st;
-    int rc_stat = stat(clean, &st);
-    mu_assert("mkdirp must create the normalized nested path", rc_stat == 0 && S_ISDIR(st.st_mode));
-
-    /* Cleanup deepest-first. */
+    /* Cleanup deepest-first. A 0 return from remove_dir(clean) proves mkdirp
+     * created the normalized leaf, so the test needs no separate check on the
+     * name. */
     char d2[512];
     char d1[512];
     (void)snprintf(d2, sizeof(d2), "%s/a/b", parent);
     (void)snprintf(d1, sizeof(d1), "%s/a", parent);
-    RMDIR(clean);
+    const int rc_rm = remove_dir(clean);
     RMDIR(d2);
     RMDIR(d1);
     RMDIR(parent);
+    mu_assert("mkdirp must create the normalized nested path", rc_rm == 0);
     return NULL;
 }
 
@@ -191,12 +186,9 @@ static char *drive_root_cwd_case(char *parent, char *saved_cwd, char *path)
     mu_assert("leaf path must fit in the buffer", path_fits);
     mu_assert("mkdirp of an absolute path must succeed with the cwd at its drive root", rc == 0);
 
-    struct stat st;
-    const int rc_stat = stat(path, &st);
-    mu_assert("mkdirp must actually create the directory", rc_stat == 0 && S_ISDIR(st.st_mode));
-
     const int remove_leaf_rc = _rmdir(path);
     const int remove_parent_rc = _rmdir(parent);
+    mu_assert("mkdirp must actually create the directory", remove_leaf_rc == 0);
     mu_assert("test directories must be removed", remove_leaf_rc == 0 && remove_parent_rc == 0);
     return NULL;
 }
