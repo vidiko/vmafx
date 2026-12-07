@@ -508,6 +508,12 @@ Contributed by luoye-cpu.
   with no entry, and an entry path that is gone. See ADR-2485.
 
 
+- **DCO sign-off check when committing.** The `dco-sign-off-commit-msg` hook
+  checks the pending commit message and identities before Git creates a commit,
+  catching missing or mismatched sign-offs and prohibited attribution locally.
+  See `docs/development/dco.md`.
+
+
 - **DCO sign-off check before every push.** The `dco-sign-off` pre-push hook
   runs `scripts/ci/check-dco.py --merge-base origin/master` on the commits a push
   adds, so a commit that never passed the local commit-msg hook, such as a
@@ -2959,6 +2965,28 @@ Contributed by luoye-cpu.
 - **Go security scan:** the node's eBPF binding no longer trips gosec G101 (hard-coded credentials): its bpf2go identifier is `rcloneTracker`, whose generated constant names hold no credential word, and `make lint-go` also scans generated Go files with `.gosec.json` (issue 3630).
 
 
+- **Tooling:** the pre-push affected-tests
+  [runner](https://github.com/vidiko/vmafx/blob/master/scripts/ci/run_affected_suites.py)
+  now reports each failed test's assertion or setup-error message and a bounded
+  tail of its traceback, instead of only the test name, so a failure that does
+  not reproduce still leaves evidence in the log (issue 3755;
+  [tests](https://github.com/vidiko/vmafx/blob/master/scripts/ci/tests/test_run_affected_suites.py)).
+
+
+- **Release changelog archives:** rewrite relative Markdown link targets when
+  archiving oversized release notes (#3772).
+  `rollover-changelog-fragments.sh` now calls
+  [archive_links.py](scripts/release/archive_links.py) after computing
+  `rendered_sha256` so root-relative and `../` links resolve from
+  `docs/changelog-archive/` while inline cuts and receipts stay unchanged, and
+  the existing [1.0.0-rc.1](docs/changelog-archive/1.0.0-rc.1.md) and
+  [1.0.0-rc.3](docs/changelog-archive/1.0.0-rc.3.md) archives are rewritten to
+  match ([release guide](docs/development/release.md)).
+  Running `archive_links.py` from the command line refuses a file that already
+  carries the archive header so archive-relative targets are not rewritten a
+  second time.
+
+
 - **ADR allocator scans open pull request heads to avoid fork PR collisions.**
   In claim mode, `scripts/adr/next-free.sh` queries `gh` for open pull request
   head commit SHAs and scans their `docs/adr` trees alongside origin branches.
@@ -3273,6 +3301,13 @@ Contributed by luoye-cpu.
 
 
 - **DCO checks refuse bot-authored commits outside the bot's own branch before squash landing.** PR and pre-push checks now catch review-bot authors even with a valid human sign-off, explain the landed co-author failure, and suggest re-authoring or dropping the commit. Dependency-bot branches (`BOT_LOGINS`) remain supported in PR and pre-push checks. Render branches of `vmafx-release-bot[bot]` remain supported in PR checks, where the forge reports the bot as the opener; pre-push checks refuse their commits, because that bot is outside `BOT_LOGINS` (ADR-3544).
+
+
+- **The DCO pre-push hook no longer refuses a release-bot lock refresh that is
+  already on the pull request branch.** Only that refresh shape is exempted,
+  and only once the commit is already pushed to the remote branch (ADR-3658).
+  Review-bot commits pulled from a branch and unsigned outgoing commits stay
+  refused.
 
 
 - CI: the `Dev Container Build work` job runs on `ubuntu-26.04` again. A new
@@ -4366,6 +4401,11 @@ Contributed by luoye-cpu.
   `scripts/lib/drop-git-env.sh`.
 
 
+- Tests: the `mkdirp` unit test no longer checks a directory by name and
+  then removes it by name (CodeQL `cpp/toctou-race-condition`). It now
+  proves the directory exists by removing it and checking the result.
+
+
 - **The GPU tester images find libzimg again.** Since zimg became a default dependency, the GPU
   build stages of `docker/Dockerfile.tester` stage `libzimg.so.2` in `/opt/vmafx/lib`, but the
   NVIDIA runtime stage did not copy that directory and none of the three GPU runtime stages had it
@@ -4602,6 +4642,36 @@ Contributed by luoye-cpu.
   pull request from a branch of this repository; a fork's pull request runs on `ubuntu-26.04`
   whatever `ARC_RUNNERS_ENABLED` says. The `Tooling Tests` check refuses any other form of the
   selector ([ADR-3286](../../docs/adr/3286-arc-runners-fork-guard.md)).
+
+
+- **`filelock` moves from 4.2.7 to 4.3.3 in the nine Python hash locks that pin it.** OSV lists 30
+  advisories against 4.2.7. `filelock` is a transitive, lock-only pin, so Renovate never opened an
+  update for it: the locks in
+  [`requirements/locks/manifest.json`](https://github.com/vidiko/vmafx/blob/master/requirements/locks/manifest.json)
+  sit in Renovate's `ignorePaths`, and its OSV alerts cover direct dependencies only. `osv-scanner`
+  2.7.1 over all 30 manifest locks reports 9 vulnerable package rows before the bump and none after
+  it; `make python-locks-check` passes on the new hashes.
+- **New `OSV Lockfiles` check scans every Python hash lock for known advisories.**
+  [`scripts/ci/osv-lockfile-gate.py`](https://github.com/vidiko/vmafx/blob/master/scripts/ci/osv-lockfile-gate.py)
+  (`make osv-lockfile-gate`, tested in
+  [`scripts/ci/tests/test_osv_lockfile_gate.py`](https://github.com/vidiko/vmafx/blob/master/scripts/ci/tests/test_osv_lockfile_gate.py))
+  runs `osv-scanner` over each lock in
+  [`requirements/locks/manifest.json`](https://github.com/vidiko/vmafx/blob/master/requirements/locks/manifest.json)
+  and fails a pull request that adds or keeps an unignored vulnerable pin; a
+  scan that does not complete fails too, and a local run with another version
+  is named in the output. The `OSV Lockfiles` job in
+  [`.github/workflows/security-scans.yml`](https://github.com/vidiko/vmafx/blob/master/.github/workflows/security-scans.yml)
+  installs the pinned, checksum-verified release and first proves itself on a
+  planted `filelock==4.2.7` lock with an empty scanner config, which must fail.
+  It is required through the aggregator.
+- **`check_python_dependency_locks.py write --upgrade-package NAME` upgrades a pinned package.**
+  [`scripts/ci/check_python_dependency_locks.py`](https://github.com/vidiko/vmafx/blob/master/scripts/ci/check_python_dependency_locks.py)
+  regenerates only the locks that pin `NAME`: the named packages move, plus any pins their new
+  releases require, while other compatible pins stay, so a fix for a lock-only advisory is one
+  command (tested in
+  [`scripts/ci/tests/test_python_dependency_locks.py`](https://github.com/vidiko/vmafx/blob/master/scripts/ci/tests/test_python_dependency_locks.py);
+  see
+  [`docs/development/dependency-advisories.md`](https://github.com/vidiko/vmafx/blob/master/docs/development/dependency-advisories.md)).
 
 
 - **The Go toolchain moves from 1.27.2 to 1.27.3** for GO-2026-6809 (`crypto/x509`). `go.mod`

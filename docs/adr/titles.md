@@ -10,7 +10,7 @@ hide:
 <!-- markdownlint-disable MD013 MD024 MD025 MD038 -->
 # ADR titles
 
-Every ADR, one heading each (1474), so the site search finds an ADR by its title; ADR bodies are not in the search index ([ADR-1512](1512-docs-search-user-pages-only.md)).
+Every ADR, one heading each (1475), so the site search finds an ADR by its title; ADR bodies are not in the search index ([ADR-1512](1512-docs-search-user-pages-only.md)).
 
 ## ADR-0001: Treat uncommitted benchmark result JSON as noise
 
@@ -5907,3 +5907,7 @@ Every ADR, one heading each (1474), so the site search finds an ADR by its title
 ## ADR-3651: Return the Go binding's ABI version from a function, not constants
 
 [3651-go-binding-abi-version-func](3651-go-binding-abi-version-func.md)
+
+## ADR-3658: Pre-push lets an already-pushed release-bot lock refresh through
+
+[3658-dco-prepush-pushed-release-bot](3658-dco-prepush-pushed-release-bot.md)
