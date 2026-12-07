@@ -146,6 +146,7 @@ class TrainContract(unittest.TestCase):
             "isCrossRepository": False,
             "autoMergeRequest": None,
             "mergeStateStatus": "CLEAN",
+            "labels": [],
         }
 
     def link_engine_files(self, real_root: Path) -> None:
@@ -480,6 +481,95 @@ class TrainContract(unittest.TestCase):
                 ):
                     self.train.merge(1421, auto=False)
                 self.assertFalse(any(call[:2] == ("pr", "merge") for call in self.train.calls))
+
+    def test_hold_label_refuses_every_action_guard_and_admit_fork(self) -> None:
+        """Refuse mutating actions, guard, and admit_fork when PR carries hold in any case."""
+        label_sets: tuple[list[dict[str, str]], ...] = (
+            [{"name": "hold"}],
+            [{"name": "Hold"}],
+            [{"name": "dependencies"}, {"name": "HOLD"}],
+        )
+        expected = "PR #1421 carries the label hold"
+        # Bounded by the three fixed case-variant label fixtures above.
+        for labels in label_sets:
+            with patch.dict(self.train.metadata, {"labels": labels}):
+                # Bounded by the four fixed mutating train actions.
+                for action in ("promote", "rebase", "arm", "merge"):
+                    with (
+                        self.subTest(labels=labels, action=action),
+                        self.assertRaisesRegex(guard.Refused, expected),
+                    ):
+                        if action in ("arm", "merge"):
+                            self.train.merge(1421, auto=action == "arm")
+                        else:
+                            getattr(self.train, action)(1421)
+                    self.assertFalse(self.train.calls)
+                with (
+                    self.subTest(labels=labels, action="guard"),
+                    self.assertRaisesRegex(guard.Refused, expected),
+                ):
+                    self.train.guard(1421)
+                self.assertFalse(self.train.calls)
+                with (
+                    self.subTest(labels=labels, action="admit_fork"),
+                    self.assertRaisesRegex(guard.Refused, expected),
+                ):
+                    self.train.admit_fork(1421, self.head)
+                self.assertFalse(self.train.calls)
+
+    def test_non_hold_labels_keep_pr_eligible(self) -> None:
+        """Allow eligible PRs whose labels are empty or do not equal hold."""
+        cases: tuple[list[dict[str, str]], ...] = (
+            [],
+            [{"name": "holdout"}],
+            [{"name": "on-hold"}],
+            [{"name": "dependencies", "color": "ededed"}],
+        )
+        # Bounded by the four fixed non-hold label fixtures above.
+        for labels in cases:
+            with self.subTest(labels=labels), patch.dict(self.train.metadata, {"labels": labels}):
+                pr = self.train.guard(1421)
+                self.assertEqual(pr["number"], 1421)
+
+    def test_unreadable_labels_fail_closed(self) -> None:
+        """Fail closed when PR labels are missing or malformed, making no GitHub CLI calls."""
+        field = "labels"
+        del self.train.metadata[field]
+        cases: tuple[dict[str, Any], ...] = (
+            {},
+            {field: None},
+            {field: "hold"},
+            {field: {}},
+            {field: ["hold"]},
+            {field: [{}]},
+            {field: [{"name": 3}]},
+            {field: [{"name": ""}]},
+            {field: [{"name": None}]},
+        )
+        # Bounded by the nine fixed missing or malformed label payloads above.
+        for fields in cases:
+            with self.subTest(fields=fields), patch.dict(self.train.metadata, fields):
+                with self.assertRaisesRegex(guard.Refused, "PR labels are unreadable"):
+                    self.train.guard(1421)
+                with self.assertRaisesRegex(guard.Refused, "PR labels are unreadable"):
+                    self.train.promote(1421)
+                self.assertFalse(self.train.calls)
+
+    def test_new_hold_label_during_checks_prevents_merge(self) -> None:
+        """Refuse merge when the hold label appears while required checks are inspected."""
+        self.train.metadata["isDraft"] = False
+
+        def add_hold_label(number: int) -> None:
+            """Simulate hold label added on GitHub during required-check polling."""
+            self.train.metadata["labels"] = [*self.train.metadata["labels"], {"name": "hold"}]
+
+        with (
+            patch.object(self.train, "require_validation"),
+            patch.object(self.train, "require_checks", side_effect=add_hold_label),
+            self.assertRaisesRegex(guard.Refused, "PR #1421 carries the label hold"),
+        ):
+            self.train.merge(1421, auto=False)
+        self.assertFalse(any(call[:2] == ("pr", "merge") for call in self.train.calls))
 
     def test_failed_repeat_test_revokes_old_receipt_but_preserves_it(self) -> None:
         checkout = self.detached()

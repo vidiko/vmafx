@@ -242,7 +242,9 @@ Reviewed package rules (`automerge: false`) in
 `addLabels` in the same rule object. Renovate measures
 [`minimumReleaseAge`](https://docs.renovatebot.com/configuration-options/#minimumreleaseage)
 from the publication of the package version. Once that wait is over, the merge
-train can land the dependency pull request unless it carries `hold`.
+train can land the dependency pull request unless the
+[merge-train guard](merge-train.md#inspect-and-configure) refuses it for
+carrying `hold`.
 
 Add `hold` by hand to an already open reviewed pull request if the label is
 missing. Renovate applies labels when it creates or updates a pull request.
