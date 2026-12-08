@@ -19,7 +19,7 @@ build:
 
 The restore always runs once the patch is applied. Exit 0: proved. Exit 1: a check failed.
 Exit 2: refused before any build (dirty file under the patch, patch that does not apply,
-command not found). See docs/development/plant-check.md.
+command not found, empty object path). See docs/development/plant-check.md.
 """
 
 from __future__ import annotations
@@ -263,6 +263,8 @@ def parse(argv: Sequence[str]) -> Config:
     opts = parser.parse_args(args[:split])
     if len(opts.objects) > MAX_OBJECTS:
         raise Refusal(f"at most {MAX_OBJECTS} objects")
+    if any(not name.strip() for name in opts.objects):
+        raise Refusal("empty --object path: name the object file the plant compiles into")
     repo = opts.repo.resolve()
     build_dir = opts.build_dir if opts.build_dir.is_absolute() else repo / opts.build_dir
     build = shlex.split(opts.build_cmd) if opts.build_cmd else ["ninja", "-C", str(build_dir)]

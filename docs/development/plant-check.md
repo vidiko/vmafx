@@ -59,7 +59,7 @@ object hashes of each step.
 | :--- | :--- |
 | 0 | proved: every check held |
 | 1 | a check failed; `failures` names each one, the stale-object checks first |
-| 2 | refused before any build: the patch does not apply, a file it touches has uncommitted changes, or a command was not found |
+| 2 | refused before any build: the patch does not apply, a file it touches has uncommitted changes, a command was not found, or an `--object` path is empty |
 
 ## Tests
 

@@ -97,7 +97,11 @@ class PlantCheckTests(unittest.TestCase):
         return path
 
     def check(
-        self, plant: Path, copies: int = 99, test: list[str] | None = None
+        self,
+        plant: Path,
+        copies: int = 99,
+        test: list[str] | None = None,
+        obj: str = "obj.o",
     ) -> tuple[int, dict[str, object]]:
         """Run plant_check.main; the build stub copies the source for the first `copies` builds."""
         test_cmd = test or [sys.executable, "-c", TEST_CODE, str(self.build / "obj.o")]
@@ -114,7 +118,7 @@ class PlantCheckTests(unittest.TestCase):
         argv = [
             "--repo", str(self.repo),
             "--build-dir", str(self.build),
-            "--object", "obj.o",
+            "--object", obj,
             "--plant", str(plant),
             "--build-cmd", build_cmd,
             "--",
@@ -216,6 +220,12 @@ class PlantCheckTests(unittest.TestCase):
         )
         self.assertEqual((rc, report["verdict"]), (2, "refused"))
         self.assertIn("command not found: ./no-such-test-program", str(report["reason"]))
+        self.assertEqual(self.builds(), 0)
+
+    def test_empty_object_path_is_refused_before_any_build(self) -> None:
+        rc, report = self.check(self.plant("value = 1", "value = 2"), obj="")
+        self.assertEqual((rc, report["verdict"]), (2, "refused"))
+        self.assertIn("empty --object path", str(report["reason"]))
         self.assertEqual(self.builds(), 0)
 
     def test_failing_clean_test_stops_before_the_plant(self) -> None:
