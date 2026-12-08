@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+# Copyright 2026 Lusoris
+# SPDX-License-Identifier: EUPL-1.2
+"""Positive, negative and boundary coverage for plant_check.py (HISS-15).
+
+Each case builds a disposable git repository. The build stub copies the source file to the
+object path, and stops copying after a set number of builds, which reproduces a build that
+keeps a stale object. No compiler is needed.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import shlex
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+import plant_check
+
+from scripts.lib.safe_subprocess import run as run_command
+
+GIT_TIMEOUT_S = 60
+SOURCE = "value = 1\n" + "".join(f"filler {n}\n" for n in range(8)) + "tail = 0\n"
+BUILD_STUB = """\
+import pathlib, shutil, sys
+src, obj, counter, limit = sys.argv[1:5]
+count = pathlib.Path(counter)
+done = int(count.read_text()) if count.exists() else 0
+count.write_text(str(done + 1))
+if done < int(limit):
+    pathlib.Path(obj).parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(src, obj)
+"""
+TEST_CODE = "import sys; sys.exit(1 if 'value = 2' in open(sys.argv[1]).read() else 0)"
+
+
+class PlantCheckTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.repo = self.root / "repo"
+        self.build = self.root / "build"
+        self.repo.mkdir()
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update(
+            GIT_CONFIG_GLOBAL=os.devnull,
+            GIT_CONFIG_NOSYSTEM="1",
+            GIT_AUTHOR_NAME="t",
+            GIT_AUTHOR_EMAIL="t@example.invalid",
+            GIT_COMMITTER_NAME="t",
+            GIT_COMMITTER_EMAIL="t@example.invalid",
+        )
+        fixture_environment = patch.dict(os.environ, env, clear=True)
+        fixture_environment.start()
+        self.addCleanup(fixture_environment.stop)
+        self.git("init", "-q", "-b", "master")
+        self.source.write_text(SOURCE, encoding="utf-8")
+        self.git("add", "src.c")
+        self.git("commit", "-q", "-m", "fixture")
+        (self.root / "build_stub.py").write_text(BUILD_STUB, encoding="utf-8")
+
+    @property
+    def source(self) -> Path:
+        return self.repo / "src.c"
+
+    def git(self, *args: str) -> str:
+        git = shutil.which("git")
+        if git is None:
+            self.fail("git is not on PATH")
+        result = run_command(
+            [git, "-C", str(self.repo), *args],
+            allowed_executables=(git,),
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout_seconds=GIT_TIMEOUT_S,
+        )
+        return str(result.stdout)
+
+    def plant(self, old: str, new: str) -> Path:
+        """A patch replacing `old` with `new` in src.c; the work tree stays clean."""
+        self.source.write_text(SOURCE.replace(old, new), encoding="utf-8")
+        path = self.root / "plant.patch"
+        path.write_text(self.git("diff"), encoding="utf-8")
+        self.git("checkout", "--", "src.c")
+        return path
+
+    def check(
+        self, plant: Path, copies: int = 99, test: list[str] | None = None
+    ) -> tuple[int, dict[str, object]]:
+        """Run plant_check.main; the build stub copies the source for the first `copies` builds."""
+        test_cmd = test or [sys.executable, "-c", TEST_CODE, str(self.build / "obj.o")]
+        build_cmd = shlex.join(
+            [
+                sys.executable,
+                str(self.root / "build_stub.py"),
+                str(self.source),
+                str(self.build / "obj.o"),
+                str(self.root / "builds"),
+                str(copies),
+            ]
+        )
+        argv = [
+            "--repo", str(self.repo),
+            "--build-dir", str(self.build),
+            "--object", "obj.o",
+            "--plant", str(plant),
+            "--build-cmd", build_cmd,
+            "--",
+            *test_cmd,
+        ]  # fmt: skip
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = plant_check.main(argv)
+        return rc, json.loads(out.getvalue())
+
+    def listed(self, value: object) -> list[object]:
+        if not isinstance(value, list):
+            self.fail(f"expected a list, got {value!r}")
+        return value
+
+    def mapping(self, value: object) -> dict[str, dict[str, object]]:
+        if not isinstance(value, dict):
+            self.fail(f"expected an object, got {value!r}")
+        return value
+
+    def builds(self) -> int:
+        counter = self.root / "builds"
+        return int(counter.read_text()) if counter.exists() else 0
+
+    def assert_tree_clean(self) -> None:
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertEqual(self.source.read_text(encoding="utf-8"), SOURCE)
+
+    def test_plant_caught_and_restore_rebuilt_is_proved(self) -> None:
+        rc, report = self.check(self.plant("value = 1", "value = 2"))
+        self.assertEqual((rc, report["verdict"], report["failures"]), (0, "proved", []))
+        steps = self.mapping(report["steps"])
+        self.assertEqual(steps["restore"]["hashes"], steps["clean"]["hashes"])
+        self.assertNotEqual(steps["plant"]["hashes"], steps["clean"]["hashes"])
+        self.assertEqual(self.builds(), 3)
+        self.assert_tree_clean()
+
+    def test_plant_the_test_misses_fails(self) -> None:
+        rc, report = self.check(self.plant("filler 3", "filler three"))
+        self.assertEqual(rc, 1)
+        self.assertEqual(
+            report["failures"], ["planted test passed: the test does not catch the plant"]
+        )
+        self.assert_tree_clean()
+
+    def test_stale_restore_names_the_build(self) -> None:
+        # The third build keeps the planted object, as ninja does after a restore with an old mtime.
+        rc, report = self.check(self.plant("value = 1", "value = 2"), copies=2)
+        self.assertEqual(rc, 1)
+        failures = self.listed(report["failures"])
+        self.assertEqual(failures[0], "restored build differs from the clean build: obj.o")
+        self.assertIn("restored test failed (rc 1)", failures)
+        self.assert_tree_clean()
+
+    def test_plant_never_compiled_is_named(self) -> None:
+        rc, report = self.check(self.plant("value = 1", "value = 2"), copies=1)
+        self.assertEqual(rc, 1)
+        failures = self.listed(report["failures"])
+        self.assertEqual(failures[0], "plant not compiled into obj.o")
+        self.assertIn("planted test passed: the test does not catch the plant", failures)
+        self.assert_tree_clean()
+
+    def test_dirty_file_under_the_patch_is_refused_before_any_build(self) -> None:
+        plant = self.plant("value = 1", "value = 2")
+        dirty = SOURCE.replace("tail = 0", "tail = 9")
+        self.source.write_text(dirty, encoding="utf-8")
+        rc, report = self.check(plant)
+        self.assertEqual((rc, report["verdict"]), (2, "refused"))
+        self.assertIn(
+            "uncommitted changes in files the patch touches: src.c", str(report["reason"])
+        )
+        self.assertEqual(self.builds(), 0)
+        self.assertEqual(self.source.read_text(encoding="utf-8"), dirty)
+
+    def test_patch_that_does_not_apply_is_refused(self) -> None:
+        plant = self.plant("value = 1", "value = 2")
+        self.source.write_text(SOURCE.replace("value = 1", "value = 5"), encoding="utf-8")
+        self.git("commit", "-q", "-am", "moved on")
+        rc, report = self.check(plant)
+        self.assertEqual((rc, report["verdict"]), (2, "refused"))
+        self.assertIn("patch does not apply", str(report["reason"]))
+        self.assertEqual(self.builds(), 0)
+
+    def test_relative_test_program_resolves_against_the_work_tree(self) -> None:
+        tester = self.root / "run_test.py"
+        tester.write_text(
+            f"#!{sys.executable}\n{TEST_CODE.replace('; ', chr(10))}\n", encoding="utf-8"
+        )
+        tester.chmod(0o755)
+        rc, report = self.check(
+            self.plant("value = 1", "value = 2"), test=["../run_test.py", str(self.build / "obj.o")]
+        )
+        self.assertEqual((rc, report["verdict"]), (0, "proved"))
+        self.assert_tree_clean()
+
+    def test_unknown_test_program_is_refused(self) -> None:
+        rc, report = self.check(
+            self.plant("value = 1", "value = 2"), test=["./no-such-test-program"]
+        )
+        self.assertEqual((rc, report["verdict"]), (2, "refused"))
+        self.assertIn("command not found: ./no-such-test-program", str(report["reason"]))
+        self.assertEqual(self.builds(), 0)
+
+    def test_failing_clean_test_stops_before_the_plant(self) -> None:
+        self.source.write_text(SOURCE.replace("value = 1", "value = 2"), encoding="utf-8")
+        self.git("commit", "-q", "-am", "broken base")
+        rc, report = self.check(self.plant("filler 3", "filler three"))
+        self.assertEqual(rc, 1)
+        self.assertEqual(report["failures"], ["clean test failed (rc 1)"])
+        self.assertEqual(self.builds(), 1)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

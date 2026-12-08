@@ -513,6 +513,7 @@ nav:
       - "Accumulator bounds: SYCL and Metal": development/accumulator-bounds-sycl-metal.md
       - RC3 home GPU retest: development/rc3-home-gpu-retest.md
       - Fuzzing: development/fuzzing.md
+      - Planted-case checks: development/plant-check.md
       - IDE setup: development/ide-setup.md
       - oneAPI install: development/oneapi-install.md
       - SYCL toolchains: development/sycl-toolchains.md
