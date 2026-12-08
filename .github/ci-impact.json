@@ -304,6 +304,8 @@
       "patterns": [
         "docs/*",
         "docs/**",
+        "scripts/docs/*",
+        "scripts/docs/**",
         "core/include/vmafx/*.h",
         "scripts/ci/check_api_doc_coverage.py",
         "mkdocs.yml",
