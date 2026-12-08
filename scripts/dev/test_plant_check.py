@@ -102,11 +102,13 @@ class PlantCheckTests(unittest.TestCase):
         copies: int = 99,
         test: list[str] | None = None,
         obj: str = "obj.o",
+        build: list[str] | None = None,
     ) -> tuple[int, dict[str, object]]:
         """Run plant_check.main; the build stub copies the source for the first `copies` builds."""
         test_cmd = test or [sys.executable, "-c", TEST_CODE, str(self.build / "obj.o")]
         build_cmd = shlex.join(
-            [
+            build
+            or [
                 sys.executable,
                 str(self.root / "build_stub.py"),
                 str(self.source),
@@ -244,6 +246,91 @@ class PlantCheckTests(unittest.TestCase):
         self.assertEqual(
             self.source.read_text(encoding="utf-8"), SOURCE + "section .gnu.lto_main\n"
         )
+
+    def test_plant_that_stops_applying_after_the_clean_build_fails(self) -> None:
+        plant = self.plant("value = 1", "value = 2")
+        rewrite = (
+            "import pathlib, shutil, sys; src, obj = map(pathlib.Path, sys.argv[1:3]); "
+            "obj.parent.mkdir(parents=True, exist_ok=True); shutil.copyfile(src, obj); "
+            "src.write_text(src.read_text().replace('value = 1', 'value = 7'))"
+        )
+        build = [sys.executable, "-c", rewrite, str(self.source), str(self.build / "obj.o")]
+        rc, report = self.check(plant, build=build)
+        self.assertEqual((rc, report["verdict"]), (1, "failed"))
+        found = " ".join(str(item) for item in self.listed(report["failures"]))
+        self.assertIn("plant did not apply after the clean build", found)
+        self.assertEqual(list(self.mapping(report["steps"])), ["clean"])
+
+    def test_test_output_over_the_capture_limit_still_restores(self) -> None:
+        plant = self.plant("value = 1", "value = 2")
+        loud = "import sys; sys.stdout.write('x' * (5 << 20)); " + TEST_CODE.removeprefix(
+            "import sys; "
+        )
+        rc, report = self.check(plant, test=[sys.executable, "-c", loud, str(self.build / "obj.o")])
+        self.assertEqual((rc, report["verdict"]), (0, "proved"))
+        self.assertEqual(list(self.mapping(report["steps"])), ["clean", "plant", "restore"])
+        self.assert_tree_clean()
+
+    def test_dirty_non_ascii_file_under_the_patch_is_refused(self) -> None:
+        cafe = self.repo / "caf\u00e9.c"
+        cafe.write_text(SOURCE, encoding="utf-8")
+        self.git("add", cafe.name)
+        self.git("commit", "-q", "-m", "second file")
+        cafe.write_text(SOURCE.replace("value = 1", "value = 2"), encoding="utf-8")
+        plant = self.root / "cafe.patch"
+        plant.write_text(self.git("diff"), encoding="utf-8")
+        cafe.write_text(SOURCE.replace("tail = 0", "tail = 9"), encoding="utf-8")
+        rc, report = self.check(plant)
+        self.assertEqual((rc, report["verdict"]), (2, "refused"))
+        self.assertIn("uncommitted changes", str(report["reason"]))
+        self.assertEqual(self.builds(), 0)
+
+    def test_rename_patch_is_refused_before_any_build(self) -> None:
+        self.git("mv", "src.c", "moved.c")
+        plant = self.root / "rename.patch"
+        plant.write_text(self.git("diff", "--cached", "-M"), encoding="utf-8")
+        self.git("reset", "-q", "--hard", "HEAD")
+        self.source.write_text(SOURCE.replace("tail = 0", "tail = 9"), encoding="utf-8")
+        rc, report = self.check(plant)
+        self.assertEqual((rc, report["verdict"]), (2, "refused"))
+        self.assertIn("renames or copies", str(report["reason"]))
+        self.assertEqual(self.builds(), 0)
+
+    def test_glob_characters_in_a_patched_name_match_only_that_file(self) -> None:
+        starred, plain = self.repo / "f*.c", self.repo / "fa.c"
+        starred.write_text(SOURCE, encoding="utf-8")
+        plain.write_text(SOURCE, encoding="utf-8")
+        self.git("--literal-pathspecs", "add", starred.name, plain.name)
+        self.git("commit", "-q", "-m", "glob names")
+        starred.write_text(SOURCE.replace("tail = 0", "tail = 1"), encoding="utf-8")
+        plant = self.root / "starred.patch"
+        plant.write_text(self.git("diff"), encoding="utf-8")
+        self.git("checkout", "--", ".")
+        plain.write_text(SOURCE.replace("tail = 0", "tail = 9"), encoding="utf-8")
+        files = plant_check.patch_files(self.repo, plant)
+        self.assertEqual(files, ["f*.c"])
+        try:
+            plant_check.refuse_dirty(self.repo, files)
+        except plant_check.Refusal as error:
+            self.fail(f"a dirty file the patch does not touch was matched as a glob: {error}")
+
+    def test_fewer_than_three_steps_is_never_proved(self) -> None:
+        clean = plant_check.Step("clean", build_rc=0, test_rc=0, hashes={"obj.o": "a"})
+        found = plant_check.failures([clean], True)
+        self.assertEqual(found, ["the check stopped before all three steps ran: clean"])
+
+    def test_docs_example_builds_once_and_tests_its_own_build_dir(self) -> None:
+        doc = Path(__file__).resolve().parents[2] / "docs/development/plant-check.md"
+        text = doc.read_text(encoding="utf-8")
+        start = text.index("python3 scripts/dev/plant_check.py")
+        call = shlex.split(text[start : text.index("```", start)].replace("\\\n", " "))
+        build_dir = call[call.index("--build-dir") + 1]
+        program = call[call.index("--") + 1]
+        self.assertTrue(
+            program.startswith(f"./{build_dir}/"),
+            f"the example tests {program}, which the {build_dir} build does not relink",
+        )
+        self.assertIn(f"ninja -C {build_dir}\n", text[:start], "the test program must exist first")
 
     def test_failing_clean_test_stops_before_the_plant(self) -> None:
         self.source.write_text(SOURCE.replace("value = 1", "value = 2"), encoding="utf-8")

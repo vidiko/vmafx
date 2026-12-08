@@ -21,7 +21,8 @@ GCC LTO objects differ on every compile, so the helper stops after the clean bui
 named object carries LTO bytecode. The restore always runs once the patch is applied.
 Exit 0: proved. Exit 1: a check failed.
 Exit 2: refused before any build (dirty file under the patch, patch that does not apply,
-command not found, empty object path). See docs/development/plant-check.md.
+patch that renames or copies a file, command not found, empty object path).
+See docs/development/plant-check.md.
 """
 
 from __future__ import annotations
@@ -48,6 +49,10 @@ MAX_OBJECTS = 64
 # -frandom-seed is given, so a byte comparison of two builds of the same source cannot match.
 GCC_LTO_SECTION = b".gnu.lto_"
 NUMSTAT_FIELDS = 3  # added, deleted, path
+STATUS_PREFIX = 3  # "XY " before the path in git status --porcelain
+PLANT_NOT_APPLIED = (
+    "plant did not apply after the clean build (did the build rewrite a file it touches?)"
+)
 
 
 class Refusal(Exception):
@@ -100,55 +105,89 @@ def resolve(argv: Sequence[str], cwd: Path) -> tuple[str, ...]:
 
 
 def run(argv: Sequence[str], cwd: Path, timeout_s: float) -> int:
-    """Return code of one command; a timeout reads as 124."""
-    try:
-        result = run_command(
-            list(argv),
-            allowed_executables=(argv[0],),
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout_seconds=timeout_s,
-        )
-    except CommandTimedOut:
-        return 124
+    """Return code of one command; a timeout reads as 124.
+
+    The output goes to the null device. The helper reads only return codes, and captured
+    output is bounded (4 MiB in safe_subprocess), which would stop a long build mid-cycle."""
+    with Path(os.devnull).open("w", encoding="utf-8") as sink:
+        try:
+            result = run_command(
+                list(argv),
+                allowed_executables=(argv[0],),
+                cwd=cwd,
+                stdout=sink,
+                stderr=sink,
+                text=True,
+                errors="replace",
+                timeout_seconds=timeout_s,
+            )
+        except CommandTimedOut:
+            return 124
     return result.returncode
 
 
 def git(repo: Path, *args: str) -> tuple[int, str]:
-    """Return code and standard output of one git command in the work tree."""
+    """Return code and standard output of one git command in the work tree.
+
+    Undecodable bytes survive as surrogate escapes, so a path read here can be passed back."""
     program = resolve(["git"], repo)[0]
     result = run_command(
         [program, "-C", str(repo), *args],
         allowed_executables=(program,),
         capture_output=True,
         text=True,
-        errors="replace",
+        errors="surrogateescape",
         timeout_seconds=GIT_TIMEOUT_S,
     )
     return result.returncode, str(result.stdout)
 
 
+def numstat_paths(out: str) -> list[str]:
+    """Paths in ``git apply --numstat -z`` output: ``added TAB deleted TAB path NUL`` per file."""
+    rows = [field.split("\t", NUMSTAT_FIELDS - 1) for field in out.split("\0") if field]
+    return [row[-1] for row in rows if len(row) == NUMSTAT_FIELDS and row[-1]]
+
+
 def patch_files(repo: Path, plant: Path) -> list[str]:
-    """Paths the patch touches; Refusal when it does not apply or touches nothing."""
+    """Paths the patch touches; Refusal when it does not apply, renames or copies, or is empty.
+
+    ``git apply --numstat`` names only the destination of a rename or copy, so the source would
+    escape the uncommitted-change check; a plant is an edit in place, and such patches are
+    refused."""
     rc, _ = git(repo, "apply", "--check", str(plant))
     if rc != 0:
         raise Refusal(f"patch does not apply to the work tree: {plant}")
-    rc, out = git(repo, "apply", "--numstat", str(plant))
-    rows = [line.split("\t", NUMSTAT_FIELDS - 1) for line in out.splitlines()]
-    files = [row[-1] for row in rows if len(row) == NUMSTAT_FIELDS]
+    rc, summary = git(repo, "apply", "--summary", str(plant))
+    if rc != 0 or any(
+        line.lstrip().startswith(("rename ", "copy ")) for line in summary.splitlines()
+    ):
+        raise Refusal(
+            f"patch renames or copies a file; write the plant as an edit in place: {plant}"
+        )
+    rc, out = git(repo, "apply", "--numstat", "-z", str(plant))
+    files = numstat_paths(out)
     if rc != 0 or not files:
         raise Refusal(f"patch touches no file: {plant}")
     return files
 
 
 def refuse_dirty(repo: Path, files: Sequence[str]) -> None:
-    """Refusal when a file under the patch has uncommitted changes (the restore would lose them)."""
-    rc, out = git(repo, "status", "--porcelain", "--untracked-files=no", "--", *files)
+    """Refusal when a file under the patch has uncommitted changes (the restore would lose them).
+
+    Paths are literal pathspecs, so a name with glob characters matches only itself."""
+    rc, out = git(
+        repo,
+        "--literal-pathspecs",
+        "status",
+        "--porcelain",
+        "-z",
+        "--untracked-files=no",
+        "--",
+        *files,
+    )
     if rc != 0:
         raise Refusal(f"git status failed in {repo}")
-    dirty = [line[3:] for line in out.splitlines() if line.strip()]
+    dirty = [entry[STATUS_PREFIX:] for entry in out.split("\0") if len(entry) > STATUS_PREFIX]
     if dirty:
         raise Refusal("uncommitted changes in files the patch touches: " + ", ".join(dirty))
 
@@ -175,23 +214,24 @@ def build_and_test(config: Config, name: str) -> Step:
     return step
 
 
-def cycle(config: Config) -> tuple[list[Step], bool]:
+def cycle(config: Config) -> tuple[list[Step], bool, list[str]]:
     """Run clean, plant and restore; the restore runs whenever the patch was applied.
 
-    Returns the steps run and whether the tree was restored (or never planted)."""
+    Returns the steps run, whether the tree was restored (or never planted), and failures
+    that no step records, such as a plant that stopped applying after the clean build."""
     steps = [build_and_test(config, "clean")]
     if steps[0].build_rc != 0 or steps[0].test_rc != 0 or steps[0].lto:
-        return steps, True
+        return steps, True, []
     rc, _ = git(config.repo, "apply", str(config.plant))
     if rc != 0:
-        return steps, True
+        return steps, True, [PLANT_NOT_APPLIED]
     try:
         steps.append(build_and_test(config, "plant"))
     finally:
         restored = git(config.repo, "apply", "-R", str(config.plant))[0] == 0
     if restored:
         steps.append(build_and_test(config, "restore"))
-    return steps, restored
+    return steps, restored, []
 
 
 def build_failures(steps: Sequence[Step]) -> list[str]:
@@ -231,10 +271,14 @@ def restore_failures(clean: Step, back: Step) -> list[str]:
     return found
 
 
-def failures(steps: Sequence[Step], restored: bool) -> list[str]:
-    """Every failed check, in the order the steps ran."""
+STEP_NAMES = ("clean", "plant", "restore")
+
+
+def failures(steps: Sequence[Step], restored: bool, notes: Sequence[str] = ()) -> list[str]:
+    """Every failed check, in the order the steps ran; proved needs all three steps."""
     clean = steps[0]
     found = build_failures(steps)
+    found += notes
     if clean.test_rc != 0:
         found.append(f"clean test failed (rc {clean.test_rc})")
     found += [
@@ -249,6 +293,8 @@ def failures(steps: Sequence[Step], restored: bool) -> list[str]:
         found += plant_failures(clean, ran["plant"])
     if "restore" in ran:
         found += restore_failures(clean, ran["restore"])
+    if not found and tuple(ran) != STEP_NAMES:
+        found.append("the check stopped before all three steps ran: " + ", ".join(ran))
     return found
 
 
@@ -303,8 +349,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     except Refusal as error:
         print(json.dumps({"verdict": "refused", "reason": str(error)}))
         return 2
-    steps, restored = cycle(config)
-    found = failures(steps, restored)
+    steps, restored, notes = cycle(config)
+    found = failures(steps, restored, notes)
     report = {
         "verdict": "proved" if not found else "failed",
         "failures": found,
