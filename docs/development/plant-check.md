@@ -32,10 +32,13 @@ Write the defect as a patch against the committed tree, then name the objects it
 should change and the test that should catch it:
 
 ```bash
+# a build without LTO: GCC LTO objects differ on every compile
+meson setup build-nolto core -Db_lto=false
+
 # plant: a change to core/src/feature/integer_adm.c, saved as a patch
 git diff > /tmp/adm-plant.patch && git checkout -- core/src/feature/integer_adm.c
 
-python3 scripts/dev/plant_check.py --build-dir build \
+python3 scripts/dev/plant_check.py --build-dir build-nolto \
   --object src/liblibvmaf_feature.a.p/feature_integer_adm.c.o \
   --plant /tmp/adm-plant.patch \
   -- ./build/test/test_feature_extractor
@@ -51,6 +54,10 @@ python3 scripts/dev/plant_check.py --build-dir build \
   (`--repo`, default `.`); a program path with a `/` is taken relative to the
   work tree.
 - `--timeout` bounds each build and each test in seconds (default 1800).
+- The build must not use GCC LTO. The project default is `b_lto=true`, and GCC
+  writes LTO bytecode differently on every compile unless `-frandom-seed` is set,
+  so a restored object can never match the clean one. When a named object holds
+  `.gnu.lto_` sections, the helper stops after the clean build and says so.
 
 The helper prints one JSON report with the build and test return codes and the
 object hashes of each step.

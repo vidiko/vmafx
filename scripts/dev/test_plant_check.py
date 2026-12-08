@@ -228,6 +228,23 @@ class PlantCheckTests(unittest.TestCase):
         self.assertIn("empty --object path", str(report["reason"]))
         self.assertEqual(self.builds(), 0)
 
+    def test_gcc_lto_object_stops_after_the_clean_build(self) -> None:
+        self.source.write_text(SOURCE + "section .gnu.lto_main\n", encoding="utf-8")
+        self.git("commit", "-q", "-am", "lto object")
+        rc, report = self.check(self.plant("value = 1", "value = 2"))
+        self.assertEqual((rc, report["verdict"]), (1, "failed"))
+        self.assertEqual(
+            self.listed(report["failures"]),
+            [
+                "object holds GCC LTO bytecode, which differs on every compile: obj.o "
+                "(build without LTO, e.g. meson configure -Db_lto=false, or with -frandom-seed)"
+            ],
+        )
+        self.assertEqual(self.builds(), 1)
+        self.assertEqual(
+            self.source.read_text(encoding="utf-8"), SOURCE + "section .gnu.lto_main\n"
+        )
+
     def test_failing_clean_test_stops_before_the_plant(self) -> None:
         self.source.write_text(SOURCE.replace("value = 1", "value = 2"), encoding="utf-8")
         self.git("commit", "-q", "-am", "broken base")

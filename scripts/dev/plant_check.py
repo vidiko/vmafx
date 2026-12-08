@@ -17,7 +17,9 @@ build:
 - restore: ``git apply -R <patch>`` (git writes the files anew), build, hash, test; every
   object must equal the clean one and the test must pass.
 
-The restore always runs once the patch is applied. Exit 0: proved. Exit 1: a check failed.
+GCC LTO objects differ on every compile, so the helper stops after the clean build when a
+named object carries LTO bytecode. The restore always runs once the patch is applied.
+Exit 0: proved. Exit 1: a check failed.
 Exit 2: refused before any build (dirty file under the patch, patch that does not apply,
 command not found, empty object path). See docs/development/plant-check.md.
 """
@@ -42,6 +44,9 @@ from scripts.lib.safe_subprocess import run as run_command
 
 GIT_TIMEOUT_S = 120
 MAX_OBJECTS = 64
+# GCC names its LTO bytecode sections .gnu.lto_*; their bytes differ on every compile unless
+# -frandom-seed is given, so a byte comparison of two builds of the same source cannot match.
+GCC_LTO_SECTION = b".gnu.lto_"
 NUMSTAT_FIELDS = 3  # added, deleted, path
 
 
@@ -66,6 +71,7 @@ class Step:
     build_rc: int = -1
     test_rc: int = -1
     hashes: dict[str, str | None] = field(default_factory=dict)
+    lto: tuple[str, ...] = ()
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -154,11 +160,17 @@ def digest(path: Path) -> str | None:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def holds_gcc_lto(path: Path) -> bool:
+    """Whether an object file carries GCC LTO bytecode sections."""
+    return path.is_file() and GCC_LTO_SECTION in path.read_bytes()
+
+
 def build_and_test(config: Config, name: str) -> Step:
     """One step: build the objects, hash them, run the test."""
     step = Step(name)
     step.build_rc = run(config.build_cmd, config.repo, config.timeout_s)
     step.hashes = {obj: digest(config.build_dir / obj) for obj in config.objects}
+    step.lto = tuple(obj for obj in config.objects if holds_gcc_lto(config.build_dir / obj))
     step.test_rc = run(config.test_cmd, config.repo, config.timeout_s)
     return step
 
@@ -168,7 +180,7 @@ def cycle(config: Config) -> tuple[list[Step], bool]:
 
     Returns the steps run and whether the tree was restored (or never planted)."""
     steps = [build_and_test(config, "clean")]
-    if steps[0].build_rc != 0 or steps[0].test_rc != 0:
+    if steps[0].build_rc != 0 or steps[0].test_rc != 0 or steps[0].lto:
         return steps, True
     rc, _ = git(config.repo, "apply", str(config.plant))
     if rc != 0:
@@ -225,6 +237,11 @@ def failures(steps: Sequence[Step], restored: bool) -> list[str]:
     found = build_failures(steps)
     if clean.test_rc != 0:
         found.append(f"clean test failed (rc {clean.test_rc})")
+    found += [
+        f"object holds GCC LTO bytecode, which differs on every compile: {o} "
+        "(build without LTO, e.g. meson configure -Db_lto=false, or with -frandom-seed)"
+        for o in clean.lto
+    ]
     if not restored:
         found.append("restore failed: the work tree still holds the plant")
     ran = {step.name: step for step in steps}
