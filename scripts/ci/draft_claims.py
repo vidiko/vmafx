@@ -11,6 +11,11 @@ from pathlib import Path
 
 TOKEN = re.compile(r"(?<![A-Za-z0-9.])\d[0-9A-Za-z]*(?:\.\d[0-9A-Za-z]*)*")
 THOUSANDS = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
+# A draft claim is a token outside identifiers: no underscore directly before or after
+# it, so `cos_1deg_sq` and `sm_75` hold no claim. Possessive quantifiers keep a token
+# from being cut short to pass the trailing check (`1.25_rc` is skipped whole, never
+# read as `1.2`). Evidence keeps TOKEN, which still splits at underscores.
+CLAIM = re.compile(r"(?<![A-Za-z0-9._])\d[0-9A-Za-z]*+(?:\.\d[0-9A-Za-z]*+)*+(?!_)")
 # Strip Markdown link destinations that follow a single-line link label in unescaped
 # square brackets with one level of nested bracket pairs, none directly followed by
 # `(`: either a bare destination with no whitespace and up to three nested or
@@ -44,10 +49,20 @@ def strip_link_destinations(text: str) -> str:
     return LINK.sub(lambda match: match.group("escapes") + match.group("label"), text)
 
 
+def distinct_tokens(pattern: re.Pattern[str], text: str) -> list[str]:
+    """Return distinct multi-character matches of pattern in their first-seen order."""
+    normalized = THOUSANDS.sub("", strip_link_destinations(text))
+    return list(dict.fromkeys(token for token in pattern.findall(normalized) if len(token) > 1))
+
+
 def tokens(text: str) -> list[str]:
     """Return distinct numeric tokens in their first-seen order."""
-    normalized = THOUSANDS.sub("", strip_link_destinations(text))
-    return list(dict.fromkeys(token for token in TOKEN.findall(normalized) if len(token) > 1))
+    return distinct_tokens(TOKEN, text)
+
+
+def claim_tokens(text: str) -> list[str]:
+    """Return the distinct numeric tokens of a draft that are not part of an identifier."""
+    return distinct_tokens(CLAIM, text)
 
 
 def read_input(path: Path) -> str:
@@ -72,7 +87,7 @@ def main(argv: list[str]) -> int:
         except (OSError, UnicodeError, ValueError) as error:
             print(f"{name}: {error}", file=sys.stderr)
             return 2
-    draft = tokens(contents[0])
+    draft = claim_tokens(contents[0])
     have = {token for content in contents[1:] for token in tokens(content)}
     missing = [token for token in draft if token not in have]
     for token in missing:
