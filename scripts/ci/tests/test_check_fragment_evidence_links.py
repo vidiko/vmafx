@@ -43,6 +43,7 @@ expires = 2027-01-31
 # The index fixture runs git without the caller's GIT_* and with no global or system config,
 # so a hook run (GIT_INDEX_FILE set) never touches the caller's repository.
 TRACKED = frozenset({"scripts/ci/tool.py"})
+SCOPE_VARIABLES = ("PRE_COMMIT_FROM_REF", "PRE_COMMIT_TO_REF", "EVENT", "BASE_SHA")
 NO_GIT_ENV = {
     **{key: value for key, value in os.environ.items() if not key.startswith("GIT_")},
     "GIT_CONFIG_GLOBAL": os.devnull,
@@ -54,6 +55,14 @@ class FragmentEvidenceLinkTests(unittest.TestCase):
     """Run the check against a throw-away repository root."""
 
     def setUp(self) -> None:
+        # pre-commit exports the run's scope (PRE_COMMIT_FROM_REF on a pre-push or pull-request
+        # run, EVENT and BASE_SHA in the workflow); main() reads them, so each test starts
+        # without them and sets only the ones it exercises.
+        environment = mock.patch.dict(os.environ)
+        environment.start()
+        self.addCleanup(environment.stop)
+        for name in SCOPE_VARIABLES:
+            os.environ.pop(name, None)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
