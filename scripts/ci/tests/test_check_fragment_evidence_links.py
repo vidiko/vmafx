@@ -102,6 +102,8 @@ class FragmentEvidenceLinkTests(unittest.TestCase):
             "- see [abs](/etc/hostname)\n",
             "- see [tool](scripts/ci/tool.py\n",
             "- see [tool]( scripts/ci/tool.py\n  more text)\n",
+            "- see [tool](<scripts/ci/tool.py)\n",
+            "- see [tool](scripts/ci/tool.py>)\n",
         ):
             with self.subTest(text=text):
                 found = self.check(self.fragment(FRESH, text))
@@ -126,6 +128,26 @@ class FragmentEvidenceLinkTests(unittest.TestCase):
         staged = TRACKED | {"scripts/ci/local.txt"}
         with mock.patch.dict(os.environ, {"LINT_EXCEPTIONS_TODAY": "2026-12-09"}):
             self.assertEqual([], module.findings([path], self.root, frozenset(), False, staged))
+
+    def test_indexed_target_must_exist_inside_the_repository(self) -> None:
+        # An indexed path that is gone from disk, or an indexed symlink that leaves the
+        # repository, is no evidence a reader can open.
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        secret = Path(outside.name) / "secret.txt"
+        secret.write_text("outside\n", encoding="utf-8")
+        (self.root / "scripts/ci/escape.txt").symlink_to(secret)
+        (self.root / "scripts/ci/inside.txt").symlink_to(self.root / "scripts/ci/tool.py")
+        tracked = TRACKED | {"scripts/ci/gone.py", "scripts/ci/escape.txt", "scripts/ci/inside.txt"}
+        with mock.patch.dict(os.environ, {"LINT_EXCEPTIONS_TODAY": "2026-12-09"}):
+            for name in ("gone.py", "escape.txt"):
+                with self.subTest(target=name):
+                    path = self.fragment(FRESH, f"- see [it](scripts/ci/{name})\n")
+                    found = module.findings([path], self.root, frozenset(), False, tracked)
+                    self.assertEqual(1, len(found))
+                    self.assertIn("no link to tracked evidence", found[0])
+            path = self.fragment(FRESH, "- see [it](scripts/ci/inside.txt)\n")
+            self.assertEqual([], module.findings([path], self.root, frozenset(), False, tracked))
 
     def test_scan_is_bounded(self) -> None:
         # Unclosed brackets made the earlier pattern quadratic in the line length.
