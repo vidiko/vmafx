@@ -116,9 +116,14 @@ def pull_request_changes() -> frozenset[str] | None:
 
     ``None`` when the run is a pull request but its file list cannot be read.
     """
-    import precommit_scope  # noqa: PLC0415  # CI-only: needs PyYAML, which the hook need not
+    event = os.environ.get("EVENT", "")
+    if not event:
+        # Local runs set no EVENT. precommit_scope imports PyYAML, which the hook itself does
+        # not need, so only a workflow run imports it.
+        return frozenset()
+    import precommit_scope  # noqa: PLC0415  # workflow runs only, see above
 
-    if os.environ.get("EVENT", "") not in precommit_scope.PULL_REQUEST_EVENTS:
+    if event not in precommit_scope.PULL_REQUEST_EVENTS:
         return frozenset()
     changed = precommit_scope.changed_files(os.environ.get("BASE_SHA", ""))
     return None if changed is None else frozenset(changed)
