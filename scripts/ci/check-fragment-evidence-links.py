@@ -5,17 +5,20 @@
 
 A fragment under ``changelog.d/<type>/`` states what a change does, and the rendered
 ``CHANGELOG.md`` carries that claim to readers, so the fragment links the tracked file or
-test that shows it. A fragment is linked when its text holds a Markdown link
-``[text](target)`` whose target is a path in the repository (no URL scheme, not a bare
-``#anchor``) that exists; the render places fragments in the root ``CHANGELOG.md``, so
+test that shows it. A fragment is linked when its text holds a complete Markdown link
+``[text](target)`` whose target names a file or directory in the Git index (no URL scheme,
+not a bare ``#anchor``, not outside the repository); a file on disk that is not tracked or
+staged does not count. The render places fragments in the root ``CHANGELOG.md``, so
 targets are relative to the repository root.
 
 Fragments written before this check are listed in
 ``.config/lint-exceptions.d/changelog-fragment-evidence-link.toml`` (format and expiry:
 ``scripts/ci/lint_exceptions.py``) until the next release cut archives them. A listed
-fragment passes while it is unchanged. Once it changes (it is staged, or pre-commit runs on
-a pull request's changed files and sets ``PRE_COMMIT_FROM_REF``), it must gain its link and
-leave the list in the same commit.
+fragment passes while it is unchanged. Once it changes, it must gain its link and leave the
+list in the same commit. A fragment counts as changed when it is staged, when pre-commit runs
+on a pull request's changed files (``PRE_COMMIT_FROM_REF`` set), or when the pull-request
+workflow runs the whole tree: there ``EVENT`` names a pull-request event and the pull
+request's files since ``BASE_SHA`` count as changed (``scripts/ci/precommit_scope.py``).
 
 Exit 0 when every fragment passes, 1 on a finding, 2 when Git cannot be read.
 """
@@ -24,6 +27,7 @@ from __future__ import annotations
 
 import itertools
 import os
+import posixpath
 import re
 import sys
 from collections.abc import Collection, Sequence
@@ -39,9 +43,12 @@ from scripts.lib.safe_subprocess import run as run_command  # noqa: E402
 
 RULE = "changelog-fragment-evidence-link"
 LIST_FILE = lint_exceptions.LIST_DIR / f"{RULE}.toml"
-LINK = re.compile(r"\[[^\]\n]*\]\(\s*<?([^)\s>]+)")
+# A complete inline link: [text](target), target optionally in <>, optional "title", closing
+# parenthesis required. Link text excludes "[" so a run of unclosed brackets costs linear time.
+LINK = re.compile(r"\[[^\[\]\n]*\]\(\s*<?([^()<>\s]+)>?(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'))?\s*\)")
 SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 MAX_LINKS = 256
+MAX_CHARS = 32768  # the largest fragment is under 3 KB; a cap bounds the scan regardless
 
 
 def link_targets(text: str) -> list[str]:
@@ -49,26 +56,39 @@ def link_targets(text: str) -> list[str]:
     return [match.group(1) for match in itertools.islice(LINK.finditer(text), MAX_LINKS)]
 
 
-def names_tracked_path(target: str, root: Path) -> bool:
-    """True when ``target`` is a repository path (no scheme, no bare anchor) that exists."""
+def index_directories(tracked: Collection[str]) -> frozenset[str]:
+    """Every directory that holds a path of ``tracked``."""
+    directories: set[str] = set()
+    for path in tracked:
+        parent = posixpath.dirname(path)
+        while parent and parent not in directories:
+            directories.add(parent)
+            parent = posixpath.dirname(parent)
+    return frozenset(directories)
+
+
+def names_tracked_path(target: str, tracked: Collection[str], directories: Collection[str]) -> bool:
+    """True when ``target`` names a file or directory of the Git index (no scheme or anchor)."""
     if SCHEME.match(target) or target.startswith("#"):
         return False
-    path = target.split("#", 1)[0].split("?", 1)[0].removeprefix("./")
+    path = target.split("#", 1)[0].split("?", 1)[0]
     if not path or path.startswith("/"):
         return False
-    candidate = (root / path).resolve()
-    return candidate.is_relative_to(root.resolve()) and candidate.exists()
+    path = posixpath.normpath(path)
+    if path == ".." or path.startswith("../"):
+        return False
+    return path in tracked or path in directories
 
 
-def is_linked(text: str, root: Path) -> bool:
-    """True when ``text`` links at least one existing repository path."""
-    return any(names_tracked_path(target, root) for target in link_targets(text))
+def is_linked(text: str, tracked: Collection[str], directories: Collection[str]) -> bool:
+    """True when ``text`` links at least one file or directory of the Git index."""
+    return any(names_tracked_path(target, tracked, directories) for target in link_targets(text))
 
 
-def staged_paths(root: Path) -> frozenset[str] | None:
-    """Repository-relative paths staged for the next commit, or ``None`` when Git fails."""
+def git_paths(root: Path, args: Sequence[str]) -> frozenset[str] | None:
+    """The NUL-separated paths ``git <args> -z`` prints, or ``None`` when Git fails."""
     result = run_command(
-        ["git", "diff", "--cached", "--name-only", "-z"],
+        ["git", *args, "-z"],
         allowed_executables=("git",),
         cwd=root,
         capture_output=True,
@@ -81,13 +101,38 @@ def staged_paths(root: Path) -> frozenset[str] | None:
     return frozenset(name for name in result.stdout.split("\0") if name)
 
 
-def fragment_finding(path: str, root: Path) -> str:
+def staged_paths(root: Path) -> frozenset[str] | None:
+    """Repository-relative paths staged for the next commit, or ``None`` when Git fails."""
+    return git_paths(root, ("diff", "--cached", "--name-only"))
+
+
+def index_paths(root: Path) -> frozenset[str] | None:
+    """Every path in the Git index (tracked or staged), or ``None`` when Git fails."""
+    return git_paths(root, ("ls-files",))
+
+
+def pull_request_changes() -> frozenset[str] | None:
+    """Files a pull-request workflow run changed since ``BASE_SHA``; empty outside one.
+
+    ``None`` when the run is a pull request but its file list cannot be read.
+    """
+    import precommit_scope  # noqa: PLC0415  # CI-only: needs PyYAML, which the hook need not
+
+    if os.environ.get("EVENT", "") not in precommit_scope.PULL_REQUEST_EVENTS:
+        return frozenset()
+    changed = precommit_scope.changed_files(os.environ.get("BASE_SHA", ""))
+    return None if changed is None else frozenset(changed)
+
+
+def fragment_finding(path: str, root: Path, tracked: Collection[str]) -> str:
     """The finding for an unlisted fragment, or an empty string when it is linked."""
     try:
         text = (root / path).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         return f"{path}: unreadable: {exc}"
-    if is_linked(text, root):
+    if len(text) > MAX_CHARS:
+        return f"{path}: {len(text)} characters, more than {MAX_CHARS}; split the fragment"
+    if is_linked(text, tracked, index_directories(tracked)):
         return ""
     return (
         f"{path}: no link to tracked evidence; link the file or test that shows the claim, "
@@ -96,7 +141,11 @@ def fragment_finding(path: str, root: Path) -> str:
 
 
 def findings(
-    paths: Sequence[str], root: Path, changed: Collection[str], from_ref: bool
+    paths: Sequence[str],
+    root: Path,
+    changed: Collection[str],
+    from_ref: bool,
+    tracked: Collection[str],
 ) -> list[str]:
     """Findings for ``paths``: unlinked fragments and changed fragments still on the list."""
     relative = [lint_exceptions.relative(path, root) for path in paths]
@@ -110,7 +159,7 @@ def findings(
                     "remove its entry in the same commit"
                 )
             continue
-        finding = fragment_finding(path, root)
+        finding = fragment_finding(path, root, tracked)
         if finding:
             found.append(finding)
     return found
@@ -121,11 +170,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     paths = list(sys.argv[1:] if argv is None else argv)
     if not paths:
         return 0
-    changed = staged_paths(ROOT)
-    if changed is None:
+    staged = staged_paths(ROOT)
+    if staged is None:
         print("check-fragment-evidence-links: git diff --cached failed", file=sys.stderr)
         return 2
-    found = findings(paths, ROOT, changed, bool(os.environ.get("PRE_COMMIT_FROM_REF")))
+    pull_request = pull_request_changes()
+    if pull_request is None:
+        print("check-fragment-evidence-links: pull request file list unreadable", file=sys.stderr)
+        return 2
+    tracked = index_paths(ROOT)
+    if tracked is None:
+        print("check-fragment-evidence-links: git ls-files failed", file=sys.stderr)
+        return 2
+    from_ref = bool(os.environ.get("PRE_COMMIT_FROM_REF"))
+    found = findings(paths, ROOT, staged | pull_request, from_ref, tracked)
     for line in found:
         print(line)
     return 1 if found else 0
