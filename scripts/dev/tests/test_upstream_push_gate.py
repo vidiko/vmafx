@@ -189,6 +189,17 @@ class PushGateTest(SweepFixtureCase):
         self.add_review("C04", "yes: existing regression covers this input")
         self.assertEqual(self.run_gate()[0], 0)
 
+    def test_c04_tools_test_directory_counts_as_test(self) -> None:
+        git_run(self.repo, "rm", "libvmaf/test/test_x.c")
+        self.write("libvmaf/tools/vmaf.c", "head\n")
+        self.amend()
+        self.assert_failure("C04")
+        self.write("libvmaf/tools/test/test_x.sh", "test\n")
+        self.amend()
+        rc, output = self.run_gate()
+        self.assertEqual(rc, 0, output)
+        self.assertIn("PASS C04 ", output)
+
     def test_diff_excludes_upstream_only_changes(self) -> None:
         self.write("libvmaf/src/x.c", "initial\n")
         (self.repo / "libvmaf/test/test_x.c").unlink()
