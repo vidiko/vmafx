@@ -4,7 +4,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import os
 import sys
 import tempfile
@@ -119,8 +121,34 @@ class FragmentEvidenceLinkTests(unittest.TestCase):
                 self.assertEqual(0, result.returncode)
             self.assertEqual(frozenset({path}), module.staged_paths(self.root))
 
-    def test_no_paths_is_clean(self) -> None:
-        self.assertEqual(0, module.main([]))
+    def run_main(self, paths: list[str]) -> tuple[int, str]:
+        out = io.StringIO()
+        with (
+            mock.patch.object(module, "ROOT", self.root),
+            mock.patch.object(module, "staged_paths", return_value=frozenset()),
+            mock.patch.dict(os.environ, {"LINT_EXCEPTIONS_TODAY": "2026-12-09"}),
+            contextlib.redirect_stdout(out),
+        ):
+            code: int = module.main(paths)
+        return code, out.getvalue()
+
+    def test_main_prints_findings_and_sets_the_exit_code(self) -> None:
+        self.assertEqual((0, ""), self.run_main([]))
+        linked = self.fragment(FRESH, "- **CI:** adds [`tool.py`](scripts/ci/tool.py).\n")
+        self.assertEqual((0, ""), self.run_main([linked]))
+        bare = self.fragment("changelog.d/fixed/bare.md", "- **CI:** a claim.\n")
+        code, out = self.run_main([bare])
+        self.assertEqual(1, code)
+        self.assertEqual(1, len(out.splitlines()))
+        self.assertTrue(out.startswith(f"{bare}: no link to tracked evidence"))
+        err = io.StringIO()
+        with (
+            mock.patch.object(module, "ROOT", self.root),
+            mock.patch.object(module, "staged_paths", return_value=None),
+            contextlib.redirect_stderr(err),
+        ):
+            self.assertEqual(2, module.main([bare]))
+        self.assertIn("git diff --cached failed", err.getvalue())
 
 
 if __name__ == "__main__":
