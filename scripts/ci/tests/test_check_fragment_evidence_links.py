@@ -215,6 +215,16 @@ class FragmentEvidenceLinkTests(unittest.TestCase):
             self.assertEqual(2, self.run_main([path], None)[0])
         self.assertIn("pull request file list unreadable", err.getvalue())
 
+    def test_local_run_does_not_import_the_ci_dependency(self) -> None:
+        # precommit_scope imports PyYAML at module level; a local run sets no EVENT and must
+        # not need it. A None entry in sys.modules makes that import fail, as a missing
+        # PyYAML would.
+        with mock.patch.dict(sys.modules, {"precommit_scope": None}):
+            self.assertEqual(frozenset(), module.pull_request_changes())
+            with mock.patch.dict(os.environ, {"EVENT": "pull_request"}):
+                with self.assertRaises(ImportError):
+                    module.pull_request_changes()
+
     def test_pull_request_changes_reads_the_workflow_base(self) -> None:
         base = "a" * 40
         with mock.patch.object(precommit_scope, "changed_files", return_value=[LEGACY]) as diff:
