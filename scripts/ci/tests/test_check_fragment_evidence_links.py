@@ -1,0 +1,127 @@
+# Copyright 2026 Lusoris
+# SPDX-License-Identifier: EUPL-1.2
+"""Positive, negative and boundary cases for check-fragment-evidence-links.py (HISS-15)."""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT))
+
+from scripts.lib.safe_subprocess import run  # noqa: E402
+
+_SPEC = importlib.util.spec_from_file_location(
+    "check_fragment_evidence_links", ROOT / "scripts/ci/check-fragment-evidence-links.py"
+)
+assert _SPEC is not None and _SPEC.loader is not None
+module = importlib.util.module_from_spec(_SPEC)
+sys.modules["check_fragment_evidence_links"] = module
+_SPEC.loader.exec_module(module)
+
+LEGACY = "changelog.d/fixed/legacy.md"
+FRESH = "changelog.d/added/fresh.md"
+LIST_ENTRY = f"""\
+[[exception]]
+path = "{LEGACY}"
+category = "A"
+entered = 2026-12-09
+reason = "Category A, interval to the stated expiry: written before the gate"
+expires = 2027-01-31
+"""
+# The index fixture runs git without the caller's GIT_* and with no global or system config,
+# so a hook run (GIT_INDEX_FILE set) never touches the caller's repository.
+NO_GIT_ENV = {
+    **{key: value for key, value in os.environ.items() if not key.startswith("GIT_")},
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_SYSTEM": os.devnull,
+}
+
+
+class FragmentEvidenceLinkTests(unittest.TestCase):
+    """Run the check against a throw-away repository root."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        (self.root / "scripts/ci").mkdir(parents=True)
+        (self.root / "scripts/ci/tool.py").write_text("print('x')\n", encoding="utf-8")
+        list_file = self.root / module.LIST_FILE
+        list_file.parent.mkdir(parents=True)
+        list_file.write_text(LIST_ENTRY, encoding="utf-8")
+
+    def fragment(self, path: str, text: str) -> str:
+        target = self.root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+        return path
+
+    def check(
+        self, path: str, changed: frozenset[str] = frozenset(), from_ref: bool = False
+    ) -> list[str]:
+        with mock.patch.dict(os.environ, {"LINT_EXCEPTIONS_TODAY": "2026-12-09"}):
+            found: list[str] = module.findings([path], self.root, changed, from_ref)
+        return found
+
+    def test_link_to_tracked_file_passes(self) -> None:
+        path = self.fragment(FRESH, "- **CI:** adds [`tool.py`](scripts/ci/tool.py).\n")
+        self.assertEqual([], self.check(path))
+        anchored = self.fragment(
+            FRESH, "- see [tool](./scripts/ci/tool.py#L1) and [ci](scripts/ci)\n"
+        )
+        self.assertEqual([], self.check(anchored))
+
+    def test_fragment_without_evidence_link_is_refused(self) -> None:
+        for text in (
+            "- **CI:** adds a tool.\n",
+            "- see [docs](https://example.org/tool) and [top](#top)\n",
+            "- see [tool](scripts/ci/missing.py)\n",
+            "- see [adr](../docs/adr/0001-x.md)\n",
+            "- see [abs](/etc/hostname)\n",
+        ):
+            with self.subTest(text=text):
+                found = self.check(self.fragment(FRESH, text))
+                self.assertEqual(1, len(found))
+                self.assertIn("no link to tracked evidence", found[0])
+
+    def test_listed_fragment_passes_while_unchanged(self) -> None:
+        path = self.fragment(LEGACY, "- **CI:** an old claim.\n")
+        self.assertEqual([], self.check(path))
+
+    def test_changed_listed_fragment_must_leave_the_list(self) -> None:
+        path = self.fragment(LEGACY, "- **CI:** an old claim, now [linked](scripts/ci/tool.py).\n")
+        for found in (self.check(path, changed=frozenset({path})), self.check(path, from_ref=True)):
+            with self.subTest(found=found):
+                self.assertEqual(1, len(found))
+                self.assertIn("changed while listed", found[0])
+
+    def test_expired_entry_no_longer_exempts(self) -> None:
+        path = self.fragment(LEGACY, "- **CI:** an old claim.\n")
+        with mock.patch.dict(os.environ, {"LINT_EXCEPTIONS_TODAY": "2027-01-31"}):
+            self.assertEqual([], module.findings([path], self.root, frozenset(), False))
+        with mock.patch.dict(os.environ, {"LINT_EXCEPTIONS_TODAY": "2027-02-01"}):
+            found = module.findings([path], self.root, frozenset(), False)
+        self.assertEqual(1, len(found))
+        self.assertIn("no link to tracked evidence", found[0])
+
+    def test_staged_paths_lists_the_index(self) -> None:
+        path = self.fragment(FRESH, "- **CI:** adds a tool.\n")
+        with mock.patch.dict(os.environ, NO_GIT_ENV, clear=True):
+            for argv in (["git", "init", "-q"], ["git", "add", "--", path]):
+                result = run(argv, allowed_executables=("git",), cwd=self.root, timeout_seconds=30)
+                self.assertEqual(0, result.returncode)
+            self.assertEqual(frozenset({path}), module.staged_paths(self.root))
+
+    def test_no_paths_is_clean(self) -> None:
+        self.assertEqual(0, module.main([]))
+
+
+if __name__ == "__main__":
+    unittest.main()
