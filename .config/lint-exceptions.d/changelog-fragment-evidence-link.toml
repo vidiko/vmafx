@@ -1,3 +1,6 @@
+# Copyright 2026 Lusoris
+# SPDX-License-Identifier: EUPL-1.2
+
 # Declared exceptions to changelog-fragment-evidence-link. Format and rules: scripts/ci/lint_exceptions.py.
 # The hook of that name (scripts/ci/check-fragment-evidence-links.py) refuses a changelog
 # fragment whose claim links no tracked file. The fragments below were written before the hook;
