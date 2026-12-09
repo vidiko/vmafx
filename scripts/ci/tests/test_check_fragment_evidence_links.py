@@ -10,6 +10,7 @@ import io
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -27,6 +28,8 @@ module = importlib.util.module_from_spec(_SPEC)
 sys.modules["check_fragment_evidence_links"] = module
 _SPEC.loader.exec_module(module)
 
+import precommit_scope  # noqa: E402  # on sys.path once the hook module has loaded
+
 LEGACY = "changelog.d/fixed/legacy.md"
 FRESH = "changelog.d/added/fresh.md"
 LIST_ENTRY = f"""\
@@ -39,6 +42,7 @@ expires = 2027-01-31
 """
 # The index fixture runs git without the caller's GIT_* and with no global or system config,
 # so a hook run (GIT_INDEX_FILE set) never touches the caller's repository.
+TRACKED = frozenset({"scripts/ci/tool.py"})
 NO_GIT_ENV = {
     **{key: value for key, value in os.environ.items() if not key.startswith("GIT_")},
     "GIT_CONFIG_GLOBAL": os.devnull,
@@ -69,7 +73,7 @@ class FragmentEvidenceLinkTests(unittest.TestCase):
         self, path: str, changed: frozenset[str] = frozenset(), from_ref: bool = False
     ) -> list[str]:
         with mock.patch.dict(os.environ, {"LINT_EXCEPTIONS_TODAY": "2026-12-09"}):
-            found: list[str] = module.findings([path], self.root, changed, from_ref)
+            found: list[str] = module.findings([path], self.root, changed, from_ref, TRACKED)
         return found
 
     def test_link_to_tracked_file_passes(self) -> None:
@@ -87,11 +91,45 @@ class FragmentEvidenceLinkTests(unittest.TestCase):
             "- see [tool](scripts/ci/missing.py)\n",
             "- see [adr](../docs/adr/0001-x.md)\n",
             "- see [abs](/etc/hostname)\n",
+            "- see [tool](scripts/ci/tool.py\n",
+            "- see [tool]( scripts/ci/tool.py\n  more text)\n",
         ):
             with self.subTest(text=text):
                 found = self.check(self.fragment(FRESH, text))
                 self.assertEqual(1, len(found))
                 self.assertIn("no link to tracked evidence", found[0])
+
+    def test_complete_link_forms_pass(self) -> None:
+        for text in (
+            "- see [tool](<scripts/ci/tool.py>)\n",
+            '- see [tool](scripts/ci/tool.py "the tool")\n',
+            "- see [tool](scripts/ci/../ci/tool.py)\n",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual([], self.check(self.fragment(FRESH, text)))
+
+    def test_file_outside_the_index_does_not_count(self) -> None:
+        (self.root / "scripts/ci/local.txt").write_text("local\n", encoding="utf-8")
+        path = self.fragment(FRESH, "- see [notes](scripts/ci/local.txt)\n")
+        found = self.check(path)
+        self.assertEqual(1, len(found))
+        self.assertIn("no link to tracked evidence", found[0])
+        staged = TRACKED | {"scripts/ci/local.txt"}
+        with mock.patch.dict(os.environ, {"LINT_EXCEPTIONS_TODAY": "2026-12-09"}):
+            self.assertEqual([], module.findings([path], self.root, frozenset(), False, staged))
+
+    def test_scan_is_bounded(self) -> None:
+        # Unclosed brackets made the earlier pattern quadratic in the line length.
+        flood = self.fragment(FRESH, "[" * (module.MAX_CHARS - 1) + "\n")
+        started = time.monotonic()
+        found = self.check(flood)
+        # 0.2 ms here; the quadratic pattern took 1.6 s on this input (2026-12-09).
+        self.assertLess(time.monotonic() - started, 0.25)
+        self.assertIn("no link to tracked evidence", found[0])
+        oversized = self.fragment(FRESH, "x" * (module.MAX_CHARS + 1))
+        found = self.check(oversized)
+        self.assertEqual(1, len(found))
+        self.assertIn(f"more than {module.MAX_CHARS}", found[0])
 
     def test_listed_fragment_passes_while_unchanged(self) -> None:
         path = self.fragment(LEGACY, "- **CI:** an old claim.\n")
@@ -107,9 +145,9 @@ class FragmentEvidenceLinkTests(unittest.TestCase):
     def test_expired_entry_no_longer_exempts(self) -> None:
         path = self.fragment(LEGACY, "- **CI:** an old claim.\n")
         with mock.patch.dict(os.environ, {"LINT_EXCEPTIONS_TODAY": "2027-01-31"}):
-            self.assertEqual([], module.findings([path], self.root, frozenset(), False))
+            self.assertEqual([], module.findings([path], self.root, frozenset(), False, TRACKED))
         with mock.patch.dict(os.environ, {"LINT_EXCEPTIONS_TODAY": "2027-02-01"}):
-            found = module.findings([path], self.root, frozenset(), False)
+            found = module.findings([path], self.root, frozenset(), False, TRACKED)
         self.assertEqual(1, len(found))
         self.assertIn("no link to tracked evidence", found[0])
 
@@ -120,12 +158,17 @@ class FragmentEvidenceLinkTests(unittest.TestCase):
                 result = run(argv, allowed_executables=("git",), cwd=self.root, timeout_seconds=30)
                 self.assertEqual(0, result.returncode)
             self.assertEqual(frozenset({path}), module.staged_paths(self.root))
+            self.assertEqual(frozenset({path}), module.index_paths(self.root))
 
-    def run_main(self, paths: list[str]) -> tuple[int, str]:
+    def run_main(
+        self, paths: list[str], pull_request: frozenset[str] | None = frozenset()
+    ) -> tuple[int, str]:
         out = io.StringIO()
         with (
             mock.patch.object(module, "ROOT", self.root),
             mock.patch.object(module, "staged_paths", return_value=frozenset()),
+            mock.patch.object(module, "pull_request_changes", return_value=pull_request),
+            mock.patch.object(module, "index_paths", return_value=TRACKED),
             mock.patch.dict(os.environ, {"LINT_EXCEPTIONS_TODAY": "2026-12-09"}),
             contextlib.redirect_stdout(out),
         ):
@@ -149,6 +192,32 @@ class FragmentEvidenceLinkTests(unittest.TestCase):
         ):
             self.assertEqual(2, module.main([bare]))
         self.assertIn("git diff --cached failed", err.getvalue())
+
+    def test_whole_tree_pull_request_run_sees_an_edited_listed_fragment(self) -> None:
+        # The workflow runs the whole tree when a pull request changes a hook input; the
+        # pull request's own file list still marks the listed fragment as changed.
+        path = self.fragment(LEGACY, "- **CI:** an old claim.\n")
+        self.assertEqual((0, ""), self.run_main([path], frozenset({"scripts/ci/tool.py"})))
+        code, out = self.run_main([path], frozenset({path}))
+        self.assertEqual(1, code)
+        self.assertTrue(out.startswith(f"{path}: changed while listed"))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(2, self.run_main([path], None)[0])
+        self.assertIn("pull request file list unreadable", err.getvalue())
+
+    def test_pull_request_changes_reads_the_workflow_base(self) -> None:
+        base = "a" * 40
+        with mock.patch.object(precommit_scope, "changed_files", return_value=[LEGACY]) as diff:
+            with mock.patch.dict(os.environ, {"EVENT": "pull_request", "BASE_SHA": base}):
+                self.assertEqual(frozenset({LEGACY}), module.pull_request_changes())
+            diff.assert_called_once_with(base)
+            with mock.patch.dict(os.environ, {"EVENT": "push", "BASE_SHA": base}):
+                self.assertEqual(frozenset(), module.pull_request_changes())
+            diff.assert_called_once_with(base)
+        with mock.patch.object(precommit_scope, "changed_files", return_value=None):
+            with mock.patch.dict(os.environ, {"EVENT": "pull_request", "BASE_SHA": ""}):
+                self.assertIsNone(module.pull_request_changes())
 
 
 if __name__ == "__main__":
