@@ -18,6 +18,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 
+from scripts.ci.tests import symlink_test_support as links  # noqa: E402
 from scripts.lib.safe_subprocess import run  # noqa: E402
 
 _SPEC = importlib.util.spec_from_file_location(
@@ -136,6 +137,7 @@ class FragmentEvidenceLinkTests(unittest.TestCase):
         self.addCleanup(outside.cleanup)
         secret = Path(outside.name) / "secret.txt"
         secret.write_text("outside\n", encoding="utf-8")
+        links.skip_without_symlinks(self.root / "scripts/ci")
         (self.root / "scripts/ci/escape.txt").symlink_to(secret)
         (self.root / "scripts/ci/inside.txt").symlink_to(self.root / "scripts/ci/tool.py")
         tracked = TRACKED | {"scripts/ci/gone.py", "scripts/ci/escape.txt", "scripts/ci/inside.txt"}
