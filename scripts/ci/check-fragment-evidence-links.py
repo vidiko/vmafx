@@ -43,9 +43,12 @@ from scripts.lib.safe_subprocess import run as run_command  # noqa: E402
 
 RULE = "changelog-fragment-evidence-link"
 LIST_FILE = lint_exceptions.LIST_DIR / f"{RULE}.toml"
-# A complete inline link: [text](target), target optionally in <>, optional "title", closing
-# parenthesis required. Link text excludes "[" so a run of unclosed brackets costs linear time.
-LINK = re.compile(r"\[[^\[\]\n]*\]\(\s*<?([^()<>\s]+)>?(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'))?\s*\)")
+# A complete inline link: [text](target), the target bare or in a paired <>, an optional
+# "title", and the closing parenthesis. Link text excludes "[" so a run of unclosed brackets
+# costs linear time.
+LINK = re.compile(
+    r"\[[^\[\]\n]*\]\(\s*(?:<([^<>\s]+)>|([^()<>\s]+))(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'))?\s*\)"
+)
 SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 MAX_LINKS = 256
 MAX_CHARS = 32768  # the largest fragment is under 3 KB; a cap bounds the scan regardless
@@ -53,7 +56,10 @@ MAX_CHARS = 32768  # the largest fragment is under 3 KB; a cap bounds the scan r
 
 def link_targets(text: str) -> list[str]:
     """The targets of the Markdown links in ``text``, at most ``MAX_LINKS``."""
-    return [match.group(1) for match in itertools.islice(LINK.finditer(text), MAX_LINKS)]
+    return [
+        match.group(1) or match.group(2)
+        for match in itertools.islice(LINK.finditer(text), MAX_LINKS)
+    ]
 
 
 def index_directories(tracked: Collection[str]) -> frozenset[str]:
@@ -67,8 +73,14 @@ def index_directories(tracked: Collection[str]) -> frozenset[str]:
     return frozenset(directories)
 
 
-def names_tracked_path(target: str, tracked: Collection[str], directories: Collection[str]) -> bool:
-    """True when ``target`` names a file or directory of the Git index (no scheme or anchor)."""
+def names_tracked_path(
+    target: str, tracked: Collection[str], directories: Collection[str], root: Path
+) -> bool:
+    """True when ``target`` names a file or directory of the Git index that exists under ``root``.
+
+    No scheme, anchor or absolute path counts; a path that is missing on disk, or a symlink
+    that resolves outside ``root``, does not count either.
+    """
     if SCHEME.match(target) or target.startswith("#"):
         return False
     path = target.split("#", 1)[0].split("?", 1)[0]
@@ -77,12 +89,22 @@ def names_tracked_path(target: str, tracked: Collection[str], directories: Colle
     path = posixpath.normpath(path)
     if path == ".." or path.startswith("../"):
         return False
-    return path in tracked or path in directories
+    if path not in tracked and path not in directories:
+        return False
+    try:
+        resolved = (root / path).resolve(strict=True)
+    except (OSError, RuntimeError):  # missing, or a symlink loop
+        return False
+    return resolved.is_relative_to(root.resolve())
 
 
-def is_linked(text: str, tracked: Collection[str], directories: Collection[str]) -> bool:
-    """True when ``text`` links at least one file or directory of the Git index."""
-    return any(names_tracked_path(target, tracked, directories) for target in link_targets(text))
+def is_linked(
+    text: str, tracked: Collection[str], directories: Collection[str], root: Path
+) -> bool:
+    """True when ``text`` links at least one file or directory of the Git index under ``root``."""
+    return any(
+        names_tracked_path(target, tracked, directories, root) for target in link_targets(text)
+    )
 
 
 def git_paths(root: Path, args: Sequence[str]) -> frozenset[str] | None:
@@ -137,7 +159,7 @@ def fragment_finding(path: str, root: Path, tracked: Collection[str]) -> str:
         return f"{path}: unreadable: {exc}"
     if len(text) > MAX_CHARS:
         return f"{path}: {len(text)} characters, more than {MAX_CHARS}; split the fragment"
-    if is_linked(text, tracked, index_directories(tracked)):
+    if is_linked(text, tracked, index_directories(tracked), root):
         return ""
     return (
         f"{path}: no link to tracked evidence; link the file or test that shows the claim, "
