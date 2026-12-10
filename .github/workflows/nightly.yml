@@ -60,7 +60,8 @@ jobs:
     name: Full clang-tidy scan
     runs-on: ubuntu-26.04
     # Measured max 21.1m (2026-10-23); 60 min unchanged (step caps 20 + 1.25x 21.1m = 47 <= 60).
-    timeout-minutes: 60
+    # ADR-3660: plus 14 min per raised APT step cap (1 raised, was 60).
+    timeout-minutes: 74
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
@@ -80,7 +81,8 @@ jobs:
         id: apt-install
         # llvm.sh steps measured max 5.7m over the jobs that run it (2026-10-23; a
         # Tidy Ratchet run passed 5.2m); 10 min is at least 1.25x the slowest.
-        timeout-minutes: 10
+        # ADR-3660: plus 14 min for the APT retry window (was 10).
+        timeout-minutes: 24
         run: |
           sudo bash scripts/ci/install-llvm.sh 22 --source=apt.llvm.org
           bash scripts/ci/apt-install-cached.sh refresh

@@ -715,7 +715,8 @@ jobs:
     if: needs.tier.outputs.light == 'true'
     name: Shared-only white-box link
     runs-on: ubuntu-26.04
-    timeout-minutes: 35
+    # ADR-3660: plus 14 min per raised APT step cap (1 raised, was 35).
+    timeout-minutes: 49
     env:
       # -Dfuzz=true refuses a non-Clang compiler.
       CC: clang-22
@@ -745,7 +746,8 @@ jobs:
 
       - name: Install build dependencies
         if: steps.impact.outputs.c_core == 'true'
-        timeout-minutes: 15
+        # ADR-3660: plus 14 min for the APT retry window (was 15).
+        timeout-minutes: 29
         run: |
           bash scripts/ci/apt-install-cached.sh refresh
           sudo bash scripts/ci/install-llvm.sh 22

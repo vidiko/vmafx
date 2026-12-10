@@ -3,15 +3,17 @@
 # SPDX-License-Identifier: EUPL-1.2
 """Cases for scripts/ci/check_job_timeout_budget.py.
 
-Positive: the checked-in workflows hold; a job above its step sum passes.
+Positive: the checked-in workflows satisfy the job budget rules; a job above
+its step sum passes.
 Negative: the planted job of 2026-10-22's shape with its limit below the step
 sum fails with exit 1; a job without its own limit fails; an expression or a
 negative limit exits 2; an unreadable workflow exits 2.
 Negative: an apt-get install step without its own cap fails with exit 1, the
 planted 2026-10-23 Coverage Gate shape; an expired exception no longer exempts.
+Negative: direct and helper APT fetches below the retry-window floor fail.
 Boundary: an unexpired exception exempts its file only; a limit equal to the
-step sum passes; steps without a cap add nothing; a reusable-workflow call job
-(no steps) is skipped.
+step sum passes; steps without a cap add nothing; an APT step at the floor
+passes; a reusable-workflow call job (no steps) is skipped.
 """
 
 from __future__ import annotations
@@ -55,6 +57,7 @@ class JobTimeoutBudgetTest(unittest.TestCase):
             return int(budget.main(["--dir", str(self.dir)]))
 
     def test_checked_in_workflows_hold(self) -> None:
+        """The checked-in workflows meet every rule, the APT retry-window floor included."""
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             self.assertEqual(budget.main([]), 0)
 
@@ -112,6 +115,52 @@ class JobTimeoutBudgetTest(unittest.TestCase):
             + "      - run: sudo apt-get install -y libcudart12\n        timeout-minutes: 35\n"
         )
         self.assertEqual(self.run_on(text), 0)
+
+    def test_apt_retry_window_matches_pinned_count(self) -> None:
+        """Thirty retries require 781 seconds and a 19-minute step cap."""
+        self.assertEqual(budget.APT_ACQUIRE_RETRIES, 30)
+        self.assertEqual(budget.APT_RETRY_WINDOW_SECONDS, 781)
+        self.assertEqual(budget.APT_STEP_FLOOR_MINUTES, 19)
+
+    def test_apt_step_floor(self) -> None:
+        """Reject short APT caps while accepting the floor and short non-APT caps."""
+        refresh = "bash scripts/ci/apt-install-cached.sh refresh"
+        cases = (
+            (refresh, 10, True),
+            (refresh, 19, False),
+            ("apt-get install -y foo", 18, True),
+            ("echo ready", 5, False),
+        )
+        for run, cap, too_short in cases:
+            with self.subTest(run=run, cap=cap):
+                step = {"name": "deps", "run": run, "timeout-minutes": cap}
+                doc = {"jobs": {"build": {"timeout-minutes": 60, "steps": [step]}}}
+                expected = (
+                    [
+                        f"w.yml: job build, deps: apt step cap {cap} is below the APT retry window "
+                        "floor 19 minutes (ADR-3660)"
+                    ]
+                    if too_short
+                    else []
+                )
+                self.assertEqual(budget.job_findings("w.yml", doc), expected)
+
+    def test_apt_fetch_allow_list(self) -> None:
+        """Recognise option-bearing APT calls and the exact helper names."""
+        for run in (
+            "apt-get --error-on=any -o Acquire::Retries=30 update -qq",
+            "sudo -E apt-get -yq install foo",
+            "bash scripts/ci/install-llvm.sh 22",
+            "bash scripts/ci/install-intel-ocloc.sh",
+            "bash scripts/ci/install-cuda-toolkit.sh",
+            "bash scripts/ci/install-intel-oneapi.sh",
+            "bash scripts/setup/ubuntu.sh",
+        ):
+            with self.subTest(run=run):
+                self.assertTrue(budget.fetches_apt({"run": run}))
+        for run in ("apt-get remove foo", "apt-get check && update", "bash install-llvm.sh.bak"):
+            with self.subTest(run=run):
+                self.assertFalse(budget.fetches_apt({"run": run}))
 
     def test_uncapped_apt_finding_names_the_step(self) -> None:
         doc = {

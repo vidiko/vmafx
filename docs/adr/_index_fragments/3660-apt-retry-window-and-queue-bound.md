@@ -1,1 +1,1 @@
-| [ADR-3660](3660-apt-retry-window-and-queue-bound.md) | Retry APT fetches 30 times (about 13 minutes per file) through one checked constant, and build two merge groups at once | Accepted | ci, build, docker, fork-local |
+| [ADR-3660](3660-apt-retry-window-and-queue-bound.md) | Retry APT fetches for thirteen minutes and build two queued pull requests at once | Accepted | ci, build, docker, fork-local |

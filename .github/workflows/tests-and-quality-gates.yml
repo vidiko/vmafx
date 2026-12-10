@@ -43,7 +43,7 @@ jobs:
     # required-aggregator
     name: Netflix CPU Golden
     runs-on: ubuntu-26.04
-    timeout-minutes: 95
+    timeout-minutes: 109
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -77,7 +77,7 @@ jobs:
       - name: Install build deps
         id: apt-install
         if: steps.impact.outputs.golden_harness == 'true'
-        timeout-minutes: 28
+        timeout-minutes: 42
         env:
           TMPDIR: ${{ runner.temp }}
         run: |
@@ -204,7 +204,7 @@ jobs:
     if: needs.tier.outputs.light == 'true'
     name: Compat ABI Parity
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    timeout-minutes: 59
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -240,7 +240,7 @@ jobs:
       - name: Install build deps
         id: apt-install
         if: steps.impact.outputs.golden_harness == 'true'
-        timeout-minutes: 10
+        timeout-minutes: 24
         env:
           TMPDIR: ${{ runner.temp }}
         run: |
@@ -315,7 +315,7 @@ jobs:
     name: "Sanitizers (${{ matrix.sanitizer }})"
     # ADR-0359, ADR-3286 (design notes)
     runs-on: ${{ vars.ARC_RUNNERS_ENABLED == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) && 'arc-runners' || 'ubuntu-26.04' }}
-    timeout-minutes: 30
+    timeout-minutes: 44
     strategy:
       fail-fast: false
       matrix:
@@ -351,7 +351,7 @@ jobs:
       - name: Install deps
         id: apt-install
         if: steps.impact.outputs.c_core == 'true'
-        timeout-minutes: 10
+        timeout-minutes: 24
         run: |
           bash scripts/ci/apt-install-cached.sh configure
           # ADR-0692 (design notes)
@@ -438,7 +438,7 @@ jobs:
     name: Tiny AI
     runs-on: ubuntu-26.04
     # ADR-3367 (design notes)
-    timeout-minutes: 55
+    timeout-minutes: 69
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -470,7 +470,7 @@ jobs:
       - name: Install build deps
         id: apt-install
         if: steps.impact.outputs.tiny_ai == 'true'
-        timeout-minutes: 20
+        timeout-minutes: 34
         run: |
           bash scripts/ci/apt-install-cached.sh install .github/apt/tiny-ai.txt
           # ADR-0692 (design notes)
@@ -604,10 +604,10 @@ jobs:
     # required-aggregator
     name: Tooling Tests
     runs-on: ubuntu-26.04
-    # docs/development/ci.md (ADR-3367) adds the step caps (30 min) to 1.25 x the
+    # docs/development/ci.md (ADR-3367) adds the step caps (44 min, ADR-3660) to 1.25 x the
     # longest healthy run of the uncapped steps (34.3 min in run 45516254253).
-    # 30 + 1.25 x 34.3 = 72.9 min, rounded up to 73. Pytest still limits each test to 300 s.
-    timeout-minutes: 73
+    # 44 + 1.25 x 34.3 = 86.9 min, rounded up to 87. Pytest still limits each test to 300 s.
+    timeout-minutes: 87
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -628,7 +628,7 @@ jobs:
 
       - name: Install the tooling test lock and cppcheck
         id: apt-install
-        timeout-minutes: 10
+        timeout-minutes: 24
         env:
           TMPDIR: ${{ runner.temp }}
         run: |
@@ -755,7 +755,7 @@ jobs:
     # required-aggregator
     name: Python Package Tests (vmaf-tune)
     runs-on: ubuntu-26.04
-    timeout-minutes: 35
+    timeout-minutes: 49
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -817,7 +817,7 @@ jobs:
       - name: Install ffmpeg with libx265
         id: apt-install
         if: steps.impact.outputs.python == 'true'
-        timeout-minutes: 20
+        timeout-minutes: 34
         # ADR-1565 (design notes)
         run: |
           bash scripts/ci/apt-install-cached.sh install .github/apt/vmaf-tune-tests.txt
@@ -869,7 +869,7 @@ jobs:
     name: MCP Smoke
     runs-on: ubuntu-26.04
     # ADR-3367 (design notes)
-    timeout-minutes: 55
+    timeout-minutes: 69
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -885,7 +885,7 @@ jobs:
 
       - name: Install build deps
         id: apt-install
-        timeout-minutes: 20
+        timeout-minutes: 34
         run: |
           bash scripts/ci/apt-install-cached.sh install .github/apt/mcp-smoke.txt
           # ADR-0692 (design notes)
@@ -1003,7 +1003,7 @@ jobs:
     # required-aggregator
     name: Coverage Gate
     runs-on: ubuntu-26.04
-    timeout-minutes: 120
+    timeout-minutes: 148
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -1035,7 +1035,7 @@ jobs:
       - name: Install deps
         id: apt-install
         if: steps.impact.outputs.golden_harness == 'true'
-        timeout-minutes: 35
+        timeout-minutes: 49
         run: |
           bash scripts/ci/apt-install-cached.sh install .github/apt/coverage.txt --no-install-recommends
           # ADR-0692 (design notes)
@@ -1067,7 +1067,7 @@ jobs:
       - name: Install ONNX Runtime (GPU build, CPU + CUDA EPs)
         id: coverage_install_ort
         if: steps.impact.outputs.golden_harness == 'true'
-        timeout-minutes: 10
+        timeout-minutes: 24
         # ADR-0112, ADR-0113 (design notes)
         env:
           ORT_VERSION: "1.22.0"

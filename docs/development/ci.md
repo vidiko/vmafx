@@ -559,15 +559,16 @@ each queue entry runs these workflows on a synthetic
 `refs/heads/gh-readonly-queue/master/...` ref. Before it is on, nothing changes
 for pull requests.
 
-The queue builds at most two groups at once (`max_entries_to_build: 2`) and
-merges up to five entries per group (`max_entries_to_merge: 5`). Each group
-runs about 169 jobs on an organisation pool of 60 concurrent jobs. With five
-groups building at once, jobs in the queue group measured on 2026-12-09 waited a
-median of 60 minutes for a runner, and a failed head group made the four groups
-behind it rebuild. [`repository-security-policy.json`](../../.github/repository-security-policy.json)
-holds both values; a maintainer applies them to the master ruleset through the
-API and reads them back
-([ADR-3660](../adr/3660-apt-retry-window-and-queue-bound.md)).
+The queue builds at most two queued pull requests at once
+(`max_entries_to_build: 2`). A third waits for a build slot. The merge limit
+(`max_entries_to_merge: 5`) allows up to five pull requests to merge together
+after checks pass. Each queued build runs about 169 jobs on an organisation
+pool of 60 concurrent jobs. With five builds running at once on 2026-12-09,
+jobs for one queued pull request waited a median of 60 minutes for a runner.
+When that pull request failed at the head of the queue, the four behind it
+rebuilt. A maintainer applies both values to the master ruleset through the API
+and reads them back. See the [repository security policy](../../.github/repository-security-policy.json)
+and [ADR-3660](../adr/3660-apt-retry-window-and-queue-bound.md).
 
 Same-repository pull requests follow
 [ADR-3556](../adr/3556-merge-queue-merge-group.md): adding to the queue
@@ -1419,6 +1420,11 @@ recipe retries connection failures:
   `update` and `install` command; `APT_ACQUIRE_RETRIES` in
   `scripts/ci/test_fail_closed_ci.py` pins the value
   ([ADR-3660](../adr/3660-apt-retry-window-and-queue-bound.md)).
+
+Capped workflow steps that fetch APT packages or indexes need at least 19
+minutes to cover the retry delays and allow five minutes for the install. The
+[job timeout budget checker](../../scripts/ci/check_job_timeout_budget.py)
+enforces this floor and checks that each job cap covers its step caps.
 
 Retried downloads must write the body to a file before a consumer reads it.
 In curl 8.23.0, [`docs/cmdline-opts/retry-all-errors.md`](https://github.com/curl/curl/blob/3163ec065643ba20709f190111f42c3e1fe95273/docs/cmdline-opts/retry-all-errors.md)

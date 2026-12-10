@@ -1,6 +1,6 @@
-- **The merge queue builds two groups at once instead of five.** Each group
-  runs about 169 jobs on a pool of 60 concurrent jobs, and with five groups
-  building, the jobs of one group waited a median of 60 minutes for a runner.
-  [`repository-security-policy.json`](.github/repository-security-policy.json)
-  now sets `max_entries_to_build` to 2 and keeps up to five entries per group
-  ([ADR-3660](docs/adr/3660-apt-retry-window-and-queue-bound.md)).
+- **The merge queue builds up to two queued pull requests at once.** A third
+  waits for a build slot. With five simultaneous builds, the jobs for one
+  queued pull request waited a median of 60 minutes for a runner. Up to five
+  pull requests can still merge together after checks pass. See the
+  [repository security policy](.github/repository-security-policy.json) and
+  [ADR-3660](docs/adr/3660-apt-retry-window-and-queue-bound.md).

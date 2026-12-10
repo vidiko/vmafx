@@ -918,7 +918,8 @@ jobs:
     # Final releases only: match the crates-publish guard.
     if: ${{ github.repository == 'vidiko/vmafx' && github.server_url == 'https://github.com' && !contains(needs.validate-release.outputs.version, '-') }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    # ADR-3660: plus 14 min per raised APT step cap (1 raised, was 15).
+    timeout-minutes: 29
     permissions:
       contents: read
     env:
@@ -934,7 +935,8 @@ jobs:
         with:
           toolchain: 1.99.1
       - name: Install libclang for packaged-header verification
-        timeout-minutes: 5
+        # ADR-3660: plus 14 min for the APT retry window (was 5).
+        timeout-minutes: 19
         run: |
           bash scripts/ci/apt-install-cached.sh refresh
           sudo apt-get -o Acquire::Retries=30 -o Acquire::http::Timeout=30 install -y --no-install-recommends libclang-dev

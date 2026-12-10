@@ -8,3 +8,6 @@
   [`test_apt_retry_window.py`](scripts/ci/tests/test_apt_retry_window.py)
   runs apt against a loopback mirror that answers 503: 30 failures still
   refresh, 31 fail and name the file (ADR-3660).
+  Affected workflow steps get 14 extra minutes each, with matching job budget
+  increases and a 19-minute step floor enforced by the
+  [job timeout budget checker](scripts/ci/check_job_timeout_budget.py).

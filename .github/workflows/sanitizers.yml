@@ -75,7 +75,8 @@ jobs:
     name: Sanitizers ASan+UBSan
     runs-on: ubuntu-26.04
     # Measured max 12.6m (2026-10-23); 35 min covers step caps (10+5+5) plus 1.25x 11.9m rest.
-    timeout-minutes: 35
+    # ADR-3660: plus 14 min per raised APT step cap (1 raised, was 35).
+    timeout-minutes: 49
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -114,7 +115,8 @@ jobs:
         if: steps.impact.outputs.c_core == 'true'
         # llvm.sh steps measured max 5.7m over the jobs that run it (2026-10-23; a
         # Tidy Ratchet run passed 5.2m); 10 min is at least 1.25x the slowest.
-        timeout-minutes: 10
+        # ADR-3660: plus 14 min for the APT retry window (was 10).
+        timeout-minutes: 24
         run: |
           bash scripts/ci/apt-install-cached.sh refresh
           mkdir -p "${RUNNER_TEMP}/apt-archives"
@@ -252,7 +254,8 @@ jobs:
     name: Sanitizers TSan
     runs-on: ubuntu-26.04
     # Measured max 17.0m (2026-10-23); 40 min covers step caps (10+5+5) plus 1.25x 13.4m rest.
-    timeout-minutes: 40
+    # ADR-3660: plus 14 min per raised APT step cap (1 raised, was 40).
+    timeout-minutes: 54
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -291,7 +294,8 @@ jobs:
         if: steps.impact.outputs.c_core == 'true'
         # llvm.sh steps measured max 5.7m over the jobs that run it (2026-10-23; a
         # Tidy Ratchet run passed 5.2m); 10 min is at least 1.25x the slowest.
-        timeout-minutes: 10
+        # ADR-3660: plus 14 min for the APT retry window (was 10).
+        timeout-minutes: 24
         run: |
           bash scripts/ci/apt-install-cached.sh refresh
           mkdir -p "${RUNNER_TEMP}/apt-archives"
@@ -414,7 +418,8 @@ jobs:
     name: Fuzz ${{ matrix.target }}
     runs-on: ubuntu-26.04
     # Measured max 26.1m (2026-10-23); 55 min covers step caps (10+5+5) plus 1.25x 25.3m rest.
-    timeout-minutes: 55
+    # ADR-3660: plus 14 min per raised APT step cap (1 raised, was 55).
+    timeout-minutes: 69
     strategy:
       fail-fast: false
       matrix:
@@ -451,7 +456,8 @@ jobs:
         id: apt-install
         # llvm.sh steps measured max 5.7m over the jobs that run it (2026-10-23; a
         # Tidy Ratchet run passed 5.2m); 10 min is at least 1.25x the slowest.
-        timeout-minutes: 10
+        # ADR-3660: plus 14 min for the APT retry window (was 10).
+        timeout-minutes: 24
         run: |
           bash scripts/ci/apt-install-cached.sh refresh
           mkdir -p "${RUNNER_TEMP}/apt-archives"

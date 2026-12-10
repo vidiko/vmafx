@@ -145,7 +145,8 @@ jobs:
     name: ${{ matrix.check_name }} work
     runs-on: ${{ matrix.os }}
     # Measured max 52.4m (2026-10-23); 80 min covers step caps (5+26+5) plus 1.25x 32m rest (76m).
-    timeout-minutes: 80
+    # ADR-3660: plus 14 min per raised APT step cap (4 raised, was 80).
+    timeout-minutes: 136
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -227,7 +228,8 @@ jobs:
         id: apt-install
         if: startsWith(matrix.os, 'ubuntu')
         # Measured max 20.4m (2026-10-23); 26 min is at least 1.25x the slowest healthy run.
-        timeout-minutes: 26
+        # ADR-3660: plus 14 min for the APT retry window (was 26).
+        timeout-minutes: 40
         run: |
           bash scripts/ci/apt-install-cached.sh refresh
           mkdir -p "${RUNNER_TEMP}/apt-archives"
@@ -299,7 +301,8 @@ jobs:
       - name: Install Intel oneAPI (Linux)
         if: matrix.sycl && startsWith(matrix.os, 'ubuntu')
         # Measured max 7.9m (2026-10-23); 10 min is at least 1.25x the slowest healthy run.
-        timeout-minutes: 10
+        # ADR-3660: plus 14 min for the APT retry window (was 10).
+        timeout-minutes: 24
         env:
           CC: gcc
           CXX: g++
@@ -345,7 +348,8 @@ jobs:
       - name: Install base deps for CUDA leg (Linux)
         if: matrix.cuda && !matrix.sycl && startsWith(matrix.os, 'ubuntu')
         # Not measured (2026-10-23); 10 min cap covers package install at 1.25x.
-        timeout-minutes: 10
+        # ADR-3660: plus 14 min for the APT retry window (was 10).
+        timeout-minutes: 24
         run: sudo -E apt-get -yq install ccache ninja-build nasm gcc g++
 
       # Vulkan SDK install + cache steps removed per ADR-0726
@@ -373,7 +377,8 @@ jobs:
       - name: Install ROCm / HIP toolchain (Linux)
         if: matrix.hip && startsWith(matrix.os, 'ubuntu')
         # Measured max 1.5m (2026-10-23); 5 min is at least 1.25x the slowest healthy run.
-        timeout-minutes: 5
+        # ADR-3660: plus 14 min for the APT retry window (was 5).
+        timeout-minutes: 19
         run: |
           bash scripts/ci/apt-install-cached.sh refresh
           sudo -E apt-get -yq install --no-install-recommends jq

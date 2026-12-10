@@ -24,23 +24,46 @@ minutes on a slow mirror and the Coverage Gate hit its job limit. A workflow
 file listed in ``UNCAPPED_APT_EXCEPTIONS`` is exempt from that rule until its
 expiry date; past it, the file fails like one without an exception.
 
-Exit 0 when every job holds, 1 on a job below its step sum, 2 on a workflow
-it cannot read or a limit it cannot evaluate.
+An APT fetch step with its own limit must allow the full retry window plus
+five minutes for the install (ADR-3660).
+
+Exit 0 when every limit holds, 1 on a budget finding, 2 on a workflow it
+cannot read or a limit it cannot evaluate.
 """
 
 from __future__ import annotations
 
 import argparse
 import datetime
+import re
 import sys
+from math import ceil
 from pathlib import Path
 from typing import Any
 
 import yaml  # type: ignore[import-untyped]  # no PyYAML stubs in the hook environment
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from scripts.ci.test_fail_closed_ci import APT_ACQUIRE_RETRIES  # noqa: E402
+
 WORKFLOW_DIR = ROOT / ".github" / "workflows"
 GITHUB_DEFAULT_JOB_MINUTES = 360
+APT_RETRY_DELAY_CAP_SECONDS = 30
+APT_RETRY_WINDOW_SECONDS = sum(
+    min(2**n, APT_RETRY_DELAY_CAP_SECONDS) for n in range(APT_ACQUIRE_RETRIES)
+)
+APT_STEP_FLOOR_MINUTES = ceil(APT_RETRY_WINDOW_SECONDS / 60) + 5
+APT_FETCH_COMMAND = re.compile(
+    r"(?<![\w.-])apt-get[ \t]+"
+    r"(?:(?:-o|-c|--option|--config-file)[ \t]+[^\s;&|]+[ \t]+|--?[^\s;&|]+[ \t]+)*"
+    r"(?:install|update)(?![\w./-])"
+)
+APT_FETCH_HELPER = re.compile(
+    r"(?<![\w.-])(?:apt-install-cached\.sh|install-llvm\.sh|install-intel-ocloc\.sh|"
+    r"install-cuda-toolkit\.sh|install-intel-oneapi\.sh|scripts/setup/ubuntu\.sh)(?![\w./-])"
+)
 
 # Workflow files whose apt steps get their caps in one follow-up pull request
 # each (ledger vmafx-coverage-apt-cache). Category B, entered 2026-10-23,
@@ -65,6 +88,14 @@ def runs_apt_install(step: dict[str, Any]) -> bool:
     return isinstance(run, str) and "apt-get install" in run
 
 
+def fetches_apt(step: dict[str, Any]) -> bool:
+    """Return whether the run text names an APT fetch command or allow-listed helper."""
+    run = step.get("run")
+    return isinstance(run, str) and bool(
+        APT_FETCH_COMMAND.search(run) or APT_FETCH_HELPER.search(run)
+    )
+
+
 def apt_exempt(workflow: str, today: datetime.date) -> bool:
     """True while ``workflow`` holds an unexpired uncapped-apt exception."""
     expiry = UNCAPPED_APT_EXCEPTIONS.get(workflow)
@@ -72,7 +103,7 @@ def apt_exempt(workflow: str, today: datetime.date) -> bool:
 
 
 def job_findings(workflow: str, doc: Any, today: datetime.date | None = None) -> list[str]:
-    """One line per job without its own limit, below its step sum, and per uncapped apt step."""
+    """Report missing job caps, job caps below their step sum and APT step cap findings."""
     exempt = apt_exempt(workflow, today or datetime.date.today())
     findings: list[str] = []
     jobs = doc.get("jobs") if isinstance(doc, dict) else None
@@ -94,7 +125,13 @@ def job_findings(workflow: str, doc: Any, today: datetime.date | None = None) ->
                 continue
             name = step.get("name", f"step {index}")
             if "timeout-minutes" in step:
-                step_sum += minutes(step["timeout-minutes"], f"{where}, {name}")
+                cap = minutes(step["timeout-minutes"], f"{where}, {name}")
+                step_sum += cap
+                if cap < APT_STEP_FLOOR_MINUTES and fetches_apt(step):
+                    findings.append(
+                        f"{where}, {name}: apt step cap {cap} is below the APT retry window floor "
+                        f"{APT_STEP_FLOOR_MINUTES} minutes (ADR-3660)"
+                    )
             elif runs_apt_install(step) and not exempt:
                 findings.append(f"{where}, {name}: apt-get install step has no timeout-minutes")
         if limit < step_sum:
@@ -131,7 +168,8 @@ def main(argv: list[str] | None = None) -> int:
     if findings:
         print(
             "check_job_timeout_budget: cap each apt step at 1.25 times its slowest measured"
-            " run; raise the job limit to the step caps plus 1.25 times the measured"
+            f" run and at least {APT_STEP_FLOOR_MINUTES} minutes for the APT retry window"
+            " (ADR-3660); raise the job limit to the step caps plus 1.25 times the measured"
             " longest healthy run of the other steps; give every job timeout-minutes of"
             " max(5, 2 x p95) of its recent successful runs",
             file=sys.stderr,

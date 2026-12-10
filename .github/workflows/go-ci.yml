@@ -36,7 +36,8 @@ jobs:
     name: go vet + go test
     runs-on: ubuntu-26.04
     # Measured max 53.6m (2026-10-23); step caps sum 19 (5+9+5) plus 1.25x 47m rest = 78 (slowest steps: eBPF object 29.4m, libvmaf build 20.2m); limit 90 covers sum.
-    timeout-minutes: 90
+    # ADR-3660: plus 14 min per raised APT step cap (1 raised, was 90).
+    timeout-minutes: 104
     env:
       # pkg/libvmaf intentionally has no implicit -lvmaf fallback: every build
       # selects the just-built fork library instead of a runner's distro copy.
@@ -115,7 +116,8 @@ jobs:
         id: apt-install
         if: steps.impact.outputs.go_checks == 'true'
         # Measured max 6.6m (2026-10-23); 9 min is at least 1.25x the slowest healthy run.
-        timeout-minutes: 9
+        # ADR-3660: plus 14 min for the APT retry window (was 9).
+        timeout-minutes: 23
         run: |
           bash scripts/ci/apt-install-cached.sh refresh
           mkdir -p "${RUNNER_TEMP}/apt-archives"
