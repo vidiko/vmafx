@@ -58,8 +58,12 @@ class JobTimeoutBudgetTest(unittest.TestCase):
 
     def test_checked_in_workflows_hold(self) -> None:
         """The checked-in workflows meet every rule, the APT retry-window floor included."""
-        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
             self.assertEqual(budget.main([]), 0)
+        self.assertEqual(budget.APT_STEP_FLOOR_MINUTES, 19)
+        self.assertIn("covers the sum of its step caps", out.getvalue())
+        self.assertEqual(err.getvalue(), "")
 
     def test_planted_limit_below_step_sum_is_refused(self) -> None:
         # The apt step's 20 minutes plus a capped 24-minute build in a 35-minute job.
