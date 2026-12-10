@@ -559,6 +559,16 @@ each queue entry runs these workflows on a synthetic
 `refs/heads/gh-readonly-queue/master/...` ref. Before it is on, nothing changes
 for pull requests.
 
+The queue builds at most two groups at once (`max_entries_to_build: 2`) and
+merges up to five entries per group (`max_entries_to_merge: 5`). Each group
+runs about 169 jobs on an organisation pool of 60 concurrent jobs. With five
+groups building at once, jobs in the queue group measured on 2026-12-09 waited a
+median of 60 minutes for a runner, and a failed head group made the four groups
+behind it rebuild. [`repository-security-policy.json`](../../.github/repository-security-policy.json)
+holds both values; a maintainer applies them to the master ruleset through the
+API and reads them back
+([ADR-3660](../adr/3660-apt-retry-window-and-queue-bound.md)).
+
 Same-repository pull requests follow
 [ADR-3556](../adr/3556-merge-queue-merge-group.md): adding to the queue
 requires repository write access, maintainers pin the head with
@@ -1405,8 +1415,10 @@ recipe retries connection failures:
 - **curl:** `--retry N --retry-all-errors`, with N positive.
 - **wget:** `--tries=N --retry-connrefused --retry-on-host-error`, with N at
   least 2 because Wget counts total attempts, including the first.
-- **APT in `scripts/dev/tidy-lane.sh`:** `-o Acquire::Retries=N`, with N a
-  literal positive integer, on every `update` and `install` command.
+- **APT in `scripts/dev/tidy-lane.sh`:** `-o Acquire::Retries=30` on every
+  `update` and `install` command; `APT_ACQUIRE_RETRIES` in
+  `scripts/ci/test_fail_closed_ci.py` pins the value
+  ([ADR-3660](../adr/3660-apt-retry-window-and-queue-bound.md)).
 
 Retried downloads must write the body to a file before a consumer reads it.
 In curl 8.23.0, [`docs/cmdline-opts/retry-all-errors.md`](https://github.com/curl/curl/blob/3163ec065643ba20709f190111f42c3e1fe95273/docs/cmdline-opts/retry-all-errors.md)

@@ -32,7 +32,7 @@ packages=("clang-$major" "lldb-$major" "lld-$major" "clangd-$major" "clang-tidy-
 "$BASH" "$(dirname "${BASH_SOURCE[0]}")/apt-install-cached.sh" drop-sources
 
 if [[ $source_mode == --source=archive-first ]]; then
-  apt-get --error-on=any -o Acquire::Retries=3 update -q
+  apt-get --error-on=any -o Acquire::Retries=30 update -q
   archive_available=1
   for package in "${packages[@]}"; do
     if ! apt-cache show "$package" >/dev/null 2>&1; then

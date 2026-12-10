@@ -109,7 +109,7 @@ check_before() { # $1 label, $2 earlier grep pattern, $3 later grep pattern
 }
 
 rm_ms_azure_re='^\(sudo \)\?rm -f .*microsoft.* .*azure'
-apt_refresh_re='^sudo apt-get --error-on=any -o Acquire::Retries=3 update$'
+apt_refresh_re='^sudo apt-get --error-on=any -o Acquire::Retries=30 update$'
 
 printf '# comment\npkg-a\npkg-b\n' >"$tmp/list.txt"
 
@@ -119,7 +119,7 @@ touch "$tmp/sources/microsoft-prod.list" "$tmp/sources/azure-cli.sources" "$tmp/
 mkdir -p "$tmp/runner/apt-archives"
 : >"$tmp/runner/apt-archives/cached.deb"
 run "install with warm cache" 0 install "$tmp/list.txt" --no-install-recommends
-check "retry config written" 'Acquire::Retries "3"'
+check "retry config written" 'Acquire::Retries "30"'
 check_before "install drops Microsoft/Azure sources before refresh" "$rm_ms_azure_re" "$apt_refresh_re"
 check "apt index refresh ran" "$apt_refresh_re"
 if [ -f "$tmp/sources/oneAPI.list" ] && [ -f "$tmp/sources/ubuntu.sources" ]; then
@@ -155,7 +155,7 @@ refute "configure does not touch apt" 'apt-get'
 # refresh writes retry config, drops Microsoft/Azure sources, and refreshes indices.
 reset
 run "refresh only" 0 refresh
-check "refresh writes retry config" 'Acquire::Retries "3"'
+check "refresh writes retry config" 'Acquire::Retries "30"'
 check_before "refresh drops Microsoft/Azure sources before refresh" "$rm_ms_azure_re" "$apt_refresh_re"
 refute "refresh does not install packages" 'apt-get install'
 

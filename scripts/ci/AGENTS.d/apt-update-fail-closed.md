@@ -36,13 +36,14 @@ bound; shared with ADR-3533). Reuses `fail-closed-ci-contract` hook in
 Checker folds `\` continuations (200-line bound), tokenises with `shlex` across
 operators (`;`, `&&`, `||`, `|`, `&`, `(`, `)`) and 8-item nested `-c` queue
 (unbalanced quotes fail), and matches exact token `update`. Every refresh
-requires lowercase `apt-get`, `--error-on=any`, and positive last
-`Acquire::Retries`; non-regular tracked paths and workflow or action `sudo
-apt-get ... update` calls fail closed. Comment mentions of `apt-get ... update`
-fail closed too; reword comments to `apt index refresh`. Subcommand
+requires lowercase `apt-get`, `--error-on=any`, and last `Acquire::Retries`
+exactly `APT_ACQUIRE_RETRIES` (30, ADR-3660); non-regular tracked paths and
+workflow or action `sudo apt-get ... update` calls fail closed. Comment
+mentions of `apt-get ... update` fail closed too; reword comments to
+`apt index refresh`. Subcommand
 `scripts/ci/apt-install-cached.sh refresh` writes `80ci-retries`, deletes runner
 `*microsoft*` and `*azure*` source lists, and runs `sudo apt-get --error-on=any
--o Acquire::Retries=3 update`.
+-o Acquire::Retries=30 update`.
 `install-llvm.sh` calls the shared `drop-sources` subcommand before archive
 refresh or `llvm.sh`; root runs removal directly. `APT_SOURCES_DIR` overrides
 the sources directory for isolated tests.
@@ -65,7 +66,7 @@ steps against `set -e` exits.
 Diagnostics:
 
 ```text
-<path>:<line>: apt-get update must fail on index errors: add --error-on=any -o Acquire::Retries=3 (ADR-3537)
+<path>:<line>: apt-get update must fail on index errors: add --error-on=any -o Acquire::Retries=30 (ADR-3537, ADR-3660)
 <path>:<line>: hosted-runner apt refresh must run through scripts/ci/apt-install-cached.sh refresh or install (it drops the runner's Microsoft/Azure sources first; ADR-3537)
 <path>:<line>: multi-line run scalar holding an apt refresh must be a literal block (run: |) so each command sits on its own line (ADR-3537)
 <path>:<line>: hosted workflow or action YAML does not parse; the apt refresh contract cannot read its run blocks (ADR-3537)

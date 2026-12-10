@@ -937,7 +937,7 @@ jobs:
         timeout-minutes: 5
         run: |
           bash scripts/ci/apt-install-cached.sh refresh
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends libclang-dev
+          sudo apt-get -o Acquire::Retries=30 -o Acquire::http::Timeout=30 install -y --no-install-recommends libclang-dev
       - name: Dry-run crate packaging and build verification
         timeout-minutes: 10
         run: |

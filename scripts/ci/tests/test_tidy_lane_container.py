@@ -766,7 +766,7 @@ class LaneEnvironmentFailure(unittest.TestCase):
         """Prove the harness exits 0 when apt-get update and ensure_zimg_dev lack guards."""
         script_text = SCRIPT.read_text(encoding="utf-8")
         unguarded = re.sub(
-            r"(apt-get --error-on=any -o Acquire::Retries=3 update -qq)\s*\|\|\n\s*die [^\n]+",
+            r"(apt-get --error-on=any -o Acquire::Retries=30 update -qq)\s*\|\|\n\s*die [^\n]+",
             r"\1",
             script_text,
         ).replace(

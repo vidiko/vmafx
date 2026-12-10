@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright 2026 Lusoris
 # SPDX-License-Identifier: EUPL-1.2
-"""scripts/lib/http_stand_in.py answers the plan in order, then 200."""
+"""scripts/lib/http_stand_in.py answers the plan in order, then 200 or the unlisted status."""
 
 from __future__ import annotations
 
@@ -42,6 +42,25 @@ class StandInTests(unittest.TestCase):
             self.assertEqual(get(server.url("yuv/a")), (200, b"default"))
             self.assertEqual(get(server.url("/yuv/b")), (200, b"other"))
             self.assertEqual(server.requests, ["/yuv/a", "/yuv/b"])
+
+    def test_an_unlisted_path_answers_the_unlisted_status(self) -> None:
+        with StandIn(bodies={"/Release": b"index"}, unlisted_status=404) as server:
+            self.assertEqual(get(server.url("Release")), (200, b"index"))
+            self.assertEqual(get(server.url("InRelease")), (404, ERROR_BODY))
+
+    def test_the_plan_comes_before_the_unlisted_status(self) -> None:
+        with StandIn([503, 503], bodies={"/Release": b"index"}, unlisted_status=404) as server:
+            answers = [get(server.url("InRelease")) for _ in range(3)]
+            answers.append(get(server.url("Release")))
+        self.assertEqual(
+            answers,
+            [(503, ERROR_BODY), (503, ERROR_BODY), (404, ERROR_BODY), (200, b"index")],
+        )
+
+    def test_the_unlisted_status_defaults_to_200_with_the_body(self) -> None:
+        with StandIn(body=b"default", bodies={"/b": b"other"}) as server:
+            self.assertEqual(server.unlisted_status, 200)
+            self.assertEqual(get(server.url("a")), (200, b"default"))
 
     def test_the_server_is_gone_after_the_block(self) -> None:
         with StandIn() as server:

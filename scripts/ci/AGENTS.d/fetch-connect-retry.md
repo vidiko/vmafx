@@ -5,7 +5,7 @@ paths:
   - scripts/dev/tidy-lane.sh
   - dev/Containerfile
   - docs/development/ci.md
-invariant: Curl/wget retries consume options correctly; retried bodies saved before use; tidy-lane APT retries positive.
+invariant: Curl/wget retries consume options correctly; retried bodies saved before use; tidy-lane APT retries pinned.
 area: gates
 ---
 # Fetch connection retry contract
@@ -31,6 +31,7 @@ area: gates
   checksum/extract/build after successful fetch.
 - ROCm layer exemption: whole pipeline retried `LAYER_ATTEMPTS` times; inner
   retry appends partial bytes.
-- Tidy-lane APT `update`/`install`: `-o Acquire::Retries=N`, literal positive N.
+- Tidy-lane APT `update`/`install`: `-o Acquire::Retries=30` literal; value =
+  `APT_ACQUIRE_RETRIES` from `scripts/ci/test_fail_closed_ci.py` (ADR-3660).
 - Known gaps #3392: `git clone`, APT outside tidy lane; `Known gap (#3392):` fixtures.
 - Test: `scripts/ci/tests/test_fetch_connect_retry.py`; offline source reads only.

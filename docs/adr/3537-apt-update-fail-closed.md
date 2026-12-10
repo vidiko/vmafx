@@ -1,6 +1,7 @@
+<!-- markdownlint-disable MD013 MD025 MD060 -->
 # ADR-3537: Fail closed and retry on APT package index refreshes
 
-- **Status**: Accepted
+- **Status**: Accepted (Superseded-in-part 2026-12-10 by [ADR-3660](3660-apt-retry-window-and-queue-bound.md) for the retry count)
 - **Date**: 2026-11-11
 - **Tags**: ci, build, docker, tooling
 

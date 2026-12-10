@@ -30,7 +30,7 @@ usage() {
 }
 
 write_apt_config() {
-  printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAPT::Keep-Downloaded-Packages "true";\n' |
+  printf 'Acquire::Retries "30";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAPT::Keep-Downloaded-Packages "true";\n' |
     sudo tee /etc/apt/apt.conf.d/80ci-retries >/dev/null
 }
 
@@ -51,7 +51,7 @@ drop_sources() {
 refresh_apt_lists() {
   write_apt_config
   drop_sources
-  sudo apt-get --error-on=any -o Acquire::Retries=3 update
+  sudo apt-get --error-on=any -o Acquire::Retries=30 update
 }
 
 install_list() {

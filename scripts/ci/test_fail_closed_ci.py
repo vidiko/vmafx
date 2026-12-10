@@ -42,6 +42,9 @@ SCRIPT_TIMEOUT_S = 60
 MAX_CI_TEXT_FILES = 1_864
 MAX_CONTINUATION_LINES = 200
 MAX_APT_WORK_ITEMS = 8
+# Every apt index refresh retries a failed file 30 times: 1+2+4+8+16 s, then 30 s each,
+# about 13 minutes against a mirror answering 503 (ADR-3660).
+APT_ACQUIRE_RETRIES = 30
 MAX_YAML_NODES = 16_384
 # File names the dev images copy into their build stage. The snapshot checks
 # take the staging directory from the Dockerfile's own COPY destination.
@@ -56,7 +59,6 @@ APT_UPDATE_LINE = re.compile(
     r"(?:^|[\s;|&()'\"=/`])(?-i:-[A-Za-z]*S)?apt(?:-get)?(?=$|[\s;|&()'\"#\\])[\s\S]*\bupdate\b",
     re.IGNORECASE,
 )
-POSITIVE_INTEGER_RE = re.compile(r"[1-9]\d*")
 ENV_ASSIGNMENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 CONTAINER_EXEC_RUN_RE = re.compile(r"\s*run(?=\s)", re.IGNORECASE)
 CONTAINER_RUN_FLAG_RE = re.compile(r"--[A-Za-z0-9][A-Za-z0-9_-]*(?:=\S*)?\Z")
@@ -80,7 +82,8 @@ SUDO_LONG_ARG_FLAGS = frozenset(
 ENV_SHORT_ARG_FLAGS = frozenset({"-u", "-C", "-a"})
 ENV_LONG_ARG_FLAGS = frozenset({"--unset", "--chdir", "--argv0", "--env0-from"})
 APT_UPDATE_MESSAGE = (
-    "apt-get update must fail on index errors: add --error-on=any -o Acquire::Retries=3 (ADR-3537)"
+    "apt-get update must fail on index errors: add --error-on=any "
+    f"-o Acquire::Retries={APT_ACQUIRE_RETRIES} (ADR-3537, ADR-3660)"
 )
 APT_UNBALANCED_QUOTE_MESSAGE = (
     "apt refresh must sit on one logical line with balanced quotes (ADR-3537)"
@@ -412,7 +415,7 @@ def _args_before_terminator(command: list[str]) -> list[str]:
 
 
 def _is_compliant_refresh_command(command: list[str]) -> bool:
-    """Return True when an apt-get refresh sets --error-on=any, retries > 0, no Error-Mode."""
+    """Return True when an apt-get refresh sets --error-on=any, the pinned retries, no Error-Mode."""
     if posixpath.basename(command[0]) != "apt-get" or "update" not in command[1:]:
         return False
     options = _args_before_terminator(command)
@@ -423,7 +426,7 @@ def _is_compliant_refresh_command(command: list[str]) -> bool:
     if any(key == "apt::update::error-mode" for key, _ in option_pairs):
         return False
     retries = [value for key, value in option_pairs if key == "acquire::retries"]
-    return bool(retries) and POSITIVE_INTEGER_RE.fullmatch(retries[-1]) is not None
+    return bool(retries) and retries[-1] == str(APT_ACQUIRE_RETRIES)
 
 
 def _flag_takes_next_arg(arg: str, short_flags: frozenset[str], long_flags: frozenset[str]) -> bool:
@@ -877,7 +880,7 @@ APT_SNAPSHOT_WRITE = [
 ]
 APT_SNAPSHOT_CHECK = ["grep", "-Eqx", 'APT::Snapshot "[0-9]{8}T[0-9]{6}Z";', APT_SNAPSHOT_FILE]
 APT_CERTIFICATE_BOOTSTRAP = [
-    ["apt-get", "--error-on=any", "-o", "Acquire::Retries=3", "update"],
+    ["apt-get", "--error-on=any", "-o", f"Acquire::Retries={APT_ACQUIRE_RETRIES}", "update"],
     ["apt-get", "install", "-y", "--no-install-recommends", "ca-certificates"],
 ]
 
@@ -1685,29 +1688,29 @@ class AptUpdateFailClosedContract(DisposableRepoTestCase):
             ("scripts/ci/setup.sh", "#!/usr/bin/env bash\n$SUDO apt-get update -qq\n", 2),
             (".github/workflows/ci.yml", "steps:\n  - run: sudo apt-get update\n", 2),
             ("scripts/no-retries.sh", "apt-get update --error-on=any\n", 1),
-            ("scripts/no-error-on.sh", "apt-get -o Acquire::Retries=3 update\n", 1),
+            ("scripts/no-error-on.sh", "apt-get -o Acquire::Retries=30 update\n", 1),
             ("scripts/bare-apt.sh", "apt update\n", 1),
-            ("scripts/bare-apt-flags.sh", "apt --error-on=any -o Acquire::Retries=3 update\n", 1),
+            ("scripts/bare-apt-flags.sh", "apt --error-on=any -o Acquire::Retries=30 update\n", 1),
             ("scripts/mixed-case.sh", "APT-GET UPDATE\n", 1),
             (
                 "scripts/mixed-case-flags.sh",
-                "APT-GET --error-on=any -o Acquire::Retries=3 UPDATE\n",
+                "APT-GET --error-on=any -o Acquire::Retries=30 UPDATE\n",
                 1,
             ),
             ("scripts/comment.sh", "# run apt-get update before installing\n", 1),
             (
                 "scripts/commented-flags.sh",
-                "# apt-get --error-on=any -o Acquire::Retries=3 update\n",
+                "# apt-get --error-on=any -o Acquire::Retries=30 update\n",
                 1,
             ),
             (
                 "scripts/trailing-comment.sh",
-                "apt-get update # --error-on=any -o Acquire::Retries=3\n",
+                "apt-get update # --error-on=any -o Acquire::Retries=30\n",
                 1,
             ),
             (
                 "scripts/bash-c-trailing.sh",
-                "bash -c 'apt-get update' --error-on=any -o Acquire::Retries=3\n",
+                "bash -c 'apt-get update' --error-on=any -o Acquire::Retries=30\n",
                 1,
             ),
             ("scripts/usr-bin.sh", "/usr/bin/apt-get update\n", 1),
@@ -1730,17 +1733,17 @@ class AptUpdateFailClosedContract(DisposableRepoTestCase):
             {
                 "Dockerfile": (
                     "FROM ubuntu:26.04\n"
-                    "RUN apt-get --error-on=any -o Acquire::Retries=3 update \\\n"
+                    "RUN apt-get --error-on=any -o Acquire::Retries=30 update \\\n"
                     "    && apt-get install -y --no-install-recommends curl\n"
-                    "RUN apt-get update --error-on=any -o Acquire::Retries=3 && apt-get install -y git\n"
-                    'RUN ["apt-get", "--error-on=any", "-o", "Acquire::Retries=3", "update"]\n'
+                    "RUN apt-get update --error-on=any -o Acquire::Retries=30 && apt-get install -y git\n"
+                    'RUN ["apt-get", "--error-on=any", "-o", "Acquire::Retries=30", "update"]\n'
                     "RUN --mount=type=cache,target=/var/cache/apt "
-                    '["apt-get", "--error-on=any", "-o", "Acquire::Retries=3", "update"]\n'
+                    '["apt-get", "--error-on=any", "-o", "Acquire::Retries=30", "update"]\n'
                 ),
                 "scripts/ci/setup.sh": (
-                    "$SUDO apt-get -o Acquire::Retries=3 --error-on=any update -qq\n"
-                    "$SUDO apt-get update -qq --error-on=any -o Acquire::Retries=3\n"
-                    "DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get --error-on=any -o Acquire::Retries=3 update -qq\n"
+                    "$SUDO apt-get -o Acquire::Retries=30 --error-on=any update -qq\n"
+                    "$SUDO apt-get update -qq --error-on=any -o Acquire::Retries=30\n"
+                    "DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get --error-on=any -o Acquire::Retries=30 update -qq\n"
                     "apt-get install -y --no-install-recommends ca-certificates\n"
                     "apt-get install -y update-notifier-common\n"
                     "apt-get install -y ./update.sh update+x updates\n"
@@ -1748,7 +1751,7 @@ class AptUpdateFailClosedContract(DisposableRepoTestCase):
                 ".github/workflows/ci.yml": (
                     "steps:\n"
                     "  - run: bash scripts/ci/apt-install-cached.sh refresh\n"
-                    "  - run: docker run --rm ubuntu:26.04 apt-get --error-on=any -o Acquire::Retries=3 update\n"
+                    "  - run: docker run --rm ubuntu:26.04 apt-get --error-on=any -o Acquire::Retries=30 update\n"
                 ),
                 "empty.yaml": "",
                 "docs/guide.md": "apt-get update\n",
@@ -1761,8 +1764,8 @@ class AptUpdateFailClosedContract(DisposableRepoTestCase):
 
     def test_containerfile_exec_run_contract(self) -> None:
         """Evaluate compliant, non-compliant, wrapped and single-argv exec-form `RUN` arrays."""
-        refresh = "apt-get --error-on=any -o Acquire::Retries=3 update"
-        exec_ok = 'RUN ["apt-get", "--error-on=any", "-o", "Acquire::Retries=3", "update"]\n'
+        refresh = "apt-get --error-on=any -o Acquire::Retries=30 update"
+        exec_ok = 'RUN ["apt-get", "--error-on=any", "-o", "Acquire::Retries=30", "update"]\n'
         for container_path in (
             "Dockerfile",
             "Containerfile",
@@ -1772,9 +1775,9 @@ class AptUpdateFailClosedContract(DisposableRepoTestCase):
             with self.subTest(container_path=container_path):
                 self.assertEqual(apt_update_problems(Path(container_path), exec_ok), [])
         for compliant in (
-            'run ["apt-get", "--error-on=any", "-o", "Acquire::Retries=3", "update"]\n',
+            'run ["apt-get", "--error-on=any", "-o", "Acquire::Retries=30", "update"]\n',
             f'RUN ["sh", "-c", "{refresh}"]\n',
-            'RUN ["sudo", "apt-get", "--error-on=any", "-o", "Acquire::Retries=3", "update"]\n',
+            'RUN ["sudo", "apt-get", "--error-on=any", "-o", "Acquire::Retries=30", "update"]\n',
             f'RUN ["env", "-S", "{refresh}"]\n',
         ):
             with self.subTest(compliant=compliant):
@@ -1784,7 +1787,7 @@ class AptUpdateFailClosedContract(DisposableRepoTestCase):
             'RUN ["sh", "-c", "apt-get update"]\n',
             'RUN ["sudo", "apt-get", "update"]\n',
             'RUN ["env", "-S", "apt-get update"]\n',
-            'RUN ["apt-get", "--error-on=any", "-o", "Acquire::Retries=3", "update", '
+            'RUN ["apt-get", "--error-on=any", "-o", "Acquire::Retries=30", "update", '
             '"&&", "-o", "Acquire::Retries=0"]\n',
         ):
             with self.subTest(non_compliant=non_compliant):
@@ -1795,7 +1798,7 @@ class AptUpdateFailClosedContract(DisposableRepoTestCase):
 
     def test_containerfile_exec_run_boundaries_and_yaml(self) -> None:
         """Accept `--flag` prefixes, fall back on invalid JSON, and leave YAML unchanged."""
-        exec_args = '["apt-get", "--error-on=any", "-o", "Acquire::Retries=3", "update"]'
+        exec_args = '["apt-get", "--error-on=any", "-o", "Acquire::Retries=30", "update"]'
         for compliant in (
             f"RUN --mount=type=cache,target=/var/cache/apt {exec_args}\n",
             f"RUN --mount=type=cache,target=/var/cache/apt --network=default {exec_args}\n",
@@ -1831,11 +1834,11 @@ class AptUpdateFailClosedContract(DisposableRepoTestCase):
     def test_boundary_two_updates_on_one_line(self) -> None:
         """Reject a line holding two update calls unless both carry fail-closed flags."""
         for text in (
-            "apt-get update && apt-get --error-on=any -o Acquire::Retries=3 update\n",
-            "apt-get --error-on=any -o Acquire::Retries=3 update && apt-get update\n",
-            "apt-get --error-on=any -o Acquire::Retries=3 update; apt update\n",
-            "apt-get --error-on=any -o Acquire::Retries=3 update || apt-get update\n",
-            "(apt-get --error-on=any -o Acquire::Retries=3 update) & (apt-get update)\n",
+            "apt-get update && apt-get --error-on=any -o Acquire::Retries=30 update\n",
+            "apt-get --error-on=any -o Acquire::Retries=30 update && apt-get update\n",
+            "apt-get --error-on=any -o Acquire::Retries=30 update; apt update\n",
+            "apt-get --error-on=any -o Acquire::Retries=30 update || apt-get update\n",
+            "(apt-get --error-on=any -o Acquire::Retries=30 update) & (apt-get update)\n",
         ):
             with self.subTest(text=text):
                 self.track({"boundary.sh": text})
@@ -1844,8 +1847,8 @@ class AptUpdateFailClosedContract(DisposableRepoTestCase):
                     [f"boundary.sh:1: {APT_UPDATE_MESSAGE}"],
                 )
         both_compliant = (
-            "apt-get --error-on=any -o Acquire::Retries=3 update "
-            "&& apt-get update --error-on=any -o Acquire::Retries=3\n"
+            "apt-get --error-on=any -o Acquire::Retries=30 update "
+            "&& apt-get update --error-on=any -o Acquire::Retries=30\n"
         )
         self.track({"boundary.sh": both_compliant})
         self.assertEqual(apt_update_contract_problems(self.root), [])
@@ -1861,7 +1864,7 @@ class AptUpdateFailClosedContract(DisposableRepoTestCase):
             "#!/usr/bin/env bash\n"
             "apt-get \\\n"
             "  --error-on=any \\\n"
-            "  -o Acquire::Retries=3 \\\n"
+            "  -o Acquire::Retries=30 \\\n"
             "  update\n"
         )
         self.track({"split.sh": compliant_split})
@@ -1877,28 +1880,33 @@ class AptUpdateFailClosedContract(DisposableRepoTestCase):
         )
 
     def test_effective_acquire_retries_and_option_spellings(self) -> None:
-        """Require positive final Acquire::Retries and forbid APT::Update::Error-Mode overrides."""
+        """Require the pinned final Acquire::Retries and forbid APT::Update::Error-Mode overrides."""
         for compliant in (
-            "apt-get --error-on=any -o Acquire::Retries=0 -o Acquire::Retries=3 update\n",
-            "apt-get --error-on=any -oAcquire::Retries=3 update\n",
-            "apt-get --error-on=any --option Acquire::Retries=3 update\n",
-            "apt-get --error-on=any --option=Acquire::Retries=3 update\n",
+            "apt-get --error-on=any -o Acquire::Retries=0 -o Acquire::Retries=30 update\n",
+            "apt-get --error-on=any -o Acquire::Retries=3 -o Acquire::Retries=30 update\n",
+            "apt-get --error-on=any -oAcquire::Retries=30 update\n",
+            "apt-get --error-on=any --option Acquire::Retries=30 update\n",
+            "apt-get --error-on=any --option=Acquire::Retries=30 update\n",
         ):
             with self.subTest(compliant=compliant):
                 self.assertEqual(apt_update_problems(Path("s.sh"), compliant), [])
         for non_compliant in (
-            "apt-get --error-on=any -o Acquire::Retries=3 -o Acquire::Retries=0 update\n",
-            "apt-get --error-on=any -o Acquire::Retries=3 --option=Acquire::Retries=0 update\n",
-            "apt-get --error-on=any -o Acquire::Retries=3 -o acquire::retries=0 update\n",
+            "apt-get --error-on=any -o Acquire::Retries=3 update\n",
+            "apt-get --error-on=any -o Acquire::Retries=31 update\n",
+            "apt-get --error-on=any -o Acquire::Retries=030 update\n",
+            "apt-get --error-on=any -o Acquire::Retries=30 -o Acquire::Retries=3 update\n",
+            "apt-get --error-on=any -o Acquire::Retries=30 -o Acquire::Retries=0 update\n",
+            "apt-get --error-on=any -o Acquire::Retries=30 --option=Acquire::Retries=0 update\n",
+            "apt-get --error-on=any -o Acquire::Retries=30 -o acquire::retries=0 update\n",
             "apt-get --error-on=any -o Acquire::Retries= update\n",
             "apt-get --error-on=any -o Acquire::Retries update\n",
-            "apt-get update -- --error-on=any -o Acquire::Retries=3\n",
-            "apt-get --error-on=any -o Acquire::Retries=3 -o APT::Update::Error-Mode=persistent update\n",
-            "apt-get --error-on=any -o Acquire::Retries=3 -oAPT::Update::Error-Mode=any update\n",
-            "apt-get --error-on=any -o Acquire::Retries=3 --option APT::Update::Error-Mode=persistent update\n",
-            "apt-get --error-on=any -o Acquire::Retries=3 --option=apt::update::error-mode=persistent update\n",
-            "apt-get -o APT::Update::Error-Mode=persistent --error-on=any -o Acquire::Retries=3 update\n",
-            "apt-get --error-on=any -o Acquire::Retries=3 --error-on=persistent update\n",
+            "apt-get update -- --error-on=any -o Acquire::Retries=30\n",
+            "apt-get --error-on=any -o Acquire::Retries=30 -o APT::Update::Error-Mode=persistent update\n",
+            "apt-get --error-on=any -o Acquire::Retries=30 -oAPT::Update::Error-Mode=any update\n",
+            "apt-get --error-on=any -o Acquire::Retries=30 --option APT::Update::Error-Mode=persistent update\n",
+            "apt-get --error-on=any -o Acquire::Retries=30 --option=apt::update::error-mode=persistent update\n",
+            "apt-get -o APT::Update::Error-Mode=persistent --error-on=any -o Acquire::Retries=30 update\n",
+            "apt-get --error-on=any -o Acquire::Retries=30 --error-on=persistent update\n",
         ):
             with self.subTest(non_compliant=non_compliant):
                 self.assertEqual(
@@ -1908,7 +1916,7 @@ class AptUpdateFailClosedContract(DisposableRepoTestCase):
 
     def test_nested_shell_work_list_and_unbalanced_quotes(self) -> None:
         """Inspect nested sh/bash -c command strings up to 8 work items and reject bad quotes."""
-        nested = "apt-get --error-on=any -o Acquire::Retries=3 update"
+        nested = "apt-get --error-on=any -o Acquire::Retries=30 update"
         for _ in range(MAX_APT_WORK_ITEMS - 1):
             nested = f"sh -c {shlex.quote(nested)}"
         self.assertEqual(apt_update_problems(Path("s.sh"), nested + "\n"), [])
@@ -1918,7 +1926,7 @@ class AptUpdateFailClosedContract(DisposableRepoTestCase):
             [f"s.sh:1: {APT_NESTING_MESSAGE}"],
         )
         for unbalanced in (
-            "bash -c 'apt-get --error-on=any -o Acquire::Retries=3 update\n",
+            "bash -c 'apt-get --error-on=any -o Acquire::Retries=30 update\n",
             'bash -c "apt-get \'update"\n',
         ):
             with self.subTest(unbalanced=unbalanced):
@@ -1930,7 +1938,7 @@ class AptUpdateFailClosedContract(DisposableRepoTestCase):
 
     def test_hosted_runner_sudo_refresh_contract(self) -> None:
         """Require hosted workflow and action refreshes to use apt-install-cached.sh."""
-        refresh = "apt-get --error-on=any -o Acquire::Retries=3 update"
+        refresh = "apt-get --error-on=any -o Acquire::Retries=30 update"
         for hosted_path in (
             ".github/workflows/build.yml",
             ".github/workflows/extra.yaml",
@@ -1979,7 +1987,7 @@ class AptUpdateFailClosedContract(DisposableRepoTestCase):
     def test_hosted_yaml_folded_run_contract(self) -> None:
         """Require hosted multi-line `run` refreshes to use literal `|` blocks."""
         workflow = Path(".github/workflows/ci.yml")
-        refresh = "apt-get --error-on=any -o Acquire::Retries=3 update"
+        refresh = "apt-get --error-on=any -o Acquire::Retries=30 update"
         for refused in (
             "steps:\n  - run: >-\n      sudo apt-get\n      update\n",
             "steps:\n  - run: >\n      sudo apt-get\n      update\n",
@@ -2017,7 +2025,7 @@ class AptUpdateFailClosedContract(DisposableRepoTestCase):
         """Expand `env` split-string flags before apt detection and hosted sudo inheritance."""
         workflow = Path(".github/workflows/ci.yml")
         script = Path("s.sh")
-        refresh = "apt-get --error-on=any -o Acquire::Retries=3 update"
+        refresh = "apt-get --error-on=any -o Acquire::Retries=30 update"
         self.assertEqual(
             apt_update_problems(workflow, "run: sudo env -S 'bash -c \"apt-get update\"'\n"),
             [f".github/workflows/ci.yml:1: {APT_UPDATE_MESSAGE}"],
@@ -2060,7 +2068,7 @@ class AptUpdateFailClosedContract(DisposableRepoTestCase):
     def test_env_split_string_quotes_and_bounds(self) -> None:
         """Report unbalanced quotes inside `env -S` strings and cap chained `-S` passes."""
         script = Path("s.sh")
-        refresh = "apt-get --error-on=any -o Acquire::Retries=3 update"
+        refresh = "apt-get --error-on=any -o Acquire::Retries=30 update"
         for unbalanced in ("env -S 'apt-get update\n", "env -S 'apt-get \"update'\n"):
             with self.subTest(unbalanced=unbalanced):
                 self.assertEqual(
@@ -2580,7 +2588,7 @@ class InstallStepContract(unittest.TestCase):
             "apt-cache": '[[ $2 != "$FAKE_MISSING" ]] || exit 100\nexit "$FAKE_APT_CACHE"\n',
             "wget": '[[ -z $FAKE_SIGNAL ]] || kill -s "$FAKE_SIGNAL" "$PPID"\n'
             'printf "%s" "$FAKE_PAYLOAD" > "$2"\nexit "$FAKE_WGET"\n',
-            "bash": "apt-get --error-on=any -o Acquire::Retries=3 update -q\n",
+            "bash": "apt-get --error-on=any -o Acquire::Retries=30 update -q\n",
             "sudo": 'exec "$@"\n',
             "rm": f'exec {shlex.quote(shutil.which("rm") or "/bin/rm")} "$@"\n',
             "sha256sum": f'exec {shlex.quote(checksum)} "$@"\n',
@@ -2699,7 +2707,7 @@ class InstallStepContract(unittest.TestCase):
                     )
                     self.assertEqual(status, 0, output)
                     self.assertTrue(any(call.startswith("rm -f ") for call in calls))
-                    self.assertIn("apt-get --error-on=any -o Acquire::Retries=3 update -q", calls)
+                    self.assertIn("apt-get --error-on=any -o Acquire::Retries=30 update -q", calls)
 
     def test_distribution_archive_needs_no_llvm_org(self) -> None:
         """Check archive success, a five-package install request and no logged wget call."""
@@ -2810,7 +2818,7 @@ class InstallStepContract(unittest.TestCase):
             with self.subTest(apt_update=apt_update):
                 status, output, calls = self.run_installer(script, apt_update=apt_update)
                 self.assertEqual(status, apt_update, output)
-                self.assertIn("apt-get --error-on=any -o Acquire::Retries=3 update -q", calls)
+                self.assertIn("apt-get --error-on=any -o Acquire::Retries=30 update -q", calls)
                 package_calls = [
                     call
                     for call in calls
@@ -2847,7 +2855,7 @@ class InstallStepContract(unittest.TestCase):
     def test_refresh_check_rejects_a_fallback_on_refresh_failure(self) -> None:
         """Reject masking a refresh failure or routing it to fallback."""
         script = self.installer()
-        refresh = "  apt-get --error-on=any -o Acquire::Retries=3 update -q"
+        refresh = "  apt-get --error-on=any -o Acquire::Retries=30 update -q"
         available = "  archive_available=1\n"
         for mutation, anchor, replacement in (
             ("fail-open", f"{refresh}\n", f"{refresh} || true\n"),

@@ -18,6 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 
+from scripts.ci.test_fail_closed_ci import APT_ACQUIRE_RETRIES  # noqa: E402
 from scripts.lib.safe_subprocess import run as run_command  # noqa: E402
 
 # Curl/wget fetches + tidy-lane APT only; git clone/other APT gap: #3392.
@@ -193,6 +194,7 @@ WGET_OPTIONS = (
     ("spider", None, False, True),
 )
 APT_RETRY_PATHS = ("scripts/dev/tidy-lane.sh",)
+APT_RETRY_MESSAGE = f"apt-get needs -o Acquire::Retries={APT_ACQUIRE_RETRIES} (ADR-3660)"
 # GNU Wget --tries counts total attempts, so one attempt never retries.
 WGET_MIN_TRIES = 2
 
@@ -421,7 +423,7 @@ def matching_exemptions(
 
 
 def apt_errors(path: str, text: str) -> list[str]:
-    """Require positive literal APT retry counts in the declared tidy lane only."""
+    """Require the pinned literal APT retry count in the declared tidy lane only."""
     errors: list[str] = []
     if path not in APT_RETRY_PATHS:
         return errors
@@ -429,19 +431,19 @@ def apt_errors(path: str, text: str) -> list[str]:
         command_text = strip_comment(command)
         for match in re.finditer(r"(?<![\w.-])apt-get\s+", command_text):
             args = command_args(command_text[match.end() :])
-            if {"update", "install"} & set(args) and not apt_positive_retries(args):
-                errors.append(f"{path}:{line}: apt-get needs -o Acquire::Retries=N with N positive")
+            if {"update", "install"} & set(args) and not apt_pinned_retries(args):
+                errors.append(f"{path}:{line}: {APT_RETRY_MESSAGE}")
     return errors
 
 
-def apt_positive_retries(args: list[str]) -> bool:
-    """Validate the final explicit APT retry setting against positive literal integers."""
+def apt_pinned_retries(args: list[str]) -> bool:
+    """Validate the final explicit APT retry setting against the pinned literal count."""
     retries = [
         args[index + 1]
         for index, arg in enumerate(args[:-1])
         if arg == "-o" and args[index + 1].startswith("Acquire::Retries=")
     ]
-    return bool(retries and re.fullmatch(r"Acquire::Retries=[1-9][0-9]*", retries[-1]))
+    return bool(retries) and retries[-1] == f"Acquire::Retries={APT_ACQUIRE_RETRIES}"
 
 
 def stage_fetches(text: str, stage: str) -> tuple[bool, list[tuple[int, ParsedFetch]]]:
@@ -832,27 +834,30 @@ class FetchConnectRetryTests(unittest.TestCase):
         self.assertEqual(strip_comment("echo ok;# end"), "echo ok;")
 
     def test_apt_retries(self) -> None:
-        """Require positive literal retry settings for tidy-lane update and install."""
+        """Require the pinned literal retry setting for tidy-lane update and install."""
         path = "scripts/dev/tidy-lane.sh"
         for verb in ("update", "install -y package"):
             self.assertEqual(
-                audit_sources([(path, f"apt-get -o Acquire::Retries=3 {verb}")], ()), []
+                audit_sources([(path, f"apt-get -o Acquire::Retries=30 {verb}")], ()), []
             )
             for setting in (
                 "",
                 "-o Acquire::Retries=0",
+                "-o Acquire::Retries=3",
+                "-o Acquire::Retries=31",
                 "-o Acquire::Retries=x",
-                "-o Acquire::Retries=3 -o Acquire::Retries=0",
+                "-o Acquire::Retries=30 -o Acquire::Retries=0",
+                "-o Acquire::Retries=30 -o Acquire::Retries=3",
             ):
                 with self.subTest(verb=verb, setting=setting):
                     self.assertEqual(
                         audit_sources([(path, f"apt-get {setting} {verb}")], ()),
-                        [f"{path}:1: apt-get needs -o Acquire::Retries=N with N positive"],
+                        [f"{path}:1: {APT_RETRY_MESSAGE}"],
                     )
         self.assertEqual(audit_sources([(path, "apt-get --version")], ()), [])
         self.assertEqual(
             audit_sources([(path, "echo ready && apt-get update")], ()),
-            [f"{path}:1: apt-get needs -o Acquire::Retries=N with N positive"],
+            [f"{path}:1: {APT_RETRY_MESSAGE}"],
         )
         self.assertEqual(audit_sources([(path, "# apt-get update")], ()), [])
 
