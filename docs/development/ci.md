@@ -1418,8 +1418,27 @@ recipe retries connection failures:
   least 2 because Wget counts total attempts, including the first.
 - **APT in `scripts/dev/tidy-lane.sh`:** `-o Acquire::Retries=30` on every
   `update` and `install` command; `APT_ACQUIRE_RETRIES` in
-  `scripts/ci/test_fail_closed_ci.py` pins the value
+  `scripts/ci/check_job_timeout_budget.py` pins the value
   ([ADR-3660](../adr/3660-apt-retry-window-and-queue-bound.md)).
+
+The [shared APT refresh helper](../../scripts/ci/apt-install-cached.sh) lists
+the main sources file and the `.list` and `.sources` files in
+`/etc/apt/sources.list.d` before filtering the directory by URI host. It keeps
+files whose URIs all point to Ubuntu archives or CI dependencies, and files
+without URIs. Only `http` and `https` URIs pass. GitHub-hosted images name a
+local mirror list in `ubuntu.sources` (`mirror+file:/etc/apt/apt-mirrors.txt`);
+the helper prints that list and keeps the file only when every URI in it
+passes. It removes remote mirror lists, which it cannot read before the
+refresh. It writes the
+30-retry configuration used by subsequent installs in the job and refreshes
+with `--error-on=any`. Both LLVM installer modes use this helper.
+
+If a successful update leaves no Ubuntu origin in `apt-cache policy`, the
+helper lists sources again, waits up to 60 seconds for cloud-init if installed,
+logs its exit status, and retries the refresh once. If Ubuntu is still
+missing, it prints the final source listing and reports “no Ubuntu package
+index after refresh and one retry” with exit 69. The runner image remains
+responsible for providing Ubuntu sources.
 
 Capped workflow steps that fetch APT packages or indexes need at least 19
 minutes to cover the retry delays and allow five minutes for the install. The

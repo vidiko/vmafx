@@ -18,7 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 
-from scripts.ci.test_fail_closed_ci import APT_ACQUIRE_RETRIES  # noqa: E402
+from scripts.ci.check_job_timeout_budget import APT_ACQUIRE_RETRIES  # noqa: E402
 from scripts.lib.safe_subprocess import run as run_command  # noqa: E402
 
 # Curl/wget fetches + tidy-lane APT only; git clone/other APT gap: #3392.

@@ -46,10 +46,12 @@ import yaml  # type: ignore[import-untyped]  # no PyYAML stubs in the hook envir
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from scripts.ci.test_fail_closed_ci import APT_ACQUIRE_RETRIES  # noqa: E402
+from scripts.lib.shell_lines import join_continuation_lines  # noqa: E402
 
 WORKFLOW_DIR = ROOT / ".github" / "workflows"
 GITHUB_DEFAULT_JOB_MINUTES = 360
+# ADR-3537 and ADR-3660 pin 30 retries, about 13 minutes of per-file backoff.
+APT_ACQUIRE_RETRIES = 30
 APT_RETRY_DELAY_CAP_SECONDS = 30
 APT_RETRY_WINDOW_SECONDS = sum(
     min(2**n, APT_RETRY_DELAY_CAP_SECONDS) for n in range(APT_ACQUIRE_RETRIES)
@@ -91,8 +93,9 @@ def runs_apt_install(step: dict[str, Any]) -> bool:
 def fetches_apt(step: dict[str, Any]) -> bool:
     """Return whether the run text names an APT fetch command or allow-listed helper."""
     run = step.get("run")
-    return isinstance(run, str) and bool(
-        APT_FETCH_COMMAND.search(run) or APT_FETCH_HELPER.search(run)
+    return isinstance(run, str) and any(
+        APT_FETCH_COMMAND.search(line) or APT_FETCH_HELPER.search(line)
+        for line in join_continuation_lines(run)
     )
 
 

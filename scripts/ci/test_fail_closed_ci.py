@@ -32,6 +32,7 @@ sys.path.insert(0, str(ROOT))
 
 # Hook runs keep the staged index for this checkout; fixtures drop caller GIT_* (issue #3324).
 from scripts.ci.check_agent_copyright_rule import git_environment  # noqa: E402
+from scripts.ci.check_job_timeout_budget import APT_ACQUIRE_RETRIES  # noqa: E402
 from scripts.lib.renovate_regex import to_python  # noqa: E402
 from scripts.lib.safe_subprocess import CommandFailed, TextCommandResult  # noqa: E402
 from scripts.lib.safe_subprocess import run as run_command  # noqa: E402
@@ -42,9 +43,6 @@ SCRIPT_TIMEOUT_S = 60
 MAX_CI_TEXT_FILES = 1_864
 MAX_CONTINUATION_LINES = 200
 MAX_APT_WORK_ITEMS = 8
-# Every apt index refresh retries a failed file 30 times: 1+2+4+8+16 s, then 30 s each,
-# about 13 minutes against a mirror answering 503 (ADR-3660).
-APT_ACQUIRE_RETRIES = 30
 MAX_YAML_NODES = 16_384
 # File names the dev images copy into their build stage. The snapshot checks
 # take the staging directory from the Dockerfile's own COPY destination.
@@ -881,7 +879,15 @@ APT_SNAPSHOT_WRITE = [
 APT_SNAPSHOT_CHECK = ["grep", "-Eqx", 'APT::Snapshot "[0-9]{8}T[0-9]{6}Z";', APT_SNAPSHOT_FILE]
 APT_CERTIFICATE_BOOTSTRAP = [
     ["apt-get", "--error-on=any", "-o", f"Acquire::Retries={APT_ACQUIRE_RETRIES}", "update"],
-    ["apt-get", "install", "-y", "--no-install-recommends", "ca-certificates"],
+    [
+        "apt-get",
+        "-o",
+        f"Acquire::Retries={APT_ACQUIRE_RETRIES}",
+        "install",
+        "-y",
+        "--no-install-recommends",
+        "ca-certificates",
+    ],
 ]
 
 
@@ -1472,8 +1478,7 @@ class UbuntuAptSnapshotContract(unittest.TestCase):
                 self.assertTrue(ubuntu_apt_snapshot_problems(planted))
         repeated = self.image().replace(
             "&& . /tmp/build-config.env",
-            "&& apt-get install -y --no-install-recommends ca-certificates "
-            "&& . /tmp/build-config.env",
+            f"&& {' '.join(APT_CERTIFICATE_BOOTSTRAP[1])} && . /tmp/build-config.env",
         )
         self.assertTrue(ubuntu_apt_snapshot_problems(repeated))
         self.assertEqual(ubuntu_apt_snapshot_problems(self.image()), [])
@@ -2515,6 +2520,7 @@ class InstallStepContract(unittest.TestCase):
 
     RETRY_FLAGS = ("--tries=5", "--retry-connrefused", "--waitretry=5", "--timeout=30")
     ARCHIVE_INSTALL_CALL = "apt-get install -y -q clang-22 lldb-22 lld-22 clangd-22 clang-tidy-22"
+    REFRESH_CALL = "apt-get --error-on=any -o Acquire::Retries=30 update"
 
     def installer_commands(self, workflow: str) -> list[list[str]]:
         """Return tokenized shared LLVM installer calls from workflow run steps."""
@@ -2573,7 +2579,7 @@ class InstallStepContract(unittest.TestCase):
         """Write the installer tool stubs and return the path to their call log."""
         calls = stubs / "calls"
         check_sources = (
-            'for file in "$APT_SOURCES_DIR"/*microsoft* "$APT_SOURCES_DIR"/*azure*; do\n'
+            'for file in "$APT_SOURCES_DIR"/{microsoft-prod.list,azure-cli.sources}; do\n'
             '  if [[ -e $file ]]; then echo "refusing refresh: Microsoft/Azure sources remain" >&2; exit 91; fi\n'
             "done\n"
             "[[ -f $APT_SOURCES_DIR/oneAPI.list && -f $APT_SOURCES_DIR/ubuntu.sources ]] || exit 92\n"
@@ -2585,11 +2591,15 @@ class InstallStepContract(unittest.TestCase):
             + "fi\n"
             + "if [[ $1 == install && ! -e $STUBS/archive-attempt ]]; then\n"
             '  : > "$STUBS/archive-attempt"\n  exit "$FAKE_ARCHIVE_INSTALL"\nfi\n',
-            "apt-cache": '[[ $2 != "$FAKE_MISSING" ]] || exit 100\nexit "$FAKE_APT_CACHE"\n',
+            "apt-cache": "if [[ $1 == policy ]]; then\n"
+            '  if [[ $FAKE_UBUNTU_INDEX == 1 ]]; then echo "     release o=Ubuntu,a=resolute"; fi\n'
+            "  exit 0\nfi\n"
+            '[[ $2 != "$FAKE_MISSING" ]] || exit 100\nexit "$FAKE_APT_CACHE"\n',
             "wget": '[[ -z $FAKE_SIGNAL ]] || kill -s "$FAKE_SIGNAL" "$PPID"\n'
             'printf "%s" "$FAKE_PAYLOAD" > "$2"\nexit "$FAKE_WGET"\n',
             "bash": "apt-get --error-on=any -o Acquire::Retries=30 update -q\n",
             "sudo": 'exec "$@"\n',
+            "tee": 'while IFS= read -r line; do printf "%s\\n" "$line"; done\n',
             "rm": f'exec {shlex.quote(shutil.which("rm") or "/bin/rm")} "$@"\n',
             "sha256sum": f'exec {shlex.quote(checksum)} "$@"\n',
         }
@@ -2602,7 +2612,8 @@ class InstallStepContract(unittest.TestCase):
             stub.chmod(0o755)
         (stubs / "mktemp").write_text(f'#!{bash}\necho "$STUBS/installer"\n', encoding="utf-8")
         (stubs / "mktemp").chmod(0o755)
-        (stubs / "dirname").symlink_to(shutil.which("dirname") or "/usr/bin/dirname")
+        for tool in ("awk", "dirname", "grep"):
+            (stubs / tool).symlink_to(shutil.which(tool) or f"/usr/bin/{tool}")
         shutil.copy(ROOT / "scripts/ci/apt-install-cached.sh", stubs)
         return calls
 
@@ -2610,12 +2621,40 @@ class InstallStepContract(unittest.TestCase):
         """Create the controlled APT source files."""
         sources = stubs / "sources"
         sources.mkdir()
-        for name in ("oneAPI.list", "ubuntu.sources"):
-            (sources / name).touch()
+        (sources / "oneAPI.list").write_text(
+            "deb https://apt.repos.intel.com/oneapi all main\n", encoding="utf-8"
+        )
+        (sources / "ubuntu.sources").write_text(
+            "URIs: http://azure.archive.ubuntu.com/ubuntu/\n", encoding="utf-8"
+        )
         if source_files:
-            for name in ("microsoft-prod.list", "azure-cli.sources"):
-                (sources / name).touch()
+            (sources / "microsoft-prod.list").write_text(
+                "deb https://packages.microsoft.com/ubuntu/24.04/prod noble main\n",
+                encoding="utf-8",
+            )
+            (sources / "azure-cli.sources").write_text(
+                "URIs: https://packages.microsoft.com/repos/azure-cli/\n", encoding="utf-8"
+            )
         return sources
+
+    @staticmethod
+    def pin_stub_digest(script: str, payload: str) -> str:
+        """Substitute only the reviewed digest, never the verification command."""
+        return re.sub(
+            r"(?m)^LLVM_INSTALLER_SHA256=[0-9a-f]{64}$",
+            "LLVM_INSTALLER_SHA256=" + hashlib.sha256(payload.encode()).hexdigest(),
+            script,
+        )
+
+    @staticmethod
+    def recorded_calls(calls: Path, directory: str) -> list[str]:
+        """Read the stub call log with the temporary directory shown as <stubs>."""
+        if not calls.exists():
+            return []
+        return [
+            line.replace(directory, "<stubs>")
+            for line in calls.read_text(encoding="utf-8").splitlines()
+        ]
 
     def run_installer(
         self,
@@ -2630,6 +2669,7 @@ class InstallStepContract(unittest.TestCase):
         fake_signal: str = "",
         source_files: bool = True,
         apt_update: int = 0,
+        ubuntu_index: bool = True,
     ) -> tuple[int, str, list[str]]:
         """Execute only controlled stub tools and the real checksum utility."""
         bash = shutil.which("bash")
@@ -2637,12 +2677,7 @@ class InstallStepContract(unittest.TestCase):
         if bash is None or checksum is None:
             self.skipTest("bash and sha256sum required for the Ubuntu installer")
         payload = "stub installer\n"
-        # Substitute only the reviewed digest, never the verification command.
-        script = re.sub(
-            r"(?m)^LLVM_INSTALLER_SHA256=[0-9a-f]{64}$",
-            "LLVM_INSTALLER_SHA256=" + hashlib.sha256(payload.encode()).hexdigest(),
-            script,
-        )
+        script = self.pin_stub_digest(script, payload)
         with tempfile.TemporaryDirectory() as directory:
             stubs = Path(directory)
             calls = self.write_installer_stubs(stubs, bash, checksum)
@@ -2661,6 +2696,7 @@ class InstallStepContract(unittest.TestCase):
                         "CALLS": str(calls),
                         "STUBS": directory,
                         "APT_SOURCES_DIR": str(sources),
+                        "APT_SOURCES_LIST": str(stubs / "sources.list"),
                         "FAKE_APT_UPDATE": str(apt_update),
                         "FAKE_APT_CACHE": str(apt_cache),
                         "FAKE_WGET": str(wget),
@@ -2668,14 +2704,14 @@ class InstallStepContract(unittest.TestCase):
                         "FAKE_ARCHIVE_INSTALL": str(archive_install),
                         "FAKE_PAYLOAD": "corrupt\n" if corrupt else payload,
                         "FAKE_SIGNAL": fake_signal,
+                        "FAKE_UBUNTU_INDEX": str(int(ubuntu_index)),
                     },
                     capture_output=True,
                     text=True,
                     check=False,
                     timeout=10,
                 )
-            recorded = calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
-            recorded = [line.replace(directory, "<stubs>") for line in recorded]
+            recorded = self.recorded_calls(calls, directory)
         return result.returncode, result.stdout + result.stderr, recorded
 
     def installer(self) -> str:
@@ -2706,8 +2742,26 @@ class InstallStepContract(unittest.TestCase):
                         self.installer(), source=source, source_files=source_files
                     )
                     self.assertEqual(status, 0, output)
-                    self.assertTrue(any(call.startswith("rm -f ") for call in calls))
-                    self.assertIn("apt-get --error-on=any -o Acquire::Retries=30 update -q", calls)
+                    drops = [call for call in calls if call.startswith("rm -f -- <stubs>/sources/")]
+                    self.assertEqual(len(drops), 2 if source_files else 0)
+                    self.assertLess(calls.index(self.REFRESH_CALL), calls.index("apt-cache policy"))
+
+    def test_missing_ubuntu_index_stops_both_installer_modes(self) -> None:
+        """Stop after the Ubuntu refresh retry and before any install or fallback lookup."""
+        for source in ("--source=archive-first", "--source=apt.llvm.org"):
+            with self.subTest(source=source):
+                status, output, calls = self.run_installer(
+                    self.installer(), source=source, source_files=False, ubuntu_index=False
+                )
+                self.assertEqual(status, 69, (output, calls))
+                self.assertIn("apt-install-cached: no Ubuntu package index after refresh", output)
+                self.assertEqual(calls.count(self.REFRESH_CALL), 2)
+                self.assertFalse(
+                    any(
+                        call.startswith(("apt-cache show", "apt-get install", "wget"))
+                        for call in calls
+                    )
+                )
 
     def test_distribution_archive_needs_no_llvm_org(self) -> None:
         """Check archive success, a five-package install request and no logged wget call."""
@@ -2818,7 +2872,7 @@ class InstallStepContract(unittest.TestCase):
             with self.subTest(apt_update=apt_update):
                 status, output, calls = self.run_installer(script, apt_update=apt_update)
                 self.assertEqual(status, apt_update, output)
-                self.assertIn("apt-get --error-on=any -o Acquire::Retries=30 update -q", calls)
+                self.assertIn(self.REFRESH_CALL, calls)
                 package_calls = [
                     call
                     for call in calls
@@ -2855,15 +2909,14 @@ class InstallStepContract(unittest.TestCase):
     def test_refresh_check_rejects_a_fallback_on_refresh_failure(self) -> None:
         """Reject masking a refresh failure or routing it to fallback."""
         script = self.installer()
-        refresh = "  apt-get --error-on=any -o Acquire::Retries=30 update -q"
-        available = "  archive_available=1\n"
+        refresh = '"$BASH" "$(dirname "${BASH_SOURCE[0]}")/apt-install-cached.sh" refresh'
         for mutation, anchor, replacement in (
             ("fail-open", f"{refresh}\n", f"{refresh} || true\n"),
             ("mask-interrupt", f"{refresh}\n", f"{refresh} || [[ $? -eq 143 ]]\n"),
             (
                 "fallback-on-refresh-failure",
-                f"{refresh}\n{available}",
-                f"{available}{refresh} || archive_available=0\n",
+                f"{refresh}\n",
+                f"{refresh} || source_mode=--source=apt.llvm.org\n",
             ),
         ):
             with self.subTest(mutation=mutation):
@@ -2943,7 +2996,8 @@ class InstallStepContract(unittest.TestCase):
         """Require explicit fallback without lookup, or exit 2 with an empty log for unknowns."""
         status, _, calls = self.run_installer(self.installer(), source="--source=apt.llvm.org")
         self.assertEqual(status, 0)
-        self.assertFalse([call for call in calls if call.startswith("apt-cache")])
+        self.assertIn("apt-cache policy", calls)
+        self.assertFalse([call for call in calls if call.startswith("apt-cache show")])
         self.assertIn("bash <stubs>/installer 22", calls)
         status, _, calls = self.run_installer(self.installer(), source="--source=unknown")
         self.assertEqual((status, calls), (2, []))

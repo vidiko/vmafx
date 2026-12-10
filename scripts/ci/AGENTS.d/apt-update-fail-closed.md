@@ -40,13 +40,21 @@ requires lowercase `apt-get`, `--error-on=any`, and last `Acquire::Retries`
 exactly `APT_ACQUIRE_RETRIES` (30, ADR-3660); non-regular tracked paths and
 workflow or action `sudo apt-get ... update` calls fail closed. Comment
 mentions of `apt-get ... update` fail closed too; reword comments to
-`apt index refresh`. Subcommand
-`scripts/ci/apt-install-cached.sh refresh` writes `80ci-retries`, deletes runner
-`*microsoft*` and `*azure*` source lists, and runs `sudo apt-get --error-on=any
--o Acquire::Retries=30 update`.
-`install-llvm.sh` calls the shared `drop-sources` subcommand before archive
-refresh or `llvm.sh`; root runs removal directly. `APT_SOURCES_DIR` overrides
-the sources directory for isolated tests.
+`apt index refresh`. `apt-install-cached.sh refresh` lists APT files and
+non-comment source fields before filtering. Keep each `.list` / `.sources`
+file with only allow-listed `http`/`https` URI hosts, or no URI. `mirror+file:`
+URI (hosted-runner `ubuntu.sources`): read the local list, print entries, keep
+only if it exists and every entry passes; remote mirror lists drop. Log removed
+files and their URIs. Leave the main sources file alone. Write `80ci-retries`;
+use sudo only when non-root.
+`APT_SOURCES_DIR` / `APT_SOURCES_LIST` override fixture paths. Both LLVM source
+modes call shared `refresh`. [ADR-3660](../../../docs/adr/3660-apt-retry-window-and-queue-bound.md).
+
+Successful update -> require `apt-cache policy` release with `o=Ubuntu`.
+Missing origin -> list sources, wait up to 60 s for cloud-init if available,
+log its status, filter and update once more. Still missing -> list sources,
+exit 69 and name the missing Ubuntu package index. Source provisioning stays
+with the runner image.
 
 Archive refresh failure -> exit with refresh status before apt.llvm.org (ADR-3537).
 `apt-cache show` miss or archive install failure -> fallback. `if` guards both

@@ -166,6 +166,20 @@ class JobTimeoutBudgetTest(unittest.TestCase):
             with self.subTest(run=run):
                 self.assertFalse(budget.fetches_apt({"run": run}))
 
+    def test_continued_apt_fetch_has_same_floor(self) -> None:
+        """Require the floor for direct and container APT calls split across lines."""
+        expected = [
+            "w.yml: job build, deps: apt step cap 5 is below the APT retry window "
+            "floor 19 minutes (ADR-3660)"
+        ]
+        for prefix in ("", "docker run --rm ubuntu:26.04 "):
+            for separator in (" ", " \\\n  "):
+                run = f"{prefix}apt-get{separator}--error-on=any -o Acquire::Retries=30 update"
+                with self.subTest(run=run):
+                    step = {"name": "deps", "run": run, "timeout-minutes": 5}
+                    doc = {"jobs": {"build": {"timeout-minutes": 60, "steps": [step]}}}
+                    self.assertEqual(budget.job_findings("w.yml", doc), expected)
+
     def test_uncapped_apt_finding_names_the_step(self) -> None:
         doc = {
             "jobs": {
