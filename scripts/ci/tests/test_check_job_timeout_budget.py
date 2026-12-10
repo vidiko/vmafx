@@ -194,6 +194,20 @@ class JobTimeoutBudgetTest(unittest.TestCase):
             ["w.yml: job cov, deps: apt-get install step has no timeout-minutes"],
         )
 
+    def test_continued_uncapped_apt_install_is_refused(self) -> None:
+        """Join continued lines before looking for an uncapped install; comments run nothing."""
+        refused = ["w.yml: job cov, deps: apt-get install step has no timeout-minutes"]
+        for run, expected in (
+            ("sudo apt-get \\\n  install -y ninja-build", refused),
+            ("docker run --rm ubuntu:26.04 apt-get \\\n  install -y x", refused),
+            ("# apt-get install x\necho skipped", []),
+            ("apt-get remove x", []),
+        ):
+            with self.subTest(run=run):
+                step = {"name": "deps", "run": run}
+                doc = {"jobs": {"cov": {"timeout-minutes": 60, "steps": [step]}}}
+                self.assertEqual(budget.job_findings("w.yml", doc), expected)
+
     def test_apt_exception_holds_until_expiry_only(self) -> None:
         # A stand-in entry: the real list shrinks with each capped file.
         doc = {

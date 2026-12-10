@@ -85,9 +85,11 @@ def minutes(value: Any, where: str) -> int:
 
 
 def runs_apt_install(step: dict[str, Any]) -> bool:
-    """True when a step's shell script installs apt packages."""
+    """True when a step's shell script installs apt packages, continued lines joined."""
     run = step.get("run")
-    return isinstance(run, str) and "apt-get install" in run
+    return isinstance(run, str) and any(
+        "apt-get install" in line for line in join_continuation_lines(run)
+    )
 
 
 def fetches_apt(step: dict[str, Any]) -> bool:
