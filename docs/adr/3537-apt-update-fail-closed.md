@@ -1,7 +1,6 @@
-<!-- markdownlint-disable MD013 MD025 MD060 -->
 # ADR-3537: Fail closed and retry on APT package index refreshes
 
-- **Status**: Accepted (Superseded-in-part 2026-12-10 by [ADR-3660](3660-apt-retry-window-and-queue-bound.md) for the retry count)
+- **Status**: Accepted
 - **Date**: 2026-11-11
 - **Tags**: ci, build, docker, tooling
 
@@ -162,3 +161,12 @@ Enforce these invariants through `AptUpdateFailClosedContract`
 [adr-3533]: 3533-tidy-gcc-from-ubuntu-archive.md
 [ci-run-43047738065]: https://github.com/VMAFx/vmafx/actions/runs/43047738065
 [ci-run-43053769874]: https://github.com/VMAFx/vmafx/actions/runs/43053769874
+
+### Status update 2026-12-10
+
+[ADR-3660](3660-apt-retry-window-and-queue-bound.md) supersedes the retry
+count in part: every refresh now passes exactly `-o Acquire::Retries=30`, the
+value `APT_ACQUIRE_RETRIES` in `scripts/ci/test_fail_closed_ci.py` pins, and the
+contract refuses any other count. Three retries gave a file 7 seconds, while
+the snapshot service answered 503 for 13 minutes and later for at least 39
+minutes on 2026-12-09. Thirty retries give a file about 13 minutes.
