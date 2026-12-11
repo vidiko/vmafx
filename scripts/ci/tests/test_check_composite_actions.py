@@ -85,6 +85,30 @@ class CompositeActionCheckTests(unittest.TestCase):
         self.assertIn("0.12.0", res.stderr)
         self.assertIn("0.11.0", res.stderr)
 
+    def test_run_block_uses_configured_shellcheck(self) -> None:
+        """Negative: the configured ShellCheck reports a finding despite a clean PATH result."""
+        self.write(GOOD)
+        path_shellcheck = self.root / "shellcheck"
+        path_shellcheck.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        path_shellcheck.chmod(0o700)
+
+        configured_shellcheck = self.root / "configured-shellcheck"
+        configured_shellcheck.write_text(
+            "#!/bin/sh\n"
+            'if [ "$1" = --version ]; then\n'
+            "    echo 'version: 0.11.0'\n"
+            "    exit 0\n"
+            "fi\n"
+            "echo 'fake-finding SC9999'\n"
+            "exit 1\n",
+            encoding="utf-8",
+        )
+        configured_shellcheck.chmod(0o700)
+
+        res = self.run_check(shellcheck=configured_shellcheck)
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn("fake-finding SC9999", res.stderr)
+
     def test_unquoted_variable_in_run_block_fails(self) -> None:
         self.write(GOOD.replace('echo "hello ${WHO}"', "echo hello $WHO"))
         res = self.run_check()
