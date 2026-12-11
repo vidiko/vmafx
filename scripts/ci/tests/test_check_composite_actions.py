@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import tempfile
@@ -48,9 +49,15 @@ class CompositeActionCheckTests(unittest.TestCase):
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "action.yml").write_text(textwrap.dedent(text), encoding="utf-8")
 
-    def run_check(self) -> subprocess.CompletedProcess[str]:
+    def run_check(self, *, shellcheck: Path | None = None) -> subprocess.CompletedProcess[str]:
+        """Run the checker, optionally with a fake ShellCheck first on PATH."""
         return subprocess.run(  # noqa: S603 -- fixed interpreter and script argv
             [sys.executable, str(SCRIPT), str(self.root)],
+            env=(
+                {**os.environ, "PATH": str(shellcheck.parent), "SHELLCHECK_BIN": str(shellcheck)}
+                if shellcheck is not None
+                else None
+            ),
             capture_output=True,
             text=True,
             check=False,
@@ -62,6 +69,21 @@ class CompositeActionCheckTests(unittest.TestCase):
         res = self.run_check()
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn("0 finding(s)", res.stdout)
+
+    def test_wrong_shellcheck_version_fails(self) -> None:
+        """The composite checker rejects the same wrong version as actionlint."""
+        self.write(GOOD)
+        shellcheck = self.root / "shellcheck"
+        shellcheck.write_text(
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'version: 0.12.0'; fi\n",
+            encoding="utf-8",
+        )
+        shellcheck.chmod(0o700)
+        res = self.run_check(shellcheck=shellcheck)
+        self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+        self.assertIn(f"check_composite_actions: {shellcheck}", res.stderr)
+        self.assertIn("0.12.0", res.stderr)
+        self.assertIn("0.11.0", res.stderr)
 
     def test_unquoted_variable_in_run_block_fails(self) -> None:
         self.write(GOOD.replace('echo "hello ${WHO}"', "echo hello $WHO"))

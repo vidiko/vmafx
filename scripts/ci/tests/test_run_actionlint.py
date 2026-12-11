@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import os
+import re
+import shlex
 import signal
 import stat
 import sys
@@ -13,7 +15,10 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
+
+import yaml  # type: ignore[import-untyped]
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
@@ -45,9 +50,11 @@ class Wrapper(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory(prefix="vmafx-actionlint-test-")
         self.addCleanup(self.temporary.cleanup)
         self.directory = Path(self.temporary.name)
+        self.fake("echo 'version: 0.11.0'", name="shellcheck")
 
-    def fake(self, body: str, *, prologue: str = NO_CORE) -> Path:
-        path = self.directory / "actionlint"
+    def fake(self, body: str, *, name: str = "actionlint", prologue: str = NO_CORE) -> Path:
+        """Create an executable fake on the fixture PATH."""
+        path = self.directory / name
         path.write_text(f"#!/bin/sh\n{prologue}{body}\n", encoding="utf-8")
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
         return path
@@ -58,15 +65,21 @@ class Wrapper(unittest.TestCase):
         *args: str,
         timeout: str = "30",
         dump_wait_s: str = "2",
+        path_only: bool = False,
+        shellcheck: Path | None = None,
     ) -> tuple[int, str, str, float]:
+        """Run the wrapper with the fixture binaries and time limits."""
+        path = str(self.directory) if path_only else f"{self.directory}{os.pathsep}{os.defpath}"
         env = {
-            "PATH": "/usr/bin:/bin",
+            "PATH": path,
             "ACTIONLINT_TIMEOUT_S": timeout,
             "ACTIONLINT_DUMP_DIR": str(self.directory / "dumps"),
             "ACTIONLINT_DUMP_WAIT_S": dump_wait_s,
         }
         if binary is not None:
             env["ACTIONLINT_BIN"] = str(binary)
+        if shellcheck is not None:
+            env["SHELLCHECK_BIN"] = str(shellcheck)
         started = time.monotonic()
         result = run_command(
             [sys.executable, str(WRAPPER), *args],
@@ -84,7 +97,7 @@ class Wrapper(unittest.TestCase):
             self.fake('echo "args: $*"; exit 0'), "a.yml", "b.yml"
         )
         self.assertEqual(code, 0)
-        self.assertIn("args: a.yml b.yml", out)
+        self.assertTrue(out.rstrip().endswith(" a.yml b.yml"), out)
 
     def test_findings_keep_their_exit_status_and_output(self) -> None:
         code, out, err, _t = self.run_wrapper(
@@ -93,6 +106,44 @@ class Wrapper(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("a.yml:1:1: bad", out)
         self.assertIn("warn", err)
+
+    def test_wrong_shellcheck_stops_before_actionlint(self) -> None:
+        """A newer ShellCheck is rejected before actionlint can run."""
+        self.fake("echo 'version: 0.12.0'", name="shellcheck")
+        marker = self.directory / "actionlint-started"
+        binary = self.fake(f": > {shlex.quote(str(marker))}; exit 42")
+        code, _out, err, _t = self.run_wrapper(binary, path_only=True)
+        self.assertEqual((code, marker.exists()), (2, False), err)
+        self.assertIn(str(self.directory / "shellcheck"), err)
+        self.assertIn("0.12.0", err)
+        self.assertIn("0.11.0", err)
+
+    def test_missing_shellcheck_stops_before_actionlint(self) -> None:
+        """A PATH with actionlint alone cannot silently skip ShellCheck."""
+        (self.directory / "shellcheck").unlink()
+        self.fake("exit 42")
+        code, _out, err, _t = self.run_wrapper(None, path_only=True)
+        self.assertEqual(code, 127, err)
+        self.assertIn("shellcheck", err)
+        self.assertIn("not found", err)
+
+    def test_pinned_shellcheck_is_first_actionlint_argument(self) -> None:
+        """Actionlint receives the absolute path before workflow arguments."""
+        binary = self.fake("printf '%s\\n' \"$@\"")
+        code, out, err, _t = self.run_wrapper(binary, "a.yml", path_only=True)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(
+            out.splitlines(), [f"-shellcheck={self.directory / 'shellcheck'}", "a.yml"]
+        )
+
+    def test_shellcheck_override_wins_over_path(self) -> None:
+        """A matching override takes precedence over a wrong PATH version."""
+        self.fake("echo 'version: 0.12.0'", name="shellcheck")
+        override = self.fake("echo 'version: 0.11.0'", name="shellcheck-override")
+        binary = self.fake("printf '%s\\n' \"$@\"")
+        code, out, err, _t = self.run_wrapper(binary, path_only=True, shellcheck=override)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.splitlines(), [f"-shellcheck={override}"])
 
     def test_a_hang_is_a_loud_failure_within_the_deadline(self) -> None:
         """Planted hang: the fake never exits. Without the deadline this test would not return."""
@@ -230,12 +281,64 @@ class Diagnosis(unittest.TestCase):
 
 
 class Wiring(unittest.TestCase):
-    def test_the_hook_and_the_make_target_go_through_the_wrapper(self) -> None:
+    @staticmethod
+    def actionlint_hook(repos: list[dict[str, Any]]) -> dict[str, Any]:
+        """Find the actionlint hook among local hooks."""
+        return next(
+            (
+                hook
+                for repo in repos
+                if repo["repo"] == "local"
+                for hook in repo["hooks"]
+                if hook["id"] == "actionlint"
+            ),
+            {},
+        )
+
+    def assert_hook_pins(self, repos: list[dict[str, Any]]) -> None:
+        """Check the local tool pins against the ShellCheck hook, Makefile and docs."""
+        shellcheck_rev = next(
+            repo["rev"]
+            for repo in repos
+            if repo["repo"] == "https://github.com/shellcheck-py/shellcheck-py"
+        )
+        deps = self.actionlint_hook(repos).get("additional_dependencies", [])
+        self.assertIn(f"shellcheck-py=={shellcheck_rev.removeprefix('v')}", deps)
+        actionlint_dep = next((dep for dep in deps if dep.startswith("actionlint-py==")), "")
+        self.assertRegex(actionlint_dep, r"^actionlint-py==\d+\.\d+\.\d+\.\d+$")
+        version = actionlint_dep.removeprefix("actionlint-py==").rsplit(".", 1)[0]
+        makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+        docs = (ROOT / "docs/development/pre-commit-hooks.md").read_text(encoding="utf-8")
+        self.assertRegex(
+            makefile,
+            rf"go install github\.com/rhysd/actionlint/cmd/actionlint@v{re.escape(version)}\)",
+        )
+        self.assertIn(f"It installs actionlint `v{version}`", docs)
+
+    def test_hook_pins_match_other_install_paths(self) -> None:
+        """The checked-in pins agree with the standalone tools."""
         config = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
-        hook = config.split("  - repo: https://github.com/rhysd/actionlint\n", 1)[1].split(
-            "\n\n", 1
-        )[0]
-        self.assertIn("entry: python3 scripts/ci/run_actionlint.py", hook)
+        self.assert_hook_pins(yaml.safe_load(config)["repos"])
+
+    def test_mismatched_shellcheck_hook_pin_is_rejected(self) -> None:
+        """A planted dependency drift fails the ShellCheck contract."""
+        config = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+        repos = yaml.safe_load(config)["repos"]
+        hook = self.actionlint_hook(repos)
+        dependencies = hook["additional_dependencies"]
+        hook["additional_dependencies"] = [
+            "shellcheck-py==0.10.0.1" if dep.startswith("shellcheck-py==") else dep
+            for dep in dependencies
+        ]
+        self.assertNotEqual(dependencies, hook["additional_dependencies"])
+        with self.assertRaisesRegex(AssertionError, r"shellcheck-py==[^']+' not found"):
+            self.assert_hook_pins(repos)
+
+    def test_the_hook_and_the_make_target_go_through_the_wrapper(self) -> None:
+        """The hook and Makefile invoke the deadline wrapper."""
+        config = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+        hook = self.actionlint_hook(yaml.safe_load(config)["repos"])
+        self.assertEqual(hook.get("entry"), "python scripts/ci/run_actionlint.py")
         makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
         target = makefile.split("\nlint-actions:\n", 1)[1].split("\n\n", 1)[0]
         self.assertIn("python3 scripts/ci/run_actionlint.py", target)
