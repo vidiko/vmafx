@@ -25,6 +25,9 @@ concurrency:
 
 env:
   DEBIAN_FRONTEND: noninteractive
+  # Impact planner inputs of every "Plan CI impact" step (ADR-1140, ADR-3657).
+  IMPACT_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+  IMPACT_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
 
 jobs:
   tier:
@@ -52,13 +55,9 @@ jobs:
 
       - name: Plan CI impact (ADR-1140)
         id: impact
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          python3 scripts/ci/plan-ci-impact.py --event "$EVENT_NAME" \
-            --base "$BASE_SHA" --head "$HEAD_SHA" --github-output "$GITHUB_OUTPUT"
+          python3 scripts/ci/plan-ci-impact.py --event "$GITHUB_EVENT_NAME" \
+            --base "$IMPACT_BASE" --head "$IMPACT_HEAD" --github-output "$GITHUB_OUTPUT"
       - name: Not impacted — Netflix CPU Golden Tests skipped by plan
         if: steps.impact.outputs.golden_harness != 'true'
         env:
@@ -213,13 +212,9 @@ jobs:
 
       - name: Plan CI impact (ADR-1140)
         id: impact
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          python3 scripts/ci/plan-ci-impact.py --event "$EVENT_NAME" \
-            --base "$BASE_SHA" --head "$HEAD_SHA" --github-output "$GITHUB_OUTPUT"
+          python3 scripts/ci/plan-ci-impact.py --event "$GITHUB_EVENT_NAME" \
+            --base "$IMPACT_BASE" --head "$IMPACT_HEAD" --github-output "$GITHUB_OUTPUT"
 
       - name: Not impacted — Compat ABI Parity skipped by plan
         if: steps.impact.outputs.golden_harness != 'true'
@@ -326,13 +321,9 @@ jobs:
           fetch-depth: 0
       - name: Plan CI impact (ADR-1140)
         id: impact
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          python3 scripts/ci/plan-ci-impact.py --event "$EVENT_NAME" \
-            --base "$BASE_SHA" --head "$HEAD_SHA" --github-output "$GITHUB_OUTPUT"
+          python3 scripts/ci/plan-ci-impact.py --event "$GITHUB_EVENT_NAME" \
+            --base "$IMPACT_BASE" --head "$IMPACT_HEAD" --github-output "$GITHUB_OUTPUT"
       - name: Not impacted — Sanitizers skipped by plan
         if: steps.impact.outputs.c_core != 'true'
         env:
@@ -445,13 +436,9 @@ jobs:
           fetch-depth: 0
       - name: Plan CI impact (ADR-1140)
         id: impact
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          python3 scripts/ci/plan-ci-impact.py --event "$EVENT_NAME" \
-            --base "$BASE_SHA" --head "$HEAD_SHA" --github-output "$GITHUB_OUTPUT"
+          python3 scripts/ci/plan-ci-impact.py --event "$GITHUB_EVENT_NAME" \
+            --base "$IMPACT_BASE" --head "$IMPACT_HEAD" --github-output "$GITHUB_OUTPUT"
       - name: Not impacted — Tiny AI skipped by plan
         if: steps.impact.outputs.tiny_ai != 'true'
         env:
@@ -695,13 +682,9 @@ jobs:
           persist-credentials: false
       - name: Plan CI impact (ADR-1140)
         id: impact
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          python3 scripts/ci/plan-ci-impact.py --event "$EVENT_NAME" \
-            --base "$BASE_SHA" --head "$HEAD_SHA" --github-output "$GITHUB_OUTPUT"
+          python3 scripts/ci/plan-ci-impact.py --event "$GITHUB_EVENT_NAME" \
+            --base "$IMPACT_BASE" --head "$IMPACT_HEAD" --github-output "$GITHUB_OUTPUT"
       - name: Not impacted — Python package suite skipped by plan
         if: steps.impact.outputs.python != 'true'
         env:
@@ -763,13 +746,9 @@ jobs:
           persist-credentials: false
       - name: Plan CI impact (ADR-1140)
         id: impact
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          python3 scripts/ci/plan-ci-impact.py --event "$EVENT_NAME" \
-            --base "$BASE_SHA" --head "$HEAD_SHA" --github-output "$GITHUB_OUTPUT"
+          python3 scripts/ci/plan-ci-impact.py --event "$GITHUB_EVENT_NAME" \
+            --base "$IMPACT_BASE" --head "$IMPACT_HEAD" --github-output "$GITHUB_OUTPUT"
       - name: Not impacted — vmaf-tune suite skipped by plan
         if: steps.impact.outputs.python != 'true'
         env:
@@ -1010,13 +989,9 @@ jobs:
           fetch-depth: 0
       - name: Plan CI impact (ADR-1140)
         id: impact
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          python3 scripts/ci/plan-ci-impact.py --event "$EVENT_NAME" \
-            --base "$BASE_SHA" --head "$HEAD_SHA" --github-output "$GITHUB_OUTPUT"
+          python3 scripts/ci/plan-ci-impact.py --event "$GITHUB_EVENT_NAME" \
+            --base "$IMPACT_BASE" --head "$IMPACT_HEAD" --github-output "$GITHUB_OUTPUT"
       - name: Not impacted — Coverage Gate skipped by plan
         if: steps.impact.outputs.golden_harness != 'true'
         env:
@@ -1427,13 +1402,9 @@ jobs:
           fetch-depth: 0
       - name: Plan CI impact (ADR-1140)
         id: impact
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          python3 scripts/ci/plan-ci-impact.py --event "$EVENT_NAME" \
-            --base "$BASE_SHA" --head "$HEAD_SHA" --github-output "$GITHUB_OUTPUT"
+          python3 scripts/ci/plan-ci-impact.py --event "$GITHUB_EVENT_NAME" \
+            --base "$IMPACT_BASE" --head "$IMPACT_HEAD" --github-output "$GITHUB_OUTPUT"
       - name: Not impacted — Assertion Density skipped by plan
         if: steps.impact.outputs.c_core != 'true'
         env:
