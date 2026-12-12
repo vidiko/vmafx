@@ -712,7 +712,35 @@ def _validate_pin_table(pin_file: Path) -> tuple[dict[str, dict[str, Any]], list
         valid[pkg_name] = pkg_data
         for version, pin in versions.items():
             findings.extend(_check_pin_entry(pin_file, pkg_name, str(version), pin))
+    findings.extend(_check_tracked_versions(pin_file, raw, valid))
     return valid, findings
+
+
+def _check_tracked_versions(
+    pin_file: Path, raw: dict[str, Any], valid: dict[str, dict[str, Any]]
+) -> list[str]:
+    """Every Renovate-tracked package version must already have a digest pin."""
+    tracked = raw.get("tracked")
+    if not isinstance(tracked, dict) or not tracked:
+        return [f"{pin_file}: missing tracked table for Renovate"]
+    findings = [
+        f"{pin_file}: missing tracked version for package '{name}'"
+        for name in valid
+        if name not in tracked
+    ]
+    for name, version in tracked.items():
+        if name not in valid:
+            findings.append(f"{pin_file}: tracked package '{name}' is not in packages")
+            continue
+        if not isinstance(version, str):
+            findings.append(f"{pin_file}: tracked {name} version {version!r} is not a string")
+            continue
+        if version not in valid[name].get("versions", {}):
+            findings.append(
+                f"{pin_file}: tracked {name} version '{version}' has no sha256/size pin; "
+                f"run scripts/ci/ort_nuget_install.py --package {name} --print-pin {version}"
+            )
+    return findings
 
 
 def _strip_workflow_comment(line: str) -> str:
@@ -1129,7 +1157,7 @@ def _container_helper_calls(lines: list[str], site_idx: int) -> list[str] | None
       "${ORT_VERSION}", "$ORT_VERSION", or a matched quote pair around a numeric --version literal
     - helper simple command matches fullmatch:
       python3 [/build/vmaf/]scripts/ci/ort_nuget_install.py <flags>
-      (/build/vmaf/ allowed for dev/Containerfile:745), with flags from ort_nuget_install.py
+      (/build/vmaf/ allowed for dev/Containerfile:744), with flags from ort_nuget_install.py
       (--package, --version, --prefix, --pkgconfig-dir, --cache-dir, --print-pin), each at
       most once, and --version in {<literal>, "<literal>", '<literal>', $ORT_VERSION,
       ${ORT_VERSION}, "${ORT_VERSION}", "$ORT_VERSION"}
