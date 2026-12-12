@@ -178,6 +178,7 @@
         "pytest-timeout",
         "python-discovery",
         "pyyaml",
+        "shellcheck-py",
         "virtualenv"
       ],
       "enabled": false
