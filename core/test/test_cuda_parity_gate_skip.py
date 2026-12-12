@@ -351,7 +351,7 @@ class DefaultRunProcessCleanupTest(unittest.TestCase):
                     fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
             finally:
                 if pid_file.is_file():
-                    with contextlib.suppress(ProcessLookupError):
+                    with contextlib.suppress(OSError):
                         os.kill(int(pid_file.read_text()), signal.SIGKILL)
 
     def test_interrupt_ignoring_gate_is_killed_and_partial_output_is_printed(self) -> None:

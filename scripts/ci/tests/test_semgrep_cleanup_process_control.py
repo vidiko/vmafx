@@ -5,22 +5,26 @@
 
 `vmaf-py-cleanup-process-control-oserror` in `.semgrep.yml` refuses unguarded
 process-control calls (`terminate`, `kill`, `send_signal`, `os.kill`, `os.killpg`)
-inside `except` handlers and `finally` blocks in `safe_subprocess.py` and its
-vendored `rc1-tester` copy. Without an `OSError` guard, a cleanup failure such as
-`PermissionError` when Windows refuses `TerminateProcess` on an already-exited
-child replaces the exception being handled (PR 3745).
+inside `except` handlers and `finally` blocks anywhere in the Python tree.
+Without an `OSError` guard, a cleanup failure such as `PermissionError` when
+Windows refuses `TerminateProcess` on an already-exited child replaces the
+exception being handled (PR 3745).
 
 Each test proves one axis of the rule:
 
 - `test_planted_defect_recall`: copies the real `.semgrep.yml` into a temporary
-  project, writes `PLANTED_PY` to both `IN_SCOPE` paths, and verifies that each
-  reports every unguarded cleanup call and none of the `OSError`-guarded,
-  non-process-receiver, `try`-body, or plain calls.
-- `test_out_of_scope_path_not_scanned`: writes `PLANTED_PY` to `OUT_OF_SCOPE` and
-  one `IN_SCOPE` control path, proving `paths.include` bounds the rule while the
-  harness still detects findings in scope.
-- `test_real_modules_zero_findings`: scans both real `safe_subprocess` copies at
-  `ROOT` and requires zero findings.
+  project, writes `PLANTED_PY` to an original in-scope path and a path in a
+  directory the rule used to skip, and verifies that each reports every
+  unguarded cleanup call and none of the `OSError`-guarded, non-process-receiver,
+  `try`-body, or plain calls.
+- `test_new_tree_path_reported`: writes `PLANTED_PY` to `NEW_TREE_PATH` and an
+  in-scope control, then scans only the new path. This fails if `paths.include`
+  comes back, because the control proves the harness can still report.
+- `test_real_modules_zero_findings`: scans every real module changed for issue
+  3781 and requires zero findings.
+- `test_process_receiver_aliases_reported`: proves the receiver regex also
+  catches process-like objects named `worker`, `daemon`, `server`, or `runner`;
+  this is the regression that the old known-gap test documented.
 """
 
 from __future__ import annotations
@@ -46,7 +50,25 @@ IN_SCOPE = (
     "scripts/lib/safe_subprocess.py",
     "tools/rc1-tester/src/vmaf_rc1_tester/_safe_subprocess.py",
 )
-OUT_OF_SCOPE = "scripts/lib/other_module.py"
+# A directory the old `paths.include` did not list. Planted defects here must be
+# reported now that the rule scopes itself by language instead of by path.
+NEW_TREE_PATH = "ai/src/aiutils/_cleanup_probe.py"
+REAL_SITES = (
+    "ai/sidecar/tests/test_socket_permissions.py",
+    "ai/src/aiutils/pipeline.py",
+    "ai/src/vmaf_train/data/frame_loader.py",
+    "core/test/test_cuda_parity_gate_default_run.py",
+    "core/test/test_cuda_parity_gate_skip.py",
+    "dev-llm/src/vmaf_dev_llm/process.py",
+    "mcp-server/vmaf-mcp/src/vmaf_mcp/server.py",
+    "python/test/executor_test.py",
+    "scripts/ci/run_meson_test.py",
+    "scripts/ci/tests/check_dco_fixture.py",
+    "scripts/ci/tests/test_tidy_scoped_write.py",
+    "scripts/git-hooks/test-pre-push-pr-body-lint.py",
+    "testdata/_command.py",
+    "tools/vmaf-tune/src/vmaftune/fingerprint.py",
+)
 PLANTED_PY = """\
 import contextlib
 import os
@@ -172,9 +194,45 @@ def good_plain(process):
 
 PLANTED_HITS = tuple(n for n, line in enumerate(PLANTED_PY.splitlines(), 1) if "# reported" in line)
 
+RECEIVER_ALIAS_PATH = "testdata/_process_receiver_aliases.py"
+RECEIVER_ALIAS_PY = """\
+def cleanup_worker_receiver(worker):
+    try:
+        worker.assign()
+    except BaseException:
+        worker.kill()  # reported
+        raise
+
+
+def cleanup_daemon_receiver(daemon):
+    try:
+        daemon.assign()
+    except BaseException:
+        daemon.terminate()  # reported
+        raise
+
+
+def cleanup_server_receiver(server):
+    try:
+        server.assign()
+    finally:
+        server.send_signal(15)  # reported
+
+
+def cleanup_runner_receiver(runner):
+    try:
+        runner.assign()
+    finally:
+        runner.kill()  # reported
+"""
+
+RECEIVER_ALIAS_HITS = tuple(
+    n for n, line in enumerate(RECEIVER_ALIAS_PY.splitlines(), 1) if "# reported" in line
+)
+
 
 class SemgrepCleanupProcessControl(unittest.TestCase):
-    """Verify recall, path scope, and real-module cleanliness for the cleanup rule."""
+    """Verify recall, whole-tree scope, and real-module cleanliness for the cleanup rule."""
 
     def setUp(self) -> None:
         """Prepare the isolated Semgrep launcher from the vendored-scope test helper."""
@@ -244,33 +302,47 @@ class SemgrepCleanupProcessControl(unittest.TestCase):
         return project
 
     def test_planted_defect_recall(self) -> None:
-        """Assert both in-scope paths report all planted defects and no clean cases."""
+        """Assert an original path and a new-tree path report all defects, no clean cases."""
         self.assertEqual(PLANTED_HITS, (11, 22, 30, 38, 45, 52))
-        project = self.planted_project(IN_SCOPE)
-        lines = self.scan(project, list(IN_SCOPE))
-        for path in IN_SCOPE:
+        paths = (IN_SCOPE[0], NEW_TREE_PATH)
+        project = self.planted_project(paths)
+        lines = self.scan(project, list(paths))
+        for path in paths:
             self.assertEqual(
                 lines.get(path),
                 list(PLANTED_HITS),
                 f"{path} must report each unguarded cleanup call and none of the clean cases",
             )
-        self.assertEqual(set(lines), set(IN_SCOPE))
+        self.assertEqual(set(lines), set(paths))
 
-    def test_out_of_scope_path_not_scanned(self) -> None:
-        """Assert `OUT_OF_SCOPE` has no findings while an `IN_SCOPE` control still reports."""
-        project = self.planted_project((OUT_OF_SCOPE, IN_SCOPE[0]))
-        out_lines = self.scan(project, [OUT_OF_SCOPE])
+    def test_new_tree_path_reported(self) -> None:
+        """Assert a path outside the old `paths.include` is reported."""
+        project = self.planted_project((NEW_TREE_PATH, IN_SCOPE[0]))
+        new_lines = self.scan(project, [NEW_TREE_PATH])
         self.assertEqual(
-            out_lines,
-            {},
-            f"out-of-scope path must not be reported by {RULE}: {out_lines}",
+            new_lines.get(NEW_TREE_PATH),
+            list(PLANTED_HITS),
+            f"{NEW_TREE_PATH} must be reported after the path allow-list is removed",
         )
-        in_lines = self.scan(project, [IN_SCOPE[0]])
-        self.assertEqual(in_lines.get(IN_SCOPE[0]), list(PLANTED_HITS))
+        control = self.scan(project, [IN_SCOPE[0]])
+        self.assertEqual(control.get(IN_SCOPE[0]), list(PLANTED_HITS))
+
+    def test_process_receiver_aliases_reported(self) -> None:
+        """Assert process-like receivers named worker/daemon/server/runner are reported."""
+        project = self.planted_project(())
+        target = project / RECEIVER_ALIAS_PATH
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(RECEIVER_ALIAS_PY, encoding="utf-8")
+        lines = self.scan(project, [RECEIVER_ALIAS_PATH])
+        self.assertEqual(
+            lines.get(RECEIVER_ALIAS_PATH),
+            list(RECEIVER_ALIAS_HITS),
+            "the receiver regex must cover worker/daemon/server/runner aliases",
+        )
 
     def test_real_modules_zero_findings(self) -> None:
-        """Assert zero findings when scanning both real `safe_subprocess` copies."""
-        lines = self.scan(ROOT, list(IN_SCOPE))
+        """Assert zero findings when scanning every module changed for issue 3781."""
+        lines = self.scan(ROOT, list(REAL_SITES))
         self.assertEqual(
             lines,
             {},

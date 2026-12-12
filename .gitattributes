@@ -94,6 +94,8 @@ CLAUDE.md text eol=lf
 
 # Fixtures a test pins by bytes or checksum keep their checked-in bytes on every platform (HISS-21).
 ai/testdata/bisect/features.parquet -text
+# test_semgrep_cleanup_process_control.py reads this file by line; keep LF on Windows.
+testdata/_command.py -text
 cmd/vmafx-tune/cmd/testdata/sidecar/regen.sh -text
 core/test/float_ms_ssim_order_frame.h -text
 core/test/float_ssim_order_frame.h -text

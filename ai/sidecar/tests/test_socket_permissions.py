@@ -144,8 +144,10 @@ def _finish_peer(peer: _PeerProcess) -> str:
     try:
         stdout, stderr = peer.process.communicate(timeout=5.0)
     except subprocess.TimeoutExpired:
-        peer.process.kill()
-        peer.process.communicate()
+        with contextlib.suppress(OSError):
+            peer.process.kill()
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+            peer.process.communicate(timeout=5.0)
         pytest.fail("different-UID peer did not terminate within five seconds")
     if peer.process.returncode and peer.uses_user_namespace:
         if any(marker in stderr for marker in ("unshare:", "newuidmap:", "newgidmap:")):
