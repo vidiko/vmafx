@@ -36,10 +36,12 @@ MAX_TEXT_BYTES = 8 * 1_048_576
 BINARY_SAMPLE_BYTES = 8192
 
 
-# MEL category C (10 days). First entered 2026-11-20, renewed on 2026-12-01;
-# revisit when the vidiko image tags publish.
-EXPIRY = dt.date(2026, 12, 11)
-ENTRY = dt.date(2026, 12, 1)
+# MEL category C (10 days). First entered 2026-11-20, renewed on 2026-12-01
+# and 2026-12-12; revisit when the vidiko image tags publish, the next
+# ffmpeg-patches series is signed under the vidiko identity, and Praetor
+# renders the renamed references.
+EXPIRY = dt.date(2026, 12, 22)
+ENTRY = dt.date(2026, 12, 12)
 INLINE_MARKER = "old-org-" "ok"
 
 

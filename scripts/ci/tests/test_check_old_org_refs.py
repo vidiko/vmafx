@@ -31,7 +31,7 @@ if spec is None or spec.loader is None:
     raise RuntimeError(f"cannot load checker: {CHECKER}")
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
-DAY = datetime.date(2026, 12, 11)
+DAY = datetime.date(2026, 12, 22)
 NEXT_DAY = DAY + datetime.timedelta(days=1)
 OLD_ORG = "VMA" "Fx"
 OLD_TOOL_ORG = "cordana" "LLM"
@@ -179,9 +179,9 @@ class OldOrgTests(unittest.TestCase):
         self.assertTrue(self.hits(line))
 
     def test_renewed_category_c_window(self) -> None:
-        self.assertEqual(datetime.date(2026, 12, 1), module.ENTRY)
-        self.assertEqual(datetime.date(2026, 12, 11), module.EXPIRY)
-        window = "MEL C, 2026-12-01 to 2026-12-11"
+        self.assertEqual(datetime.date(2026, 12, 12), module.ENTRY)
+        self.assertEqual(datetime.date(2026, 12, 22), module.EXPIRY)
+        window = "MEL C, 2026-12-12 to 2026-12-22"
         for path, line in (
             ("lua/standards.lua", f"{OLD_ORG}/x"),
             ("docs/api/pelorus-interop.md", f"{OLD_ORG}/x # {INLINE_MARKER}"),
@@ -203,12 +203,12 @@ class OldOrgTests(unittest.TestCase):
             planted = Path(tmp) / "lua" / "standards.lua"
             planted.parent.mkdir()
             planted.write_text(f"-- {OLD_ORG}/x\n")
-            env["OLD_ORG_REFS_TODAY"] = "2026-12-11"
+            env["OLD_ORG_REFS_TODAY"] = "2026-12-22"
             self.assertEqual(0, run_checker(tmp, env, "lua/standards.lua").returncode)
-            env["OLD_ORG_REFS_TODAY"] = "2026-12-12"
+            env["OLD_ORG_REFS_TODAY"] = "2026-12-23"
             result = run_checker(tmp, env, "lua/standards.lua")
             self.assertEqual(1, result.returncode)
-            self.assertIn("MEL C, 2026-12-01 to 2026-12-11", result.stdout)
+            self.assertIn("MEL C, 2026-12-12 to 2026-12-22", result.stdout)
 
     def test_obsolete_forms_in_context(self) -> None:
         cases = (

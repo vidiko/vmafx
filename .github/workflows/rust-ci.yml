@@ -64,7 +64,8 @@ jobs:
     name: vmafx-sys CI work
     runs-on: ubuntu-26.04
     # Measured max 15.1m (2026-10-23); step caps sum 31 (5+16+5+5), limit 36 covers sum plus 1.25x rest.
-    timeout-minutes: 36
+    # ADR-3660: plus 14 min per raised APT step cap (1 raised, was 36).
+    timeout-minutes: 50
     env:
       # ADR-2828: a rustc warning fails every cargo step of the job (build, test,
       # example, the offline build and Meson's cargo call), not only clippy.
@@ -90,7 +91,8 @@ jobs:
       - name: Install build dependencies
         id: apt-install
         # Measured max 12.7m (2026-10-23); 16 min is at least 1.25x the slowest healthy run.
-        timeout-minutes: 16
+        # ADR-3660: plus 14 min for the APT retry window (was 16).
+        timeout-minutes: 30
         run: |
           bash scripts/ci/apt-install-cached.sh refresh
           mkdir -p "${RUNNER_TEMP}/apt-archives"

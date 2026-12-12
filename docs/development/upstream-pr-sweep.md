@@ -217,7 +217,7 @@ C16: yes: sanitizer commands and 8/10/12/16-bit extrema in results.txt
 
 C08 and C16 cannot start with `n/a` when the diff touches the x86, arm64, or CUDA kernel directories, or filenames containing `avx` or `neon`. The gate checks evidence presence and applicability; a reviewer must assess its substance.
 
-A source change under `libvmaf/src/`, `libvmaf/tools/`, or `python/vmaf/` without a test change requires an additional `C04: <reason>` line. Multiple contribution commits require `C07: <reason>` explaining the split, and more than three commits always fails C17. These optional reasons also need at least 12 characters.
+A source change under `libvmaf/src/`, `libvmaf/tools/`, or `python/vmaf/` without a test change (under `libvmaf/test/`, `libvmaf/tools/test/` or `python/test/`, or a `test_*.py` file) requires an additional `C04: <reason>` line. Multiple contribution commits require `C07: <reason>` explaining the split, and more than three commits always fails C17. These optional reasons also need at least 12 characters.
 
 ### Sweep integration and limits
 
