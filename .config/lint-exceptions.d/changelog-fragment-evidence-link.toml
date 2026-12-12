@@ -296,13 +296,6 @@ reason = "Category A, interval to the stated expiry: fragment written before the
 expires = 2027-01-31
 
 [[exception]]
-path = "changelog.d/added/semgrep-cleanup-process-control-oserror.md"
-category = "A"
-entered = 2026-12-09
-reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
-expires = 2027-01-31
-
-[[exception]]
 path = "changelog.d/added/semgrep-count-store-before-bound.md"
 category = "A"
 entered = 2026-12-09
@@ -1655,13 +1648,6 @@ expires = 2027-01-31
 
 [[exception]]
 path = "changelog.d/fixed/codeql-test-float-bits-sweep.md"
-category = "A"
-entered = 2026-12-09
-reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
-expires = 2027-01-31
-
-[[exception]]
-path = "changelog.d/fixed/contain-windows-child-kill-oserror.md"
 category = "A"
 entered = 2026-12-09
 reason = "Category A, interval to the stated expiry: fragment written before the evidence-link gate (decision vmafx-fragment-evidence-link-gate-20261209); the 0.1.0 cut archives it, or it gains its link"
