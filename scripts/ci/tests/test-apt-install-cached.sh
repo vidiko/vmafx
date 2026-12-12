@@ -19,8 +19,13 @@ real_cp="$(command -v cp)"
 export real_rm real_cp
 mkdir -p "$tmp/bin" "$tmp/cloud"
 # Only fixtures and the utilities they need are visible to the helper.
+# Wrapper scripts, not symbolic links, so the fixture also runs where links are refused.
 for tool in awk bash cat grep id mkdir timeout xargs; do
-  ln -s "$(command -v "$tool")" "$tmp/bin/$tool"
+  cat >"$tmp/bin/$tool" <<WRAP
+#!/bin/sh
+exec "$(command -v "$tool")" "\$@"
+WRAP
+  chmod +x "$tmp/bin/$tool"
 done
 cat >"$tmp/bin/rm" <<'STUB'
 #!/usr/bin/env bash

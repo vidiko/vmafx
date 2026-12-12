@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 
 from scripts.ci.check_job_timeout_budget import APT_ACQUIRE_RETRIES  # noqa: E402
+from scripts.ci.test_fail_closed_ci import _extract_apt_options  # noqa: E402
 from scripts.lib.safe_subprocess import run as run_command  # noqa: E402
 
 # Curl/wget fetches + tidy-lane APT only; git clone/other APT gap: #3392.
@@ -437,13 +438,13 @@ def apt_errors(path: str, text: str) -> list[str]:
 
 
 def apt_pinned_retries(args: list[str]) -> bool:
-    """Validate the final explicit APT retry setting against the pinned literal count."""
-    retries = [
-        args[index + 1]
-        for index, arg in enumerate(args[:-1])
-        if arg == "-o" and args[index + 1].startswith("Acquire::Retries=")
-    ]
-    return bool(retries) and retries[-1] == f"Acquire::Retries={APT_ACQUIRE_RETRIES}"
+    """Validate the final explicit APT retry setting against the pinned literal count.
+
+    Reads every form apt accepts (``-o X``, ``-oX``, ``--option X``, ``--option=X``)
+    through the ADR-3537 contract's parser; apt applies the last setting.
+    """
+    retries = [value for key, value in _extract_apt_options(args) if key == "acquire::retries"]
+    return bool(retries) and retries[-1] == str(APT_ACQUIRE_RETRIES)
 
 
 def stage_fetches(text: str, stage: str) -> tuple[bool, list[tuple[int, ParsedFetch]]]:
@@ -860,6 +861,33 @@ class FetchConnectRetryTests(unittest.TestCase):
             [f"{path}:1: {APT_RETRY_MESSAGE}"],
         )
         self.assertEqual(audit_sources([(path, "# apt-get update")], ()), [])
+
+    def test_apt_retries_every_option_form(self) -> None:
+        """The last retry setting wins across -o X, -oX, --option X and --option=X."""
+        path = "scripts/dev/tidy-lane.sh"
+        accepted = (
+            "-o Acquire::Retries=30",
+            "-oAcquire::Retries=30",
+            "--option Acquire::Retries=30",
+            "--option=Acquire::Retries=30",
+            "-o Acquire::Retries=3 --option=Acquire::Retries=30",
+            "--option=Acquire::Retries=3 -oAcquire::Retries=30",
+        )
+        refused = (
+            "-o Acquire::Retries=30 --option=Acquire::Retries=3",
+            "-o Acquire::Retries=30 --option Acquire::Retries=3",
+            "-o Acquire::Retries=30 -oAcquire::Retries=3",
+            "--option=Acquire::Retries=30 -o Acquire::Retries=3",
+        )
+        for setting in accepted:
+            with self.subTest(setting=setting):
+                self.assertEqual(audit_sources([(path, f"apt-get {setting} install -y x")], ()), [])
+        for setting in refused:
+            with self.subTest(setting=setting):
+                self.assertEqual(
+                    audit_sources([(path, f"apt-get {setting} install -y x")], ()),
+                    [f"{path}:1: {APT_RETRY_MESSAGE}"],
+                )
 
     def test_known_gap_git_clone(self) -> None:
         """Known gap (#3392): Git clone retries remain outside this scanner."""
