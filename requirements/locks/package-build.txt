@@ -1,6 +1,6 @@
 # VMAFx hash lock; regenerate with: make python-locks-write
 # vmafx-uv-version: 0.13.6
-# vmafx-input-sha256: 20c451e38b5a312b4713970be3d09aed8e5834f7899c6da2d44a63e4f9bb9c3a
+# vmafx-input-sha256: 26bc1b1b020e9005752c1511eee8e94a72eb2708be9d06e1f36978e06ee95df3
 # vmafx-inputs: requirements/locks/package-build.in
 build==1.6.1 \
     --hash=sha256:51cc11666391ab6f092070437ac747002ff46f3e4113a3622177ee6b488bfc53 \
@@ -129,9 +129,9 @@ numpy==2.5.3 \
     # via
     #   -r requirements/locks/package-build.in
     #   scipy
-packaging==26.3 \
-    --hash=sha256:94edc256424af38762eb31306eed28beb9f0efc50a8837492c9d6fd6004aed79 \
-    --hash=sha256:d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c
+packaging==26.4 \
+    --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2 \
+    --hash=sha256:c4b671c41ddb9bf26e543c37723610d28fb6bf7affc4da17cf048d419d2c062a
     # via
     #   -r requirements/locks/package-build.in
     #   build

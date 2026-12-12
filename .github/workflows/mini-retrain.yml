@@ -23,7 +23,8 @@ jobs:
     runs-on: ubuntu-26.04
     # Step caps 15 min plus 1.25x the longest measured healthy job (6.8m,
     # 2026-10-23) sums to 24 min <= 40 min; cap kept at 40 min.
-    timeout-minutes: 40
+    # ADR-3660: plus 14 min per raised APT step cap (1 raised, was 40).
+    timeout-minutes: 54
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -44,7 +45,8 @@ jobs:
       - name: Install build deps
         id: apt-install
         # Measured max 0.4m (2026-10-23); 5 min is at least 1.25x the slowest healthy run.
-        timeout-minutes: 5
+        # ADR-3660: plus 14 min for the APT retry window (was 5).
+        timeout-minutes: 19
         run: |
           bash scripts/ci/apt-install-cached.sh refresh
           mkdir -p "${RUNNER_TEMP}/apt-archives"

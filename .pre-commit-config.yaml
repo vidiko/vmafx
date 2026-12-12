@@ -669,9 +669,9 @@ repos:
 
       - id: test-renovate-file-patterns
         name: Renovate custom managers select real inputs
-        entry: python3 -m unittest discover -s scripts/ci/tests -p test_renovate_file_patterns.py
+        entry: python3 -m unittest discover -s scripts/ci/tests -p 'test_renovate_*.py'
         language: system
-        files: '^(renovate\.json|scripts/ci/tests/test_renovate_file_patterns\.py)$'
+        files: '^(renovate\.json|scripts/lib/renovate_regex\.py|scripts/ci/tests/test_renovate_[^/]+\.py|\.pre-commit-config\.yaml)$'
         pass_filenames: false
 
       - id: check-python-requirements-single-source
@@ -1145,6 +1145,13 @@ repos:
         # pyproject.toml — same posture as CI's lint-and-format job).
         stages: [pre-push]
 
+      - id: dco-sign-off-commit-msg
+        name: DCO sign-off on the commit being made (ADR-2462)
+        entry: python3 scripts/ci/check-dco.py --message-file
+        language: system
+        always_run: true
+        stages: [commit-msg]
+
       # Defence: the commit-msg hook only sees commits made here. A review
       # bot's commit pulled from the pull request branch reached CI without a
       # sign-off on #3426; check every outgoing commit as the DCO job does.
@@ -1341,6 +1348,19 @@ repos:
         additional_dependencies: ['semgrep>=1.186.0,<2.0; sys_platform != "darwin" or platform_machine != "x86_64"', 'semgrep>=1.186.0,<1.187; sys_platform == "darwin" and platform_machine == "x86_64"', "pyyaml==6.0.4"]
         require_serial: true
         files: '^(\.semgrep\.yml|\.pre-commit-config\.yaml|scripts/ci/(lint_exceptions|tests/test_semgrep_(float_identity|vendored_scope))\.py|\.config/lint-exceptions\.d/vmaf-test-float-identity-[a-z-]+\.toml|core/test/.+\.(c|h|cc|cpp|cxx|hh|hpp|hxx))$'
+        pass_filenames: false
+
+      - id: test-semgrep-cleanup-process-control
+        name: Cleanup process-control rule reports unguarded kill and terminate (planted-defect recall)
+        # vmaf-py-cleanup-process-control-oserror refuses process-control calls
+        # in except or finally blocks that do not catch or suppress OSError
+        # (PR 3745). This plants reported cleanup calls, guarded forms, and an
+        # out-of-scope file, then scans both safe_subprocess copies.
+        entry: python3 -m unittest discover -s scripts/ci/tests -p test_semgrep_cleanup_process_control.py
+        language: python
+        additional_dependencies: ['semgrep>=1.186.0,<2.0; sys_platform != "darwin" or platform_machine != "x86_64"', 'semgrep>=1.186.0,<1.187; sys_platform == "darwin" and platform_machine == "x86_64"', "pyyaml==6.0.4"]
+        require_serial: true
+        files: '^(\.semgrep\.yml|\.pre-commit-config\.yaml|scripts/ci/tests/test_semgrep_(cleanup_process_control|vendored_scope)\.py|scripts/lib/safe_subprocess\.py|tools/rc1-tester/src/vmaf_rc1_tester/_safe_subprocess\.py)$'
         pass_filenames: false
 
       # Codacy runs flawfinder on every pull request and fails it on a new

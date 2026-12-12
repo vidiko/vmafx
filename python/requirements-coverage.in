@@ -7,4 +7,4 @@ gcovr==8.7
 setuptools==84.2.1
 wheel==0.48.0
 cython==3.3.2
-packaging==26.3
+packaging==26.4

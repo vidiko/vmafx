@@ -902,7 +902,8 @@ async def _contain_windows_child(process: _ChildProcess) -> None:
         process.windows_job = _WindowsJob.contain(process.transport.get_pid())
     except BaseException:
         try:
-            with contextlib.suppress(ProcessLookupError):
+            # The child may have exited; a kill OSError must not replace the containment error.
+            with contextlib.suppress(OSError):
                 process.transport.kill()
             with contextlib.suppress(asyncio.TimeoutError):
                 await asyncio.wait_for(process.exited.wait(), timeout=TERMINATION_GRACE_SECONDS)
