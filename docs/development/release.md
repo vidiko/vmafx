@@ -635,10 +635,18 @@ them next to any other file. The outputs are written by one command,
   render was inexact on its own tree, or a render has been owed for 6 hours,
   `scripts/ci/open-render-pr.sh` renders the master tip on branch
   `chore/docs-render-auto`, opens the pull request as the release bot and arms
-  auto-merge. When master moves it renders
-  again. While its pull request waits in the merge queue it leaves the branch
-  alone, since the queued pull request lands the render; when master's render
-  is current it closes its own pull request
+  auto-merge. A queued render based on the master tip stays queued. If master
+  moves, the workflow renders again and compares the generated files with the
+  queued branch. A match stays queued. If the files differ, the workflow
+  checks poll and sleep bounds before dequeuing the pull request, confirms
+  removal, re-reads the queue before pushing the fresh render and arms
+  auto-merge again. When the fresh render matches master, the workflow
+  closes the open render pull request instead of pushing.
+  A failed queue query, or an answer whose merge-queue flag is not `true` or
+  `false` or whose pull request node ID is not a nonempty string, stops the
+  workflow before it can dequeue, close or push. When master's render is
+  current it dequeues first if queued and
+  closes its own pull request
   ([ADR-3373](../adr/3373-scheduled-render-pull-request.md),
   [ADR-3552](../adr/3552-docs-render-on-master-push.md),
   [ADR-3627](../adr/3627-render-check-in-the-merge-group.md)). To run it at
@@ -1060,6 +1068,12 @@ under `changelog.d/releases/`. The removals are recoverable from Git
 history. A second identical invocation is a no-op.
 
 A long body goes to `docs/changelog-archive/X.Y.Z.md` (see `--archive-over`).
+Relative links in the archived copy are rewritten with
+`scripts/release/archive_links.py` to resolve from `docs/changelog-archive/`,
+while the receipt's `rendered_sha256` still covers the rendered body before
+that rewrite.
+The script refuses a file that already carries the archive header, since a
+second pass would rewrite archive-relative targets again.
 The first release's archive holds the whole fragment history and is larger than
 the 1 MB `check-added-large-files` limit, so top-level Markdown files in that
 directory are exempt from it
@@ -1499,7 +1513,7 @@ index linking to it:
 ## [1.0.0-rc.1] - 2026-09-27
 
 This release collects 2790 changelog entries.
-They are recorded in full, unedited, in
+They are recorded in full in
 [`docs/changelog-archive/1.0.0-rc.1.md`](docs/changelog-archive/1.0.0-rc.1.md) — too long to read inline here.
 
 | Section | Entries |
@@ -1511,6 +1525,7 @@ They are recorded in full, unedited, in
 | Security | 56 |
 ```
 
-Nothing is discarded: the archive is tracked, and the rollover receipt still
-records the sha256 of the complete rendered body. Pass `--archive-over 0` to
-force the old inline behaviour.
+Nothing is discarded: the archive is tracked with relative links rewritten to
+resolve from `docs/changelog-archive/`, and the rollover receipt still records
+the sha256 of the complete rendered body before that rewrite. Pass
+`--archive-over 0` to force the old inline behaviour.

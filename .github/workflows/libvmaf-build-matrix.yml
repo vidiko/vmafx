@@ -679,6 +679,82 @@ jobs:
           name: ${{ matrix.name }}-vmaf
           path: ./install/bin/vmaf
 
+  # Issue #3777: the fuzz matrix builds with the project default (both), so a
+  # shared-only build could hide white-box link failures. This job runs on the
+  # same pull-request path as the build legs and only links the affected
+  # harnesses; it does not run a fuzzer.
+  # required-aggregator
+  shared-link:
+    needs: tier
+    if: needs.tier.outputs.light == 'true'
+    name: Shared-only white-box link
+    runs-on: ubuntu-26.04
+    # ADR-3660: plus 14 min per raised APT step cap (1 raised, was 35).
+    timeout-minutes: 49
+    env:
+      # -Dfuzz=true refuses a non-Clang compiler.
+      CC: clang-22
+      CXX: clang++-22
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Plan CI impact (ADR-1140)
+        id: impact
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python3 scripts/ci/plan-ci-impact.py --event "$EVENT_NAME" \
+            --base "$BASE_SHA" --head "$HEAD_SHA" --github-output "$GITHUB_OUTPUT"
+
+      - name: Not impacted — shared-only link skipped by plan
+        if: steps.impact.outputs.c_core != 'true'
+        env:
+          MODE: ${{ steps.impact.outputs.mode }}
+          REASON: ${{ steps.impact.outputs.reason }}
+        run: echo "::notice::c_core not impacted (mode=$MODE reason=$REASON) — shared-only link satisfied without running (ADR-1140)"
+
+      - name: Install build dependencies
+        if: steps.impact.outputs.c_core == 'true'
+        # ADR-3660: plus 14 min for the APT retry window (was 15).
+        timeout-minutes: 29
+        run: |
+          bash scripts/ci/apt-install-cached.sh refresh
+          sudo bash scripts/ci/install-llvm.sh 22
+          grep -v '^#' .github/apt/fuzz.txt | xargs sudo apt-get install -y --no-install-recommends
+          sudo pip3 install --break-system-packages --ignore-installed --require-hashes \
+            -r requirements/locks/build.txt
+
+      - name: Configure (clang + libFuzzer, shared-only)
+        if: steps.impact.outputs.c_core == 'true'
+        run: |
+          # shellcheck disable=SC2046  # the helper prints one option per line, split on purpose
+          meson setup build-shared core \
+              --buildtype=debug \
+              -Ddefault_library=shared \
+              -Db_sanitize=address \
+              -Db_lundef=false \
+              -Db_lto=false \
+              -Dfuzz=true \
+              -Denable_cuda=false \
+              -Denable_sycl=false \
+              -Dwerror=true \
+              $(scripts/ci/werror-args.sh true)
+
+      - name: Link white-box harnesses
+        if: steps.impact.outputs.c_core == 'true'
+        run: |
+          ninja -C build-shared \
+            test/fuzz/fuzz_json_model \
+            test/fuzz/fuzz_dnn_sidecar \
+            test/dnn/test_dnn_session_api \
+            test/dnn/test_ep_fp16 \
+            test/dnn/test_ort_internals
+
   # ADR-0115, ADR-0116, ADR-1387 (design notes)
   windows:
     needs: tier
@@ -718,7 +794,7 @@ jobs:
             ${{ runner.os }}-${{ matrix.msystem }}-0-
             ${{ runner.os }}-${{ matrix.msystem }}-
 
-      - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e  # v2.33.0
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c  # v2.34.0
         with:
           msystem: ${{ matrix.msystem }}
           # python-setuptools: the codegen suite (test_vmafx_api_generator) imports
@@ -885,6 +961,10 @@ jobs:
         with:
           python-version: '3.14.10'
 
+      - name: Test Windows job-object process containment
+        if: steps.leg.outputs.run == 'true'
+        run: python -m unittest -v scripts.lib.test_safe_subprocess.ProcessTreeContainmentTests scripts.lib.test_safe_subprocess.WindowsJobObjectTests scripts.lib.test_safe_subprocess.WindowsSpawnContainmentTests scripts.lib.test_safe_subprocess.WindowsTreeTerminationTests scripts.lib.test_safe_subprocess.WindowsProcessProbeTests
+
       - name: Install meson and ninja
         if: steps.leg.outputs.run == 'true'
         run: python -m pip install --require-hashes -r requirements/locks/build.txt
@@ -892,7 +972,7 @@ jobs:
       # ADR-0635 (design notes)
       - name: Setup MSVC dev environment
         if: steps.leg.outputs.run == 'true'
-        uses: TheMrMilchmann/setup-msvc-dev@368ef7d1ee4d1171b31d4a7f67f4d954f903f5a9  # v4.1.0
+        uses: TheMrMilchmann/setup-msvc-dev@b01428496a7be6ea8716337c299ffccc9fadc0c8  # v4.1.1
         with:
           arch: x64
 
@@ -1093,7 +1173,7 @@ jobs:
         run: python -m pip install --require-hashes -r requirements/locks/build.txt
 
       - name: Setup MSVC dev environment (ARM64 native)
-        uses: TheMrMilchmann/setup-msvc-dev@368ef7d1ee4d1171b31d4a7f67f4d954f903f5a9  # v4.1.0
+        uses: TheMrMilchmann/setup-msvc-dev@b01428496a7be6ea8716337c299ffccc9fadc0c8  # v4.1.1
         with:
           arch: arm64
 

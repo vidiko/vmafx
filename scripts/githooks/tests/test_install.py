@@ -13,8 +13,11 @@ import sys
 import tempfile
 import time
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
 from unittest import mock
+
+import yaml  # type: ignore[import-untyped]
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
@@ -107,6 +110,7 @@ class HookInstallTests(unittest.TestCase):
         self.assertIn("scripts/githooks/state-sync.sh", lefthook)
 
     def setUp(self) -> None:
+        """Create an isolated temporary Git repository and remote for hook tests."""
         self.temporary = tempfile.TemporaryDirectory(prefix="vmafx-hook-test-")
         self.addCleanup(self.temporary.cleanup)
         self.base = Path(self.temporary.name)
@@ -130,6 +134,8 @@ class HookInstallTests(unittest.TestCase):
         )
         self.env.pop("SKIP", None)
         self.env.pop("VMAFX_NATIVE_HOOKS", None)
+        self.env.pop("VMAFX_GIT_HOOK_ARG1", None)
+        self.env.pop("LEFTHOOK", None)
         self.run_git("init", "-b", "master")
         self.run_git("config", "user.name", "Hook Test")
         self.run_git("config", "user.email", "hook-test@example.invalid")
@@ -323,6 +329,89 @@ class HookInstallTests(unittest.TestCase):
         self.assertIn(["legacy"], events)
         self.assertTrue(any(event[0] == "pre-push" for event in events))
         self.assertIn(["mkdocs"], events)
+
+    def test_framework_hooks_commit_msg_runs_configured_stage(self) -> None:
+        message = self.repo / ".git/COMMIT_EDITMSG"
+        message.write_text("bad: update stuff\n", encoding="utf-8")
+        rejected = self.run_command(
+            "bash",
+            "scripts/git-hooks/framework-hooks.sh",
+            "commit-msg",
+            str(message),
+            check=False,
+        )
+        self.assertEqual(rejected.returncode, 1, rejected.stdout + rejected.stderr)
+        message.write_text("fix: good\n", encoding="utf-8")
+        accepted = self.run_command(
+            "bash",
+            "scripts/git-hooks/framework-hooks.sh",
+            "commit-msg",
+            str(message),
+            check=False,
+        )
+        self.assertEqual(accepted.returncode, 0, accepted.stdout + accepted.stderr)
+        self.assertTrue(any(event[0] == "commit-msg" for event in self.events()))
+
+    def test_shipped_commit_msg_policy_rejects_nonconventional_messages(self) -> None:
+        """Run the shipped conventional-pre-commit hook against positive and negative messages."""
+        raw = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
+        self.assertIsInstance(raw, dict)
+        repos = raw.get("repos")
+        self.assertIsInstance(repos, list)
+        entries = [
+            repo
+            for repo in repos[:200]
+            if isinstance(repo, dict)
+            and isinstance(repo.get("hooks"), list)
+            and any(
+                isinstance(hook, dict) and hook.get("id") == "conventional-pre-commit"
+                for hook in repo["hooks"][:200]
+            )
+        ]
+        self.assertEqual(len(entries), 1, "expected one conventional-pre-commit repo entry")
+        config = self.repo / ".pre-commit-config.yaml"
+        config.write_text(yaml.safe_dump({"repos": entries}, sort_keys=False), encoding="utf-8")
+        self.run_git("add", ".pre-commit-config.yaml")
+        message = self.repo / ".git/COMMIT_EDITMSG"
+        # Reuse the caller's cache (PRE_COMMIT_HOME, else pre-commit's XDG/default store).
+        cmd_env = {k: v for k, v in self.env.items() if k != "PRE_COMMIT_HOME"}
+        if "PRE_COMMIT_HOME" in os.environ:
+            cmd_env["PRE_COMMIT_HOME"] = os.environ["PRE_COMMIT_HOME"]
+        cases = (
+            ("negative", "update stuff\n", 1),
+            ("positive", "fix: good\n", 0),
+            ("boundary_fork_type", "simd: vectorise the sum\n", 0),
+            ("boundary_absent_type", "bogus: x\n", 1),
+        )
+        for label, text, expected_rc in cases:
+            with self.subTest(case=label):
+                message.write_text(text, encoding="utf-8")
+                result = run_command(
+                    [
+                        "pre-commit",
+                        "run",
+                        "--config",
+                        str(config),
+                        "--hook-stage",
+                        "commit-msg",
+                        "--commit-msg-filename",
+                        str(message),
+                        "conventional-pre-commit",
+                    ],
+                    allowed_executables=("pre-commit",),
+                    cwd=self.repo,
+                    env=cmd_env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout_seconds=300,
+                )
+                output = (result.stdout + result.stderr).replace("\r\n", "\n")
+                self.assertEqual(result.returncode, expected_rc, output)
+                expected_line = (
+                    "Passed" if expected_rc == 0 else "Failed\n- hook id: conventional-pre-commit"
+                )
+                self.assertRegex(output, rf"(?m)^Conventional Commit\.+{expected_line}$")
 
     def test_missing_mkdocs_blocks_selected_docs_but_not_direct_non_docs(self) -> None:
         self.install()
@@ -530,12 +619,54 @@ STATE_SYNC_PRAETORCTL = (
 
 BRIDGE_STUB = """#!/bin/sh
 printf '%s|%s|%s\\n' "$0" "$*" "$(command -v reuse || echo none)" >> "$BRIDGE_LOG"
+if [ -n "${BRIDGE_ARGV_LOG:-}" ]; then
+    printf '%s\\0' "$#" "$@" >> "$BRIDGE_ARGV_LOG"
+fi
 if [ "$1" = hook-impl ]; then cat >> "$BRIDGE_LOG"; fi
 """
+
+# Stands in for pre-commit's commit-msg judge: a wrong or missing file fails the run.
+JUDGE_STUB = """#!/bin/sh
+if [ -n "${BRIDGE_ARGV_LOG:-}" ]; then
+    printf '%s\\0' "$#" "$@" >> "$BRIDGE_ARGV_LOG"
+fi
+[ "$1" = hook-impl ] || exit 0
+for last; do :; done
+types='feat|fix|chore|docs|refactor|test|ci|build|perf|style|revert'
+head -n 1 -- "$last" | grep -E -q "^($types)(\\([^)]+\\))?!?: .+" && exit 0
+echo "stub-judge: not a conventional subject" >&2
+exit 1
+"""
+
+# Runs the bridge as a child of a bash whose /proc cmdline reads
+# `lefthook run ...`, for flags the real lefthook would refuse itself.
+FAKE_LEFTHOOK_RUN = "bash scripts/git-hooks/framework-hooks.sh commit-msg\nexit $?\n"
+
+
+def replace_lefthook_item(template: str, item: str) -> str:
+    # Lefthook v2.2.2 internal/run/controller/command/replacer/replacer.go:267-294
+    # (replaceQuoted): only quoted placeholders strip one enclosing apostrophe pair.
+    unquoted = re.sub(r"^'(.*)'$", r"\1", item)
+
+    def substitute(match: re.Match[str]) -> str:
+        quote = match[1]
+        return f"{quote}{unquoted}{quote}" if quote else item
+
+    return re.sub(r"""(['"])\{1\}\1|\{1\}""", substitute, template)
 
 
 class LefthookBridgeTests(unittest.TestCase):
     """lefthook.yml hands its framework stages to framework-hooks.sh (ADR-1249, ADR-2012)."""
+
+    GIT_IDENTITY = (
+        "-c",
+        "user.name=Hook Test",
+        "-c",
+        "user.email=hook-test@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+    )
+    repo: Path
 
     def test_run_values_survive_the_windows_command_line(self) -> None:
         # lefthook on Windows starts `sh -c "<run>"` without escaping it, so a
@@ -547,10 +678,575 @@ class LefthookBridgeTests(unittest.TestCase):
             with self.subTest(run=value):
                 self.assertFalse(value.startswith(("|", ">")), "a block scalar hides its quotes")
                 self.assertNotIn('"', value)
-        for stage in ("pre-commit\n", "pre-push {1} {2}\n"):
+        for stage in ("pre-commit\n", "commit-msg\n", "pre-push {1} {2}\n"):
             self.assertEqual(
                 lefthook.count(f"run: bash scripts/git-hooks/framework-hooks.sh {stage}"), 1
             )
+
+    def test_lefthook_declares_commit_msg_framework_hook(self) -> None:
+        config = yaml.safe_load((ROOT / "lefthook.yml").read_text(encoding="utf-8"))
+        self.assertIsInstance(config, dict)
+        self.assertIn("commit-msg", config)
+        commands = config["commit-msg"]["commands"]
+        run_cmd = commands["framework-hooks"]["run"]
+        self.assertEqual(commands["framework-hooks"].get("timeout"), "300s")
+        self.assertNotIn("{1}", run_cmd)
+        self.assertEqual(
+            run_cmd,
+            "bash scripts/git-hooks/framework-hooks.sh commit-msg",
+        )
+
+    def test_lefthook_rc_exports_hook_arg_safely(self) -> None:
+        config = yaml.safe_load((ROOT / "lefthook.yml").read_text(encoding="utf-8"))
+        self.assertIsInstance(config, dict)
+        rc = config.get("rc")
+        self.assertEqual(rc, ".config/lefthook/hook-args.rc")
+        assert isinstance(rc, str)
+        self.assertRegex(rc, r"^[A-Za-z0-9._/-]+$")
+        rc_path = ROOT / rc
+        self.assertTrue(rc_path.is_file(), f"missing {rc_path}")
+        rc_lines = [line.strip() for line in rc_path.read_text(encoding="utf-8").splitlines()]
+        self.assertIn("VMAFX_GIT_HOOK_ARG1=${1-}", rc_lines)
+        self.assertIn("export VMAFX_GIT_HOOK_ARG1", rc_lines)
+
+    def copy_bridge_files(self) -> tuple[str, str]:
+        rels = ("scripts/git-hooks/framework-hooks.sh", ".config/lefthook/hook-args.rc")
+        for rel in rels:
+            dest = self.repo / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / rel, dest)
+        return rels
+
+    def prepare_message_repo(self, name: str) -> Path:
+        self.repo = self.repo / name
+        try:
+            self.repo.mkdir()
+        except OSError as error:
+            self.skipTest(f"cannot create repository path {self.repo}: {error}")
+        self.init_repo()
+        self.copy_bridge_files()
+        self.stub(".venv/bin/pre-commit")
+        return self.repo / ".git"
+
+    def run_message_job(
+        self, item: str = "", env: Mapping[str, str] | None = None
+    ) -> TextCommandResult:
+        self.argv_log.unlink(missing_ok=True)
+        config = yaml.safe_load((ROOT / "lefthook.yml").read_text(encoding="utf-8"))
+        template = config["commit-msg"]["commands"]["framework-hooks"]["run"]
+        job_env = {**self.env, **env} if env else self.env
+        return run_command(
+            ("sh", "-c", replace_lefthook_item(template, item)),
+            allowed_executables=("sh",),
+            cwd=self.repo,
+            env=job_env,
+            input_data="",
+            capture_output=True,
+            text=True,
+            timeout_seconds=60,
+        )
+
+    def bridge_git(
+        self,
+        *args: str,
+        cwd: Path | None = None,
+        check: bool = True,
+        extra_env: Mapping[str, str] | None = None,
+    ) -> TextCommandResult:
+        job_env = {**self.env, **extra_env} if extra_env else self.env
+        return run_command(
+            (self.git, "-C", str(cwd or self.repo), *args),
+            allowed_executables=(self.git,),
+            cwd=cwd or self.repo,
+            env=job_env,
+            input_data="",
+            capture_output=True,
+            text=True,
+            check=check,
+            timeout_seconds=60,
+        )
+
+    def install_lefthook_commit_msg_shim(self) -> None:
+        config = yaml.safe_load((ROOT / "lefthook.yml").read_text(encoding="utf-8"))
+        rc = config.get("rc")
+        run_cmd = config["commit-msg"]["commands"]["framework-hooks"]["run"]
+        self.assertNotIn("'", run_cmd)
+        lines = ["#!/bin/sh"]
+        if rc:
+            lines.append(f"[ -f {rc} ] && . {rc}")
+        lines.append(f"exec sh -c '{run_cmd}'")
+        hook = self.repo / ".git/hooks/commit-msg"
+        hook.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+        hook.chmod(0o755)
+
+    def prepare_diverged_shim_branches(self, *, conflict: bool = False) -> Path:
+        rels = self.copy_bridge_files()
+        self.stub(".venv/bin/pre-commit")
+        self.install_lefthook_commit_msg_shim()
+        (self.repo / "shared.txt").write_text("base\n", encoding="utf-8")
+        self.bridge_git("add", "shared.txt", *rels)
+        self.bridge_git(*self.GIT_IDENTITY, "commit", "-m", "chore: base")
+        self.bridge_git("checkout", "-b", "side")
+        side_file = "shared.txt" if conflict else "side.txt"
+        (self.repo / side_file).write_text("from-side\n", encoding="utf-8")
+        self.bridge_git("add", side_file)
+        self.bridge_git(*self.GIT_IDENTITY, "commit", "-m", "feat: side")
+        self.bridge_git("checkout", "-")
+        main_file = "shared.txt" if conflict else "main.txt"
+        (self.repo / main_file).write_text("from-main\n", encoding="utf-8")
+        self.bridge_git("add", main_file)
+        self.bridge_git(*self.GIT_IDENTITY, "commit", "-m", "feat: main")
+        return Path(self.bridge_git("rev-parse", "--absolute-git-dir").stdout.strip()).resolve()
+
+    def require_lefthook(self) -> str:
+        lefthook_bin = shutil.which("lefthook", path=self.env.get("PATH"))
+        if lefthook_bin is None:
+            if os.environ.get("VMAFX_REQUIRE_LEFTHOOK") == "1":
+                self.fail("VMAFX_REQUIRE_LEFTHOOK=1 but lefthook is not on PATH")
+            self.skipTest("lefthook is not on PATH; shim tests cover the rc contract")
+        return lefthook_bin
+
+    def write_minimal_lefthook_config(self) -> None:
+        shipped = yaml.safe_load((ROOT / "lefthook.yml").read_text(encoding="utf-8"))
+        minimal = {"rc": shipped["rc"], "commit-msg": shipped["commit-msg"]}
+        (self.repo / "lefthook.yml").write_text(
+            yaml.safe_dump(minimal, sort_keys=False), encoding="utf-8", newline="\n"
+        )
+
+    def prepare_direct_run(self) -> None:
+        if not Path("/proc/self/cmdline").exists():
+            self.skipTest("direct lefthook run needs Linux /proc")
+        self.write_minimal_lefthook_config()
+        self.copy_bridge_files()
+        judge = self.repo / ".venv/bin/pre-commit"
+        judge.parent.mkdir(parents=True, exist_ok=True)
+        judge.write_text(JUDGE_STUB, encoding="utf-8", newline="\n")
+        judge.chmod(0o755)
+
+    def direct_message(self, text: str) -> Path:
+        # Outside the repository, like the landing judge's mktemp file.
+        holder = tempfile.TemporaryDirectory(prefix="vmafx-direct-msg-")
+        self.addCleanup(holder.cleanup)
+        message = Path(holder.name) / "message.txt"
+        message.write_text(text, encoding="utf-8", newline="\n")
+        return message
+
+    def direct_run(self, *args: str, cwd: Path | None = None) -> TextCommandResult:
+        lefthook_bin = self.require_lefthook()
+        self.argv_log.unlink(missing_ok=True)
+        return run_command(
+            (lefthook_bin, "run", "commit-msg", "--no-tty", "--no-auto-install", *args),
+            allowed_executables=(lefthook_bin,),
+            cwd=cwd or self.repo,
+            env=self.env,
+            input_data="",
+            capture_output=True,
+            text=True,
+            timeout_seconds=60,
+        )
+
+    def fake_lefthook_run(self, *args: str) -> TextCommandResult:
+        # `exec -a` names the bash process lefthook; it runs the script file
+        # called `run`, so its /proc cmdline reads `lefthook run <args>`.
+        (self.repo / "run").write_text(FAKE_LEFTHOOK_RUN, encoding="utf-8", newline="\n")
+        self.argv_log.unlink(missing_ok=True)
+        return run_command(
+            (self.bash, "-c", 'exec -a lefthook "$0" run "$@"', self.bash, *args),
+            allowed_executables=(self.bash,),
+            cwd=self.repo,
+            env=self.env,
+            input_data="",
+            capture_output=True,
+            text=True,
+            timeout_seconds=60,
+        )
+
+    def judged_files(self) -> list[str]:
+        if not self.argv_log.exists():
+            return []
+        return [
+            word
+            for call in self.argv_calls()
+            if call and call[0] == "hook-impl"
+            for word in call[call.index("--") + 1 :]
+        ]
+
+    def test_direct_commit_msg_run_accepts_conventional_message(self) -> None:
+        self.prepare_direct_run()
+        message = self.direct_message("fix: direct run\n")
+        result = self.direct_run(str(message))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.judged_files(), [str(message)])
+
+    def test_direct_commit_msg_run_refuses_bad_message(self) -> None:
+        # Planted case: the judge, not the bridge, must refuse this message.
+        self.prepare_direct_run()
+        message = self.direct_message("not a conventional subject\n")
+        result = self.direct_run(str(message))
+        output = result.stdout + result.stderr
+        self.assertNotEqual(result.returncode, 0, output)
+        self.assertIn("stub-judge: not a conventional subject", output)
+        self.assertEqual(self.judged_files(), [str(message)])
+
+    def test_direct_commit_msg_run_resolves_relative_path_against_lefthook_cwd(self) -> None:
+        self.prepare_direct_run()
+        message = self.repo / "sub" / "msg.txt"
+        message.parent.mkdir()
+        message.write_text("fix: relative path\n", encoding="utf-8", newline="\n")
+        result = self.direct_run("msg.txt", cwd=message.parent)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.judged_files(), [str(message.resolve())])
+
+    def test_direct_commit_msg_run_value_flag_forms(self) -> None:
+        self.prepare_direct_run()
+        message = self.direct_message("fix: value flags\n")
+        for flags in (("--command", "framework-hooks"), ("--command=framework-hooks",)):
+            with self.subTest(flags=flags):
+                result = self.direct_run(*flags, str(message))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(self.judged_files(), [str(message)])
+
+    def test_direct_commit_msg_run_refuses_missing_extra_and_symlinked_files(self) -> None:
+        self.prepare_direct_run()
+        message = self.direct_message("fix: valid target\n")
+        link = message.with_name("link.txt")
+        link.symlink_to(message)
+        cases = (
+            ("none", (), "no message file in the lefthook run arguments"),
+            ("two", (str(message), str(message)), "lefthook run takes one message file, got 2"),
+            ("symlink", (str(link),), "is missing, a symlink or not a regular file"),
+            ("missing", (str(message.with_name("absent.txt")),), "is missing, a symlink"),
+        )
+        for label, args, reason in cases:
+            with self.subTest(case=label):
+                result = self.direct_run(*args)
+                output = result.stdout + result.stderr
+                self.assertNotEqual(result.returncode, 0, output)
+                self.assertIn("framework-hooks.sh: commit-msg needs the message file", output)
+                self.assertIn(reason, output)
+                self.assertEqual(self.judged_files(), [])
+
+    def test_direct_commit_msg_run_refuses_unknown_lefthook_flags(self) -> None:
+        self.prepare_direct_run()
+        message = self.direct_message("fix: fake lefthook\n")
+        ok = self.fake_lefthook_run("commit-msg", "--job", "framework-hooks", str(message))
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        self.assertEqual(self.judged_files(), [str(message)])
+        cases = (
+            ("unknown", ("commit-msg", "--new-flag", str(message)), "outside the known set"),
+            ("bool value", ("commit-msg", "--no-tty=1", str(message)), "outside the known set"),
+            ("short group", ("commit-msg", "-fv", str(message)), "outside the known set"),
+            ("other hook", ("pre-commit", str(message)), "not running the commit-msg hook"),
+        )
+        for label, args, reason in cases:
+            with self.subTest(case=label):
+                result = self.fake_lefthook_run(*args)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn(
+                    "framework-hooks.sh: commit-msg needs the message file", result.stderr
+                )
+                self.assertIn(reason, result.stderr)
+                self.assertEqual(self.judged_files(), [])
+
+    def test_lefthook_install_forwards_commit_and_merge_message_files(self) -> None:
+        lefthook_bin = self.require_lefthook()
+        self.write_minimal_lefthook_config()
+        rels = self.copy_bridge_files()
+        self.stub(".venv/bin/pre-commit")
+        run_command(
+            (lefthook_bin, "install"),
+            allowed_executables=(lefthook_bin,),
+            cwd=self.repo,
+            env=self.env,
+            input_data="",
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout_seconds=60,
+        )
+        (self.repo / "base.txt").write_text("base\n", encoding="utf-8")
+        self.bridge_git("add", "lefthook.yml", "base.txt", *rels)
+        self.argv_log.unlink(missing_ok=True)
+        self.bridge_git(*self.GIT_IDENTITY, "commit", "-m", "chore: base")
+        install, hook = self.argv_calls()
+        self.assertEqual(install, ["install-hooks"])
+        self.assertEqual(hook[hook.index("--") + 1 :], [".git/COMMIT_EDITMSG"])
+
+        self.bridge_git("checkout", "-b", "side")
+        (self.repo / "side.txt").write_text("side\n", encoding="utf-8")
+        self.bridge_git("add", "side.txt")
+        self.bridge_git(*self.GIT_IDENTITY, "commit", "-m", "feat: side")
+        self.bridge_git("checkout", "-")
+        (self.repo / "main.txt").write_text("main\n", encoding="utf-8")
+        self.bridge_git("add", "main.txt")
+        self.bridge_git(*self.GIT_IDENTITY, "commit", "-m", "feat: main")
+        self.argv_log.unlink(missing_ok=True)
+        self.bridge_git(*self.GIT_IDENTITY, "merge", "--no-edit", "side")
+        install, hook = self.argv_calls()
+        self.assertEqual(install, ["install-hooks"])
+        self.assertEqual(hook[hook.index("--") + 1 :], [".git/MERGE_MSG"])
+
+    def test_commit_msg_run_preserves_message_path_with_spaces(self) -> None:
+        git_dir = self.prepare_message_repo("repository with spaces").resolve()
+        for name in ("COMMIT_EDITMSG", "MERGE_MSG"):
+            with self.subTest(name=name):
+                for candidate in ("COMMIT_EDITMSG", "MERGE_MSG"):
+                    (git_dir / candidate).unlink(missing_ok=True)
+                message = git_dir / name
+                message.touch()
+                result = self.run_message_job(
+                    message.as_posix(), env={"VMAFX_GIT_HOOK_ARG1": message.as_posix()}
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                install, hook = self.argv_calls()
+                self.assertEqual(install, ["install-hooks"])
+                self.assertEqual(hook[0], "hook-impl")
+                self.assertEqual(hook[hook.index("--") + 1 :], [message.as_posix()])
+
+    def test_commit_msg_linked_worktree_with_shell_metacharacters(self) -> None:
+        rels = self.copy_bridge_files()
+        self.bridge_git("add", *rels)
+        self.bridge_git(*self.GIT_IDENTITY, "commit", "-m", "chore: init")
+        self.install_lefthook_commit_msg_shim()
+        marker = "vmafx_marker"
+        cases = (
+            ("paired", f"wt '$(touch${{IFS}}{marker};{marker})`touch${{IFS}}{marker}`'"),
+            ("unmatched", f"wt it's $(touch${{IFS}}{marker}) `touch${{IFS}}{marker}`"),
+        )
+        for label, wt_name in cases:
+            with self.subTest(case=label):
+                worktree = self.repo / "worktrees" / wt_name
+                self.bridge_git("worktree", "add", "-b", f"topic-{label}", str(worktree))
+                self.stub(f"worktrees/{wt_name}/.venv/bin/pre-commit")
+                self.argv_log.unlink(missing_ok=True)
+                result = self.bridge_git(
+                    *self.GIT_IDENTITY,
+                    "commit",
+                    "--allow-empty",
+                    "-m",
+                    "fix: linked worktree",
+                    cwd=worktree,
+                    check=False,
+                )
+                self.assertFalse((worktree / marker).exists(), "shell expanded worktree path")
+                self.assertNotIn(marker, result.stderr)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                wt_git_dir = Path(
+                    self.bridge_git("rev-parse", "--absolute-git-dir", cwd=worktree).stdout.strip()
+                ).resolve()
+                install, hook = self.argv_calls()
+                self.assertEqual(install, ["install-hooks"])
+                self.assertEqual(
+                    hook[hook.index("--") + 1 :], [(wt_git_dir / "COMMIT_EDITMSG").as_posix()]
+                )
+
+    def test_commit_msg_real_git_merge_and_conflict_commit(self) -> None:
+        git_dir = self.prepare_diverged_shim_branches(conflict=False)
+        future = time.time_ns() + 3_600_000_000_000
+        os.utime(git_dir / "COMMIT_EDITMSG", ns=(future, future))
+        self.argv_log.unlink(missing_ok=True)
+        self.bridge_git(*self.GIT_IDENTITY, "merge", "--no-edit", "side")
+        install, hook = self.argv_calls()
+        self.assertEqual(install, ["install-hooks"])
+        self.assertEqual(hook[hook.index("--") + 1 :], [".git/MERGE_MSG"])
+
+        self.bridge_git("checkout", "side")
+        (self.repo / "shared.txt").write_text("conflict-side\n", encoding="utf-8")
+        self.bridge_git("add", "shared.txt")
+        self.bridge_git(*self.GIT_IDENTITY, "commit", "-m", "feat: shared side")
+        self.bridge_git("checkout", "-")
+        (self.repo / "shared.txt").write_text("conflict-main\n", encoding="utf-8")
+        self.bridge_git("add", "shared.txt")
+        self.bridge_git(*self.GIT_IDENTITY, "commit", "-m", "feat: shared main")
+        conflict = self.bridge_git(*self.GIT_IDENTITY, "merge", "--no-edit", "side", check=False)
+        self.assertNotEqual(conflict.returncode, 0)
+        (self.repo / "shared.txt").write_text("resolved\n", encoding="utf-8")
+        self.bridge_git("add", "shared.txt")
+        self.argv_log.unlink(missing_ok=True)
+        self.bridge_git(*self.GIT_IDENTITY, "commit", "--no-edit")
+        install, hook = self.argv_calls()
+        self.assertEqual(install, ["install-hooks"])
+        self.assertEqual(hook[hook.index("--") + 1 :], [".git/COMMIT_EDITMSG"])
+
+    def test_commit_msg_clean_merge_ignores_caller_git_reflog_action(self) -> None:
+        git_dir = self.prepare_diverged_shim_branches(conflict=False)
+        future = time.time_ns() + 3_600_000_000_000
+        os.utime(git_dir / "COMMIT_EDITMSG", ns=(future, future))
+        self.argv_log.unlink(missing_ok=True)
+        self.bridge_git(
+            *self.GIT_IDENTITY,
+            "merge",
+            "--no-edit",
+            "side",
+            extra_env={"GIT_REFLOG_ACTION": "external wrapper"},
+        )
+        install, hook = self.argv_calls()
+        self.assertEqual(install, ["install-hooks"])
+        self.assertEqual(hook[hook.index("--") + 1 :], [".git/MERGE_MSG"])
+
+    def test_commit_msg_conflict_commit_ignores_caller_git_reflog_action(self) -> None:
+        self.prepare_diverged_shim_branches(conflict=True)
+        conflict = self.bridge_git(*self.GIT_IDENTITY, "merge", "--no-edit", "side", check=False)
+        self.assertNotEqual(conflict.returncode, 0)
+        (self.repo / "shared.txt").write_text("resolved\n", encoding="utf-8")
+        self.bridge_git("add", "shared.txt")
+        self.argv_log.unlink(missing_ok=True)
+        self.bridge_git(
+            *self.GIT_IDENTITY,
+            "commit",
+            "--no-edit",
+            extra_env={"GIT_REFLOG_ACTION": "merge wrapper"},
+        )
+        install, hook = self.argv_calls()
+        self.assertEqual(install, ["install-hooks"])
+        self.assertEqual(hook[hook.index("--") + 1 :], [".git/COMMIT_EDITMSG"])
+
+    def test_commit_msg_shim_overwrites_caller_hook_arg_env(self) -> None:
+        rels = self.copy_bridge_files()
+        self.stub(".venv/bin/pre-commit")
+        self.install_lefthook_commit_msg_shim()
+        stale_merge = (self.repo / ".git/MERGE_MSG").resolve()
+        stale_merge.write_text("Merge branch 'stale'\n", encoding="utf-8")
+        self.bridge_git("add", *rels)
+        self.argv_log.unlink(missing_ok=True)
+        self.bridge_git(
+            *self.GIT_IDENTITY,
+            "commit",
+            "-m",
+            "fix: plain commit",
+            extra_env={"VMAFX_GIT_HOOK_ARG1": stale_merge.as_posix()},
+        )
+        install, hook = self.argv_calls()
+        self.assertEqual(install, ["install-hooks"])
+        self.assertEqual(hook[hook.index("--") + 1 :], [".git/COMMIT_EDITMSG"])
+
+    def test_commit_msg_resolves_active_message_file(self) -> None:
+        other_git_dir = self.repo / ".git"
+        git_dir = self.prepare_message_repo("repository with spaces").resolve()
+        self.assertIn(" ", git_dir.as_posix())
+        edit_msg = git_dir / "COMMIT_EDITMSG"
+        merge_msg = git_dir / "MERGE_MSG"
+        edit_msg.write_text("fix: edit\n", encoding="utf-8")
+        merge_msg.write_text("fix: merge\n", encoding="utf-8")
+
+        for expected in (edit_msg, merge_msg):
+            with self.subTest(valid=expected.name):
+                ok = self.run_message_job(env={"VMAFX_GIT_HOOK_ARG1": expected.as_posix()})
+                self.assertEqual(ok.returncode, 0, ok.stderr)
+                self.assertEqual(self.argv_calls()[1][-1], expected.as_posix())
+
+        for label, bad_env in (
+            ("unset", None),
+            ("empty", {"VMAFX_GIT_HOOK_ARG1": ""}),
+        ):
+            with self.subTest(missing=label):
+                res = self.run_message_job(env=bad_env)
+                self.assertEqual(res.returncode, 2, res.stderr)
+                self.assertIn("rc: in lefthook.yml", res.stderr)
+                self.assertIn("lefthook install", res.stderr)
+                self.assertFalse(self.argv_log.exists())
+
+        for bad_path in (
+            git_dir / "NOTES_EDITMSG",
+            self.repo / "COMMIT_EDITMSG",
+            other_git_dir / "COMMIT_EDITMSG",
+        ):
+            with self.subTest(invalid=bad_path.name, parent=bad_path.parent.name):
+                bad_path.touch()
+                res = self.run_message_job(env={"VMAFX_GIT_HOOK_ARG1": bad_path.as_posix()})
+                self.assertEqual(res.returncode, 2, res.stderr)
+                self.assertIn("invalid commit-msg file", res.stderr)
+                self.assertIn("expected COMMIT_EDITMSG or MERGE_MSG", res.stderr)
+                self.assertFalse(self.argv_log.exists())
+
+    def test_commit_msg_rejects_unexpected_message_files(self) -> None:
+        other_git_dir = self.repo / ".git"
+        git_dir = self.prepare_message_repo("repository with spaces")
+        for path in (
+            git_dir / "unexpected-name",
+            self.repo / "COMMIT_EDITMSG",
+            other_git_dir / "COMMIT_EDITMSG",
+        ):
+            with self.subTest(path=path):
+                path.touch()
+                self.argv_log.unlink(missing_ok=True)
+                result = self.bridge("commit-msg", path.as_posix())
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn(path.as_posix(), result.stderr)
+                self.assertFalse(self.argv_log.exists())
+
+    def test_commit_msg_rejects_symlink_or_directory_message_file(self) -> None:
+        git_dir = self.prepare_message_repo("repository with spaces")
+        outside = self.repo.parent / "outside-commit-msg"
+        outside.write_text("fix: outside\n", encoding="utf-8")
+        edit_msg = git_dir / "COMMIT_EDITMSG"
+        with self.subTest(kind="symlink"):
+            edit_msg.unlink(missing_ok=True)
+            try:
+                edit_msg.symlink_to(outside)
+            except (OSError, NotImplementedError) as error:
+                self.skipTest(f"cannot create symlink: {error}")
+            self.argv_log.unlink(missing_ok=True)
+            result = self.bridge("commit-msg", edit_msg.as_posix())
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn(edit_msg.as_posix(), result.stderr)
+            self.assertFalse(self.argv_log.exists())
+        edit_msg.unlink(missing_ok=True)
+
+        merge_msg = git_dir / "MERGE_MSG"
+        with self.subTest(kind="directory"):
+            merge_msg.mkdir()
+            self.argv_log.unlink(missing_ok=True)
+            result = self.bridge("commit-msg", merge_msg.as_posix())
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn(merge_msg.as_posix(), result.stderr)
+            self.assertFalse(self.argv_log.exists())
+        merge_msg.rmdir()
+
+        self.argv_log.unlink(missing_ok=True)
+        edit_msg.write_text("fix: subject\n", encoding="utf-8")
+        ok = self.bridge("commit-msg", edit_msg.as_posix())
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        self.assertEqual(
+            self.argv_calls(),
+            [
+                ["install-hooks"],
+                [
+                    "hook-impl",
+                    "--config=.pre-commit-config.yaml",
+                    "--hook-type=commit-msg",
+                    "--hook-dir",
+                    ".git/hooks",
+                    "--",
+                    edit_msg.as_posix(),
+                ],
+            ],
+        )
+
+    def test_commit_msg_preserves_newlines_in_directory_comparison(self) -> None:
+        git_dir = self.prepare_message_repo("repository")
+        other_dir = git_dir.with_name(".git\n")
+        try:
+            other_dir.mkdir()
+        except OSError as error:
+            self.skipTest(f"cannot create directory with trailing newline: {error}")
+        message = other_dir / "COMMIT_EDITMSG"
+        message.touch()
+        self.argv_log.unlink(missing_ok=True)
+        result = self.bridge("commit-msg", message.as_posix())
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(len(result.stderr.splitlines()), 1)
+        self.assertIn(message.as_posix().replace("\n", r"\n"), result.stderr)
+        self.assertFalse(self.argv_log.exists())
+
+    def test_commit_msg_rejects_empty_or_missing_file(self) -> None:
+        git_dir = self.prepare_message_repo("repository with spaces")
+        for item in ("", (git_dir / "MERGE_MSG").as_posix()):
+            with self.subTest(item=item):
+                self.argv_log.unlink(missing_ok=True)
+                result = self.bridge("commit-msg", item)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertFalse(self.argv_log.exists())
 
     def test_agent_hook_files_are_in_the_form_lefthook_rewrites_them_to(self) -> None:
         # `lefthook uninstall` (v2.1.14 internal/command/uninstall_ai.go) re-marshals
@@ -570,14 +1266,26 @@ class LefthookBridgeTests(unittest.TestCase):
                 self.assertFalse(set(canonical) & set("<>&"), "Go would escape these")
 
     def setUp(self) -> None:
+        """Create an isolated temporary Git repository for framework-hooks.sh tests."""
         temporary = tempfile.TemporaryDirectory(prefix="vmafx-bridge-")
         self.addCleanup(temporary.cleanup)
         self.repo = Path(temporary.name)
         self.log = self.repo / "bridge.log"
+        self.argv_log = self.repo / "bridge.argv"
         self.bash = shutil.which("bash") or "/bin/bash"
         self.git = shutil.which("git") or "/usr/bin/git"
         self.env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-        self.env["BRIDGE_LOG"] = str(self.log)
+        self.env.update(
+            BRIDGE_LOG=str(self.log),
+            BRIDGE_ARGV_LOG=str(self.argv_log),
+            GIT_CONFIG_GLOBAL=os.devnull,
+            GIT_CONFIG_NOSYSTEM="1",
+        )
+        self.env.pop("VMAFX_GIT_HOOK_ARG1", None)
+        self.env.pop("LEFTHOOK", None)
+        self.init_repo()
+
+    def init_repo(self) -> None:
         run_command(
             (self.git, "init", "--quiet"),
             allowed_executables=(self.git,),
@@ -597,17 +1305,26 @@ class LefthookBridgeTests(unittest.TestCase):
             reuse.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8", newline="\n")
             reuse.chmod(0o755)
 
-    def bridge(self, *args: str, path: str | None = None, stdin: str = "") -> TextCommandResult:
+    def bridge(
+        self,
+        *args: str,
+        path: str | None = None,
+        stdin: str = "",
+        env: Mapping[str, str] | None = None,
+    ) -> TextCommandResult:
+        """Run framework-hooks.sh in the fixture repository with optional env/PATH overrides."""
         # lefthook hands Git Bash a PWD of the C:/... form on Windows; the
         # bridge must still build a working PATH entry from it.
-        env = dict(self.env, PWD=self.repo.as_posix())
+        cmd_env = dict(self.env, PWD=self.repo.as_posix())
+        if env is not None:
+            cmd_env.update(env)
         if path is not None:
-            env["PATH"] = path
+            cmd_env["PATH"] = path
         return run_command(
             (self.bash, str(ROOT / "scripts/git-hooks/framework-hooks.sh"), *args),
             allowed_executables=(self.bash,),
             cwd=self.repo,
-            env=env,
+            env=cmd_env,
             input_data=stdin,
             capture_output=True,
             text=True,
@@ -616,6 +1333,34 @@ class LefthookBridgeTests(unittest.TestCase):
 
     def calls(self) -> list[str]:
         return self.log.read_text(encoding="utf-8").splitlines()
+
+    def argv_calls(self) -> list[list[str]]:
+        # Each call starts with argc so even an empty argument keeps its position.
+        fields = iter(self.argv_log.read_bytes().decode("utf-8").removesuffix("\0").split("\0"))
+        return [[next(fields) for _ in range(int(argc))] for argc in fields]
+
+    def test_hook_dir_follows_core_hooks_path(self) -> None:
+        self.stub(".venv/bin/pre-commit")
+        message = ".git/COMMIT_EDITMSG"
+        (self.repo / message).touch()
+        for hooks_path in ("custom-hooks", (self.repo / "absolute-hooks").as_posix()):
+            with self.subTest(hooks_path=hooks_path):
+                self.log.unlink(missing_ok=True)
+                self.argv_log.unlink(missing_ok=True)
+                run_command(
+                    (self.git, "config", "--local", "core.hooksPath", hooks_path),
+                    allowed_executables=(self.git,),
+                    cwd=self.repo,
+                    env=self.env,
+                    check=True,
+                    timeout_seconds=60,
+                )
+                for args in (("commit-msg", message), ("pre-push", "origin", "url")):
+                    result = self.bridge(*args)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                calls = [args for args in self.argv_calls() if args[0] == "hook-impl"]
+                hook_dirs = [args[args.index("--hook-dir") + 1] for args in calls]
+                self.assertEqual(hook_dirs, [hooks_path, hooks_path])
 
     def test_repository_virtualenv_layouts_win_and_activate_their_tools(self) -> None:
         for layout in (".venv/bin/pre-commit", ".venv/Scripts/pre-commit.exe"):
@@ -671,19 +1416,109 @@ class LefthookBridgeTests(unittest.TestCase):
             script_text,
         )
 
+    def test_commit_msg_forwards_message_file(self) -> None:
+        self.stub(".venv/bin/pre-commit")
+        message = self.repo / ".git" / "COMMIT_EDITMSG"
+        message.write_text("fix: subject\n", encoding="utf-8")
+        result = self.bridge("commit-msg", message.as_posix())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            self.argv_calls(),
+            [
+                ["install-hooks"],
+                [
+                    "hook-impl",
+                    "--config=.pre-commit-config.yaml",
+                    "--hook-type=commit-msg",
+                    "--hook-dir",
+                    ".git/hooks",
+                    "--",
+                    message.as_posix(),
+                ],
+            ],
+        )
+
+    def test_commit_msg_argument_beats_inherited_stage(self) -> None:
+        """Explicit stage argument overrides inherited stage; env fallback remains without args."""
+        self.stub(".venv/bin/pre-commit")
+        message = self.repo / ".git" / "COMMIT_EDITMSG"
+        message.write_text("fix: subject\n", encoding="utf-8", newline="\n")
+        expected_calls = [
+            ["install-hooks"],
+            [
+                "hook-impl",
+                "--config=.pre-commit-config.yaml",
+                "--hook-type=commit-msg",
+                "--hook-dir",
+                ".git/hooks",
+                "--",
+                message.as_posix(),
+            ],
+        ]
+        result = self.bridge("commit-msg", message.as_posix(), env={"stage": "pre-push"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.argv_calls(), expected_calls)
+
+        # Negative control: without a positional stage, the environment fallback still
+        # selects commit-msg (refusing missing VMAFX_GIT_HOOK_ARG1 and forwarding it when set).
+        self.argv_log.unlink(missing_ok=True)
+        missing = self.bridge(env={"stage": "commit-msg"})
+        self.assertEqual(missing.returncode, 2, missing.stderr)
+        self.assertIn("commit-msg needs the message file", missing.stderr)
+        self.assertFalse(self.argv_log.exists())
+
+        fallback = self.bridge(
+            env={"stage": "commit-msg", "VMAFX_GIT_HOOK_ARG1": message.as_posix()}
+        )
+        self.assertEqual(fallback.returncode, 0, fallback.stderr)
+        self.assertEqual(self.argv_calls(), expected_calls)
+
+    def test_setup_drops_caller_lefthook_override(self) -> None:
+        """Both fixture setUp methods drop LEFTHOOK so LEFTHOOK=0 cannot skip shims."""
+        with mock.patch.dict(os.environ, {"LEFTHOOK": "0"}):
+            self.setUp()
+            install_case = HookInstallTests("test_repository_config_and_required_ci_wiring")
+            self.addCleanup(install_case.doCleanups)
+            install_case.setUp()
+        for name, env in (
+            ("LefthookBridgeTests", self.env),
+            ("HookInstallTests", install_case.env),
+        ):
+            with self.subTest(fixture=name):
+                self.assertNotIn("LEFTHOOK", env)
+
+    def test_commit_msg_requires_message_file_argument(self) -> None:
+        self.stub(".venv/bin/pre-commit")
+        missing = self.bridge("commit-msg")
+        self.assertEqual(missing.returncode, 2)
+        self.assertIn("framework-hooks.sh: commit-msg needs the message file", missing.stderr)
+        extra = self.bridge("commit-msg", "one", "two")
+        self.assertEqual(extra.returncode, 2)
+        self.assertIn("framework-hooks.sh: commit-msg takes one message file", extra.stderr)
+
     def test_pre_push_forwards_remote_arguments_and_push_refs(self) -> None:
         self.stub(".venv/bin/pre-commit")
         refs = "refs/heads/topic 1111 refs/heads/topic 0000\n"
-        result = self.bridge("pre-push", "origin", "https://example.invalid/x.git", stdin=refs)
+        url = "https://example.invalid/x.git"
+        result = self.bridge("pre-push", "origin", url, stdin=refs)
         self.assertEqual(result.returncode, 0, result.stderr)
-        calls = self.calls()
-        self.assertEqual(calls[0].split("|")[1], "install-hooks")
-        self.assertIn(
-            "hook-impl --config=.pre-commit-config.yaml --hook-type=pre-push "
-            "--hook-dir .git/hooks -- origin https://example.invalid/x.git",
-            calls[1],
+        self.assertEqual(
+            self.argv_calls(),
+            [
+                ["install-hooks"],
+                [
+                    "hook-impl",
+                    "--config=.pre-commit-config.yaml",
+                    "--hook-type=pre-push",
+                    "--hook-dir",
+                    ".git/hooks",
+                    "--",
+                    "origin",
+                    url,
+                ],
+            ],
         )
-        self.assertEqual(calls[2] + "\n", refs)
+        self.assertEqual(self.calls()[2] + "\n", refs)
 
     def test_path_fallback_missing_framework_and_unknown_stage(self) -> None:
         tools = self.repo / "tools"
@@ -711,9 +1546,10 @@ class LefthookBridgeTests(unittest.TestCase):
         self.assertEqual(missing.returncode, 1)
         self.assertIn("pre-commit is missing", missing.stderr)
         self.stub(".venv/bin/pre-commit")
-        unknown = self.bridge("commit-msg")
+        unknown = self.bridge("post-merge")
         self.assertEqual(unknown.returncode, 2)
         self.assertIn("unknown stage", unknown.stderr)
+        self.assertIn("expected pre-commit, commit-msg or pre-push", unknown.stderr)
 
 
 if __name__ == "__main__":

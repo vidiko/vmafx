@@ -47,9 +47,10 @@ RELEASE_PR = 1213
 LANDING_IDENTITY = "lusoris <lusoris@proton.me>"
 KEY_BYTES = 32
 INVENTORY_LIMIT = 100
+HOLD_LABEL = "hold"
 PR_FIELDS = (
     "number,title,body,state,isDraft,baseRefName,headRefName,headRefOid,"
-    "isCrossRepository,autoMergeRequest,mergeStateStatus"
+    "isCrossRepository,autoMergeRequest,mergeStateStatus,labels"
 )
 GATES = (("make", "lint"), ("make", "test"))
 HEX_SHA_RE = re.compile(r"[0-9a-f]{40}")
@@ -81,6 +82,24 @@ def _is_str_list(value: Any, *, non_empty_items: bool = False) -> bool:
     if non_empty_items:
         return all(isinstance(item, str) and bool(item.strip()) for item in value)
     return all(isinstance(item, str) for item in value)
+
+
+def _hold_labelled(pr: dict[str, Any]) -> bool:
+    """Return whether PR metadata carries the hold label; fail closed when unreadable."""
+    labels = pr.get("labels")
+    readable = isinstance(labels, list)
+    matched = False
+    # Bounded by one pull request's label list from a single gh pr view JSON response.
+    for item in labels if isinstance(labels, list) else ():
+        name = item.get("name") if isinstance(item, dict) else None
+        if not isinstance(name, str) or not name:
+            readable = False
+            break
+        if name.casefold() == HOLD_LABEL:
+            matched = True
+    if not readable:
+        raise Refused("PR labels are unreadable; refusing mutations")
+    return matched
 
 
 def _verified_head(pr: dict[str, Any], expected: str | None = None) -> str:
@@ -371,12 +390,15 @@ class Train:
         return records
 
     def _open_master_pr(self, number: int) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Load train policy and verify PR is unpaused, unheld, and open against master."""
         policy = self.policy()
         if (self.state / "PAUSED").exists():
             raise Refused("train is paused")
         if number in self.held():
             raise Refused(f"PR #{number} is held")
         pr = self.pr(number)
+        if _hold_labelled(pr):
+            raise Refused(f"PR #{number} carries the label {HOLD_LABEL}")
         if pr.get("state") != "OPEN" or pr.get("baseRefName") != "master":
             raise Refused("only open PRs targeting master are eligible")
         return policy, pr

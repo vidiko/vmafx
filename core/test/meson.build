@@ -803,6 +803,25 @@ test('test_cli_frame_reader_asserts_contract',
     timeout : 30,
 )
 
+# Every top-level public header in core/include/libvmaf/ is installed by
+# meson.build or listed with its exemption reason, so installed builds never
+# miss a new public API header.
+test('test_public_header_install_contract',
+    import('python').find_installation(),
+    args : files('test_public_header_install_contract.py'),
+    suite : ['fast'],
+    timeout : 30,
+)
+
+# Every case label handled inside a cli_parse.cpp handle_* switch is routed
+# there by process_single_cli_opt(), so getopt-accepted flags are never ignored.
+test('test_cli_dispatch_contract',
+    import('python').find_installation(),
+    args : files('test_cli_dispatch_contract.py'),
+    suite : ['fast'],
+    timeout : 30,
+)
+
 # The two pages AGENTS.md imports (rebase-sensitive invariants, hard rules) stay
 # grouped, linked and true; every agent reads them (docs audit 2026-10-03).
 test('test_agent_pages_contract',

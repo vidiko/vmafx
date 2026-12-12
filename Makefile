@@ -168,7 +168,7 @@ cythonize-deps: $(VENV_PIP)
 .PHONY: govulncheck lint lint-c lint-py lint-sh lint-md lint-go lint-actions tidy-ratchet tidy-ratchet-write \
 	tidy-ratchet-build tidy-lane tidy-lane-write \
 	base-images-sync cuda-pin-sync python-deps-sync \
-	python-locks-check python-locks-write python-floors-check \
+	python-locks-check python-locks-write python-floors-check osv-lockfile-gate \
 	preflight \
 	format format-check sec sbom \
         test-netflix-golden test-netflix-golden-arm64 test-sanitizers test-fast test-timing install-hooks hooks-install help \
@@ -200,6 +200,12 @@ python-locks-write:
 
 python-floors-check:
 	@python3 scripts/ci/check_python_floors.py
+
+# osv-scanner over every requirements/locks/manifest.json hash lock, the pinned
+# OSV_SCANNER_VERSION of build-config.env (docs/development/dependency-advisories.md).
+# Needs network access and osv-scanner on PATH (or OSV_SCANNER).
+osv-lockfile-gate:
+	@python3 scripts/ci/osv-lockfile-gate.py
 
 # Symbol-level Go vulnerability scan with the OpenVEX statements of
 # security/vex/go.openvex.json (docs/development/dependency-advisories.md).
@@ -625,6 +631,7 @@ lint-sh: ffmpeg-input-contract
 	@python3 scripts/ci/check-cuda-pin-lockstep.py
 	@python3 scripts/githooks/tests/test_install.py
 	@python3 scripts/githooks/tests/test_install_hooks_env.py
+	@bash scripts/ci/test-check-toolchain-claims.sh
 
 # Markdown lint (ADR-0866). Default scope is the touched-file delta vs
 # origin/master so the ~6.2k pre-existing-warning tail (ADR-0864) doesn't
