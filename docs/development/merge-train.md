@@ -33,6 +33,14 @@ blank lines and `#` comments are allowed. A `PAUSED` file blocks all remote
 mutations. Preserve current holds when creating the policy: the example is not
 a replacement for the live inventory.
 
+The guard (`_open_master_pr` in `scripts/dev/merge_train_guard.py`) also refuses
+every mutating action (`promote`, `rebase`, `arm`, `merge`, and `cycle --apply`
+for that candidate), `inspect`, and `admit-fork` when a pull request carries the
+GitHub label `hold`, matched without regard to case (`str.casefold`). If a pull
+request's `labels` list is missing or any label entry lacks a non-empty string
+`name`, the guard refuses it (`PR labels are unreadable; refusing mutations`).
+Explicit `validate` still runs for a held pull request.
+
 ```bash
 python3 scripts/dev/merge_train_guard.py inspect 1421 \
   --repo-root /home/kilian/dev/vmafx/vmafx --state-dir /home/kilian/dev/vmafx/vmafx/.claude/mergetrain
