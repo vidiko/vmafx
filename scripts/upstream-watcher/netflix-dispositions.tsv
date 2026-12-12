@@ -50,3 +50,8 @@ f712fa7564fe49b12991d83920b83573af2ae063	ported	every Linux leg builds with zimg
 74f930d17de8c58e7c2ce55e2b897b0030ebd8ef	ported	#2999 (287ead8eb)
 4611e47a7330cd342498dcc130e1008efbeab6e4	ported	port/netflix-4611e47a7
 a6ed0f18285cab504b779bbccb0bbaddc3bf44c2	in-fork	#3012
+5c15b0f12740e5e7324e8bcf13b60065f861e415	in-fork	core/src/output.cpp uses i >= capacity (ADR-0606)
+dae0d43e4e16e0253ffe33314dc6368cec3056c2	not-applicable	fork has no checkasm harness; angle coverage in core/test/test_adm_angle_flag.c
+0fd3081cb0a7c7bd637ecef7dca9e2e3fd63367d	in-fork	#1700 (408dcaad5), decouple_angle_mask_avx512
+5e57ae014f859a6b04bd1b2a1cfc44ab26fc6c35	in-fork	#1711 (5c8b9e9c7), decouple_gain_avx512 uses _mm512_cvttpd_epi64
+f023d6e6d9c41b2b359c0bd1c820ab18cea887b9	not-applicable	compat/msvc/stdatomic.h removed (c66e4780f); MSVC native stdatomic
