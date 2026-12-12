@@ -156,7 +156,7 @@ bumping the version in step with the predictor training code.
 | `vmaf_model` | str | Model version string that scored the row. |
 | `score_time_ms` | float | Wall-clock scoring time. |
 | `ffmpeg_version` | str | Detected ffmpeg version. |
-| `vmaf_binary_version` | str | Detected vmaf binary version. |
+| `vmaf_binary_version` | str | Version of the binary that scored the row: the JSON report's top-level `version`, else the CLI banner (piped runs carry none), else a one-shot `vmaf --version` probe; `"unknown"` only when all three miss. |
 | `exit_status` | int | First non-zero of the encode and score exit codes. |
 | `clip_mode` | str | `"full"` (default) or `"sample_<N>s"` from `--sample-clip-seconds`. v2+. |
 

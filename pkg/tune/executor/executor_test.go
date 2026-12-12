@@ -643,6 +643,11 @@ func TestRunPlanUsesPlanGeometry(t *testing.T) {
 
 	var seenScoreArgv []string
 	captureScore := func(_ context.Context, argv []string) (CommandResult, error) {
+		// A failed run with no report triggers the `vmaf --version` probe
+		// (#3733); only the scoring argv carries the geometry.
+		if len(argv) > 1 && argv[1] == "--version" {
+			return CommandResult{ExitCode: 1}, nil
+		}
 		seenScoreArgv = argv
 		return CommandResult{ExitCode: 1}, nil
 	}

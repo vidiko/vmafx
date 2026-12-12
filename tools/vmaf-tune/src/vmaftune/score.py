@@ -13,8 +13,10 @@ from __future__ import annotations
 import dataclasses
 import json
 import re
+import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -100,7 +102,197 @@ class ScoreResult:
     feature_stds: dict[str, float] = dataclasses.field(default_factory=dict)
 
 
-_VMAF_VERSION_RE = re.compile(r"VMAF version[: ]+(\S+)")
+# Fallback only: the CLI banner is printed just when stderr is a terminal
+# (``print_cli_banner`` returns early otherwise) and every caller here captures
+# stderr through a pipe, so a real run carries no banner. VMAFx mode spells it
+# ``VMAFX version``, hence the optional ``X``. See ``version_from_report`` and
+# ``probe_vmaf_version`` for the reads that do work on a piped run (#3733).
+_VMAF_VERSION_RE = re.compile(r"VMAFX? version[: ]+(\S+)")
+_VERSION_TOKEN_RE = re.compile(r"^[vV]?[0-9]+\.[0-9]+")
+
+# ``vmaf --version`` is cheap but a crash-heavy run would otherwise re-probe
+# for every failed row. Cache successful probes keyed by the resolved binary
+# path and its stat identity, so a replaced executable is re-probed. Empty
+# results are deliberately not cached; a transient miss must be retryable.
+_VERSION_PROBE_TIMEOUT_S = 5.0
+_VERSION_OUTPUT_LIMIT = 64 * 1024
+_VERSION_PROBE_DRAIN_S = 1.0
+_VERSION_PROBE_MAX_WAIT_ROUNDS = 8  # bound the single-flight wait loop (HISS-02)
+_VERSION_LINE_LIMIT = 200
+_VERSION_PROBE_CACHE: dict[str, tuple[str, tuple[int, int] | None]] = {}
+_VERSION_PROBE_INFLIGHT: dict[str, threading.Event] = {}
+_VERSION_PROBE_LOCK = threading.Lock()
+
+
+def _version_probe_identity(vmaf_bin: str) -> tuple[str, tuple[int, int] | None]:
+    """Return the resolved binary path and a cheap stat identity.
+
+    A replacement with the same size and mtime is indistinguishable here; the
+    identity is deliberately cheap, and that caveat is documented rather than
+    papered over. A failed stat returns ``None`` and is treated as a cache miss.
+    """
+    path = shutil.which(vmaf_bin) or vmaf_bin
+    try:
+        stat = Path(path).stat()
+    except OSError:
+        return path, None
+    return path, (stat.st_size, stat.st_mtime_ns)
+
+
+def version_from_report(payload: dict[str, Any]) -> str:
+    """Return libvmaf's top-level ``version`` from its JSON report, or ``""``.
+
+    This is the authoritative value for a run that produced a report: the
+    binary writes it itself, whether or not stderr is a terminal.
+    """
+    value = payload.get("version")
+    if isinstance(value, str):
+        return value.strip()
+    return ""
+
+
+def parse_version_text(text: str) -> str:
+    """Extract the version token from ``vmaf --version`` output.
+
+    A stock build prints the bare version on stderr; VMAFx mode prints
+    ``VMAFX <version> (auto-backend, precision=max)``. Unrelated lines are
+    skipped. The input and line count are bounded so a noisy probe cannot make
+    parsing unbounded.
+    """
+    text = text[:_VERSION_OUTPUT_LIMIT]
+    for line in text.splitlines()[:_VERSION_LINE_LIMIT]:
+        fields = line.split()
+        if not fields:
+            continue
+        head = fields[0].lower()
+        if head in ("vmaf", "vmafx"):
+            if len(fields) >= 3 and fields[1].lower() == "version":
+                return fields[2]
+            if len(fields) >= 2:
+                return fields[1]
+        elif len(fields) == 1 and _VERSION_TOKEN_RE.match(fields[0]):
+            return fields[0]
+    return ""
+
+
+def _drain_probe_stream(stream: Any, chunks: list[bytes], limit: int) -> None:
+    """Drain a pipe, retaining only the first ``limit`` bytes."""
+    total = 0
+    chunk = stream.read(8192)
+    while chunk:
+        if total < limit:
+            take = min(len(chunk), limit - total)
+            chunks.append(chunk[:take])
+            total += take
+        chunk = stream.read(8192)
+    # The reader owns its pipe: close it at EOF so a descendant that
+    # outlives the probe cannot leave the file to the GC and turn a
+    # later test into a ResourceWarning failure.
+    stream.close()
+
+
+def _run_probe_process(argv: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
+    """Run a probe with bounded pipe capture.
+
+    ``subprocess.run(capture_output=True)`` waits for EOF before handing back
+    the output, so a noisy ``vmaf --version`` can fill memory even with a
+    timeout. Read both pipes concurrently and discard bytes past the cap; the
+    child keeps draining instead of blocking on a full pipe.
+    """
+    # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit -- list-form argv; the binary path is operator-configured, never a shell string.
+    proc = subprocess.Popen(  # nosec B603 -- list-form argv, operator-configured binary, no shell.
+        argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    )
+    assert proc.stdout is not None and proc.stderr is not None
+    out_chunks: list[bytes] = []
+    err_chunks: list[bytes] = []
+    readers = [
+        threading.Thread(
+            target=_drain_probe_stream,
+            args=(proc.stdout, out_chunks, _VERSION_OUTPUT_LIMIT),
+            daemon=True,
+        ),
+        threading.Thread(
+            target=_drain_probe_stream,
+            args=(proc.stderr, err_chunks, _VERSION_OUTPUT_LIMIT),
+            daemon=True,
+        ),
+    ]
+    for reader in readers:
+        reader.start()
+    try:
+        proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+    # A descendant can keep a pipe open past the child; bound the drain.
+    deadline = time.monotonic() + _VERSION_PROBE_DRAIN_S
+    for reader in readers:
+        reader.join(timeout=max(0.0, deadline - time.monotonic()))
+    if not any(reader.is_alive() for reader in readers):
+        proc.stdout.close()
+        proc.stderr.close()
+    # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit -- CompletedProcess is a value object, not a process launch.
+    return subprocess.CompletedProcess(
+        argv,
+        proc.returncode,
+        b"".join(out_chunks).decode("utf-8", "replace"),
+        b"".join(err_chunks).decode("utf-8", "replace"),
+    )
+
+
+def probe_vmaf_version(vmaf_bin: str, runner_fn: Any) -> str:
+    """Best-effort ``vmaf --version`` probe, memoised per binary identity.
+
+    Used for rows whose scoring failed before a JSON report existed, where
+    knowing which binary produced the failure is the whole point. Concurrent
+    callers share one subprocess; a timeout or any other failure degrades to
+    ``""`` so the caller keeps ``unknown``. Empty results are not cached so a
+    later row can retry a transient miss.
+    """
+    key, identity = _version_probe_identity(vmaf_bin or "vmaf")
+    # HISS-02: a probe that never publishes its event must not spin forever;
+    # after the bound, degrade to an unknown version like any other miss.
+    for _ in range(_VERSION_PROBE_MAX_WAIT_ROUNDS):
+        with _VERSION_PROBE_LOCK:
+            cached = _VERSION_PROBE_CACHE.get(key)
+            if identity is not None and cached is not None and cached[1] == identity:
+                return cached[0]
+            wait = _VERSION_PROBE_INFLIGHT.get(key)
+            if wait is None:
+                wait = threading.Event()
+                _VERSION_PROBE_INFLIGHT[key] = wait
+                break
+        wait.wait()
+    else:
+        return ""
+
+    version = ""
+    try:
+        if runner_fn is subprocess.run:
+            completed = _run_probe_process([key, "--version"], _VERSION_PROBE_TIMEOUT_S)
+        else:
+            completed = runner_fn(
+                [key, "--version"],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=_VERSION_PROBE_TIMEOUT_S,
+            )
+        version = parse_version_text(getattr(completed, "stdout", "") or "")
+        if not version:
+            version = parse_version_text(getattr(completed, "stderr", "") or "")
+    except Exception:  # the probe is best effort by contract
+        version = ""
+    finally:
+        with _VERSION_PROBE_LOCK:
+            if version and identity is not None:
+                _VERSION_PROBE_CACHE[key] = (version, identity)
+            else:
+                _VERSION_PROBE_CACHE.pop(key, None)
+            _VERSION_PROBE_INFLIGHT.pop(key, None)
+            wait.set()
+    return version
 
 
 def build_vmaf_command(
@@ -421,18 +613,29 @@ def maybe_decode_distorted(
 
 def _read_score_payload(
     json_path: Path, rc: int
-) -> tuple[int, float, dict[str, float], dict[str, float]]:
-    """Parse the vmaf JSON at ``json_path``; returns ``(rc, score, means, stds)``."""
+) -> tuple[int, float, dict[str, float], dict[str, float], str]:
+    """Parse the vmaf JSON at ``json_path``.
+
+    Returns ``(rc, score, means, stds, report_version)``; ``report_version``
+    is the payload's top-level ``version`` (``""`` when no usable report
+    exists).
+    """
     score = float("nan")
-    if rc != 0 or not json_path.exists():
-        return rc, score, {}, {}
+    if not json_path.exists():
+        return rc, score, {}, {}, ""
     try:
         with json_path.open("r", encoding="utf-8") as fh:
             payload = json.load(fh)
     except json.JSONDecodeError:
         # vmaf exited 0 but wrote corrupt/partial JSON (e.g. killed
-        # mid-write): NaN score and a non-zero status, not a crash.
-        return 65, score, {}, {}
+        # mid-write): NaN score and a non-zero status, not a crash. A
+        # non-zero process status wins over the synthetic 65.
+        return (65 if rc == 0 else rc), score, {}, {}, ""
+    report_version = version_from_report(payload)
+    if rc != 0:
+        # A usable report still names the binary even when scoring failed;
+        # callers use the version without treating the failed run as valid.
+        return rc, score, {}, {}, report_version
     try:
         score = parse_vmaf_json(payload)
     except ValueError:
@@ -440,7 +643,7 @@ def _read_score_payload(
     # Per-feature aggregates are best-effort: a cambi-only model exposes no
     # ``adm2``; the corpus row writer fills missing entries with NaN.
     means, stds = parse_feature_aggregates(payload, CANONICAL6_FEATURES)
-    return rc, score, means, stds
+    return rc, score, means, stds, report_version
 
 
 def _run_vmaf_once(
@@ -456,15 +659,20 @@ def _run_vmaf_once(
     completed = runner_fn(cmd, capture_output=True, text=True, check=False)
     elapsed_ms = (time.monotonic() - started) * 1000.0
     stderr = getattr(completed, "stderr", "") or ""
-    rc, score, means, stds = _read_score_payload(
+    rc, score, means, stds, report_version = _read_score_payload(
         json_path, int(getattr(completed, "returncode", 1))
     )
-    match = _VMAF_VERSION_RE.search(stderr)
+    version = report_version
+    if not version:
+        match = _VMAF_VERSION_RE.search(stderr)
+        version = match.group(1) if match else ""
+    if not version:
+        version = probe_vmaf_version(vmaf_bin, runner_fn)
     return ScoreResult(
         request=req,
         vmaf_score=score,
         score_time_ms=elapsed_ms,
-        vmaf_binary_version=match.group(1) if match else "unknown",
+        vmaf_binary_version=version or "unknown",
         exit_status=rc,
         stderr_tail=stderr[-2048:],
         feature_means=means,

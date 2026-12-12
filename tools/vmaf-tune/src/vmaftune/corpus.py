@@ -1158,7 +1158,11 @@ def _verify_near_dup_spot(sweep: _Sweep, cached: CachedResult) -> bool:
         return False
 
 
-def _cached_row(sweep: _Sweep, preset: str, crf: int) -> dict[str, Any] | None:
+def _cached_row(
+    sweep: _Sweep,
+    preset: str,
+    crf: int,
+) -> dict[str, Any] | None:
     """Return the cache-hit row of one cell; ``None`` on a miss or without a cache.
 
     An entry without a stored row is a miss: a row rebuilt from the
@@ -1198,7 +1202,11 @@ def _cache_hit_row(sweep: _Sweep, cached: CachedResult) -> dict[str, Any]:
 
     ``run_id`` and ``timestamp`` get a fresh stamp so downstream tools
     can tell the row came from cache; ``encode_path`` names the cached
-    artifact only with ``keep_encodes``.
+    artifact only with ``keep_encodes``. The stored
+    ``vmaf_binary_version`` is deliberately preserved even when it is
+    ``unknown``: the cache key does not include the binary, so probing the
+    currently configured binary would claim a provenance the cached score
+    does not have.
     """
     fresh = {
         "run_id": uuid.uuid4().hex,
