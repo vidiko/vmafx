@@ -50,3 +50,131 @@ def test_unparseable_version_output(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert str(fake) in message
     assert "0.11.0" in message
     assert "pip install shellcheck-py==0.11.0.1" in message
+
+
+def test_pin_accepts_allowlisted_shapes(tmp_path: Path) -> None:
+    """Positive and boundary: optional quotes, trailing comments, CRLF and sibling hooks parse."""
+    cases = (
+        f"repos:\n  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n    rev: 'v0.11.0.1'\n",
+        f'repos:\n  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n    rev: "v0.11.0.1"\n',
+        f"repos:\n  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n    rev: v0.11.0.1 # pinned\n",
+        f'repos:\n  - repo: {pinned_shellcheck.SHELLCHECK_REPO} # hook\n    rev: "v0.11.0.1"  # pinned\n',
+        f"repos:\r\n  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\r\n    rev: v0.11.0.1\r\n",
+        (
+            "repos:\n"
+            "  - repo: https://github.com/pre-commit/pre-commit-hooks\n"
+            "    rev: v6.0.0\n"
+            f"  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n"
+            "    hooks:\n"
+            "      - id: shellcheck\n"
+            "    rev: v0.11.0.1\n"
+            "  - repo: local\n"
+            "    hooks:\n"
+            "      - id: demo\n"
+        ),
+    )
+    for index, body in enumerate(cases):
+        config = tmp_path / f"allow-{index}.yaml"
+        config.write_text(body, encoding="utf-8")
+        assert pinned_shellcheck.read_pin(config) == ("0.11.0", "0.11.0.1")
+
+
+def test_pin_refuses_duplicate_repo(tmp_path: Path) -> None:
+    """Negative: listing the ShellCheck repository twice fails closed."""
+    config = tmp_path / ".pre-commit-config.yaml"
+    config.write_text(
+        f"repos:\n"
+        f"  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n"
+        f"    rev: v0.11.0.1\n"
+        f"  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n"
+        f"    rev: v0.11.0.1\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(pinned_shellcheck.ShellCheckError, match="duplicate repo"):
+        pinned_shellcheck.read_pin(config)
+
+
+def test_pin_refuses_missing_rev(tmp_path: Path) -> None:
+    """Negative: a ShellCheck repo block without rev fails closed."""
+    cases = (
+        f"repos:\n  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n    hooks:\n      - id: shellcheck\n",
+        (
+            "repos:\n"
+            f"  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n"
+            "    hooks:\n"
+            "      - id: shellcheck\n"
+            "  - repo: https://github.com/pre-commit/pre-commit-hooks\n"
+            "    rev: v6.0.0\n"
+        ),
+    )
+    for index, body in enumerate(cases):
+        config = tmp_path / f"no-rev-{index}.yaml"
+        config.write_text(body, encoding="utf-8")
+        with pytest.raises(pinned_shellcheck.ShellCheckError, match="missing rev"):
+            pinned_shellcheck.read_pin(config)
+
+
+def test_pin_refuses_duplicate_rev(tmp_path: Path) -> None:
+    """Negative: two rev lines in the ShellCheck repo block fail closed."""
+    config = tmp_path / ".pre-commit-config.yaml"
+    config.write_text(
+        f"repos:\n"
+        f"  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n"
+        f"    rev: v0.11.0.1\n"
+        f"    rev: v0.11.0.2\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(pinned_shellcheck.ShellCheckError, match="duplicate rev"):
+        pinned_shellcheck.read_pin(config)
+
+
+def test_pin_refuses_other_shapes(tmp_path: Path) -> None:
+    """Negative and boundary: value and block shapes outside the allow-list fail closed."""
+    cases = (
+        f"repos:\n  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n    rev: 0.11.0.1\n",
+        f"repos:\n  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n    rev: v0.11.0.1.2\n",
+        f"repos:\n  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n    rev: 'v0.11.0.1\"\n",
+        f"repos:\n  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n    rev: v0.11.0.1#comment\n",
+        f"repos:\n  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n    rev:\n",
+        f"repos:\n  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n    rev: |\n      v0.11.0.1\n",
+        f'repos:\n  - repo: "{pinned_shellcheck.SHELLCHECK_REPO}"\n    rev: v0.11.0.1\n',
+        f"repos:\n  - {{repo: {pinned_shellcheck.SHELLCHECK_REPO}, rev: v0.11.0.1}}\n",
+        (
+            "repos:\n"
+            f"  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n"
+            "    repo: https://example.invalid/override\n"
+            "    rev: v0.11.0.1\n"
+        ),
+        f"repos:\n\t- repo: {pinned_shellcheck.SHELLCHECK_REPO}\n\t  rev: v0.11.0.1\n",
+        f"- repo: {pinned_shellcheck.SHELLCHECK_REPO}\n  rev: v0.11.0.1\n",
+        f"repos:\n  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n    rev: v0.11.0.1\nrepos:\n",
+    )
+    for index, body in enumerate(cases):
+        config = tmp_path / f"bad-{index}.yaml"
+        config.write_text(body, encoding="utf-8")
+        with pytest.raises(pinned_shellcheck.ShellCheckError):
+            pinned_shellcheck.read_pin(config)
+
+
+def test_pin_refuses_missing_or_oversized_file(tmp_path: Path) -> None:
+    """Negative and boundary: missing files and configs past MAX_CONFIG_LINES fail closed."""
+    with pytest.raises(pinned_shellcheck.ShellCheckError, match="cannot read"):
+        pinned_shellcheck.read_pin(tmp_path / "missing.yaml")
+    oversized = tmp_path / ".pre-commit-config.yaml"
+    oversized.write_text("#\n" * (pinned_shellcheck.MAX_CONFIG_LINES + 1), encoding="utf-8")
+    with pytest.raises(pinned_shellcheck.ShellCheckError, match="exceeds"):
+        pinned_shellcheck.read_pin(oversized)
+
+
+def test_real_config_matches_yaml_safe_load() -> None:
+    """Positive: the allow-list reader and yaml.safe_load read the same rev from .pre-commit-config.yaml."""
+    yaml = pytest.importorskip("yaml", reason="PyYAML is not installed in this Python environment")
+    binary_version, package_version = pinned_shellcheck.read_pin(pinned_shellcheck.CONFIG)
+    loaded = yaml.safe_load(pinned_shellcheck.CONFIG.read_text(encoding="utf-8"))
+    revs = [
+        repo["rev"]
+        for repo in loaded["repos"]
+        if repo.get("repo") == pinned_shellcheck.SHELLCHECK_REPO
+    ]
+    assert revs == [f"v{package_version}"]
+    assert binary_version == package_version.rsplit(".", 1)[0]

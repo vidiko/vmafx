@@ -224,8 +224,7 @@ repos:
         name: actionlint (pinned shellcheck, bounded run)
         entry: python scripts/ci/run_actionlint.py
         language: python
-        # PyYAML reads the ShellCheck revision from this file in the hook environment.
-        additional_dependencies: ['actionlint-py==1.7.12.25', 'shellcheck-py==0.11.0.1', 'pyyaml==6.0.4']
+        additional_dependencies: ['actionlint-py==1.7.12.25', 'shellcheck-py==0.11.0.1']
         files: '^\.github/workflows/'
         types: [yaml]
         pass_filenames: false
@@ -814,8 +813,8 @@ repos:
         name: Composite actions keep their structure and shellcheck-clean run blocks
         entry: python scripts/ci/check_composite_actions.py
         language: python
-        # scripts/lib/pinned_shellcheck.py accepts only the pinned ShellCheck; PyYAML reads
-        # the pin from this file. Both versions equal requirements/locks/tooling-tests.txt.
+        # scripts/lib/pinned_shellcheck.py accepts only the pinned ShellCheck; PyYAML parses
+        # the composite action manifests. Both versions equal requirements/locks/tooling-tests.txt.
         additional_dependencies: ['shellcheck-py==0.11.0.1', 'pyyaml==6.0.4']
         files: '^(\.github/actions/|scripts/ci/check_composite_actions\.py$)'
         pass_filenames: false
@@ -824,8 +823,8 @@ repos:
         name: Composite-action check keeps positive, negative and boundary cases
         entry: python scripts/ci/tests/test_check_composite_actions.py
         language: python
-        # scripts/lib/pinned_shellcheck.py accepts only the pinned ShellCheck; PyYAML reads
-        # the pin from this file. Both versions equal requirements/locks/tooling-tests.txt.
+        # scripts/lib/pinned_shellcheck.py accepts only the pinned ShellCheck; PyYAML parses
+        # the composite action manifests. Both versions equal requirements/locks/tooling-tests.txt.
         additional_dependencies: ['shellcheck-py==0.11.0.1', 'pyyaml==6.0.4']
         files: '^(scripts/ci/(check_composite_actions\.py|tests/test_check_composite_actions\.py)|\.pre-commit-config\.yaml)$'
         pass_filenames: false

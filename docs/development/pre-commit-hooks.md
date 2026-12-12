@@ -522,10 +522,11 @@ pre-commit run actionlint --all-files
 
 Both the hook and `make lint-actions` run actionlint through
 `scripts/ci/run_actionlint.py`. The wrapper reads the ShellCheck pin from
-`.pre-commit-config.yaml` and exits 2 for a version other than the pin or 127
-if ShellCheck is missing. For local runs, set `SHELLCHECK_BIN` to a ShellCheck
-`0.11.0` executable or run `pip install shellcheck-py==0.11.0.1` in your
-active Python environment.
+`.pre-commit-config.yaml`, passes `-shellcheck=<path>` to actionlint, refuses
+caller `-shellcheck` and `--shellcheck` flags with exit 2, and exits 2 for a
+version other than the pin or 127 if ShellCheck is missing. For local runs, set
+`SHELLCHECK_BIN` to a ShellCheck `0.11.0` executable or run
+`pip install shellcheck-py==0.11.0.1` in your active Python environment.
 
 The wrapper gives actionlint 90 seconds by default (`ACTIONLINT_TIMEOUT_S`).
 actionlint v1.7.12 writes the script of a `run:` block to shellcheck's

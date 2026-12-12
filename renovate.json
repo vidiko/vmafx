@@ -184,6 +184,19 @@
       "enabled": false
     },
     {
+      "description": "The ShellCheck hook rev (https://github.com/shellcheck-py/shellcheck-py in .pre-commit-config.yaml; Renovate pre-commit manager depType \"repository\" and depName \"shellcheck-py/shellcheck-py\", https://docs.renovatebot.com/modules/manager/pre-commit/) is coupled to the shellcheck-py additional_dependencies pins on the actionlint and composite-action hooks in .pre-commit-config.yaml and to shellcheck-py in requirements/locks/tooling-tests.in (compiled into requirements/locks/tooling-tests.txt). scripts/ci/tests/test_run_actionlint.py requires the hook rev and additional_dependencies pins to agree, while the pre-commit-python rule above disables Renovate on those additional_dependencies pins until the lock refresh moves them (issue 3656), so the pre-commit manager must not update the hook rev alone.",
+      "matchManagers": [
+        "pre-commit"
+      ],
+      "matchDepTypes": [
+        "repository"
+      ],
+      "matchDepNames": [
+        "shellcheck-py/shellcheck-py"
+      ],
+      "enabled": false
+    },
+    {
       "description": "Python patch updates auto-merge; minor + major need review.",
       "matchManagers": [
         "pep621",

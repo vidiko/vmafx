@@ -22,10 +22,12 @@ to a file it names (``ACTIONLINT_DUMP_DIR``, default the temporary directory:
 the stack is the evidence an upstream report needs and a hook's captured output
 is gone after the run; ``ACTIONLINT_DUMP_WAIT_S`` bounds the wait for it, default 10 s), terminates the whole process group, says why, and exits
 124. Before actionlint starts, the wrapper checks ShellCheck against the
-pre-commit pin and passes its absolute path to actionlint. This keeps workflow
-diagnostics consistent across hosts. A wrong or unverifiable ShellCheck version
-or invalid pin exits 2. A missing actionlint or ShellCheck exits 127. Completed
-actionlint runs pass through their output and exit status.
+pre-commit pin and passes its absolute path to actionlint, refusing caller
+``-shellcheck`` and ``--shellcheck`` flags so a later argument cannot override
+the pin. This keeps workflow diagnostics consistent across hosts. Caller
+ShellCheck flags, a wrong or unverifiable ShellCheck version, or an invalid pin
+exits 2. A missing actionlint or ShellCheck exits 127. Completed actionlint runs
+pass through their output and exit status.
 
 Usage: run_actionlint.py [actionlint arguments...]
 """
@@ -56,6 +58,7 @@ PIPE_SIZE_FCNTL = 1032  # F_GETPIPE_SZ on Linux
 FULL_PIPE_BYTES = 65536
 EXIT_TIMEOUT = 124
 EXIT_MISSING = 127
+MAX_ARGS = 4096
 
 
 def pipe_capacity() -> int | None:
@@ -183,10 +186,40 @@ def run_bounded(executable: str, args: list[str], limit: float) -> tuple[int, st
     return process.returncode, out, err, False
 
 
+def _caller_arg_error(args: Sequence[str]) -> str | None:
+    """Refuse caller arguments that set actionlint's -shellcheck option or exceed MAX_ARGS.
+
+    Go's flag package accepts -shellcheck, --shellcheck, -shellcheck=<value> and
+    --shellcheck=<value> (and a value-taking flag such as -ignore can consume a
+    preceding ``--``), while leaving distinct flag names (-shellcheckx,
+    ---shellcheck=) and file paths (shellcheck.yml, ./-shellcheck) untouched.
+    """
+    if len(args) > MAX_ARGS:
+        return f"too many arguments ({len(args)} > {MAX_ARGS})"
+    for arg in args[:MAX_ARGS]:
+        if arg in {"-shellcheck", "--shellcheck"} or arg.startswith(
+            ("-shellcheck=", "--shellcheck=")
+        ):
+            return (
+                f"{arg!r} is not allowed; the wrapper sets -shellcheck to the pinned "
+                "ShellCheck (use SHELLCHECK_BIN to point at a matching binary)"
+            )
+    return None
+
+
+def _find_actionlint() -> str | None:
+    """Return the configured or PATH actionlint binary, or None when missing."""
+    return os.environ.get("ACTIONLINT_BIN") or shutil.which("actionlint")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Validate the toolchain and run actionlint within the configured deadline."""
     args = list(sys.argv[1:] if argv is None else argv)
-    binary = os.environ.get("ACTIONLINT_BIN") or shutil.which("actionlint")
+    arg_error = _caller_arg_error(args)
+    if arg_error is not None:
+        print(f"run_actionlint: {arg_error}", file=sys.stderr)
+        return 2
+    binary = _find_actionlint()
     if not binary:
         print("run_actionlint: actionlint is not on PATH (set ACTIONLINT_BIN)", file=sys.stderr)
         return EXIT_MISSING

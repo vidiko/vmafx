@@ -145,6 +145,53 @@ class Wrapper(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(out.splitlines(), [f"-shellcheck={override}"])
 
+    def test_ordinary_arguments_and_override_pass_through(self) -> None:
+        """Positive: ordinary actionlint flags and workflow paths pass through with SHELLCHECK_BIN."""
+        override = self.fake("echo 'version: 0.11.0'", name="shellcheck-override")
+        binary = self.fake("printf '%s\\n' \"$@\"")
+        ordinary = ("-oneline", "-format", "{{json .}}", "a.yml", "b.yml")
+        code, out, err, _t = self.run_wrapper(
+            binary, *ordinary, path_only=True, shellcheck=override
+        )
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.splitlines(), [f"-shellcheck={override}", *ordinary])
+
+    def test_caller_shellcheck_flags_are_refused_before_actionlint(self) -> None:
+        """Negative: -shellcheck, --shellcheck, -shellcheck=... and --shellcheck=... exit 2 without starting actionlint."""
+        marker = self.directory / "actionlint-started"
+        binary = self.fake(f": > {shlex.quote(str(marker))}; exit 0")
+        cases = (
+            (("-shellcheck", "/bin/true", "a.yml"), "-shellcheck"),
+            (("--shellcheck", "/bin/true", "a.yml"), "--shellcheck"),
+            (("-shellcheck=", "a.yml"), "-shellcheck="),
+            (("--shellcheck=/bin/true", "a.yml"), "--shellcheck=/bin/true"),
+            (("-ignore", "--", "-shellcheck=", "a.yml"), "-shellcheck="),
+        )
+        for argv, expected_flag in cases:
+            with self.subTest(argv=argv):
+                marker.unlink(missing_ok=True)
+                code, out, err, _t = self.run_wrapper(binary, *argv, path_only=True)
+                self.assertEqual((code, out, marker.exists()), (2, "", False), err)
+                self.assertIn(expected_flag, err)
+                self.assertIn("SHELLCHECK_BIN", err)
+
+    def test_shellcheck_lookalike_arguments_pass_through(self) -> None:
+        """Boundary: only exact -shellcheck / --shellcheck and -shellcheck=* / --shellcheck=* tokens are refused; file paths containing the word (shellcheck.yml, ./-shellcheck) and distinct flag names in Go's flag parser (-shellcheckx, --shellcheckx, ---shellcheck=) pass through to actionlint."""
+        binary = self.fake("printf '%s\\n' \"$@\"")
+        pinned = f"-shellcheck={self.directory / 'shellcheck'}"
+        for arg in (
+            "shellcheck.yml",
+            ".github/workflows/shellcheck.yml",
+            "./-shellcheck",
+            "-shellcheckx",
+            "--shellcheckx",
+            "---shellcheck=",
+        ):
+            with self.subTest(arg=arg):
+                code, out, err, _t = self.run_wrapper(binary, arg, path_only=True)
+                self.assertEqual(code, 0, err)
+                self.assertEqual(out.splitlines(), [pinned, arg])
+
     def test_a_hang_is_a_loud_failure_within_the_deadline(self) -> None:
         """Planted hang: the fake never exits. Without the deadline this test would not return."""
         marker = self.directory / "child.pid"
@@ -304,6 +351,7 @@ class Wiring(unittest.TestCase):
         )
         deps = self.actionlint_hook(repos).get("additional_dependencies", [])
         self.assertIn(f"shellcheck-py=={shellcheck_rev.removeprefix('v')}", deps)
+        self.assertFalse(any(dep.lower().startswith("pyyaml") for dep in deps), deps)
         actionlint_dep = next((dep for dep in deps if dep.startswith("actionlint-py==")), "")
         self.assertRegex(actionlint_dep, r"^actionlint-py==\d+\.\d+\.\d+\.\d+$")
         version = actionlint_dep.removeprefix("actionlint-py==").rsplit(".", 1)[0]
