@@ -559,6 +559,17 @@ each queue entry runs these workflows on a synthetic
 `refs/heads/gh-readonly-queue/master/...` ref. Before it is on, nothing changes
 for pull requests.
 
+The queue builds at most two queued pull requests at once
+(`max_entries_to_build: 2`). A third waits for a build slot. The merge limit
+(`max_entries_to_merge: 5`) allows up to five pull requests to merge together
+after checks pass. Each queued build runs about 169 jobs on an organisation
+pool of 60 concurrent jobs. With five builds running at once on 2026-12-09,
+jobs for one queued pull request waited a median of 60 minutes for a runner.
+When that pull request failed at the head of the queue, the four behind it
+rebuilt. A maintainer applies both values to the master ruleset through the API
+and reads them back. See the [repository security policy](../../.github/repository-security-policy.json)
+and [ADR-3660](../adr/3660-apt-retry-window-and-queue-bound.md).
+
 Same-repository pull requests follow
 [ADR-3556](../adr/3556-merge-queue-merge-group.md): adding to the queue
 requires repository write access, maintainers pin the head with
@@ -1405,8 +1416,34 @@ recipe retries connection failures:
 - **curl:** `--retry N --retry-all-errors`, with N positive.
 - **wget:** `--tries=N --retry-connrefused --retry-on-host-error`, with N at
   least 2 because Wget counts total attempts, including the first.
-- **APT in `scripts/dev/tidy-lane.sh`:** `-o Acquire::Retries=N`, with N a
-  literal positive integer, on every `update` and `install` command.
+- **APT in `scripts/dev/tidy-lane.sh`:** `-o Acquire::Retries=30` on every
+  `update` and `install` command; `APT_ACQUIRE_RETRIES` in
+  `scripts/ci/check_job_timeout_budget.py` pins the value
+  ([ADR-3660](../adr/3660-apt-retry-window-and-queue-bound.md)).
+
+The [shared APT refresh helper](../../scripts/ci/apt-install-cached.sh) lists
+the main sources file and the `.list` and `.sources` files in
+`/etc/apt/sources.list.d` before filtering the directory by URI host. It keeps
+files whose URIs all point to Ubuntu archives or CI dependencies, and files
+without URIs. Only `http` and `https` URIs pass. GitHub-hosted images name a
+local mirror list in `ubuntu.sources` (`mirror+file:/etc/apt/apt-mirrors.txt`);
+the helper prints that list and keeps the file only when every URI in it
+passes. It removes remote mirror lists, which it cannot read before the
+refresh. It writes the
+30-retry configuration used by subsequent installs in the job and refreshes
+with `--error-on=any`. Both LLVM installer modes use this helper.
+
+If a successful update leaves no Ubuntu origin in `apt-cache policy`, the
+helper lists sources again, waits up to 60 seconds for cloud-init if installed,
+logs its exit status, and retries the refresh once. If Ubuntu is still
+missing, it prints the final source listing and reports “no Ubuntu package
+index after refresh and one retry” with exit 69. The runner image remains
+responsible for providing Ubuntu sources.
+
+Capped workflow steps that fetch APT packages or indexes need at least 19
+minutes to cover the retry delays and allow five minutes for the install. The
+[job timeout budget checker](../../scripts/ci/check_job_timeout_budget.py)
+enforces this floor and checks that each job cap covers its step caps.
 
 Retried downloads must write the body to a file before a consumer reads it.
 In curl 8.23.0, [`docs/cmdline-opts/retry-all-errors.md`](https://github.com/curl/curl/blob/3163ec065643ba20709f190111f42c3e1fe95273/docs/cmdline-opts/retry-all-errors.md)

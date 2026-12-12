@@ -156,7 +156,8 @@ jobs:
     name: CodeQL (C/C++)
     runs-on: ubuntu-26.04
     # Measured max 31.9m (2026-10-23); step caps sum 15 (5+5+5), limit 55 covers sum plus 1.25x 31.2m rest (54m).
-    timeout-minutes: 55
+    # ADR-3660: plus 14 min per raised APT step cap (1 raised, was 55).
+    timeout-minutes: 69
     permissions:
       contents: read
       security-events: write   # codeql-action/analyze uploads SARIF
@@ -179,7 +180,8 @@ jobs:
       - name: Configure C/C++ build (outside extraction)
         id: apt-install
         # Measured max 0.7m (2026-10-23); 5 min is at least 1.25x the slowest healthy run.
-        timeout-minutes: 5
+        # ADR-3660: plus 14 min for the APT retry window (was 5).
+        timeout-minutes: 19
         run: |
           bash scripts/ci/apt-install-cached.sh refresh
           mkdir -p "${RUNNER_TEMP}/apt-archives"

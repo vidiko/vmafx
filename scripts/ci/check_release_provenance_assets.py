@@ -42,6 +42,10 @@ from pathlib import Path
 import yaml  # type: ignore[import-untyped]  # no PyYAML stubs in the hook environment
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from scripts.lib.shell_lines import join_continuation_lines  # noqa: E402
+
 WORKFLOW_DIR = ROOT / ".github" / "workflows"
 
 EXEMPT_WORKFLOWS: dict[str, str] = {
@@ -68,26 +72,6 @@ WRITE_INTOTO_PATTERN = re.compile(
 )
 
 GH_RELEASE_PATTERN = re.compile(r"\bgh\s+release\s+(create|upload)\b")
-
-
-def join_continuation_lines(text: str) -> list[str]:
-    """Join shell lines ending with backslash into continuous command strings."""
-    lines: list[str] = []
-    current = ""
-    for raw in text.splitlines():
-        stripped = raw.strip()
-        if not current and stripped.startswith("#"):
-            continue
-        if stripped.endswith("\\"):
-            current += (" " if current else "") + stripped[:-1].strip()
-        else:
-            current += (" " if current else "") + stripped
-            if current:
-                lines.append(current)
-            current = ""
-    if current:
-        lines.append(current)
-    return lines
 
 
 def extract_gh_release_targets(cmd: str) -> list[str]:
