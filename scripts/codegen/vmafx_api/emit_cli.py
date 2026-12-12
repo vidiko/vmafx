@@ -71,8 +71,9 @@ def long_entries(api: Api) -> list[tuple[str, int, str]]:
 
 
 def _values_text(option: Option) -> str:
-    if option.values:
-        return " One of: " + "|".join(option.values) + "."
+    values = option.cli_enum_values or option.values
+    if values:
+        return " One of: " + "|".join(values) + "."
     if option.choices:
         return " One of: " + "|".join(str(c) for c in option.choices) + "."
     return ""

@@ -115,6 +115,8 @@ EXPECTED_RUNNER_PATHS = {
         # ADR-1495: the SYCL legs run test_icx_system_libm.
         "scripts/ci/run_meson_test.py",
         "scripts/ci/run_meson_test.py",
+        # The Vulkan lane runs the three named ADM/import/header tests on lavapipe.
+        "scripts/ci/run_meson_test.py",
         r"scripts\ci\run_meson_test.py",
         r"scripts\ci\run_meson_test.py",
     ),

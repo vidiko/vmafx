@@ -541,12 +541,10 @@ jobs:
             *) echo "::error::invalid FFmpeg Windows MSVC gate state selected=$SELECTED work=$WORK_RESULT"; exit 1 ;;
           esac
 
-  # ffmpeg-vulkan job removed per ADR-0726: the Vulkan backend was dropped from
-  # the fork entirely (core/src/vulkan/, feature/vulkan/, libvmaf_vulkan.h all
-  # deleted). The meson `enable_vulkan` option no longer exists, so any attempt
-  # to pass -Denable_vulkan=enabled to meson setup fails with
-  # "Unknown option: enable_vulkan". ADR-2166 removed the no-op Vulkan
-  # compatibility shims that ADR-0860 had kept in the series.txt chain.
+  # ffmpeg-vulkan job is absent: ADR-3402 reintroduced the Vulkan compute backend
+  # for the integer ADM path, but the FFmpeg filter does not expose a Vulkan
+  # hwcontext/device route yet. The meson `enable_vulkan` option exists again;
+  # libvmaf-build-matrix.yml's `Ubuntu Vulkan+CUDA` leg compiles and tests it.
 
   # Folded from upstream-consumers.yml (one check suite fewer per pull request;
   # see scripts/ci/pr_workflow_budget.py). The `upstream_consumers` selector

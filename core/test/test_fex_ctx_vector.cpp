@@ -121,6 +121,15 @@ int append_context(RegisteredFeatureExtractors *entries, Context ctx)
     return err;
 }
 
+/* VmafFeatureExtractor::provided_features is a legacy mutable
+ * `const char **` field. The fixtures below are immutable static arrays, so
+ * this adapter only removes the pointer-level const that the descriptor ABI
+ * does not carry. Nothing writes through the returned view. */
+const char **mutable_feature_names(const char *const *names)
+{
+    return const_cast<const char **>(names);
+}
+
 } // namespace
 
 namespace
@@ -147,6 +156,239 @@ mu_message_t check_motion_pair(const char *first, const char *second, unsigned c
               append_context(&vector.get(), make_context(&b, second_key, second)) == 0);
     mu_assert("option identity produced the wrong count", vector.get().cnt == count);
     mu_assert("first registration was not preserved", vector.get().fex_ctx[0] == first_ptr);
+    return nullptr;
+}
+
+mu_message_t test_cpu_superset_replaces_gpu()
+{
+    const VmafFeatureExtractor *motion = vmaf_get_feature_extractor_by_name("motion");
+    mu_assert("motion extractor missing", motion);
+
+    static const char *const gpu_features[] = {"feature_a", nullptr};
+    static const char *const cpu_features[] = {"feature_a", "feature_b", nullptr};
+    VmafFeatureExtractor gpu = *motion;
+    gpu.name = "motion_mock_gpu";
+    gpu.flags = VMAF_FEATURE_EXTRACTOR_VULKAN;
+    gpu.provided_features = mutable_feature_names(gpu_features);
+    VmafFeatureExtractor cpu = *motion;
+    cpu.name = "motion_mock_cpu";
+    cpu.flags = 0;
+    cpu.provided_features = mutable_feature_names(cpu_features);
+
+    Vector vector;
+    mu_assert("vector init failed", feature_extractor_vector_init(&vector.get()) == 0);
+    auto gpu_ctx = make_context(&gpu, nullptr, nullptr);
+    auto *const gpu_ptr = gpu_ctx.get();
+    mu_assert("GPU append failed", append_context(&vector.get(), std::move(gpu_ctx)) == 0);
+    auto cpu_ctx = make_context(&cpu, nullptr, nullptr);
+    auto *const cpu_ptr = cpu_ctx.get();
+    mu_assert("CPU append failed", append_context(&vector.get(), std::move(cpu_ctx)) == 0);
+    mu_assert("superset CPU context must replace the GPU context", vector.get().cnt == 1);
+    mu_assert("replacement pointer mismatch", vector.get().fex_ctx[0] == cpu_ptr);
+    mu_assert("GPU context was not replaced", vector.get().fex_ctx[0] != gpu_ptr);
+    return nullptr;
+}
+
+mu_message_t test_cpu_equal_feature_set_is_skipped()
+{
+    const VmafFeatureExtractor *motion = vmaf_get_feature_extractor_by_name("motion");
+    mu_assert("motion extractor missing", motion);
+
+    static const char *const features[] = {"feature_a", nullptr};
+    VmafFeatureExtractor gpu = *motion;
+    gpu.name = "motion_mock_gpu";
+    gpu.flags = VMAF_FEATURE_EXTRACTOR_VULKAN;
+    gpu.provided_features = mutable_feature_names(features);
+    VmafFeatureExtractor cpu = *motion;
+    cpu.name = "motion_mock_cpu";
+    cpu.flags = 0;
+    cpu.provided_features = mutable_feature_names(features);
+
+    Vector vector;
+    mu_assert("vector init failed", feature_extractor_vector_init(&vector.get()) == 0);
+    auto gpu_ctx = make_context(&gpu, nullptr, nullptr);
+    auto *const gpu_ptr = gpu_ctx.get();
+    mu_assert("GPU append failed", append_context(&vector.get(), std::move(gpu_ctx)) == 0);
+    mu_assert("equal CPU set must be skipped",
+              append_context(&vector.get(), make_context(&cpu, nullptr, nullptr)) == 0);
+    mu_assert("equal CPU set must not replace the GPU", vector.get().cnt == 1);
+    mu_assert("GPU context must remain", vector.get().fex_ctx[0] == gpu_ptr);
+    return nullptr;
+}
+
+mu_message_t test_initialized_gpu_is_not_replaced()
+{
+    const VmafFeatureExtractor *motion = vmaf_get_feature_extractor_by_name("motion");
+    mu_assert("motion extractor missing", motion);
+
+    static const char *const gpu_features[] = {"feature_a", nullptr};
+    static const char *const cpu_features[] = {"feature_a", "feature_b", nullptr};
+    VmafFeatureExtractor gpu = *motion;
+    gpu.name = "motion_mock_gpu";
+    gpu.flags = VMAF_FEATURE_EXTRACTOR_VULKAN;
+    gpu.provided_features = mutable_feature_names(gpu_features);
+    gpu.close = nullptr;
+    VmafFeatureExtractor cpu = *motion;
+    cpu.name = "motion_mock_cpu";
+    cpu.flags = 0;
+    cpu.provided_features = mutable_feature_names(cpu_features);
+
+    Vector vector;
+    mu_assert("vector init failed", feature_extractor_vector_init(&vector.get()) == 0);
+    auto gpu_ctx = make_context(&gpu, nullptr, nullptr);
+    auto *const gpu_ptr = gpu_ctx.get();
+    gpu_ctx->is_initialized = true;
+    mu_assert("GPU append failed", append_context(&vector.get(), std::move(gpu_ctx)) == 0);
+    mu_assert("initialized GPU must not be replaced",
+              append_context(&vector.get(), make_context(&cpu, nullptr, nullptr)) == 0);
+    mu_assert("initialized GPU must remain", vector.get().cnt == 1);
+    mu_assert("initialized GPU pointer mismatch", vector.get().fex_ctx[0] == gpu_ptr);
+    return nullptr;
+}
+
+mu_message_t test_incoming_gpu_never_replaces_cpu()
+{
+    const VmafFeatureExtractor *motion = vmaf_get_feature_extractor_by_name("motion");
+    mu_assert("motion extractor missing", motion);
+
+    static const char *const cpu_features[] = {"feature_a", nullptr};
+    static const char *const gpu_features[] = {"feature_a", "feature_b", nullptr};
+    VmafFeatureExtractor cpu = *motion;
+    cpu.name = "motion_mock_cpu";
+    cpu.flags = 0;
+    cpu.provided_features = mutable_feature_names(cpu_features);
+    VmafFeatureExtractor gpu = *motion;
+    gpu.name = "motion_mock_gpu";
+    gpu.flags = VMAF_FEATURE_EXTRACTOR_VULKAN;
+    gpu.provided_features = mutable_feature_names(gpu_features);
+
+    Vector vector;
+    mu_assert("vector init failed", feature_extractor_vector_init(&vector.get()) == 0);
+    auto cpu_ctx = make_context(&cpu, nullptr, nullptr);
+    auto *const cpu_ptr = cpu_ctx.get();
+    mu_assert("CPU append failed", append_context(&vector.get(), std::move(cpu_ctx)) == 0);
+    mu_assert("incoming GPU must not replace a CPU provider",
+              append_context(&vector.get(), make_context(&gpu, nullptr, nullptr)) == 0);
+    mu_assert("CPU provider must remain", vector.get().cnt == 1);
+    mu_assert("CPU pointer mismatch", vector.get().fex_ctx[0] == cpu_ptr);
+    return nullptr;
+}
+
+mu_message_t prepare_nonreplaceable_overlap(Vector &vector, VmafFeatureExtractor &gpu,
+                                            VmafFeatureExtractor &other, VmafFeatureExtractor &cpu,
+                                            const void **gpu_ptr, const void **other_ptr)
+{
+    const VmafFeatureExtractor *motion = vmaf_get_feature_extractor_by_name("motion");
+    mu_assert("motion extractor missing", motion);
+
+    static const char *const gpu_features[] = {"feature_a", nullptr};
+    static const char *const other_features[] = {"feature_c", nullptr};
+    static const char *const cpu_features[] = {"feature_a", "feature_b", "feature_c", nullptr};
+    gpu = *motion;
+    gpu.name = "motion_mock_gpu";
+    gpu.flags = VMAF_FEATURE_EXTRACTOR_VULKAN;
+    gpu.provided_features = mutable_feature_names(gpu_features);
+    other = *motion;
+    other.name = "motion_mock_other";
+    other.flags = 0;
+    other.provided_features = mutable_feature_names(other_features);
+    cpu = *motion;
+    cpu.name = "motion_mock_cpu";
+    cpu.flags = 0;
+    cpu.provided_features = mutable_feature_names(cpu_features);
+
+    mu_assert("vector init failed", feature_extractor_vector_init(&vector.get()) == 0);
+    auto gpu_ctx = make_context(&gpu, nullptr, nullptr);
+    *gpu_ptr = gpu_ctx.get();
+    mu_assert("GPU append failed", append_context(&vector.get(), std::move(gpu_ctx)) == 0);
+    auto other_ctx = make_context(&other, nullptr, nullptr);
+    *other_ptr = other_ctx.get();
+    mu_assert("other append failed", append_context(&vector.get(), std::move(other_ctx)) == 0);
+    return nullptr;
+}
+
+mu_message_t test_nonreplaceable_overlap_preserves_gpu()
+{
+    Vector vector;
+    VmafFeatureExtractor gpu{};
+    VmafFeatureExtractor other{};
+    VmafFeatureExtractor cpu{};
+    const void *gpu_ptr = nullptr;
+    const void *other_ptr = nullptr;
+    mu_assert_msg(prepare_nonreplaceable_overlap(vector, gpu, other, cpu, &gpu_ptr, &other_ptr));
+    mu_assert("non-replaceable overlap must drop the incoming context",
+              append_context(&vector.get(), make_context(&cpu, nullptr, nullptr)) == 0);
+    mu_assert("both existing providers must remain", vector.get().cnt == 2);
+    mu_assert("GPU must not be destroyed early", vector.get().fex_ctx[0] == gpu_ptr);
+    mu_assert("other provider must remain", vector.get().fex_ctx[1] == other_ptr);
+    return nullptr;
+}
+
+mu_message_t test_replacement_preserves_debug()
+{
+    const VmafFeatureExtractor *motion = vmaf_get_feature_extractor_by_name("motion");
+    mu_assert("motion extractor missing", motion);
+
+    static const char *const gpu_features[] = {"feature_a", nullptr};
+    static const char *const cpu_features[] = {"feature_a", "feature_b", nullptr};
+    VmafFeatureExtractor gpu = *motion;
+    gpu.name = "motion_mock_gpu";
+    gpu.flags = VMAF_FEATURE_EXTRACTOR_VULKAN;
+    gpu.provided_features = mutable_feature_names(gpu_features);
+    gpu.unsuffixed_debug_key = "feature_debug";
+    VmafFeatureExtractor cpu = *motion;
+    cpu.name = "motion_mock_cpu";
+    cpu.flags = 0;
+    cpu.provided_features = mutable_feature_names(cpu_features);
+    cpu.unsuffixed_debug_key = "feature_debug";
+
+    Vector vector;
+    mu_assert("vector init failed", feature_extractor_vector_init(&vector.get()) == 0);
+    auto gpu_ctx = make_context(&gpu, "debug", "true");
+    mu_assert("debug GPU append failed", append_context(&vector.get(), std::move(gpu_ctx)) == 0);
+    auto cpu_ctx = make_context(&cpu, nullptr, nullptr);
+    auto *const cpu_ptr = cpu_ctx.get();
+    mu_assert("debug CPU append failed", append_context(&vector.get(), std::move(cpu_ctx)) == 0);
+    mu_assert("debug replacement pointer mismatch", vector.get().fex_ctx[0] == cpu_ptr);
+    mu_assert("replacement must enable debug outputs",
+              vmaf_feature_extractor_context_debug_key(vector.get().fex_ctx[0]) != nullptr);
+    VmafDictionary *opts = vector.get().fex_ctx[0]->opts_dict;
+    const VmafDictionaryEntry *entry = vmaf_dictionary_get(&opts, "debug", 0);
+    mu_assert("replacement must store debug=true", entry && !strcmp(entry->val, "true"));
+    return nullptr;
+}
+
+mu_message_t prepare_effective_option_dicts(const VmafFeatureExtractor **adm,
+                                            VmafDictionary **explicit_default,
+                                            VmafDictionary **different, VmafDictionary **alias)
+{
+    *adm = vmaf_get_feature_extractor_by_name("adm");
+    mu_assert("adm extractor missing", *adm);
+    mu_assert("explicit default option creation failed",
+              vmaf_dictionary_set(explicit_default, "adm_enhn_gain_limit", "100", 0) == 0);
+    mu_assert("different option creation failed",
+              vmaf_dictionary_set(different, "adm_enhn_gain_limit", "1", 0) == 0);
+    mu_assert("alias option creation failed", vmaf_dictionary_set(alias, "egl", "100", 0) == 0);
+    return nullptr;
+}
+
+mu_message_t test_effective_options_group_defaults()
+{
+    const VmafFeatureExtractor *adm = nullptr;
+    VmafDictionary *explicit_default = nullptr;
+    VmafDictionary *different = nullptr;
+    VmafDictionary *alias = nullptr;
+    mu_assert_msg(prepare_effective_option_dicts(&adm, &explicit_default, &different, &alias));
+    mu_assert("omitted and explicit default must compare equal",
+              vmaf_fex_effective_options_equal(adm, nullptr, explicit_default) == 1);
+    mu_assert("different option values must compare unequal",
+              vmaf_fex_effective_options_equal(adm, nullptr, different) == 0);
+    mu_assert("alias and canonical option must compare equal",
+              vmaf_fex_effective_options_equal(adm, nullptr, alias) == 1);
+    mu_assert("explicit default dictionary free failed",
+              vmaf_dictionary_free(&explicit_default) == 0);
+    mu_assert("different dictionary free failed", vmaf_dictionary_free(&different) == 0);
+    mu_assert("alias dictionary free failed", vmaf_dictionary_free(&alias) == 0);
     return nullptr;
 }
 
@@ -369,13 +611,53 @@ mu_message_t test_growth_allocation_failure()
               vector_unchanged(&vector.get(), storage, 8, 8));
     return check_retry(&vector.get(), std::move(incoming), 9, 16);
 }
+
+mu_message_t test_replacement_name_failure_preserves_gpu()
+{
+    const VmafFeatureExtractor *motion = vmaf_get_feature_extractor_by_name("motion");
+    mu_assert("motion extractor missing", motion);
+    static const char *const gpu_a_features[] = {"feature_a", nullptr};
+    static const char *const gpu_c_features[] = {"feature_c", nullptr};
+    static const char *const cpu_features[] = {"feature_a", "feature_b", "feature_c", "feature_d",
+                                               nullptr};
+    VmafFeatureExtractor gpu_a = *motion;
+    gpu_a.name = "motion_mock_gpu_a";
+    gpu_a.flags = VMAF_FEATURE_EXTRACTOR_VULKAN;
+    gpu_a.provided_features = mutable_feature_names(gpu_a_features);
+    VmafFeatureExtractor gpu_c = *motion;
+    gpu_c.name = "motion_mock_gpu_c";
+    gpu_c.flags = VMAF_FEATURE_EXTRACTOR_VULKAN;
+    gpu_c.provided_features = mutable_feature_names(gpu_c_features);
+    VmafFeatureExtractor cpu = *motion;
+    cpu.name = "motion_mock_cpu";
+    cpu.flags = 0;
+    cpu.provided_features = mutable_feature_names(cpu_features);
+
+    Vector vector;
+    mu_assert("vector init failed", feature_extractor_vector_init(&vector.get()) == 0);
+    auto gpu_a_ctx = make_context(&gpu_a, nullptr, nullptr);
+    mu_assert("first GPU append failed", append_context(&vector.get(), std::move(gpu_a_ctx)) == 0);
+    auto gpu_c_ctx = make_context(&gpu_c, nullptr, nullptr);
+    mu_assert("second GPU append failed", append_context(&vector.get(), std::move(gpu_c_ctx)) == 0);
+    const void *const storage = static_cast<const void *>(vector.get().fex_ctx);
+    auto incoming = make_context(&cpu, nullptr, nullptr);
+    mu_assert("incoming context creation failed", incoming);
+    name_calls = 0;
+    fail_name_call = 7;
+    const int err = feature_extractor_vector_append(&vector.get(), incoming.get(), 0);
+    fail_name_call = 0;
+    mu_assert("replacement name failure must return ENOMEM", err == -ENOMEM);
+    mu_assert("replacement name failure must preserve both GPUs",
+              vector_unchanged(&vector.get(), storage, 2, 8));
+    return check_retry(&vector.get(), std::move(incoming), 1, 8);
+}
 } // namespace
 #endif
 
 namespace
 {
 
-mu_message_t run_identity_tests()
+mu_message_t run_identity_option_tests()
 {
     mu_run_test(test_distinct_motion_options);
     mu_run_test(test_explicit_default);
@@ -384,6 +666,26 @@ mu_message_t run_identity_tests()
     mu_run_test(test_backend_twin);
     mu_run_test(test_distinct_backend_twin);
     return nullptr;
+}
+
+mu_message_t run_identity_replacement_tests()
+{
+    mu_run_test(test_cpu_superset_replaces_gpu);
+    mu_run_test(test_cpu_equal_feature_set_is_skipped);
+    mu_run_test(test_initialized_gpu_is_not_replaced);
+    mu_run_test(test_incoming_gpu_never_replaces_cpu);
+    mu_run_test(test_nonreplaceable_overlap_preserves_gpu);
+    mu_run_test(test_replacement_preserves_debug);
+    mu_run_test(test_effective_options_group_defaults);
+    return nullptr;
+}
+
+mu_message_t run_identity_tests()
+{
+    mu_message_t err = run_identity_option_tests();
+    if (err)
+        return err;
+    return run_identity_replacement_tests();
 }
 
 mu_message_t run_legacy_and_growth_tests()
@@ -411,6 +713,7 @@ mu_message_t run_tests()
     mu_run_test(test_first_name_allocation_failure);
     mu_run_test(test_second_name_allocation_failure);
     mu_run_test(test_growth_allocation_failure);
+    mu_run_test(test_replacement_name_failure_preserves_gpu);
 #endif
     return nullptr;
 }

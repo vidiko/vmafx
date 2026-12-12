@@ -24,7 +24,7 @@
 
 #include "compat/path_utf8.h"
 
-#define UTF8_PATH_MAX 4096
+#define UTF8_PATH_MAX VMAF_PATH_UTF8_MAX
 #define UTF8_MODE_MAX 32
 
 /* NOLINTBEGIN(modernize-use-nullptr): C translation unit. The fork builds C as
@@ -59,6 +59,11 @@ static int utf8_to_wide(const char *src, wchar_t *dst, size_t dst_len)
         return -1;
     }
     return 0;
+}
+
+int vmaf_path_to_wide_utf8(const char *path, wchar_t *wide, size_t wide_len)
+{
+    return utf8_to_wide(path, wide, wide_len);
 }
 
 static int wide_to_utf8(const wchar_t *src, char *dst, size_t dst_len)

@@ -66,6 +66,16 @@ int feature_extractor_vector_append(RegisteredFeatureExtractors *rfe,
                                     VmafFeatureExtractorContext *fex_ctx, uint64_t flags);
 
 /**
+ * @brief Compare the options a CPU extractor would actually parse.
+ *
+ * Omitted defaults and explicit defaults are the same configuration; option
+ * aliases are resolved before comparison. Returns 1 when equal, 0 when
+ * different, or a negative errno on allocation failure.
+ */
+int vmaf_fex_effective_options_equal(const VmafFeatureExtractor *cpu, const VmafDictionary *a,
+                                     const VmafDictionary *b);
+
+/**
  * @brief Close every initialized or partially initialized context.
  *
  * Ownership remains in the vector. A failed close is retryable by calling

@@ -34,7 +34,7 @@
 
 static const uint64_t device_extractor_flags =
     VMAF_FEATURE_EXTRACTOR_CUDA | VMAF_FEATURE_EXTRACTOR_SYCL | VMAF_FEATURE_EXTRACTOR_HIP |
-    VMAF_FEATURE_EXTRACTOR_METAL;
+    VMAF_FEATURE_EXTRACTOR_METAL | VMAF_FEATURE_EXTRACTOR_VULKAN;
 
 /* The CPU extractor named `extractor`. */
 static VmafxStatus cpu_extractor(const VmafxReport *report, const char *extractor,

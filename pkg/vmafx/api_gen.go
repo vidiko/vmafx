@@ -40,7 +40,7 @@ func init() {
 // BindingABIVersion returns the ABI version of the VMAFx definition this binding
 // was generated from; ABIVersion returns the ABI version of the loaded library.
 func BindingABIVersion() (major, minor, patch uint32) {
-	return 0, 1, 14
+	return 0, 1, 15
 }
 
 // VmafxLogLevel values.
@@ -2080,7 +2080,7 @@ func ModelDefaultVersion() string {
 	return C.GoString(C.vmafx_model_default_version())
 }
 
-// BackendName: Lower-case name of a VmafxBackend (`cpu`, `cuda`, `sycl`, `metal`, `hip`), `unknown` for another value; a static string. Added in ABI 0.1.6.
+// BackendName: Lower-case name of a VmafxBackend (`cpu`, `cuda`, `sycl`, `metal`, `hip`, `vulkan`), `unknown` for another value; a static string. Vulkan is a libvmaf feature backend, not a VMAFx device backend. Added in ABI 0.1.6.
 func BackendName(backend uint32) string {
 	return C.GoString(C.vmafx_backend_name(C.uint32_t(backend)))
 }

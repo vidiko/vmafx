@@ -35,9 +35,10 @@ def _code(text: object) -> str:
     return f"`{text}`" if text not in (None, "") else ""
 
 
-def value_text(option: Option) -> str:
-    if option.values:
-        return " \\| ".join(f"`{v}`" for v in option.values)
+def value_text(option: Option, values: tuple[str, ...] = ()) -> str:
+    values = values or option.values
+    if values:
+        return " \\| ".join(f"`{v}`" for v in values)
     if option.choices:
         return " \\| ".join(f"`{c}`" for c in option.choices)
     bounds = ""
@@ -73,7 +74,13 @@ def _cli_row(_group: OptionGroup, option: Option) -> list[str] | None:
     flags = list(option.cli.flags) + [flag for _, flag in option.cli.values]
     names = ", ".join(f"`{f}`" for f in flags)
     short = _code(f"-{option.cli.short}") if option.cli.short else ""
-    return [names, short, value_text(option), default_text(option, "cli"), _doc(option)]
+    return [
+        names,
+        short,
+        value_text(option, option.cli_enum_values),
+        default_text(option, "cli"),
+        _doc(option),
+    ]
 
 
 def _ffmpeg_row(_group: OptionGroup, option: Option) -> list[str] | None:

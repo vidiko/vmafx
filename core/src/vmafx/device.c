@@ -44,7 +44,7 @@
 static VmafxDevice cpu_device = {
     .refs = NULL, .backend = VMAFX_BACKEND_CPU, .index = 0, .flags = 0u};
 
-static const char *const backend_names[] = {"cpu", "cuda", "sycl", "metal", "hip"};
+static const char *const backend_names[] = {"cpu", "cuda", "sycl", "metal", "hip", "vulkan"};
 
 const char *vmafx_backend_name(uint32_t backend)
 {
@@ -57,7 +57,8 @@ VmafxDevice *vmafx_device_cpu(void)
     return &cpu_device;
 }
 
-/* A value of VmafxBackend (5 stays reserved for the removed backend). */
+/* A value of VmafxBackend that names a device backend (Vulkan is a libvmaf
+ * feature backend, not a VMAFx device backend). */
 static bool is_backend(uint32_t backend)
 {
     return backend <= VMAFX_BACKEND_HIP;

@@ -206,6 +206,24 @@ def _go_type(raw: Entry, kind: str, where: str) -> str:
     return name
 
 
+def _cli_enum_values(
+    raw: Entry, kind: str, values: tuple[str, ...], surfaces: tuple[str, ...], where: str
+) -> tuple[str, ...]:
+    """`cli_enum_values`: enum values the CLI accepts beyond the shared ones."""
+    cli_enum_values = tuple(raw.get("cli_enum_values", ()))
+    if not cli_enum_values:
+        return ()
+    if kind not in {"string", "enum"} or "cli" not in surfaces:
+        raise DefinitionError(
+            f"{where}: `cli_enum_values` needs a string option on the cli surface"
+        )
+    if not set(values) <= set(cli_enum_values):
+        raise DefinitionError(f"{where}: `cli_enum_values` contains every shared enum value")
+    if len(set(cli_enum_values)) != len(cli_enum_values):
+        raise DefinitionError(f"{where}: `cli_enum_values` does not repeat a value")
+    return cli_enum_values
+
+
 def _base_option(raw: Entry, group: OptionGroup, where: str) -> Option:
     kind = need(raw, "type", where)
     if kind not in OPTION_TYPES:
@@ -227,6 +245,7 @@ def _base_option(raw: Entry, group: OptionGroup, where: str) -> Option:
         deprecated=deprecation(raw, where),
         range=_range(raw, kind, where),
         values=values,
+        cli_enum_values=_cli_enum_values(raw, kind, values, surfaces, where),
         spellings=_spellings(raw, surfaces, where),
         proto_field=_proto_field(raw, surfaces, where),
         surfaces=surfaces,

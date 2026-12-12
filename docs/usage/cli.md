@@ -129,11 +129,12 @@ list from the same source.
 | `--rgb_transfer` | | `bt709` \| `srgb` \| `pq` \| `hlg` | | Raw RGB input: the transfer characteristic of the R'G'B' samples (checked, not applied); no default. |
 | `--rgb_out_range` | | `limited` \| `full` | | Raw RGB input: the range of the Y'CbCr frame made; limited is the range the VMAF models are trained on; no default. |
 | `--model` | `-m` | string | library default (`VMAF_DEFAULT_MODEL_VERSION`) | Model, colon-delimited: version= a built-in model, path= a model file, name= the name in the report, disable_clip, enable_transform, &lt;feature&gt;.&lt;option&gt;=&lt;value&gt; overloads. Several models score in one pass (repeat the option; the filter separates them with \|). |
-| `--backend` | | `auto` \| `cpu` \| `cuda` \| `sycl` \| `hip` \| `metal` | `auto` | Backend: auto uses the available ones; any other value runs that backend alone and fails when it is not available. |
+| `--backend` | | `auto` \| `cpu` \| `cuda` \| `sycl` \| `hip` \| `metal` \| `vulkan` | `auto` | Backend: auto uses the available ones; any other value runs that backend alone and fails when it is not available. |
 | `--no_cuda` | | bool | `false` | Disable the CUDA backend. |
 | `--no_sycl` | | bool | `false` | Disable the SYCL (oneAPI) backend. |
 | `--no_hip` | | bool | `false` | Disable the HIP (ROCm) backend. |
 | `--no_metal` | | bool | `false` | Disable the Metal (Apple silicon) backend. |
+| `--no_vulkan` | | bool | `false` | Disable the Vulkan backend; combining it with --backend vulkan is refused rather than falling back to CPU. |
 | `--feature` | | string | | Additional feature extractor, name[=key=value:...] (for example psnr or cambi=full_ref=true); several may be given (the filter separates them with \|). Mutually exclusive with the CTC presets. |
 | `--aom_ctc` | | `v1.0` \| `v2.0` \| `v3.0` \| `v4.0` \| `v5.0` \| `v6.0` \| `v7.0` | | AOM common test conditions preset: a fixed model and feature set. |
 | `--nflx_ctc` | | `v1.0` | | Netflix common test conditions preset: a fixed model and feature set. |
@@ -158,6 +159,7 @@ list from the same source.
 | `--sycl_device` | | uint | | SYCL GPU by index (unset: selected automatically). |
 | `--hip_device` | | uint | | HIP GPU by index (opt-in: HIP is off unless this or --backend hip is given). |
 | `--metal_device` | | uint | | Metal GPU by index (opt-in: Metal is off unless this or --backend metal is given). |
+| `--vulkan_device` | | uint | | Vulkan GPU by index (opt-in: Vulkan is off unless this or --backend vulkan is given). |
 | `--subsample` | | uint >= 1 | `1` | Score every n-th frame (1: every frame). |
 | `--precision` | | `legacy` \| `max` \| `full` \| `1` \| `2` \| `3` \| `4` \| `5` \| `6` \| `7` \| `8` \| `9` \| `10` \| `11` \| `12` \| `13` \| `14` \| `15` \| `16` \| `17` | `legacy` | Score precision: N (1 to 17) writes %.&lt;N&gt;g; max or full write %.17g (round-trip lossless); legacy writes %.6f (Netflix-compatible). The scoring server returns lossless scores unless asked otherwise. |
 | `--output` | `-o` | string | | Report file. |
