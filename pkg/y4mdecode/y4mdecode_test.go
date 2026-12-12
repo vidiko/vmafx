@@ -213,6 +213,118 @@ func TestCloseStopsRunningDecode(t *testing.T) {
 	}
 }
 
+// TestCloseDuringRead checks shutdown with a reader already inside the stream.
+func TestCloseDuringRead(t *testing.T) {
+	for _, mode := range []string{"stdout-open", "stdout-eof"} {
+		t.Run(mode, func(t *testing.T) { checkCloseDuringRead(t, mode) })
+	}
+}
+
+// checkCloseDuringRead exercises Close during a pipe read and during EOF handling.
+func checkCloseDuringRead(t *testing.T, mode string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 24 {
+		entered := make(chan struct{})
+		s := helperStream(t, ctx, exe, mode, entered)
+		readDone := make(chan error, 1)
+		closeDone := make(chan error, 1)
+		go func() {
+			_, err := s.Read(make([]byte, 16))
+			readDone <- err
+		}()
+		select {
+		case <-entered:
+		case <-ctx.Done():
+			t.Fatalf("attempt %d: Read did not reach %s: %v", i, mode, ctx.Err())
+		}
+		go func() { closeDone <- s.Close() }()
+
+		if err := streamResult(t, ctx, i, "Close", closeDone); err != nil {
+			t.Fatalf("attempt %d: Close: %v", i, err)
+		}
+		if err := streamResult(t, ctx, i, "Read", readDone); err == nil {
+			t.Fatalf("attempt %d: Read returned no error from the stopped decoder", i)
+		}
+		if _, err := s.Read(make([]byte, 16)); !errors.Is(err, io.ErrClosedPipe) {
+			t.Fatalf("attempt %d: read after Close = %v, want io.ErrClosedPipe", i, err)
+		}
+	}
+}
+
+// streamResult waits for either an operation's result or the test deadline.
+func streamResult(t *testing.T, ctx context.Context, attempt int, op string, done <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-done:
+		if ctx.Err() == nil {
+			return err
+		}
+	case <-ctx.Done():
+	}
+	t.Fatalf("attempt %d: %s did not return before the deadline: %v", attempt, op, ctx.Err())
+	return nil
+}
+
+// helperStream starts the test binary with the same stdout and stderr layout as ffmpeg.
+func helperStream(t *testing.T, ctx context.Context, exe, mode string, entered chan struct{}) *Stream {
+	t.Helper()
+	// #nosec G204 -- exe is this test binary.
+	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestDecoderHelperProcess$")
+	cmd.Env = []string{"VMAFX_TEST_DECODER_HELPER=" + mode}
+	cmd.WaitDelay = 2 * time.Second
+	stderr := &limitedBuffer{limit: stderrLimit}
+	cmd.Stderr = stderr
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	return &Stream{
+		cmd: cmd, out: &observedStdout{ReadCloser: out, entered: entered, waitForEOF: mode == "stdout-eof"},
+		stderr: stderr, src: "helper.mkv", headerEnd: -1,
+	}
+}
+
+// observedStdout signals when the reader enters the pipe or sees its EOF.
+type observedStdout struct {
+	io.ReadCloser
+	entered    chan struct{}
+	waitForEOF bool
+}
+
+// Read forwards to the stdout pipe and signals the parent at the chosen point.
+func (out *observedStdout) Read(p []byte) (int, error) {
+	if out.waitForEOF {
+		n, err := out.ReadCloser.Read(p)
+		close(out.entered)
+		return n, err
+	}
+	close(out.entered)
+	return out.ReadCloser.Read(p)
+}
+
+// TestDecoderHelperProcess stays alive with stdout either open or at EOF.
+func TestDecoderHelperProcess(t *testing.T) {
+	switch os.Getenv("VMAFX_TEST_DECODER_HELPER") {
+	case "stdout-open":
+	case "stdout-eof":
+		if err := os.Stdout.Close(); err != nil {
+			t.Fatal(err)
+		}
+	default:
+		return
+	}
+	time.Sleep(15 * time.Second)
+}
+
 func TestLimitedBuffer(t *testing.T) {
 	t.Parallel()
 	b := &limitedBuffer{limit: 4}
