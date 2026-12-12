@@ -247,15 +247,16 @@ static int json_array_begin(const char *doc, const char *key, const char **out_p
 }
 
 /* Parse one `"..."` array element at *pp: duplicate it into *out_s and advance
- * *pp past the closing quote. Returns 0, -EINVAL when the element is not a
- * terminated string, or -ENOMEM. */
-static int json_dup_string_elem(const char **pp, char **out_s)
+ * *pp past the closing quote. @p end is one past the last byte of the document;
+ * the search for the closing quote never reads past it. Returns 0, -EINVAL when
+ * the element is not a terminated string, or -ENOMEM. */
+static int json_dup_string_elem(const char **pp, const char *end, char **out_s)
 {
     const char *p = *pp;
-    if (*p != '"')
+    if (p >= end || *p != '"')
         return -EINVAL;
     ++p;
-    const char *q = strchr(p, '"');
+    const char *q = memchr(p, '"', (size_t)(end - p));
     if (!q)
         return -EINVAL;
     const size_t len = (size_t)(q - p);
@@ -278,13 +279,14 @@ static const char *skip_spaces(const char *p, const char *end)
     return p;
 }
 
-static int extract_string_elem_at(const char **pp, char **out, size_t max, size_t *cnt)
+static int extract_string_elem_at(const char **pp, const char *end, char **out, size_t max,
+                                  size_t *cnt)
 {
-    if (**pp != '"')
+    if (*pp >= end || **pp != '"')
         return -EINVAL;
     if (*cnt >= max)
         return -ERANGE;
-    const int erc = json_dup_string_elem(pp, &out[*cnt]);
+    const int erc = json_dup_string_elem(pp, end, &out[*cnt]);
     if (erc != 0)
         return erc;
     ++(*cnt);
@@ -319,7 +321,7 @@ static int extract_string_array(const char *doc, const char *key, char **out, si
             *out_n = cnt;
             return 0;
         }
-        rc = extract_string_elem_at(&p, out, max, &cnt);
+        rc = extract_string_elem_at(&p, end, out, max, &cnt);
         if (rc != 0) {
             free_partial_string_array(out, cnt);
             return rc;
@@ -341,17 +343,40 @@ static int extract_string_array(const char *doc, const char *key, char **out, si
     return -EINVAL;
 }
 
-static int json_parse_float_elem(const char **pp, float *out_v)
+/* Parse one JSON number at *pp without reading past @p end. strtod() needs a
+ * NUL-terminated token, so the token is copied out of the bounded document
+ * first; this keeps the parser independent of the byte slurp_sidecar_json()
+ * appends after the file contents. */
+static int json_parse_float_elem(const char **pp, const char *end, float *out_v)
 {
+    const char *p = *pp;
+    if (p >= end)
+        return -EINVAL;
+    const char *q = p;
+    while (q < end && !json_is_space(*q) && *q != ',' && *q != ']')
+        q++;
+    const size_t len = (size_t)(q - p);
+    if (len == 0u)
+        return -EINVAL;
+    char *token = (char *)malloc(len + 1u);
+    if (!token)
+        return -ENOMEM;
+    memcpy(token, p, len);
+    token[len] = '\0';
+
     char *endp = NULL;
     errno = 0;
-    const double v = strtod(*pp, &endp);
-    if (endp == *pp)
+    const double v = strtod(token, &endp);
+    const int parsed = endp != NULL && endp != token && *endp == '\0';
+    const size_t used = parsed ? (size_t)(endp - token) : 0u;
+    const int range_error = errno == ERANGE || !isfinite(v);
+    free(token);
+    if (!parsed)
         return -EINVAL;
-    if (errno == ERANGE || !isfinite(v))
+    if (range_error)
         return -ERANGE;
     *out_v = (float)v;
-    *pp = endp;
+    *pp = p + used;
     return 0;
 }
 
@@ -380,7 +405,7 @@ static int extract_float_array(const char *doc, const char *key, float *out, siz
             return 0;
         }
         float v = 0.0f;
-        rc = json_parse_float_elem(&p, &v);
+        rc = json_parse_float_elem(&p, end, &v);
         if (rc != 0)
             return rc;
         if (cnt >= max)
