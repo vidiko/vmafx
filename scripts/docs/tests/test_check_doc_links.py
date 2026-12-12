@@ -127,6 +127,48 @@ def test_boundary(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert "4 links checked in 1 files" in out
 
 
+def test_changelog_fragment_links(tmp_path: Path) -> None:
+    """Resolve relative links from the root and ignore non-path links and code."""
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "guide.md").write_text("# Guide\n", encoding="utf-8")
+    fragment = tmp_path / "changelog.d" / "changed" / "good.md"
+    fragment.parent.mkdir(parents=True)
+    fragment.write_text(
+        "- [Guide](docs/guide.md#unchecked) and [reference][guide].\n"
+        "- [URL](git+ssh://example.org/repo) [anchor](#local) [site](/elsewhere).\n"
+        "- Example: `[inline](../missing.md)`\n"
+        "\n```markdown\n[fenced](../missing.md)\n```\n"
+        "\n[guide]: docs/guide.md\n",
+        encoding="utf-8",
+    )
+    readme = fragment.parent.parent / "README.md"
+    readme.write_text("[Guide](../docs/guide.md)\n", encoding="utf-8")
+
+    assert main(["--changelog-fragments", "--root", str(tmp_path), str(fragment), str(readme)]) == (
+        EXIT_SUCCESS
+    )
+
+
+def test_changelog_fragment_rejects_bad_target(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Report each bad target with its fragment path and line number."""
+    # The parent-prefixed target resolves back inside the root and exists.
+    root = tmp_path / "docs"
+    (root / "adr").mkdir(parents=True)
+    (root / "adr" / "example.md").touch()
+    fragment = root / "changelog.d" / "fixed" / "bad.md"
+    fragment.parent.mkdir(parents=True)
+
+    for target, reason in (
+        ("../docs/adr/example.md", "must be relative to the repository root without ../"),
+        ("docs/adr/missing.md#heading", "path does not exist from the repository root"),
+    ):
+        fragment.write_text(f"- A planted changelog link.\n  [link]({target})\n", encoding="utf-8")
+        assert main(["--changelog-fragments", "--root", str(root), str(fragment)]) == EXIT_FINDINGS
+        assert capsys.readouterr().out == f"changelog.d/fixed/bad.md:2: {target}: {reason}\n"
+
+
 def test_duplicate_heading_hyphen_suffix_refused(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -1,0 +1,1 @@
+- Validate [changelog fragment links](docs/development/release.md) before merge so they resolve from the rendered changelog.

@@ -322,6 +322,58 @@ def collect_markdown_files(paths: list[str], root: Path) -> list[Path]:
     return files
 
 
+_URI_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+
+
+def _fragment_target_reason(root: Path, target: str) -> str | None:
+    """Return the reason a relative changelog link cannot be used from the root."""
+    if not target or target.startswith(("#", "/")) or _URI_SCHEME_RE.match(target):
+        return None
+
+    if target.startswith("../"):
+        return "must be relative to the repository root without ../"
+
+    file_part = urllib.parse.unquote(target.partition("#")[0])
+    try:
+        if not (root / file_part).resolve(strict=True).is_relative_to(root):
+            return "path resolves outside the repository root"
+    except OSError:
+        return "path does not exist from the repository root"
+    except ValueError:
+        return "invalid target path"
+    return None
+
+
+def _check_changelog_fragments(paths: list[str], root: Path) -> int:
+    """Check selected Markdown files rendered into the root changelog."""
+    status = EXIT_SUCCESS
+    # HISS-02: bounded by the number of CLI file arguments.
+    for raw_path in paths:
+        path = root / raw_path
+        if not path.is_relative_to(root):
+            continue
+        relative = path.relative_to(root)
+        if relative.parent.parent != Path("changelog.d") or relative.suffix != ".md":
+            continue
+        try:
+            raw_text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as err:
+            print(f"check_doc_links: cannot read {relative}: {err}", file=sys.stderr)
+            return EXIT_UNREADABLE
+        masked = mask_inline_code_spans(
+            mask_indented_code_blocks(mask_fenced_code_blocks(raw_text))
+        )
+        # HISS-02: bounded by the number of parsed link targets.
+        for start, end in iter_link_target_spans(masked):
+            target = raw_text[start:end]
+            reason = _fragment_target_reason(root, target)
+            if reason:
+                lineno = raw_text.count("\n", 0, start) + 1
+                print(f"{relative}:{lineno}: {target}: {reason}")
+                status = EXIT_FINDINGS
+    return status
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point for checking doc links."""
     default_root = Path(__file__).resolve().parents[2]
@@ -329,7 +381,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "paths",
         nargs="*",
-        default=["docs/api"],
         help="markdown files or directories to check (default: docs/api)",
     )
     parser.add_argument(
@@ -338,11 +389,18 @@ def main(argv: list[str] | None = None) -> int:
         default=default_root,
         help="repository root directory (default: parent of scripts/)",
     )
+    parser.add_argument(
+        "--changelog-fragments",
+        action="store_true",
+        help="check the given changelog fragment files for repository-root link targets",
+    )
     args = parser.parse_args(argv)
     root = args.root.resolve()
+    if args.changelog_fragments:
+        return _check_changelog_fragments(args.paths, root)
 
     try:
-        files = collect_markdown_files(args.paths, root)
+        files = collect_markdown_files(args.paths or ["docs/api"], root)
     except OSError as err:
         print(f"check_doc_links: {err}", file=sys.stderr)
         return EXIT_UNREADABLE

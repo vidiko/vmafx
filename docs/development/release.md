@@ -988,6 +988,7 @@ fragments so existing release-train history is preserved.
   section 2a'), and the generated release pull request at the cut
   ([Cutting a release from fragments](#cutting-a-release-from-fragments)),
   whose workflow does not run that gate.
+- Write relative link targets from the repository root, e.g. `docs/adr/…`.
 - **Filename convention:** lowercase kebab-case, optionally prefixed with the
   task ID (`T7-39-foo.md`) or ADR number (`adr-0312-deferral-retired.md`)
   for implicit lexical ordering within the section.
