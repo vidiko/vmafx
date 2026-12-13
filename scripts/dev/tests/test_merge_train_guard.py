@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, cast
 from unittest.mock import patch
@@ -27,12 +28,17 @@ class FixtureTrain(guard.Train):
     """Only the local fixture remote substitutes for GitHub."""
 
     def __init__(self, root: Path, state: Path) -> None:
+        """Initialize in-memory GitHub metadata, checks, reviews, queue, and run fixtures."""
         super().__init__(root, state)
         self.metadata: dict[str, Any] = {}
         self.calls: list[tuple[str, ...]] = []
+        self.api_calls: list[tuple[str, str]] = []
         self.checks = [{"name": "Required Checks Aggregator", "bucket": "pass", "state": "SUCCESS"}]
         self.review_items: list[dict[str, Any]] = []
         self.queue: list[dict[str, Any]] = []
+        self.head_runs: list[dict[str, Any]] = []
+        self.merge_group_runs: list[dict[str, Any]] = []
+        self.fail_approve_ids: set[int] = set()
         self.enabled_switches: set[str] = set()
         self.fail_push = False
         self.fail_network = False
@@ -64,6 +70,35 @@ class FixtureTrain(guard.Train):
         if args[:2] == ("pr", "list"):
             return json.dumps([self.metadata])
         return ""
+
+    def _runs_payload(self, endpoint: str) -> str | None:
+        """Return fixture JSON for workflow-run GET endpoints, or None when unmatched."""
+        if "/actions/runs?head_sha=" in endpoint:
+            return json.dumps({"total_count": len(self.head_runs), "workflow_runs": self.head_runs})
+        if "/actions/runs?event=merge_group&status=queued" in endpoint:
+            return json.dumps(
+                {
+                    "total_count": len(self.merge_group_runs),
+                    "workflow_runs": self.merge_group_runs,
+                }
+            )
+        return None
+
+    def gh_api(self, endpoint: str, *, method: str = "GET") -> str:
+        """Serve fixture workflow-run listings and record approve POST requests."""
+        if self.fail_network:
+            raise guard.Refused("fixture API unavailable")
+        self.api_calls.append((method, endpoint))
+        if method == "GET":
+            payload = self._runs_payload(endpoint)
+            if payload is not None:
+                return payload
+        elif method == "POST" and endpoint.endswith("/approve"):
+            run_id = int(endpoint.rsplit("/", 2)[1])
+            if run_id in self.fail_approve_ids:
+                raise guard.Refused(f"fixture approve failed for {run_id}")
+            return "{}"
+        raise AssertionError(f"unexpected gh_api call: {method} {endpoint}")
 
     def git(self, *args: str, cwd: Path | None = None) -> str:
         if args[:2] == ("remote", "get-url"):
@@ -1257,6 +1292,263 @@ class TrainContract(unittest.TestCase):
                 self.assertRaises(guard.Refused),
             ):
                 real_train.reviews(1421)
+
+    @staticmethod
+    def _run_record(
+        run_id: int,
+        head_sha: str,
+        conclusion: str | None = "action_required",
+        created_at: str = "2026-12-12T21:45:00Z",
+    ) -> dict[str, Any]:
+        """Build a GitHub Actions workflow_runs entry fixture."""
+        return {
+            "id": run_id,
+            "head_sha": head_sha,
+            "status": "action_required" if conclusion == "action_required" else "completed",
+            "conclusion": conclusion,
+            "created_at": created_at,
+        }
+
+    def _approve_posts(self) -> list[str]:
+        """Return recorded POST endpoints from fixture gh_api calls."""
+        return [endpoint for method, endpoint in self.train.api_calls if method == "POST"]
+
+    def test_approve_fork_runs_positive_approves_only_action_required_on_reviewed_head(
+        self,
+    ) -> None:
+        """Approve only action_required runs on the reviewed head when queue is unstarved."""
+        self.configure_fork_pr()
+        now = datetime(2026, 12, 12, 22, 0, 0, tzinfo=timezone.utc)
+        self.train.merge_group_runs = []
+        self.train.head_runs = [
+            self._run_record(1001, self.head, "action_required"),
+            self._run_record(1002, "b" * 40, "action_required"),
+            self._run_record(1003, self.head, "success"),
+            self._run_record(1004, self.head, None),
+            self._run_record(1005, self.head, "action_required"),
+        ]
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            rc = self.train.approve_fork_runs(1421, self.head, apply=True, now=now)
+        self.assertEqual(rc, 0)
+        self.assertEqual(
+            self._approve_posts(),
+            [
+                "repos/vidiko/vmafx/actions/runs/1001/approve",
+                "repos/vidiko/vmafx/actions/runs/1005/approve",
+            ],
+        )
+        self.assertIn("selected=2 approved=2 failed=0", stdout.getvalue())
+
+    def test_approve_fork_runs_negative_refuses_when_merge_group_starved(self) -> None:
+        """Refuse --apply with zero approvals when a merge_group run waited 31 minutes."""
+        self.configure_fork_pr()
+        now = datetime(2026, 12, 12, 22, 0, 0, tzinfo=timezone.utc)
+        self.train.head_runs = [self._run_record(1001, self.head, "action_required")]
+        self.train.merge_group_runs = [
+            self._run_record(2002, "c" * 40, None, "2026-12-12T21:50:00Z"),
+            self._run_record(2001, "d" * 40, None, "2026-12-12T21:29:00Z"),
+        ]
+        with self.assertRaises(guard.Refused) as ctx:
+            self.train.approve_fork_runs(1421, self.head, apply=True, now=now)
+        self.assertIn("2001", str(ctx.exception))
+        self.assertIn("31m 0s", str(ctx.exception))
+        self.assertEqual(self._approve_posts(), [])
+
+    def test_approve_fork_runs_readonly_plan_and_starvation_exit_codes(self) -> None:
+        """Print plan and starvation state without --apply, returning 1 when starved else 0."""
+        self.configure_fork_pr()
+        now = datetime(2026, 12, 12, 22, 0, 0, tzinfo=timezone.utc)
+        self.train.head_runs = [self._run_record(1001, self.head, "action_required")]
+        self.train.merge_group_runs = [
+            self._run_record(2001, "d" * 40, None, "2026-12-12T21:40:00Z")
+        ]
+        ok_out = io.StringIO()
+        with redirect_stdout(ok_out):
+            self.assertEqual(self.train.approve_fork_runs(1421, self.head, apply=False, now=now), 0)
+        self.assertIn("plan approve=1 runs=[1001]; merge_queue=ok (queued=1)", ok_out.getvalue())
+        self.train.merge_group_runs = [
+            self._run_record(2001, "d" * 40, None, "2026-12-12T21:29:00Z")
+        ]
+        starved_out = io.StringIO()
+        with redirect_stdout(starved_out):
+            self.assertEqual(self.train.approve_fork_runs(1421, self.head, apply=False, now=now), 1)
+        self.assertIn("2001", starved_out.getvalue())
+        self.assertIn("31m 0s", starved_out.getvalue())
+        self.assertEqual(self._approve_posts(), [])
+        self.assertFalse((self.state / "mutation.lock").exists())
+
+    def test_approve_fork_runs_boundary_thirty_minutes_and_page_limit(self) -> None:
+        """Allow exactly 30m queue age, refuse 30m+1s, and refuse full 100-run pages."""
+        self.configure_fork_pr()
+        now = datetime(2026, 12, 12, 22, 0, 0, tzinfo=timezone.utc)
+        self.train.head_runs = [self._run_record(1001, self.head, "action_required")]
+        self.train.merge_group_runs = [
+            self._run_record(3001, "c" * 40, None, "2026-12-12T21:30:00Z")
+        ]
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(self.train.approve_fork_runs(1421, self.head, apply=True, now=now), 0)
+        self.assertEqual(self._approve_posts(), ["repos/vidiko/vmafx/actions/runs/1001/approve"])
+
+        self.train.api_calls.clear()
+        self.train.merge_group_runs = [
+            self._run_record(3002, "c" * 40, None, "2026-12-12T21:29:59Z")
+        ]
+        with self.assertRaises(guard.Refused) as ctx:
+            self.train.approve_fork_runs(1421, self.head, apply=True, now=now)
+        self.assertIn("3002", str(ctx.exception))
+        self.assertIn("30m 1s", str(ctx.exception))
+        self.assertEqual(self._approve_posts(), [])
+
+        self.train.merge_group_runs = []
+        self.train.head_runs = [
+            self._run_record(4000 + idx, self.head, "success")
+            for idx in range(guard.INVENTORY_LIMIT)
+        ]
+        with self.assertRaisesRegex(guard.Refused, "incomplete"):
+            self.train.approve_fork_runs(1421, self.head, apply=True, now=now)
+        self.train.head_runs = [self._run_record(1001, self.head, "action_required")]
+        self.train.merge_group_runs = [
+            self._run_record(5000 + idx, "c" * 40, None, "2026-12-12T21:59:00Z")
+            for idx in range(guard.INVENTORY_LIMIT)
+        ]
+        with self.assertRaisesRegex(guard.Refused, "incomplete"):
+            self.train.approve_fork_runs(1421, self.head, apply=True, now=now)
+
+    def test_approve_fork_runs_head_moved_and_ineligible_pr_refused_before_listing(self) -> None:
+        """Refuse moved head, bad SHA, same-repo PR, and holds before listing any runs."""
+        self.configure_fork_pr()
+        self.train.head_runs = [self._run_record(1001, self.head, "action_required")]
+        stale_head = "e" * 40
+        with self.assertRaisesRegex(guard.Refused, "PR head changed"):
+            self.train.approve_fork_runs(1421, stale_head, apply=True)
+        self.assertEqual(self.train.api_calls, [])
+        with self.assertRaisesRegex(guard.Refused, "40-character lowercase hex SHA"):
+            self.train.approve_fork_runs(1421, "not-a-sha", apply=True)
+        self.train.metadata["isCrossRepository"] = False
+        with self.assertRaisesRegex(guard.Refused, "cross-repository"):
+            self.train.approve_fork_runs(1421, self.head, apply=True)
+        self.train.metadata["isCrossRepository"] = True
+        with (
+            patch.dict(self.train.metadata, {"labels": [{"name": "Hold"}]}),
+            self.assertRaisesRegex(guard.Refused, "carries the label hold"),
+        ):
+            self.train.approve_fork_runs(1421, self.head, apply=True)
+        self.assertEqual(self.train.api_calls, [])
+
+    def test_approve_fork_runs_cli_validation_and_partial_failure(self) -> None:
+        """Return 1 on missing CLI flags or when any approve POST fails."""
+        self.configure_fork_pr()
+        self.train.head_runs = [
+            self._run_record(1001, self.head, "action_required"),
+            self._run_record(1002, self.head, "action_required"),
+        ]
+        self.train.fail_approve_ids = {1001}
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with (
+            patch.object(guard, "Train", return_value=self.train),
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
+            self.assertEqual(
+                guard.main(["approve-fork-runs", "1421", "--state-dir", str(self.state)]), 1
+            )
+            rc = guard.main(
+                [
+                    "approve-fork-runs",
+                    "1421",
+                    "--reviewed-head",
+                    self.head,
+                    "--apply",
+                    "--state-dir",
+                    str(self.state),
+                ]
+            )
+        self.assertEqual(rc, 1)
+        self.assertIn("selected=2 approved=1 failed=1", stdout.getvalue())
+        self.assertEqual(len(self._approve_posts()), 2)
+
+    def test_approve_fork_runs_gh_api_argv_and_malformed_payloads(self) -> None:
+        """Verify gh api argv without --repo and fail closed on malformed workflow_runs."""
+        self.configure_fork_pr()
+        real_train = guard.Train(self.root, self.state)
+        seen_argv: list[list[str]] = []
+
+        def fake_execute(argv: list[str], cwd: Path) -> str:
+            """Record gh api argv vectors and return minimal valid workflow_runs JSON."""
+            seen_argv.append(argv)
+            if "--method" in argv:
+                return "{}"
+            if "head_sha=" in argv[-1]:
+                runs = [self._run_record(1001, self.head, "action_required")]
+                return json.dumps({"total_count": 1, "workflow_runs": runs})
+            return json.dumps({"total_count": 0, "workflow_runs": []})
+
+        with (
+            patch.object(real_train, "pr", return_value={**self.train.metadata, "number": 1421}),
+            patch.object(guard, "execute", side_effect=fake_execute),
+            redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(real_train.approve_fork_runs(1421, self.head, apply=True), 0)
+        self.assertEqual(
+            seen_argv,
+            [
+                ["gh", "api", f"repos/vidiko/vmafx/actions/runs?head_sha={self.head}&per_page=100"],
+                [
+                    "gh",
+                    "api",
+                    "repos/vidiko/vmafx/actions/runs?event=merge_group&status=queued&per_page=100",
+                ],
+                ["gh", "api", "--method", "POST", "repos/vidiko/vmafx/actions/runs/1001/approve"],
+            ],
+        )
+        bad_payloads = (
+            "{}",
+            '{"workflow_runs":"bad"}',
+            '{"total_count":100,"workflow_runs":[]}',
+            '{"workflow_runs":[{"id":"bad","head_sha":"x"}]}',
+        )
+        # Bounded by the four malformed JSON fixtures above.
+        for bad in bad_payloads:
+            with (
+                self.subTest(payload=bad),
+                patch.object(guard, "execute", return_value=bad),
+                self.assertRaises(guard.Refused),
+            ):
+                real_train._workflow_runs("per_page=100")
+
+    def test_parse_workflow_runs_rejects_malformed_run_entries(self) -> None:
+        """Fail closed on non-dict runs, non-positive or bool IDs, and blank head_sha values."""
+        self.configure_fork_pr()
+        real_train = guard.Train(self.root, self.state)
+        malformed_payloads = (
+            "[]",
+            '{"workflow_runs":["bad"]}',
+            '{"workflow_runs":[{"head_sha":"x"}]}',
+            '{"workflow_runs":[{"id":0,"head_sha":"x"}]}',
+            '{"workflow_runs":[{"id":-1,"head_sha":"x"}]}',
+            '{"workflow_runs":[{"id":true,"head_sha":"x"}]}',
+            '{"workflow_runs":[{"id":1}]}',
+            '{"workflow_runs":[{"id":1,"head_sha":""}]}',
+            '{"workflow_runs":[{"id":1,"head_sha":"   "}]}',
+            '{"workflow_runs":[{"id":1,"head_sha":123}]}',
+        )
+        # Bounded by INVENTORY_LIMIT (10 malformed JSON fixtures above).
+        for bad in malformed_payloads[: guard.INVENTORY_LIMIT]:
+            with (
+                self.subTest(payload=bad),
+                patch.object(guard, "execute", return_value=bad),
+                self.assertRaises(guard.Refused),
+            ):
+                real_train._workflow_runs("per_page=100")
+        now = datetime(2026, 12, 12, 22, 0, 0, tzinfo=timezone.utc)
+        self.train.head_runs = [self._run_record(1001, self.head, "action_required")]
+        self.train.merge_group_runs = [
+            {"id": 2001, "head_sha": "", "created_at": "2026-12-12T21:55:00Z"}
+        ]
+        with redirect_stdout(io.StringIO()), self.assertRaises(guard.Refused):
+            self.train.approve_fork_runs(1421, self.head, apply=True, now=now)
+        self.assertEqual(self._approve_posts(), [])
 
 
 if __name__ == "__main__":
