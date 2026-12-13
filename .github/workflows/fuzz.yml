@@ -42,7 +42,8 @@ jobs:
     runs-on: ubuntu-26.04
     # Step caps 20 min plus 1.25x the longest measured healthy job (19.2m,
     # 2026-10-23), rounded up.
-    timeout-minutes: 45
+    # ADR-3660: plus 14 min per raised APT step cap (1 raised, was 45).
+    timeout-minutes: 59
     strategy:
       fail-fast: false
       matrix:
@@ -103,7 +104,8 @@ jobs:
         id: apt-install
         # llvm.sh steps measured max 5.7m over the jobs that run it (2026-10-23; a
         # Tidy Ratchet run passed 5.2m); 10 min is at least 1.25x the slowest.
-        timeout-minutes: 10
+        # ADR-3660: plus 14 min for the APT retry window (was 10).
+        timeout-minutes: 24
         run: |
           # clang from apt.llvm.org: ubuntu-24.04's clang 18 reports
           # __cpp_concepts=201907L and libstdc++ gates <expected> on >= 202002L

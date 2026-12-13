@@ -70,6 +70,9 @@ VENV_FORMAT = "2-compile-bytecode"
 # inputs CI provides (fail_on_skip in the registry).
 MISSING_DEPENDENCY_SKIP = r"could not import|No module named|[Nn]ot installed"
 LISTED_FAILURES = 10
+MAX_FAILURE_MESSAGE_CHARS = 400
+MAX_FAILURE_TRACEBACK_LINES = 20
+MAX_FAILURE_TRACEBACK_CHARS = 2000
 THREAD_TIMEOUT_LINE = re.compile(r"^\++ Timeout \++\r?$", re.MULTILINE)
 
 
@@ -424,12 +427,20 @@ def find_vmaf_bin(root: Path, explicit: str | None) -> str | None:
     return None
 
 
+@dataclass(frozen=True)
+class JunitFailure:
+    """Failure and error payloads pytest recorded for one failed test."""
+
+    parts: tuple[tuple[str, str, str], ...]
+
+
 @dataclass
 class JunitSummary:
     passed: int = 0
     failed: int = 0
     skipped: int = 0
     failures: list[str] = field(default_factory=list)
+    failure_details: list[JunitFailure] = field(default_factory=list)
     skips: list[tuple[str, str]] = field(default_factory=list)
 
 
@@ -443,9 +454,26 @@ def parse_junit(path: Path) -> JunitSummary:
     for case in cases:
         name = f"{case.get('classname', '')}::{case.get('name', '')}"
         skip = case.find("skipped")
-        if case.find("failure") is not None or case.find("error") is not None:
-            summary.failed += 1
-            summary.failures.append(name)
+        failure = case.find("failure")
+        error = case.find("error")
+        if failure is not None or error is not None:
+            parts = tuple(
+                (kind, node.get("message") or "", node.text or "")
+                for kind, node in (("failure", failure), ("error", error))
+                if node is not None
+            )
+            if summary.failures and summary.failures[-1] == name:
+                # pytest writes a second testcase for a teardown error after
+                # the call failure; keep both payloads under one failed test.
+                index = len(summary.failures) - 1
+                if index < len(summary.failure_details):
+                    previous = summary.failure_details[index]
+                    summary.failure_details[index] = JunitFailure(previous.parts + parts)
+            else:
+                summary.failed += 1
+                summary.failures.append(name)
+                if len(summary.failures) <= LISTED_FAILURES:
+                    summary.failure_details.append(JunitFailure(parts))
         elif skip is not None and skip.get("type") != "pytest.xfail":
             summary.skipped += 1
             summary.skips.append((name, (skip.get("message") or "") + " " + (skip.text or "")))
@@ -568,13 +596,39 @@ def _suite_cap(suite_name: str, cap: float, timeout: float | None) -> tuple[floa
     return _cap_description(suite_name, cap)
 
 
+def _format_failure_detail(detail: JunitFailure) -> list[str]:
+    """A bounded message and traceback tail for every payload of one failed test."""
+    lines: list[str] = []
+    cap = max(1, MAX_FAILURE_TRACEBACK_CHARS // max(1, len(detail.parts)))
+    for kind, raw_message, raw_traceback in detail.parts:
+        message = " ".join(raw_message.split())
+        if len(message) > MAX_FAILURE_MESSAGE_CHARS:
+            message = message[:MAX_FAILURE_MESSAGE_CHARS] + "..."
+        if message:
+            lines.append(f"  {kind} message: {message}")
+        traceback = raw_traceback.rstrip()
+        if traceback:
+            tail = traceback.splitlines()[-MAX_FAILURE_TRACEBACK_LINES:]
+            text = "\n".join(tail)
+            if len(text) > cap:
+                text = "..." + text[-cap:]
+            lines.append(f"  {kind} traceback (last {MAX_FAILURE_TRACEBACK_LINES} lines):")
+            lines.extend(f"    {line}" for line in text.splitlines())
+    return lines
+
+
 def _failure_details(
     summary: JunitSummary,
     violations: Sequence[str],
     proc: TextCommandResult,
     timeout: float | None,
 ) -> list[str]:
-    details = [f"FAILED {name}" for name in summary.failures[:LISTED_FAILURES]]
+    details: list[str] = []
+    for index, name in enumerate(summary.failures[:LISTED_FAILURES]):
+        details.append(f"FAILED {name}")
+        detail = summary.failure_details[index] if index < len(summary.failure_details) else None
+        if detail is not None:
+            details.extend(_format_failure_detail(detail))
     details += violations[:LISTED_FAILURES]
     if summary.failed and timeout is not None and "Timeout (>" in proc.stdout:
         details.append(f"per-test timeout ({timeout:g} s) exceeded")

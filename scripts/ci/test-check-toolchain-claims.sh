@@ -38,6 +38,8 @@ trap 'rm -rf "${work}"' EXIT
 pass_count=0
 fail_count=0
 
+# Test a named body file through PR_BODY and stdin against an expected exit code
+# and optional required or forbidden output. Update the pass and fail counts.
 expect_gate_exit() {
   local name="$1" expected="$2" body_file="$3" message="${4:-}" forbidden="${5:-}"
   local out exit_code=0
@@ -381,6 +383,7 @@ toolchain-probe: hipcc absent searched=PATH,/opt/rocm
 EOF
 expect_gate_exit "positive: claim naming nvcc and hipcc with full probe -> exit 0" 0 "${work}/case18_full_probe_nvcc_hipcc.md"
 
+# Write inline PR text to the fixture and check the expected exit and optional output.
 expect_body() {
   local name="$1" expected="$2" body="$3"
   printf '%s' "${body}" >"${work}/inline-body.md"

@@ -91,6 +91,7 @@ def clean_env() -> dict[str, str]:
         "LANDING_IDENTITY",
         "PR_BODY",
         "PRE_COMMIT_TO_REF",
+        "PRE_COMMIT_FROM_REF",
     )
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     for key in drop:

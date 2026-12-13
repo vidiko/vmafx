@@ -4,6 +4,13 @@
 
 minimum_pre_commit_version: "3.5.0"
 default_install_hook_types: [pre-commit, commit-msg, pre-push]
+# A hook without `stages` runs at these. Without this line pre-commit runs it
+# at every stage, commit-msg included, where the history checks then read a
+# squash judge's depth-1 clone and refuse every message. commit-msg runs
+# conventional-pre-commit and the hooks below that read the message file,
+# each of which lists commit-msg in its own `stages`
+# (scripts/githooks/tests/test_commit_msg_stage.py).
+default_stages: [pre-commit, pre-push, manual]
 fail_fast: false
 # Pin node hooks (markdownlint-cli2) to build-config.env's NODE_VERSION. Without
 # a pin, pre-commit on Windows always builds a nodeenv at "latest", the head of
@@ -41,6 +48,7 @@ repos:
       - id: end-of-file-fixer
         exclude: '\.patch$|^subprojects/|^core/test/data/|^model/|^python/test/resource/|^compat/python-vmaf/resource/|^compat/python-vmaf/matlab/|(^|/)testdata/|\.(pkl|mexa64|mexw64|mexmaci64|onnx|onnx\.data|bin|yuv|npy|so|a|dylib|dll)$|^core/test/fuzz/[^/]*(_corpus|_known_crashes)/|^\.devcontainer/praetor-source\.[0-9]+\.b64$|^\.config/archetypes/|^docs/assets/fonts/|^docs/assets/charts/|^docs/javascripts/vendor/'
       - id: check-merge-conflict
+        stages: [pre-commit, pre-push, commit-msg, manual]
       - id: check-yaml
         # mkdocs.yml uses `!!python/name:...` tags (Material extensions, pymdownx
         # superfences) which the default SafeLoader can't resolve.
@@ -70,6 +78,7 @@ repos:
         exclude: '^docs/changelog-archive/[^/]+\.md$'
       - id: mixed-line-ending
         args: ["--fix=lf"]
+        stages: [pre-commit, pre-push, commit-msg, manual]
         # Same binary-file exclusions as trailing-whitespace / end-of-file-fixer
         # above — mixed-line-ending's built-in binary detection misfires on
         # some ONNX / .bin payloads and rewrites bytes inside the serialized
@@ -77,6 +86,7 @@ repos:
         # .onnx.data added alongside .onnx (external tensor sidecar; raw bytes).
         exclude: '\.patch$|^subprojects/|^core/test/data/|^model/|^python/test/resource/|^compat/python-vmaf/resource/|^compat/python-vmaf/matlab/|(^|/)testdata/|\.(pkl|mexa64|mexw64|mexmaci64|onnx|onnx\.data|bin|yuv|npy|so|a|dylib|dll)$|^core/test/fuzz/[^/]*(_corpus|_known_crashes)/|^\.devcontainer/praetor-source\.[0-9]+\.b64$|^\.config/archetypes/|^docs/assets/fonts/|^docs/assets/charts/|^docs/javascripts/vendor/'
       - id: detect-private-key
+        stages: [pre-commit, pre-push, commit-msg, manual]
       # forbid-new-submodules: the fork pulls upstream Netflix code via
       # subprojects/ wraps (Meson dependency mechanism) and ffmpeg-patches/
       # (out-of-tree patch series), never via .gitmodules. Any attempt to
@@ -659,9 +669,9 @@ repos:
 
       - id: test-renovate-file-patterns
         name: Renovate custom managers select real inputs
-        entry: python3 -m unittest discover -s scripts/ci/tests -p test_renovate_file_patterns.py
+        entry: python3 -m unittest discover -s scripts/ci/tests -p 'test_renovate_*.py'
         language: system
-        files: '^(renovate\.json|scripts/ci/tests/test_renovate_file_patterns\.py)$'
+        files: '^(renovate\.json|scripts/lib/renovate_regex\.py|scripts/ci/tests/test_renovate_[^/]+\.py|\.pre-commit-config\.yaml)$'
         pass_filenames: false
 
       - id: check-python-requirements-single-source
@@ -681,21 +691,21 @@ repos:
           - cfgv==3.5.0
           - colorama==0.4.6
           - distlib==0.4.4
-          - filelock==4.2.7
+          - filelock==4.3.3
           - flawfinder==2.0.20
           - identify==2.6.20
           - iniconfig==2.3.1
           - nodeenv==1.12.0
-          - packaging==26.3
-          - platformdirs==4.14.3
+          - packaging==26.4
+          - platformdirs==4.14.9
           - pluggy==1.7.0
           - pre-commit==4.7.0
           - pygments==2.21.0
           - pytest==9.2.0
           - pytest-timeout==2.4.0
-          - python-discovery==1.9.2
-          - pyyaml==6.0.3
-          - virtualenv==21.15.2
+          - python-discovery==1.9.10
+          - pyyaml==6.0.4
+          - virtualenv==21.16.0
         files: '^(scripts/ci/test_(git_fixture_isolation|ffmpeg_patch_stack|ffmpeg_patch_smoke_safety)\.py|scripts/ci/test-classify-dependency-pr\.sh|scripts/ci/tests/(test_level_zero_single_source\.py|test-sync-pelorus-interop\.sh)|scripts/dev/(test-cleanup-agent-state\.sh|(test-)?resolve-state-md-conflict\.py)|scripts/lib/(clean|drop)-git-env\.sh|(.*/)?test[-_][^/]*\.(sh|py)|\.pre-commit-config\.yaml|renovate\.json|requirements/locks/tooling-tests\.txt)$'
         pass_filenames: false
         stages: [pre-commit, pre-push]
@@ -752,6 +762,7 @@ repos:
         entry: python3 -B scripts/ci/check-old-org-refs.py
         language: system
         types: [text]
+        stages: [pre-commit, pre-push, commit-msg, manual]
 
       - id: check-aggregator-names
         name: Check required CI checks aggregator list matches workflows
@@ -1134,9 +1145,17 @@ repos:
         # pyproject.toml — same posture as CI's lint-and-format job).
         stages: [pre-push]
 
+      - id: dco-sign-off-commit-msg
+        name: DCO sign-off on the commit being made (ADR-2462)
+        entry: python3 scripts/ci/check-dco.py --message-file
+        language: system
+        always_run: true
+        stages: [commit-msg]
+
       # Defence: the commit-msg hook only sees commits made here. A review
       # bot's commit pulled from the pull request branch reached CI without a
       # sign-off on #3426; check every outgoing commit as the DCO job does.
+      # A release-bot lock refresh already on the branch passes (ADR-3658).
       - id: dco-sign-off
         name: DCO sign-off on every outgoing commit (ADR-2462)
         entry: python3 scripts/ci/check-dco.py --merge-base origin/master
@@ -1326,9 +1345,22 @@ repos:
         # then scans the real tests (ADR-1502).
         entry: python3 -m unittest discover -s scripts/ci/tests -p test_semgrep_float_identity.py
         language: python
-        additional_dependencies: ['semgrep>=1.186.0,<2.0; sys_platform != "darwin" or platform_machine != "x86_64"', 'semgrep>=1.186.0,<1.187; sys_platform == "darwin" and platform_machine == "x86_64"', "pyyaml==6.0.3"]
+        additional_dependencies: ['semgrep>=1.186.0,<2.0; sys_platform != "darwin" or platform_machine != "x86_64"', 'semgrep>=1.186.0,<1.187; sys_platform == "darwin" and platform_machine == "x86_64"', "pyyaml==6.0.4"]
         require_serial: true
         files: '^(\.semgrep\.yml|\.pre-commit-config\.yaml|scripts/ci/(lint_exceptions|tests/test_semgrep_(float_identity|vendored_scope))\.py|\.config/lint-exceptions\.d/vmaf-test-float-identity-[a-z-]+\.toml|core/test/.+\.(c|h|cc|cpp|cxx|hh|hpp|hxx))$'
+        pass_filenames: false
+
+      - id: test-semgrep-cleanup-process-control
+        name: Cleanup process-control rule reports unguarded kill and terminate (planted-defect recall)
+        # vmaf-py-cleanup-process-control-oserror refuses process-control calls
+        # in except or finally blocks that do not catch or suppress OSError
+        # (PR 3745). This plants reported cleanup calls, guarded forms, and an
+        # out-of-scope file, then scans both safe_subprocess copies.
+        entry: python3 -m unittest discover -s scripts/ci/tests -p test_semgrep_cleanup_process_control.py
+        language: python
+        additional_dependencies: ['semgrep>=1.186.0,<2.0; sys_platform != "darwin" or platform_machine != "x86_64"', 'semgrep>=1.186.0,<1.187; sys_platform == "darwin" and platform_machine == "x86_64"', "pyyaml==6.0.4"]
+        require_serial: true
+        files: '^(\.semgrep\.yml|\.pre-commit-config\.yaml|scripts/ci/tests/test_semgrep_(cleanup_process_control|vendored_scope)\.py|scripts/lib/safe_subprocess\.py|tools/rc1-tester/src/vmaf_rc1_tester/_safe_subprocess\.py)$'
         pass_filenames: false
 
       # Codacy runs flawfinder on every pull request and fails it on a new
@@ -1356,7 +1388,7 @@ repos:
         name: flawfinder-new gate (planted-defect recall)
         entry: python3 -m unittest discover -s scripts/ci/tests -p test_check_flawfinder_new.py
         language: python
-        additional_dependencies: ["flawfinder==2.0.20", "identify==2.6.20", "pyyaml==6.0.3"]
+        additional_dependencies: ["flawfinder==2.0.20", "identify==2.6.20", "pyyaml==6.0.4"]
         files: '^(\.pre-commit-config\.yaml|scripts/(lib/new_scanner_findings\.py|ci/(check_flawfinder_new|tests/(test_check_flawfinder_new|scanner_test_support))\.py))$'
         pass_filenames: false
       - id: bandit-new

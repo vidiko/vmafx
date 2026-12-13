@@ -43,7 +43,7 @@ jobs:
     # required-aggregator
     name: Netflix CPU Golden
     runs-on: ubuntu-26.04
-    timeout-minutes: 95
+    timeout-minutes: 109
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -77,7 +77,7 @@ jobs:
       - name: Install build deps
         id: apt-install
         if: steps.impact.outputs.golden_harness == 'true'
-        timeout-minutes: 28
+        timeout-minutes: 42
         env:
           TMPDIR: ${{ runner.temp }}
         run: |
@@ -122,19 +122,16 @@ jobs:
           echo "::notice::$(cat "${RUNNER_TEMP}/link-summary.txt") (ADR-3625)"
 
       - name: Restore Netflix vmaf_resource fixtures
-        id: fixtures
         if: steps.impact.outputs.golden_harness == 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        uses: ./.github/actions/netflix-fixtures
         with:
-          path: python/test/resource
-          key: vmaf-fixtures-resource-v1-${{ hashFiles('python/test/*_test.py', 'python/test/resource/test_*.py') }}
-          restore-keys: |
-            vmaf-fixtures-resource-v1-
-            vmaf-fixtures-resource-
+          phase: get
 
-      - name: Drop unusable restored fixtures
-        if: steps.impact.outputs.golden_harness == 'true'
-        run: bash scripts/ci/prune-corrupt-fixtures.sh --restore-tracked python/test/resource
+      - name: Finish provisioning Netflix fixtures
+        if: ${{ success() && steps.impact.outputs.golden_harness == 'true' }}
+        uses: ./.github/actions/netflix-fixtures
+        with:
+          phase: finish
 
       - name: Get the PQ fixture
         if: steps.impact.outputs.golden_harness == 'true'
@@ -189,13 +186,6 @@ jobs:
         with:
           phase: finish
 
-      - name: Save Netflix vmaf_resource fixtures
-        if: ${{ success() && (steps.impact.outputs.golden_harness == 'true') && steps.fixtures.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: python/test/resource
-          key: vmaf-fixtures-resource-v1-${{ hashFiles('python/test/*_test.py', 'python/test/resource/test_*.py') }}
-
   # ADR-0726 (design notes)
 
   # ADR-3339 (design notes)
@@ -204,7 +194,7 @@ jobs:
     if: needs.tier.outputs.light == 'true'
     name: Compat ABI Parity
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    timeout-minutes: 59
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -240,7 +230,7 @@ jobs:
       - name: Install build deps
         id: apt-install
         if: steps.impact.outputs.golden_harness == 'true'
-        timeout-minutes: 10
+        timeout-minutes: 24
         env:
           TMPDIR: ${{ runner.temp }}
         run: |
@@ -256,18 +246,16 @@ jobs:
           path: ${{ runner.temp }}/apt-archives
           key: apt-${{ runner.os }}-${{ runner.arch }}-compat-abi-parity-${{ hashFiles('.github/apt/compat-abi-parity.txt') }}
 
-      - name: Restore Netflix vmaf_resource fixtures
-        if: steps.impact.outputs.golden_harness == 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: python/test/resource
-          key: vmaf-golden-fixtures-v3-${{ hashFiles('scripts/test/fetch-test-yuvs.sh') }}
-
       - name: Fetch Netflix fixtures if missing
         if: steps.impact.outputs.golden_harness == 'true'
-        run: |
-          mkdir -p python/test/resource/yuv
-          bash scripts/test/fetch-test-yuvs.sh
+        uses: ./.github/actions/netflix-fixtures
+        with:
+          phase: get
+      - name: Finish provisioning Netflix fixtures
+        if: steps.impact.outputs.golden_harness == 'true'
+        uses: ./.github/actions/netflix-fixtures
+        with:
+          phase: finish
 
       - name: Run Compat ABI Parity Probe
         if: steps.impact.outputs.golden_harness == 'true'
@@ -315,7 +303,7 @@ jobs:
     name: "Sanitizers (${{ matrix.sanitizer }})"
     # ADR-0359, ADR-3286 (design notes)
     runs-on: ${{ vars.ARC_RUNNERS_ENABLED == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) && 'arc-runners' || 'ubuntu-26.04' }}
-    timeout-minutes: 30
+    timeout-minutes: 44
     strategy:
       fail-fast: false
       matrix:
@@ -351,7 +339,7 @@ jobs:
       - name: Install deps
         id: apt-install
         if: steps.impact.outputs.c_core == 'true'
-        timeout-minutes: 10
+        timeout-minutes: 24
         run: |
           bash scripts/ci/apt-install-cached.sh configure
           # ADR-0692 (design notes)
@@ -438,7 +426,7 @@ jobs:
     name: Tiny AI
     runs-on: ubuntu-26.04
     # ADR-3367 (design notes)
-    timeout-minutes: 55
+    timeout-minutes: 69
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -470,7 +458,7 @@ jobs:
       - name: Install build deps
         id: apt-install
         if: steps.impact.outputs.tiny_ai == 'true'
-        timeout-minutes: 20
+        timeout-minutes: 34
         run: |
           bash scripts/ci/apt-install-cached.sh install .github/apt/tiny-ai.txt
           # ADR-0692 (design notes)
@@ -516,6 +504,16 @@ jobs:
           if [ "${#targets[@]}" -eq 0 ]; then echo "::error::heavy-link-targets printed no targets"; exit 2; fi
           ninja -C build "${targets[@]}"
           echo "::notice::$(cat "${RUNNER_TEMP}/link-summary.txt") (ADR-3625)"
+      - name: Fetch the Netflix fixtures for Tiny AI
+        if: steps.impact.outputs.tiny_ai == 'true'
+        uses: ./.github/actions/netflix-fixtures
+        with:
+          phase: get
+      - name: Finish provisioning Netflix fixtures
+        if: steps.impact.outputs.tiny_ai == 'true'
+        uses: ./.github/actions/netflix-fixtures
+        with:
+          phase: finish
       - name: Run meson dnn suite
         if: steps.impact.outputs.tiny_ai == 'true'
         working-directory: core
@@ -531,9 +529,6 @@ jobs:
             -r requirements/locks/package-build.txt
           "${venv}/bin/pip" install --require-hashes -r ai/requirements-dev-lock.txt
           "${venv}/bin/pip" install --no-deps --no-build-isolation -e ai
-      - name: Fetch the Netflix golden YUV fixtures
-        if: steps.impact.outputs.tiny_ai == 'true'
-        run: bash scripts/test/fetch-test-yuvs.sh
       - name: Run ai/ pytests
         if: steps.impact.outputs.tiny_ai == 'true'
         env:
@@ -604,10 +599,10 @@ jobs:
     # required-aggregator
     name: Tooling Tests
     runs-on: ubuntu-26.04
-    # docs/development/ci.md (ADR-3367) adds the step caps (20 min) to 1.25 x the
+    # docs/development/ci.md (ADR-3367) adds the step caps (44 min, ADR-3660) to 1.25 x the
     # longest healthy run of the uncapped steps (34.3 min in run 45516254253).
-    # 20 + 1.25 x 34.3 = 62.9 min, rounded up to 63. Pytest still limits each test to 300 s.
-    timeout-minutes: 63
+    # 44 + 1.25 x 34.3 = 86.9 min, rounded up to 87. Pytest still limits each test to 300 s.
+    timeout-minutes: 87
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -628,7 +623,7 @@ jobs:
 
       - name: Install the tooling test lock and cppcheck
         id: apt-install
-        timeout-minutes: 10
+        timeout-minutes: 24
         env:
           TMPDIR: ${{ runner.temp }}
         run: |
@@ -644,9 +639,22 @@ jobs:
         with:
           path: ${{ runner.temp }}/apt-archives
           key: apt-${{ runner.os }}-${{ runner.arch }}-tooling-tests-${{ hashFiles('.github/apt/tooling-tests.txt') }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        timeout-minutes: 5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Install the pinned lefthook
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          . ./build-config.env
+          GOBIN="${RUNNER_TEMP}/lh" go install "github.com/evilmartians/lefthook/v2@${LEFTHOOK_VERSION:?}"
+          echo "${RUNNER_TEMP}/lh" >> "${GITHUB_PATH}"
       - name: Run the tooling suite
         env:
           VMAFX_CLANG_FORMAT: clang-format
+          VMAFX_REQUIRE_LEFTHOOK: "1"
         run: python scripts/ci/suite_registry.py run tooling
 
   # ===== Python package suites (ADR-1528) =====
@@ -742,7 +750,7 @@ jobs:
     # required-aggregator
     name: Python Package Tests (vmaf-tune)
     runs-on: ubuntu-26.04
-    timeout-minutes: 35
+    timeout-minutes: 49
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -804,7 +812,7 @@ jobs:
       - name: Install ffmpeg with libx265
         id: apt-install
         if: steps.impact.outputs.python == 'true'
-        timeout-minutes: 20
+        timeout-minutes: 34
         # ADR-1565 (design notes)
         run: |
           bash scripts/ci/apt-install-cached.sh install .github/apt/vmaf-tune-tests.txt
@@ -820,7 +828,14 @@ jobs:
           key: apt-${{ runner.os }}-${{ runner.arch }}-vmaf-tune-tests-${{ hashFiles('.github/apt/vmaf-tune-tests.txt') }}
       - name: Fetch the Netflix golden YUV fixtures
         if: steps.impact.outputs.python == 'true'
-        run: bash scripts/test/fetch-test-yuvs.sh
+        uses: ./.github/actions/netflix-fixtures
+        with:
+          phase: get
+      - name: Finish provisioning Netflix fixtures
+        if: steps.impact.outputs.python == 'true'
+        uses: ./.github/actions/netflix-fixtures
+        with:
+          phase: finish
       - name: Run the suite
         if: steps.impact.outputs.python == 'true'
         env:
@@ -856,7 +871,7 @@ jobs:
     name: MCP Smoke
     runs-on: ubuntu-26.04
     # ADR-3367 (design notes)
-    timeout-minutes: 55
+    timeout-minutes: 69
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -872,7 +887,7 @@ jobs:
 
       - name: Install build deps
         id: apt-install
-        timeout-minutes: 20
+        timeout-minutes: 34
         run: |
           bash scripts/ci/apt-install-cached.sh install .github/apt/mcp-smoke.txt
           # ADR-0692 (design notes)
@@ -937,6 +952,16 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+      - name: Fetch the Netflix golden YUV fixtures
+        # ADR-1528 (design notes)
+        uses: ./.github/actions/netflix-fixtures
+        with:
+          phase: get
+      - name: Finish provisioning Netflix fixtures
+        uses: ./.github/actions/netflix-fixtures
+        with:
+          phase: finish
+
       - name: Run embedded MCP C smoke test
         # ADR-0209, ADR-2094 (design notes)
         working-directory: core
@@ -958,10 +983,6 @@ jobs:
             -r mcp-server/vmaf-mcp/requirements-dev-lock.txt
           "${venv}/bin/pip" install --no-deps --no-build-isolation \
             -e mcp-server/vmaf-mcp
-
-      - name: Fetch the Netflix golden YUV fixtures
-        # ADR-1528 (design notes)
-        run: bash scripts/test/fetch-test-yuvs.sh
 
       - name: Run Python MCP server pytests
         env:
@@ -990,7 +1011,7 @@ jobs:
     # required-aggregator
     name: Coverage Gate
     runs-on: ubuntu-26.04
-    timeout-minutes: 120
+    timeout-minutes: 148
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -1022,7 +1043,7 @@ jobs:
       - name: Install deps
         id: apt-install
         if: steps.impact.outputs.golden_harness == 'true'
-        timeout-minutes: 35
+        timeout-minutes: 49
         run: |
           bash scripts/ci/apt-install-cached.sh install .github/apt/coverage.txt --no-install-recommends
           # ADR-0692 (design notes)
@@ -1054,7 +1075,7 @@ jobs:
       - name: Install ONNX Runtime (GPU build, CPU + CUDA EPs)
         id: coverage_install_ort
         if: steps.impact.outputs.golden_harness == 'true'
-        timeout-minutes: 10
+        timeout-minutes: 24
         # ADR-0112, ADR-0113 (design notes)
         env:
           ORT_VERSION: "1.22.0"
@@ -1101,7 +1122,14 @@ jobs:
         run: python3 scripts/ci/prefetch_go_modules.py
       - name: Fetch the Netflix golden YUV fixtures for the unit suite
         if: steps.impact.outputs.golden_harness == 'true'
-        run: bash scripts/test/fetch-test-yuvs.sh
+        uses: ./.github/actions/netflix-fixtures
+        with:
+          phase: get
+      - name: Finish provisioning Netflix fixtures
+        if: steps.impact.outputs.golden_harness == 'true'
+        uses: ./.github/actions/netflix-fixtures
+        with:
+          phase: finish
       - name: Run meson unit suite (with gcov counters)
         id: coverage_meson_suite
         if: steps.impact.outputs.golden_harness == 'true'

@@ -5,7 +5,8 @@
 
 The committed lock files are the install authority.  The manifest binds each
 lock to its source bytes and to one reviewed uv release; ``check`` is entirely
-offline, while ``write`` is the explicit networked refresh operation.
+offline. ``bootstrap-uv`` prepares a temporary generator lock for a version bump
+and ``write`` refreshes the committed locks.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ import sys
 import tempfile
 import tomllib
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import Any, cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -45,9 +46,17 @@ except ImportError:
     yaml = None
 
 MANIFEST_PATH = Path("requirements/locks/manifest.json")
+PATH_LOOKUP_ERRORS = (ValueError, OSError)
 GIT_TIMEOUT_S = 60
 # 10x the slowest cold-cache uv pip compile of the manifest: 10.6 s.
 SUBPROCESS_TIMEOUT_S = 120
+MAX_LOCK_BYTES = 4 * 1024 * 1024
+MAX_INSTALL_SURFACE_BYTES = 256 * 1024
+MAX_INSTALL_SURFACE_LINES = 4096
+MAX_REQUIREMENTS_LINES = 65_536
+MAX_HASHES_PER_REQUIREMENT = 1024
+# pip removes a comment only at the start of the line or after whitespace.
+REQUIREMENT_COMMENT_RE = re.compile(r"(?<!\S)#.*$")
 HASH_RE = re.compile(r"--hash=sha256:[0-9a-f]{64}(?:\s|$)")
 EXACT_REQUIREMENT_RE = re.compile(r"^[A-Za-z0-9_.-]+(?:\[[A-Za-z0-9_,.-]+\])?==[^;\s]+")
 EXACT_INPUT_PIN_RE = re.compile(
@@ -134,17 +143,22 @@ class ContractError(RuntimeError):
     """A lock or install surface violates the repository contract."""
 
 
+def _format_repo_path(path: PurePath) -> str:
+    """Format a repository-relative path with POSIX separators on every platform."""
+    return path.as_posix()
+
+
 def _reject_duplicate_json_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
         if key in result:
-            raise ContractError(f"{MANIFEST_PATH}: duplicate JSON key {key!r}")
+            raise ContractError(f"{_format_repo_path(MANIFEST_PATH)}: duplicate JSON key {key!r}")
         result[key] = value
     return result
 
 
 def _reject_json_constant(value: str) -> None:
-    raise ContractError(f"{MANIFEST_PATH}: invalid JSON constant {value}")
+    raise ContractError(f"{_format_repo_path(MANIFEST_PATH)}: invalid JSON constant {value}")
 
 
 INSECURE_COMPILE_FLAGS = {
@@ -416,6 +430,7 @@ def validate_manifest_entry(entry: dict[str, Any]) -> list[str]:
 
 def parse_manifest(text: str, *, parse_float: Callable[[str], object] = float) -> dict[str, Any]:
     """Parse and validate a lock manifest from the worktree or a Git object."""
+    manifest_path = _format_repo_path(MANIFEST_PATH)
     try:
         data = json.loads(
             text,
@@ -424,24 +439,24 @@ def parse_manifest(text: str, *, parse_float: Callable[[str], object] = float) -
             parse_float=parse_float,
         )
     except (ValueError, RecursionError, ArithmeticError) as error:
-        raise ContractError(f"{MANIFEST_PATH}: {error}") from error
+        raise ContractError(f"{manifest_path}: {error}") from error
     if not isinstance(data, dict) or not isinstance(data.get("locks"), list):
-        raise ContractError(f"{MANIFEST_PATH}: expected an object with a locks array")
+        raise ContractError(f"{manifest_path}: expected an object with a locks array")
     version = data.get("uv_version")
     if not isinstance(version, str) or not re.fullmatch(r"[0-9]+(?:\.[0-9]+){2}", version):
-        raise ContractError(f"{MANIFEST_PATH}: uv_version must be an exact release")
+        raise ContractError(f"{manifest_path}: uv_version must be an exact release")
     install_targets: set[str] = set()
     for raw_entry in data["locks"]:
         if not isinstance(raw_entry, dict):
-            raise ContractError(f"{MANIFEST_PATH}: lock entry is not an object")
+            raise ContractError(f"{manifest_path}: lock entry is not an object")
         entry_problems = validate_manifest_entry(raw_entry)
         if entry_problems:
-            raise ContractError(f"{MANIFEST_PATH}: {'; '.join(entry_problems)}")
+            raise ContractError(f"{manifest_path}: {'; '.join(entry_problems)}")
         aliases = [item["alias"] for item in (raw_entry.get("install_aliases") or [])]
         for target in [raw_entry["output"], *aliases]:
             normalized = _normalize_install_target(target)
             if normalized in install_targets:
-                raise ContractError(f"{MANIFEST_PATH}: install target {target!r} is repeated")
+                raise ContractError(f"{manifest_path}: install target {target!r} is repeated")
             install_targets.add(normalized)
     return data
 
@@ -450,7 +465,7 @@ def load_manifest(root: Path) -> dict[str, Any]:
     try:
         text = (root / MANIFEST_PATH).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as error:
-        raise ContractError(f"{MANIFEST_PATH}: {error}") from error
+        raise ContractError(f"{_format_repo_path(MANIFEST_PATH)}: {error}") from error
     return parse_manifest(text)
 
 
@@ -472,21 +487,30 @@ def _manifest_input_paths(manifest: dict[str, Any]) -> list[str]:
     return list(seen)
 
 
-def _requirements_file_lines(text: str) -> Iterator[tuple[int, str]]:
-    """Join requirement continuations in one pass over the physical lines."""
+def _canonical_name(name: str) -> str:
+    """Normalize a distribution name as PEP 503 does."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def _requirements_file_lines(text: str, source: str) -> Iterator[tuple[int, str]]:
+    """Join physical lines before stripping pip comments, preserving the first line number."""
+    lines = text.splitlines()
+    if len(lines) > MAX_REQUIREMENTS_LINES:
+        raise ContractError(f"{source}: exceeds {MAX_REQUIREMENTS_LINES} physical lines")
     pending: list[str] = []
-    start = 0
-    for number, line in enumerate(text.splitlines(), 1):
-        if not pending:
-            start = number
-        if line.endswith("\\") and not line.lstrip().startswith("#"):
-            pending.append(line.removesuffix("\\"))
-            continue
-        pending.append(line)
-        yield start, "".join(pending).partition("#")[0]
+    start = 1
+    for number, line in enumerate(lines, 1):
+        if not line.lstrip().startswith("#"):
+            if line.endswith("\\"):
+                pending.append(line.strip("\\"))
+                continue
+            pending.append(line)
+        if content := REQUIREMENT_COMMENT_RE.sub("", "".join(pending)).strip():
+            yield start, content
         pending.clear()
-    if pending:
-        yield start, "".join(pending).partition("#")[0]
+        start = number + 1
+    if pending and (content := REQUIREMENT_COMMENT_RE.sub("", "".join(pending)).strip()):
+        yield start, content
 
 
 def _toml_requirement_arrays(data: dict[str, Any]) -> Iterator[tuple[str, object]]:
@@ -508,7 +532,7 @@ def _toml_requirement_arrays(data: dict[str, Any]) -> Iterator[tuple[str, object
 
 def _input_requirements(relative: str, text: str) -> Iterator[tuple[int | str, str]]:
     if Path(relative).suffix.lower() != ".toml":
-        yield from _requirements_file_lines(text)
+        yield from _requirements_file_lines(text, relative)
         return
     try:
         data = tomllib.loads(text)
@@ -531,7 +555,7 @@ def find_uv_input_pins(root: Path, inputs: Iterable[str]) -> list[tuple[str, int
             raise ContractError(f"{relative}: {error}") from error
         for location, requirement in _input_requirements(relative, text):
             match = EXACT_INPUT_PIN_RE.fullmatch(requirement.strip())
-            if match and re.sub(r"[-_.]+", "-", match[1]).lower() == "uv":
+            if match and _canonical_name(match[1]) == "uv":
                 pins.append((relative, location, match[2]))
     return pins
 
@@ -750,7 +774,7 @@ def _escapes_search_root(
         resolved = (base_dir / clean_val).resolve()
         search_root_resolved = search_root.resolve()
         return not str(resolved).startswith(str(search_root_resolved))
-    except (ValueError, OSError):
+    except PATH_LOOKUP_ERRORS:
         return True
 
 
@@ -775,7 +799,7 @@ def _exists_beside(base: Path, clean_val: str) -> bool:
     """True when ``base / clean_val`` exists (an unusable path counts as absent)."""
     try:
         return (base / clean_val).exists()
-    except (ValueError, OSError):
+    except PATH_LOOKUP_ERRORS:
         return False
 
 
@@ -932,6 +956,18 @@ def _is_valid_lock_target(target: str, valid_lock_outputs: set[str] | None = Non
     return _normalize_install_target(t) in {_normalize_install_target(item) for item in targets}
 
 
+def _requirement_targets(tokens: list[str]) -> list[str]:
+    """Return the -r and --requirement file arguments of one pip command, in order."""
+    targets: list[str] = []
+    for index, token in enumerate(tokens):
+        t_low = token.lower()
+        if t_low in {"-r", "--requirement"} and index + 1 < len(tokens):
+            targets.append(tokens[index + 1])
+        elif t_low.startswith(("-r=", "--requirement=")):
+            targets.append(token.split("=", 1)[1])
+    return targets
+
+
 def _is_secure_hash_install(
     tokens: list[str], lowered: list[str], valid_lock_outputs: set[str] | None = None
 ) -> bool:
@@ -945,13 +981,7 @@ def _is_secure_hash_install(
         or _has_constraint_flags(lowered)
     ):
         return False
-    req_targets: list[str] = []
-    for index, token in enumerate(tokens):
-        t_low = token.lower()
-        if t_low in {"-r", "--requirement"} and index + 1 < len(tokens):
-            req_targets.append(tokens[index + 1])
-        elif t_low.startswith(("-r=", "--requirement=")):
-            req_targets.append(token.split("=", 1)[1])
+    req_targets = _requirement_targets(tokens)
     if not req_targets:
         return False
     return all(_is_valid_lock_target(t, valid_lock_outputs) for t in req_targets)
@@ -1258,6 +1288,38 @@ def _nox_install_tokens(text: str) -> Iterable[tuple[int, list[str] | None]]:
                 yield from _scan_nox_call(sub, session_aliases, method_aliases)
 
 
+def _bootstrap_install_line(path: Path, text: str) -> int | None:
+    """Bind the temporary lock only to the install immediately after its producer."""
+    if path != Path(".github/workflows/python-lock-refresh.yml"):
+        return None
+    match = re.search(
+        r"^ +run: \|(?: +#[^\r\n]*)?\n(?P<indent> +)set -euo pipefail\n"
+        r'(?P=indent)bootstrap="\$RUNNER_TEMP/uv-bootstrap\.txt"\n'
+        r"(?P=indent)python3 scripts/ci/check_python_dependency_locks\.py "
+        r'bootstrap-uv --output "\$bootstrap"\n'
+        r'(?P=indent)if \[ -s "\$bootstrap" \]; then\n'
+        r"(?P<install>(?P=indent) +python -m pip install --no-build-isolation "
+        r'--require-hashes -r "\$bootstrap")\n(?P=indent)fi$',
+        text,
+        re.MULTILINE,
+    )
+    return text.count("\n", 0, match.start("install")) + 1 if match else None
+
+
+def _check_install_surface_size(path: Path, text: str) -> None:
+    if (
+        len(text) > MAX_INSTALL_SURFACE_BYTES
+        or len(text.encode("utf-8")) > MAX_INSTALL_SURFACE_BYTES
+    ):
+        raise ContractError(
+            f"{_format_repo_path(path)}: install surface exceeds {MAX_INSTALL_SURFACE_BYTES} bytes"
+        )
+    if len(text.splitlines()) > MAX_INSTALL_SURFACE_LINES:
+        raise ContractError(
+            f"{_format_repo_path(path)}: install surface exceeds {MAX_INSTALL_SURFACE_LINES} physical lines"
+        )
+
+
 def scan_install_commands(
     path: Path,
     text: str,
@@ -1265,7 +1327,9 @@ def scan_install_commands(
     root: Path | None = None,
 ) -> list[str]:
     """Return unsafe executable pip-install commands in one supported surface."""
+    _check_install_surface_size(path, text)
     search_root = _resolve_search_root(root)
+    display_path = _format_repo_path(path)
 
     if valid_lock_outputs is None:
         valid_lock_outputs = get_manifest_lock_targets_for_consumer(path, root=search_root)
@@ -1276,22 +1340,28 @@ def scan_install_commands(
             if tokens is not None and _is_secure_install(
                 tokens, valid_lock_outputs, root=search_root, consumer_path=path
             ):
+                findings.extend(_co_install_findings(display_path, line, tokens, search_root))
                 continue
             findings.append(
-                f"{path}:{line}: nox session.install must use literal arguments and the "
+                f"{display_path}:{line}: nox session.install must use literal arguments and the "
                 "hash-locked or local-source install policy"
             )
         return findings
+    bootstrap_line = _bootstrap_install_line(path, text)
     for line, command in logical_lines(text):
         stripped = command.lstrip()
         if not stripped or stripped.startswith("#"):
             continue
+        targets = (
+            valid_lock_outputs | {"$bootstrap"} if line == bootstrap_line else valid_lock_outputs
+        )
         for tokens in _pip_install_tokens(command):
             findings.extend(_system_install_findings(path, line, tokens))
-            if _is_secure_install(tokens, valid_lock_outputs, root=search_root, consumer_path=path):
+            if _is_secure_install(tokens, targets, root=search_root, consumer_path=path):
+                findings.extend(_co_install_findings(display_path, line, tokens, search_root))
                 continue
             findings.append(
-                f"{path}:{line}: pip install must use --require-hashes with a lock file, "
+                f"{display_path}:{line}: pip install must use --require-hashes with a lock file, "
                 "or install a local wheel with --no-deps, "
                 "or install a local editable tree with both --no-deps and --no-build-isolation"
             )
@@ -1312,9 +1382,82 @@ def _system_install_findings(path: Path, line: int, tokens: list[str]) -> list[s
     if "--ignore-installed" in lowered or "--user" in lowered:
         return []
     return [
-        f"{path}:{line}: pip install with --break-system-packages must also pass "
+        f"{_format_repo_path(path)}:{line}: pip install with --break-system-packages must also pass "
         "--ignore-installed: pip cannot uninstall a package the distribution installed"
     ]
+
+
+def _lock_outputs_by_target(manifest: dict[str, Any]) -> dict[str, str]:
+    """Map each lock output and install alias, normalized, to the lock output it installs."""
+    outputs: dict[str, str] = {}
+    for entry in manifest["locks"]:
+        outputs[_normalize_install_target(entry["output"])] = entry["output"]
+        for alias_spec in entry.get("install_aliases") or []:
+            outputs[_normalize_install_target(alias_spec["alias"])] = entry["output"]
+    return outputs
+
+
+def _lock_pins(path: Path, output: str) -> dict[str, set[tuple[str, str]]]:
+    """Map each package one lock pins, by canonical name, to its (version, marker) pins."""
+    pins: dict[str, set[tuple[str, str]]] = {}
+    for line, content in _requirements_file_lines(_read_lock(path), output):
+        requirement, _ = _split_hash_options(content, output, line)
+        match = EXACT_INPUT_PIN_RE.fullmatch(requirement)
+        if match:
+            marker = " ".join(requirement.partition(";")[2].split())
+            pins.setdefault(_canonical_name(match[1]), set()).add((match[2], marker))
+    return pins
+
+
+def _pin_conflict(first: set[tuple[str, str]], second: set[tuple[str, str]]) -> str:
+    """Describe why two locks' pins of one package cannot install together, else ''.
+
+    Different version sets conflict. Equal sets of one version agree whatever
+    their markers say. Equal sets of several versions agree only when every
+    version carries the same marker in both locks: reversed markers pick
+    different versions on one platform, and comparing markers by text fails
+    closed.
+    """
+    first_versions = sorted({version for version, _ in first})
+    second_versions = sorted({version for version, _ in second})
+    if first_versions != second_versions:
+        return f"to {', '.join(first_versions)} and {', '.join(second_versions)}"
+    if len(first_versions) > 1 and first != second:
+        return f"to {', '.join(first_versions)} under different environment markers"
+    return ""
+
+
+def _co_install_findings(
+    display_path: str, line: int, tokens: list[str], search_root: Path
+) -> list[str]:
+    """Report a package that two locks installed by one pip command pin differently.
+
+    pip resolves every requirement file of one command together, so two hash
+    locks that pin one package to different versions make the install fail
+    with ResolutionImpossible. A package pinned per environment marker counts
+    as all of its pinned versions, and _pin_conflict fails closed on markers.
+    """
+    targets = [_normalize_install_target(t.strip("\"'")) for t in _requirement_targets(tokens)]
+    if len(targets) <= 1:
+        return []
+    try:
+        by_target = _lock_outputs_by_target(load_manifest(search_root))
+        locks = list(dict.fromkeys(by_target[t] for t in targets if t in by_target))
+        pins = {output: _lock_pins(search_root / output, output) for output in locks}
+    except (ContractError, OSError, UnicodeError):
+        # check() reports an unreadable manifest or lock through load_manifest and validate_lock.
+        return []
+    findings: list[str] = []
+    for index, first in enumerate(locks):
+        for second in locks[index + 1 :]:
+            for name in sorted(pins[first].keys() & pins[second].keys()):
+                conflict = _pin_conflict(pins[first][name], pins[second][name])
+                if conflict:
+                    findings.append(
+                        f"{display_path}:{line}: pip install installs {first} and {second} "
+                        f"together, but they pin {name} {conflict}; align the lock inputs"
+                    )
+    return findings
 
 
 def _is_repo_local_target(target: str, root: Path | None = None) -> bool:
@@ -1328,7 +1471,7 @@ def _is_repo_local_target(target: str, root: Path | None = None) -> bool:
     search_root = _resolve_search_root(root)
     try:
         return (search_root / clean).exists()
-    except (ValueError, OSError):
+    except PATH_LOOKUP_ERRORS:
         return False
 
 
@@ -1686,7 +1829,9 @@ def _scan_job_checkout_ordering(path: Path, job_id: str, raw_steps: Any, root: P
             checked_out = True
         elif not checked_out:
             for reason in _step_consumes_repo_resources(step, root):
-                findings.append(f"{path}: job {job_id!r} {reason} before actions/checkout")
+                findings.append(
+                    f"{_format_repo_path(path)}: job {job_id!r} {reason} before actions/checkout"
+                )
     return findings
 
 
@@ -1772,17 +1917,19 @@ def scan_uv_version_echo(relative: Path, content: Iterable[str] | str) -> list[s
     if relative.suffix.lower() != ".md" or is_uv_version_history_path(relative):
         return []
     line_iter: Iterable[str] = content.splitlines() if isinstance(content, str) else content
+    display_path = _format_repo_path(relative)
+    manifest_path = _format_repo_path(MANIFEST_PATH)
     problems: list[str] = []
     for number, raw_line in enumerate(line_iter, start=1):
         line = raw_line.rstrip("\r\n")
         if len(line) > MAX_GUIDE_LINE_LENGTH:
             problems.append(
-                f"{relative}:{number}: line of {len(line)} characters exceeds the scan limit "
+                f"{display_path}:{number}: line of {len(line)} characters exceeds the scan limit "
                 f"of {MAX_GUIDE_LINE_LENGTH}; split it so the uv version scan can read it"
             )
         elif UV_VERSION_ECHO.search(line):
             problems.append(
-                f"{relative}:{number}: names a uv version; point at uv_version in {MANIFEST_PATH}"
+                f"{display_path}:{number}: names a uv version; point at uv_version in {manifest_path}"
             )
     return problems
 
@@ -1803,7 +1950,7 @@ def _scan_guides(root: Path, all_tracked: list[Path]) -> list[str]:
             total_bytes += size
             if size > MAX_GUIDE_SIZE_BYTES:
                 problems.append(
-                    f"{relative}: file size {size} exceeds maximum guide limit of {MAX_GUIDE_SIZE_BYTES} bytes"
+                    f"{_format_repo_path(relative)}: file size {size} exceeds maximum guide limit of {MAX_GUIDE_SIZE_BYTES} bytes"
                 )
                 continue
             if total_bytes > MAX_AGGREGATE_GUIDE_BYTES:
@@ -1816,7 +1963,7 @@ def _scan_guides(root: Path, all_tracked: list[Path]) -> list[str]:
         except FileNotFoundError:
             continue
         except OSError as error:
-            problems.append(f"{relative}: cannot read guide: {error}")
+            problems.append(f"{_format_repo_path(relative)}: cannot read guide: {error}")
     return problems
 
 
@@ -1850,6 +1997,16 @@ def read_lock_metadata(text: str) -> dict[str, str]:
     return metadata
 
 
+def _read_lock(path: Path) -> str:
+    """Bound the read even if the lock grows after the size check."""
+    with path.open("rb") as stream:
+        if os.fstat(stream.fileno()).st_size <= MAX_LOCK_BYTES:
+            data = stream.read(MAX_LOCK_BYTES + 1)
+            if len(data) <= MAX_LOCK_BYTES:
+                return data.decode("utf-8")
+    raise ContractError(f"{path}: lock exceeds {MAX_LOCK_BYTES} bytes")
+
+
 def validate_lock(root: Path, manifest: dict[str, Any], entry: dict[str, Any]) -> list[str]:
     entry_problems = validate_manifest_entry(entry)
     if entry_problems:
@@ -1858,39 +2015,57 @@ def validate_lock(root: Path, manifest: dict[str, Any], entry: dict[str, Any]) -
     output = entry["output"]
     path = root / output
     try:
-        text = path.read_text(encoding="utf-8")
-    except OSError as error:
+        text = _read_lock(path)
+    except (OSError, UnicodeError) as error:
         return [f"{output}: {error}"]
     metadata = read_lock_metadata(text)
     expected = entry_digest(root, entry)
     if metadata.get("input-sha256") != expected:
         problems.append(f"{output}: source fingerprint is stale; run make python-locks-write")
     if metadata.get("uv-version") != manifest.get("uv_version"):
-        problems.append(f"{output}: generator version does not match manifest")
+        problems.append(
+            f"{output}: generator version {metadata.get('uv-version', '<missing>')} "
+            f"does not match manifest uv_version {manifest.get('uv_version', '<missing>')}"
+        )
     problems.extend(_validate_lock_requirements(text, output))
     return problems
+
+
+def _split_hash_options(content: str, output: str, line: int) -> tuple[str, list[str]]:
+    """Keep environment markers with the requirement and bound the option list."""
+    requirement, *hashes = re.split(
+        r"(?<!\s)\s+(?=--)", content, maxsplit=MAX_HASHES_PER_REQUIREMENT + 1
+    )
+    if len(hashes) > MAX_HASHES_PER_REQUIREMENT:
+        raise ContractError(f"{output}:{line}: exceeds {MAX_HASHES_PER_REQUIREMENT} hash options")
+    return requirement, hashes
 
 
 def _validate_lock_requirements(text: str, output: str) -> list[str]:
     problems: list[str] = []
     requirements = 0
-    for line, logical in logical_lines(text):
-        stripped = logical.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
+    for line, stripped in _requirements_file_lines(text, output):
         if stripped.startswith(("-", "--")):
             problems.append(
                 f"{output}:{line}: lock file cannot contain unpinned directive {stripped.split()[0]!r}"
             )
             continue
         requirements += 1
-        if not EXACT_REQUIREMENT_RE.match(stripped):
+        requirement, _ = _split_hash_options(stripped, output, line)
+        if not EXACT_REQUIREMENT_RE.match(requirement):
             problems.append(f"{output}:{line}: dependency is not exactly version-pinned")
         if not HASH_RE.search(stripped):
             problems.append(f"{output}:{line}: dependency has no sha256 artifact hash")
     if requirements == 0:
         problems.append(f"{output}: lock contains no requirements")
     return problems
+
+
+def _is_lock_path(rel: Path) -> bool:
+    """Whether the tracked-lock scan reads ``rel`` (repository-relative) as a lock file."""
+    return rel.name.endswith("-lock.txt") or (
+        rel.parent == Path("requirements/locks") and rel.suffix == ".txt"
+    )
 
 
 def find_lock_files(root: Path) -> list[Path]:
@@ -1919,9 +2094,7 @@ def find_lock_files(root: Path) -> list[Path]:
                 if not raw:
                     continue
                 rel = Path(os.fsdecode(raw))
-                if rel.name.endswith("-lock.txt") or (
-                    rel.parent == Path("requirements/locks") and rel.suffix == ".txt"
-                ):
+                if _is_lock_path(rel):
                     locks.append(rel)
             return sorted(locks)
         except (subprocess.CalledProcessError, OSError, subprocess.TimeoutExpired) as error:
@@ -1934,10 +2107,7 @@ def find_lock_files(root: Path) -> list[Path]:
             continue
         if any(part.startswith(".") for part in rel.parts):
             continue
-        if path.is_file() and (
-            rel.name.endswith("-lock.txt")
-            or (rel.parent == Path("requirements/locks") and rel.suffix == ".txt")
-        ):
+        if path.is_file() and _is_lock_path(rel):
             locks.append(rel)
     return sorted(locks)
 
@@ -1970,6 +2140,23 @@ def _check_alias_liveness(root: Path, entries: list[dict[str, Any]]) -> list[str
     return problems
 
 
+def _scan_consumer(relative: Path, text: str, manifest: dict[str, Any], root: Path) -> list[str]:
+    """Scan one consumer; its own contract error becomes one finding beside the others."""
+    consumer_targets = get_manifest_lock_targets_for_consumer(relative, manifest, root)
+    problems: list[str] = []
+    try:
+        problems.extend(scan_install_commands(relative, text, consumer_targets, root=root))
+        if relative.parts[:2] == (".github", "workflows") and relative.suffix.lower() in {
+            ".yml",
+            ".yaml",
+        }:
+            problems.extend(scan_workflow_checkout_ordering(relative, text, root=root))
+    except ContractError as error:
+        # One over-limit or malformed consumer must not hide earlier findings.
+        problems.append(str(error))
+    return problems
+
+
 def check(root: Path) -> int:
     try:
         manifest = load_manifest(root)
@@ -1983,24 +2170,27 @@ def check(root: Path) -> int:
 
         for lock_file in find_lock_files(root):
             if str(lock_file) not in outputs_paths:
-                problems.append(f"unregistered lock file {lock_file} not present in manifest")
+                problems.append(
+                    f"unregistered lock file {_format_repo_path(lock_file)} not present in manifest"
+                )
 
         all_tracked = tracked_paths(root)
         problems.extend(_scan_guides(root, all_tracked))
 
         for relative in tracked_consumer_paths(root, all_paths=all_tracked):
             try:
-                text = (root / relative).read_text(encoding="utf-8")
+                with (root / relative).open("rb") as handle:
+                    raw = handle.read(MAX_INSTALL_SURFACE_BYTES + 1)
+                if len(raw) > MAX_INSTALL_SURFACE_BYTES:
+                    problems.append(
+                        f"{_format_repo_path(relative)}: install surface exceeds {MAX_INSTALL_SURFACE_BYTES} bytes"
+                    )
+                    continue
+                text = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
             except (OSError, UnicodeDecodeError) as error:
-                problems.append(f"{relative}: {error}")
+                problems.append(f"{_format_repo_path(relative)}: {error}")
                 continue
-            consumer_targets = get_manifest_lock_targets_for_consumer(relative, manifest, root)
-            problems.extend(scan_install_commands(relative, text, consumer_targets, root=root))
-            if relative.parts[:2] == (".github", "workflows") and relative.suffix.lower() in {
-                ".yml",
-                ".yaml",
-            }:
-                problems.extend(scan_workflow_checkout_ordering(relative, text, root=root))
+            problems.extend(_scan_consumer(relative, text, manifest, root))
     except (ContractError, subprocess.CalledProcessError) as error:
         problems = [str(error)]
 
@@ -2054,11 +2244,16 @@ def uv_version(binary: str) -> str:
     return match.group(1)
 
 
-def stamp_lock(
+def render_stamped_lock(
     root: Path, manifest: dict[str, Any], entry: dict[str, Any], generated: Path
-) -> None:
+) -> bytes:
+    """Build and validate the header-stamped UTF-8 bytes for one compiled lock."""
     output = entry["output"]
-    lines = generated.read_text(encoding="utf-8").splitlines()
+    try:
+        raw_text = _read_lock(generated)
+    except UnicodeError as error:
+        raise ContractError(f"{output}: generated lock is not UTF-8: {error}") from error
+    lines = raw_text.splitlines()
     while lines and lines[0].startswith("#"):
         lines.pop(0)
     body = "\n".join(lines).lstrip("\n")
@@ -2071,15 +2266,118 @@ def stamp_lock(
             "",
         ]
     )
-    destination = root / output
+    stamped = (header + body + "\n").encode("utf-8")
+    if len(stamped) > MAX_LOCK_BYTES:
+        raise ContractError(f"{output}: lock exceeds {MAX_LOCK_BYTES} bytes")
+    stamped_text = stamped.decode("utf-8")
+    if problems := _validate_lock_requirements(stamped_text, output):
+        raise ContractError("; ".join(problems[:3]))
+    return stamped
+
+
+def _stage_stamped_lock(destination: Path, stamped: bytes) -> Path:
+    """Write stamped bytes to a unique sibling .tmp file and return its path."""
     destination.parent.mkdir(parents=True, exist_ok=True)
-    temporary = destination.with_suffix(destination.suffix + ".tmp")
-    temporary.write_text(header + body + "\n", encoding="utf-8")
-    temporary.replace(destination)
+    mode = stat.S_IMODE(destination.stat().st_mode) if destination.is_file() else 0o644
+    descriptor, raw_path = tempfile.mkstemp(
+        dir=destination.parent,
+        prefix=destination.name + ".",
+        suffix=".tmp",
+    )
+    staged = Path(raw_path)
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(stamped)
+        staged.chmod(mode)
+    except BaseException:
+        staged.unlink(missing_ok=True)
+        raise
+    return staged
 
 
-def write(root: Path, uv_binary: str) -> int:
-    """Regenerate all manifest lockfiles using uv and verify the updated locks."""
+def install_stamped_lock(destination: Path, stamped: bytes) -> None:
+    """Atomically install validated stamped lock bytes at destination."""
+    staged = _stage_stamped_lock(destination, stamped)
+    try:
+        staged.replace(destination)
+    finally:
+        staged.unlink(missing_ok=True)
+
+
+def stamp_lock(
+    root: Path, manifest: dict[str, Any], entry: dict[str, Any], generated: Path
+) -> None:
+    """Build, validate and atomically install one manifest lock file."""
+    stamped = render_stamped_lock(root, manifest, entry, generated)
+    install_stamped_lock(root / entry["output"], stamped)
+
+
+def pins_any(lock: Path, packages: Sequence[str]) -> bool:
+    """Return whether the lock has an exact pin of one of the packages (PEP 503 names)."""
+    if not lock.is_file():
+        return False
+    wanted = {re.sub(r"[-_.]+", "-", name).lower() for name in packages}
+    for line in lock.read_text(encoding="utf-8").splitlines():
+        match = EXACT_REQUIREMENT_RE.match(line.lstrip())
+        name = match[0].split("==", 1)[0].split("[", 1)[0] if match else ""
+        if name and re.sub(r"[-_.]+", "-", name).lower() in wanted:
+            return True
+    return False
+
+
+def compile_command(
+    root: Path, entry: dict[str, Any], generated: Path, upgrade: Sequence[str]
+) -> list[str]:
+    """Return the uv argv of one lock; with ``upgrade``, keep other compatible pins.
+
+    uv reads an existing ``-o`` file as its preferred versions, so seeding the
+    output with the current lock and naming ``--upgrade-package`` moves the
+    named packages plus any pins their new releases require.
+    """
+    command = ["pip", "compile", *entry["compile_args"], "-o", str(generated)]
+    if upgrade:
+        shutil.copyfile(root / entry["output"], generated)
+        for name in upgrade:
+            command += ["--upgrade-package", name]
+    return command
+
+
+def require_pinned_upgrades(root: Path, manifest: dict[str, Any], upgrade: Sequence[str]) -> None:
+    """Raise ContractError when no manifest lock pins a requested upgrade package."""
+    if not upgrade:
+        return
+    locks = [
+        root / entry["output"]
+        for entry in manifest["locks"]
+        if isinstance(entry, dict) and isinstance(entry.get("output"), str)
+    ]
+    unpinned = [name for name in upgrade if not any(pins_any(lock, [name]) for lock in locks)]
+    if unpinned:
+        raise ContractError(f"no manifest lock pins {', '.join(unpinned)}")
+
+
+def compile_entry(
+    root: Path,
+    resolved_uv: str,
+    entry: dict[str, Any],
+    generated: Path,
+    upgrade: Sequence[str] = (),
+) -> None:
+    """Compile one manifest entry, preserving uv's diagnostic on failure."""
+    compile_args = entry.get("compile_args")
+    if not isinstance(compile_args, list) or not all(isinstance(arg, str) for arg in compile_args):
+        raise ContractError(
+            f"manifest lock entry {entry['output']!r} compile_args must be a list of str"
+        )
+    command = compile_command(root, entry, generated, upgrade)
+    result = _run_uv(resolved_uv, command, cwd=root)
+    if result.returncode != 0:
+        detail = result.stderr.strip() or result.stdout.strip()
+        raise ContractError(f"uv failed for {entry['output']}: {detail}")
+
+
+def _generator_context(root: Path, uv_binary: str) -> tuple[str, dict[str, Any], str]:
+    """Resolve uv and check the reviewed input pins before executing it."""
     try:
         resolved_uv = resolve_executable(uv_binary, root=root)
     except CommandValidationError as error:
@@ -2088,32 +2386,203 @@ def write(root: Path, uv_binary: str) -> int:
     problems = check_uv_input_pins(root, manifest)
     if problems:
         raise ContractError("\n".join(problems))
-    actual = uv_version(resolved_uv)
+    return resolved_uv, manifest, uv_version(resolved_uv)
+
+
+def _generator_entry(root: Path, manifest: dict[str, Any]) -> dict[str, Any]:
+    entries = [e for e in manifest["locks"] if find_uv_input_pins(root, e["inputs"])]
+    if len(entries) != 1:
+        outputs = [e["output"] for e in entries]
+        raise ContractError(
+            f"expected exactly one lock entry with an exact uv input pin, found {outputs}"
+        )
+    return cast("dict[str, Any]", entries[0])
+
+
+def _check_bootstrap_pin(output: Path, version: str) -> None:
+    pin = f"uv=={version}"
+    try:
+        text = _read_lock(output)
+    except (OSError, UnicodeError) as error:
+        raise ContractError(f"cannot read bootstrap lock {output}: {error}") from error
+    problems = _validate_lock_requirements(text, str(output))
+    uv_pins = []
+    for number, content in _requirements_file_lines(text, str(output)):
+        requirement, hashes = _split_hash_options(content, str(output), number)
+        if not problems and (not hashes or not all(HASH_RE.fullmatch(token) for token in hashes)):
+            problems.append(
+                f"{output}:{number}: {requirement} requires valid sha256 artifact hashes"
+            )
+        match = EXACT_INPUT_PIN_RE.fullmatch(requirement)
+        if not match:
+            problems.append(
+                f"{output}:{number}: found {requirement}, expected {pin} and exact pins"
+            )
+        elif _canonical_name(match[1]) == "uv":
+            uv_pins.append("uv" + requirement.removeprefix(match[1]))
+    if uv_pins != [pin]:
+        found = ", ".join(uv_pins) or "no uv pin"
+        problems.append(f"{output}: found {found}, expected {pin}")
+    if problems:
+        raise ContractError("\n".join(problems))
+
+
+def _git_metadata_dirs(root: Path) -> tuple[Path, Path]:
+    """Find the Git directory and common Git directory, including for linked worktrees."""
+    git_bin = resolve_executable("git", root=root)
+    result = run_command(
+        [
+            git_bin,
+            "-C",
+            str(root),
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-dir",
+            "--git-common-dir",
+        ],
+        allowed_executables=(git_bin,),
+        capture_output=True,
+        text=False,
+        check=False,
+        timeout_seconds=GIT_TIMEOUT_S,
+    )
+    if result.returncode == 0:
+        paths = [Path(os.fsdecode(line)) for line in result.stdout.splitlines()]
+        match paths:
+            case [git_dir, common_dir] if git_dir.is_absolute() and common_dir.is_absolute():
+                return git_dir, common_dir
+    raise ContractError(f"{root}: cannot determine Git metadata directories")
+
+
+def _check_bootstrap_destination(root: Path, manifest: dict[str, Any], output: Path) -> None:
+    """Protect repository files, including a linked worktree's Git and common Git directories."""
+    destination = output.parent.resolve() / output.name
+    root = root.resolve()
+    resolved_output = output.resolve()
+    dot_git = root / ".git"
+    metadata = [dot_git.resolve()]
+    if dot_git.exists():
+        try:
+            metadata.extend(path.resolve() for path in _git_metadata_dirs(root))
+        except (CommandValidationError, CommandOutputLimitExceeded, OSError) as error:
+            # CommandTimedOut inherits from OSError via TimeoutError.
+            raise ContractError(f"{root}: cannot determine Git metadata directories") from error
+    if any(
+        destination.is_relative_to(path) or resolved_output.is_relative_to(path)
+        for path in metadata
+    ):
+        raise ContractError(f"{output}: bootstrap output must not be inside the Git metadata")
+    protected = [
+        MANIFEST_PATH,
+        *_manifest_input_paths(manifest),
+        *(e["output"] for e in manifest["locks"]),
+    ]
+    if resolved_output in {(root / path).resolve() for path in protected}:
+        raise ContractError(
+            f"{output}: bootstrap output must be separate from the lock manifest, inputs and outputs"
+        )
+    if destination.is_relative_to(root) and _is_lock_path(destination.relative_to(root)):
+        raise ContractError(
+            f"{output}: bootstrap output must not be a path the lock scan reads as a lock file"
+        )
+    if destination.is_relative_to(root) and dot_git.exists():
+        if destination.relative_to(root) in tracked_paths(root):
+            raise ContractError(f"{output}: bootstrap output must not replace a tracked file")
+
+
+def bootstrap_uv(root: Path, uv_binary: str, output: Path) -> int:
+    """Use the installed generator to prepare a temporary lock for the reviewed uv."""
+    resolved_uv, manifest, actual = _generator_context(root, uv_binary)
+    version = manifest["uv_version"]
+    _check_bootstrap_destination(root, manifest, output)
+    entry = _generator_entry(root, manifest)
+    if actual == version:
+        output.unlink(missing_ok=True)
+        print(f"uv {actual} matches uv_version; no bootstrap")
+        return 0
+    # Start fresh: uv can reuse pins from an existing output during compilation.
+    output.unlink(missing_ok=True)
+    try:
+        compile_entry(root, resolved_uv, entry, output.absolute())
+        _check_bootstrap_pin(output, version)
+    except BaseException:
+        output.unlink(missing_ok=True)
+        raise
+    print(f"bootstrap: uv {actual} compiled {entry['output']} for uv {version} into {output}")
+    return 0
+
+
+def _lock_digest(path: Path) -> str | None:
+    """Return the SHA-256 hex digest of an existing lock file, or None when absent."""
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        raise ContractError(f"{path}: {error}") from error
+    return hashlib.sha256(data).hexdigest()
+
+
+def _select_write_entries(
+    root: Path, manifest: dict[str, Any], upgrade: Sequence[str]
+) -> list[tuple[dict[str, Any], Path, str | None]]:
+    """Return (entry, destination, initial_sha256) for every lock write() should build."""
+    selected: list[tuple[dict[str, Any], Path, str | None]] = []
+    for raw_entry in manifest["locks"]:
+        if not isinstance(raw_entry, dict):
+            raise ContractError("manifest lock entry is not an object")
+        destination = root / raw_entry["output"]
+        if upgrade and not pins_any(destination, upgrade):
+            continue
+        selected.append((raw_entry, destination, _lock_digest(destination)))
+    return selected
+
+
+def _install_stamped_locks(planned: Sequence[tuple[str, Path, str | None, bytes]]) -> None:
+    """Stage every lock, verify no destination changed mid-run, then replace all."""
+    staged: list[tuple[str, Path, str | None, Path]] = []
+    try:
+        for output, destination, before_digest, stamped in planned:
+            staged_path = _stage_stamped_lock(destination, stamped)
+            staged.append((output, destination, before_digest, staged_path))
+        for output, destination, before_digest, _ in staged:
+            if _lock_digest(destination) != before_digest:
+                raise ContractError(f"{output}: changed while regenerating; rerun write")
+        for output, destination, _, staged_path in staged:
+            staged_path.replace(destination)
+            print(f"wrote {output}")
+    finally:
+        for _, _, _, staged_path in staged:
+            staged_path.unlink(missing_ok=True)
+
+
+def write(root: Path, uv_binary: str, upgrade: Sequence[str] = ()) -> int:
+    """Regenerate the manifest lockfiles using uv and verify the updated locks.
+
+    With ``upgrade``, only the locks that pin one of those packages are
+    regenerated: the named packages move, plus any pins their new releases
+    require; other compatible pins stay. This is the path for a transitive pin
+    with an advisory, since Renovate does not edit these locks.
+    """
+    resolved_uv, manifest, actual = _generator_context(root, uv_binary)
     if actual != manifest["uv_version"]:
         raise ContractError(
             f"uv {actual} does not match reviewed generator {manifest['uv_version']}"
         )
+    require_pinned_upgrades(root, manifest, upgrade)
+    selected = _select_write_entries(root, manifest, upgrade)
+    planned: list[tuple[str, Path, str | None, bytes]] = []
     with tempfile.TemporaryDirectory(prefix="vmafx-python-lock-") as temporary:
         temp_root = Path(temporary)
-        for index, raw_entry in enumerate(manifest["locks"]):
-            if not isinstance(raw_entry, dict):
-                raise ContractError("manifest lock entry is not an object")
-            compile_args = raw_entry.get("compile_args")
-            if not isinstance(compile_args, list) or not all(
-                isinstance(arg, str) for arg in compile_args
-            ):
-                target = raw_entry.get("output", index)
-                raise ContractError(
-                    f"manifest lock entry {target!r} compile_args must be a list of str"
-                )
+        for index, (raw_entry, destination, before_digest) in enumerate(selected):
             generated = temp_root / f"{index}.txt"
-            command = ["pip", "compile", *compile_args, "-o", str(generated)]
-            result = _run_uv(resolved_uv, command, cwd=root)
-            if result.returncode != 0:
-                detail = result.stderr.strip() or result.stdout.strip()
-                raise ContractError(f"uv failed for {raw_entry['output']}: {detail}")
-            stamp_lock(root, manifest, raw_entry, generated)
-            print(f"wrote {raw_entry['output']}")
+            compile_entry(root, resolved_uv, raw_entry, generated, upgrade)
+            stamped = render_stamped_lock(root, manifest, raw_entry, generated)
+            stamped_file = temp_root / f"{index}.stamped.txt"
+            stamped_file.write_bytes(stamped)
+            stamped_bytes = stamped_file.read_bytes()
+            planned.append((raw_entry["output"], destination, before_digest, stamped_bytes))
+    _install_stamped_locks(planned)
     return check(root)
 
 
@@ -2138,7 +2607,20 @@ def parse_args() -> argparse.Namespace:
     subparsers.add_parser("outputs", help="print the manifest lock outputs, one per line")
     subparsers.add_parser("inputs", help="print the manifest lock inputs, one per line")
     writer = subparsers.add_parser("write")
-    writer.add_argument("--uv", default=None)
+    bootstrap = subparsers.add_parser("bootstrap-uv", help="prepare a temporary lock for a uv bump")
+    bootstrap.add_argument("--output", type=Path, required=True)
+    for command in (writer, bootstrap):
+        command.add_argument("--uv", default=None)
+    writer.add_argument(
+        "--upgrade-package",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help=(
+            "regenerate only the locks that pin NAME; move NAME and pins its "
+            "new release requires, keeping other compatible pins (repeatable)"
+        ),
+    )
     return parser.parse_args()
 
 
@@ -2146,9 +2628,11 @@ def main() -> int:
     args = parse_args()
     root = args.root.resolve()
     try:
-        if args.command == "write":
+        if args.command in ("write", "bootstrap-uv"):
             uv_bin = args.uv or find_default_uv(root)
-            return write(root, uv_bin)
+            if args.command == "bootstrap-uv":
+                return bootstrap_uv(root, uv_bin, args.output)
+            return write(root, uv_bin, args.upgrade_package)
         if args.command in ("outputs", "inputs"):
             listing = manifest_outputs(root) if args.command == "outputs" else manifest_inputs(root)
             print("\n".join(listing))

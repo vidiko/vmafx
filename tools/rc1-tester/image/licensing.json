@@ -4647,7 +4647,7 @@
    "why": "the flatbuffers 25.12.19 wheel (an onnxruntime dependency) ships no licence file"
   },
   "visual-studio-2026-license-terms.txt": {
-   "url": "https://visualstudio.microsoft.com/wp-content/uploads/2025/10/Visual_Studio_2026-License-Enterprise_Professional_ENU.docx",
+   "url": "https://visualstudio.microsoft.com/wp-content/uploads/2026/07/Visual_Studio_2026-License-Enterprise_Professional_ENU-2-1.docx",
    "sha256": "dd2ab92a7c2bb90dd509e16572707a34b13bc0bc09b9199d115f25594ac39053",
    "extract": "docx-text",
    "why": "the licence terms of Visual Studio Enterprise 2026 and Professional 2026 (Last Updated: October 1, 2025), whose DISTRIBUTABLE CODE section governs the Microsoft runtime code of the Windows zips; visualstudio.microsoft.com/license-terms/vs2026-ga-pro-enterprise/ shows only this document, through an embedded viewer (Last-Modified 2025-10-31, read 2026-10-04)"
