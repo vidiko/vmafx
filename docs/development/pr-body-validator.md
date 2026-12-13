@@ -40,9 +40,11 @@ follow a single-line link label in square brackets (one level of nested
 bracket pairs, none directly followed by `(`), and single digits, and
 normalizes thousands separators; malformed or more deeply nested targets,
 parentheses after an escaped or unmatched `]`, and links whose `[` follows an
-odd number of backslashes remain checked. Evidence files
-are checked separately. A match confirms token presence only; verify that the
-evidence supports each claim in context.
+odd number of backslashes remain checked. Digits joined to an identifier by an
+underscore in the draft (`cos_1deg_sq`, `sm_75`, `2026_tail`) are not claims.
+Evidence files are checked separately and still split at underscores, so
+`src01_hrc00_576x324.yuv` supplies the claim `576x324`. A match confirms token
+presence only; verify that the evidence supports each claim in context.
 
 ## What it checks
 

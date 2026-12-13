@@ -565,6 +565,56 @@ class SourceAdrCitationTests(unittest.TestCase):
         ):
             checker.validate_retirement_commits(self.repo, ["1" * 40], RETIREMENT_LABEL)
 
+    def trace2_config_env(self) -> dict[str, str]:
+        """Return the fixture environment with a test-owned global config naming Trace2 targets.
+
+        Git reads trace2.*Target settings from system and global config only, so this file
+        stands in for a user's global config. Inherited GIT_* stay dropped and system config
+        stays off. The control call proves this Git writes Trace2 output under the config.
+        """
+        config_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(config_dir.cleanup)
+        config = Path(config_dir.name) / "trace2.gitconfig"
+        config.write_text(
+            "[trace2]\n\tnormalTarget = 2\n\teventTarget = 2\n\tperfTarget = 2\n",
+            encoding="utf-8",
+        )
+        env = {**fixture_git_env(), "GIT_CONFIG_GLOBAL": str(config)}
+        control = run_command(
+            [GIT, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+            allowed_executables=(GIT,),
+            cwd=self.repo,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+            timeout_seconds=GIT_TIMEOUT_S,
+        )
+        self.assertEqual(control.returncode, 0, control.stderr)
+        self.assertNotEqual(control.stderr, "", "the global config set no Trace2 target")
+        return env
+
+    def test_retirement_lookup_finds_commit_with_configured_trace2_targets(self) -> None:
+        """Trace2 targets from a real global config cannot fail a present commit."""
+        checker = load_checker()
+        commit = self.commit()
+        with patch.dict(os.environ, self.trace2_config_env(), clear=True):
+            self.assertEqual(
+                checker.validate_retirement_commits(self.repo, [commit], RETIREMENT_LABEL),
+                [commit],
+            )
+
+    def test_retirement_lookup_reports_absent_commit_with_configured_trace2_targets(self) -> None:
+        """Trace2 targets from a real global config cannot mask an absent commit."""
+        checker = load_checker()
+        self.commit()
+        with (
+            patch.dict(os.environ, self.trace2_config_env(), clear=True),
+            self.assertRaisesRegex(checker.GateError, "which the full history does not hold"),
+        ):
+            checker.validate_retirement_commits(self.repo, ["1" * 40], RETIREMENT_LABEL)
+
     def write_git_output_blob(self) -> str:
         """Store a blob larger than the library's default capture limit in the fixture."""
         (self.repo / "payload.txt").write_bytes(b"x" * GIT_OUTPUT_TEST_BYTES)

@@ -17,10 +17,11 @@ func TestLibraryFunctions(t *testing.T) {
 		t.Fatal("VersionString() returned empty string")
 	}
 	major, minor, patch := ABIVersion()
-	if major != ABIVersionMajor || minor != ABIVersionMinor || patch != ABIVersionPatch {
+	wantMajor, wantMinor, wantPatch := BindingABIVersion()
+	if major != wantMajor || minor != wantMinor || patch != wantPatch {
 		t.Fatalf(
-			"ABIVersion() = (%d, %d, %d), want (%d, %d, %d)",
-			major, minor, patch, ABIVersionMajor, ABIVersionMinor, ABIVersionPatch,
+			"ABIVersion() = (%d, %d, %d), want BindingABIVersion() = (%d, %d, %d)",
+			major, minor, patch, wantMajor, wantMinor, wantPatch,
 		)
 	}
 	if got := StatusName(StatusEInvalid); got != "VMAFX_E_INVALID" {
@@ -55,8 +56,9 @@ func TestContextImportAndPooledScore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Provenance: %v", err)
 	}
-	if prov.ABIMajor != ABIVersionMajor || prov.NThreads != 1 {
-		t.Fatalf("Provenance = %+v, want ABIMajor=%d NThreads=1", prov, ABIVersionMajor)
+	wantMajor, _, _ := BindingABIVersion()
+	if prov.ABIMajor != wantMajor || prov.NThreads != 1 {
+		t.Fatalf("Provenance = %+v, want ABIMajor=%d NThreads=1", prov, wantMajor)
 	}
 	if err := ctx.ImportScore("x", 0, 1.0); err != nil {
 		t.Fatalf("ImportScore(0): %v", err)

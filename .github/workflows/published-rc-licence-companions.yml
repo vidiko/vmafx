@@ -78,7 +78,8 @@ jobs:
     if: needs.plan.outputs.artifacts != '[]'
     runs-on: ubuntu-26.04
     # Bound max(5, 2 x p95): p95 42.5 min over recent successful runs.
-    timeout-minutes: 85
+    # ADR-3660: plus 14 min per raised APT step cap (1 raised, was 85).
+    timeout-minutes: 99
     strategy:
       fail-fast: false
       matrix:
@@ -143,7 +144,8 @@ jobs:
       - name: Fetch the corresponding source
         # Measured max 37.7m (2026-10-23); 48 min is at least 1.25x the slowest healthy run.
         # The apt install runs inside the builder container, so the archive cache does not apply.
-        timeout-minutes: 48
+        # ADR-3660: plus 14 min for the APT retry window (was 48).
+        timeout-minutes: 62
         run: |
           set -euo pipefail
           base="$(sed -n 's/^RELEASE_BUILDER_BASE="\(.*\)".*/\1/p' build-config.env)"
@@ -154,7 +156,7 @@ jobs:
             -v "$GITHUB_WORKSPACE/tools/rc1-tester/image:/tool:ro" \
             "$base" bash -euo pipefail -c '
               sed -i "s/^Types: deb$/Types: deb deb-src/" /etc/apt/sources.list.d/debian.sources
-              apt-get --error-on=any -o Acquire::Retries=3 update -qq
+              apt-get --error-on=any -o Acquire::Retries=30 update -qq
               apt-get install -y -qq --no-install-recommends python3 ca-certificates >/dev/null
               python3 /tool/licensing.py fetch-sources --list /work/sources.list \
                 --out /work/source-image/sources'

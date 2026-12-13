@@ -246,6 +246,9 @@ Non-focused runs accept any `--base`/`--head` pair.
   `.github/workflows/tests-and-quality-gates.yml`.
 - Recorded gaps: default exit 0; `--strict` -> exit 1 for unrun suite or
   unmatched path. Test failure = 1; usage/I/O/dirty checkout = 2.
+- A failed suite lists the first 10 `FAILED <nodeid>` lines. Each line carries
+  the pytest `<failure>` / `<error>` message and a bounded tail of the traceback;
+  message and traceback sizes are capped so a large failure cannot flood the log.
 - Before execution: every changed path + selected test matches HEAD in index
   AND worktree. The registry `.github/test-suites.json` must also match HEAD
   in both places before loading, except with `--list`.

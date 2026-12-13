@@ -88,10 +88,13 @@ def run_gate(
     exc_root: Path | None = None,
     today: str = TODAY,
     include_range: bool = True,
+    from_ref: str | None = None,
 ) -> TextCommandResult:
     """Invoke check-dco.py with isolated environment and optional temp exception root."""
     env = fx.clean_env()
     env["LINT_EXCEPTIONS_TODAY"] = today
+    if from_ref is not None:
+        env["PRE_COMMIT_FROM_REF"] = from_ref
     cmd = [sys.executable, "-I", str(fx.GATE)]
     if include_range:
         head = repo.git(["rev-parse", "HEAD"]).strip()
@@ -299,8 +302,8 @@ class DcoLockRefreshExemptionTest(unittest.TestCase):
         self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
         self.assertIn("MAX_COMMIT_PATHS_BYTES", res.stderr)
 
-    def test_landed_and_pre_push_modes_unchanged(self) -> None:
-        """Landed and pre-push modes keep their exact prior behavior on the lock commit."""
+    def test_landed_and_pre_push_modes_keep_their_rules(self) -> None:
+        """Landed mode is unchanged; pre-push refuses an outgoing refresh until pushed (ADR-3658)."""
         self.repo.git(["checkout", "-q", "-b", "renovate/intel-neo"])
         commit_paths(self.repo, ("build-config.env",), fx.BOT_IDENT)
         sha = commit_paths(self.repo, (LOCK_PATH,), RELEASE_BOT)
@@ -326,6 +329,20 @@ class DcoLockRefreshExemptionTest(unittest.TestCase):
         self.assertEqual(pre_push.returncode, 1, pre_push.stdout + pre_push.stderr)
         self.assertIn(sha[:10], pre_push.stdout)
         self.assertIn("is not the branch opener", pre_push.stdout)
+        pushed = run_gate(
+            self.repo,
+            "--merge-base",
+            "main",
+            "--author",
+            fx.BOT_LOGIN,
+            "--author-type",
+            "Bot",
+            exc_root=self.exc_root,
+            include_range=False,
+            from_ref=sha,
+        )
+        self.assertEqual(pushed.returncode, 0, pushed.stdout + pushed.stderr)
+        self.assertIn("PASS", pushed.stdout)
 
         commit_paths(self.repo, (LOCK_PATH,), RELEASE_BOT, signoff=False)
         unsigned_landed = run_gate(
@@ -333,6 +350,170 @@ class DcoLockRefreshExemptionTest(unittest.TestCase):
         )
         self.assertEqual(unsigned_landed.returncode, 1)
         self.assertIn("Signed-off-by", unsigned_landed.stdout)
+
+    def test_positive_pushed_release_bot_refresh_passes_pre_push(self) -> None:
+        """An already-pushed release-bot lock refresh followed by a signed human commit passes."""
+        self.repo.git(["checkout", "-q", "-b", "renovate/intel-neo"])
+        commit_paths(self.repo, ("build-config.env",), fx.BOT_IDENT)
+        refresh = commit_paths(self.repo, (LOCK_PATH,), RELEASE_BOT)
+        commit_paths(self.repo, ("fix.txt",), fx.HUMAN, message="fix: human follow-up")
+        res = run_gate(
+            self.repo,
+            "--merge-base",
+            "main",
+            exc_root=self.exc_root,
+            include_range=False,
+            from_ref=refresh,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("PASS - 3 commit(s)", res.stdout)
+        explicit = run_gate(
+            self.repo,
+            "--merge-base",
+            "main",
+            "--pushed-ref",
+            refresh,
+            exc_root=self.exc_root,
+            include_range=False,
+            from_ref="0" * 40,
+        )
+        self.assertEqual(explicit.returncode, 0, explicit.stdout + explicit.stderr)
+        self.assertIn("PASS - 3 commit(s)", explicit.stdout)
+
+    def test_planted_pushed_review_bot_commit_refused_pre_push(self) -> None:
+        """An already-pushed review-bot commit on the lock path stays refused."""
+        review_bot = ("coderabbitai[bot]", "136622811+coderabbitai[bot]@users.noreply.github.com")
+        self.repo.git(["checkout", "-q", "-b", "renovate/intel-neo"])
+        commit_paths(self.repo, ("build-config.env",), fx.BOT_IDENT)
+        sha = commit_paths(self.repo, (LOCK_PATH,), review_bot)
+        res = run_gate(
+            self.repo,
+            "--merge-base",
+            "main",
+            exc_root=self.exc_root,
+            include_range=False,
+            from_ref=sha,
+        )
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn(sha[:10], res.stdout)
+        self.assertIn("is not the branch opener", res.stdout)
+
+    def test_planted_outgoing_release_bot_refresh_refused_pre_push(self) -> None:
+        """An unpushed release-bot lock refresh commit is still refused in pre-push mode."""
+        self.repo.git(["checkout", "-q", "-b", "renovate/intel-neo"])
+        opener = commit_paths(self.repo, ("build-config.env",), fx.BOT_IDENT)
+        refresh = commit_paths(self.repo, (LOCK_PATH,), RELEASE_BOT)
+        res = run_gate(
+            self.repo,
+            "--merge-base",
+            "main",
+            exc_root=self.exc_root,
+            include_range=False,
+            from_ref=opener,
+        )
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn(refresh[:10], res.stdout)
+        self.assertIn("is not the branch opener", res.stdout)
+
+    def test_planted_pushed_refresh_outside_exception_refused_pre_push(self) -> None:
+        """An already-pushed release-bot commit touching an unexcepted path is refused."""
+        self.repo.git(["checkout", "-q", "-b", "renovate/intel-neo"])
+        commit_paths(self.repo, ("build-config.env",), fx.BOT_IDENT)
+        sha = commit_paths(self.repo, ("build-config.env",), RELEASE_BOT)
+        res = run_gate(
+            self.repo,
+            "--merge-base",
+            "main",
+            exc_root=self.exc_root,
+            include_range=False,
+            from_ref=sha,
+        )
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn(sha[:10], res.stdout)
+        self.assertIn("is not the branch opener", res.stdout)
+
+    def test_planted_pushed_unsigned_refresh_still_needs_sign_off(self) -> None:
+        """An already-pushed release-bot refresh without Signed-off-by fails sign-off."""
+        self.repo.git(["checkout", "-q", "-b", "renovate/intel-neo"])
+        commit_paths(self.repo, ("build-config.env",), fx.BOT_IDENT)
+        sha = commit_paths(self.repo, (LOCK_PATH,), RELEASE_BOT, signoff=False)
+        res = run_gate(
+            self.repo,
+            "--merge-base",
+            "main",
+            exc_root=self.exc_root,
+            include_range=False,
+            from_ref=sha,
+        )
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn(sha[:10], res.stdout)
+        self.assertIn("no 'Signed-off-by: Name <email>' trailer", res.stdout)
+        self.assertNotIn("is not the branch opener", res.stdout)
+
+    def test_planted_outgoing_unsigned_commit_refused_pre_push(self) -> None:
+        """An outgoing unsigned human commit after a pushed refresh is refused."""
+        self.repo.git(["checkout", "-q", "-b", "renovate/intel-neo"])
+        commit_paths(self.repo, ("build-config.env",), fx.BOT_IDENT)
+        refresh = commit_paths(self.repo, (LOCK_PATH,), RELEASE_BOT)
+        unsigned = commit_paths(
+            self.repo, ("fix.txt",), fx.HUMAN, message="fix: missing signoff", signoff=False
+        )
+        res = run_gate(
+            self.repo,
+            "--merge-base",
+            "main",
+            exc_root=self.exc_root,
+            include_range=False,
+            from_ref=refresh,
+        )
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn(unsigned[:10], res.stdout)
+        self.assertNotIn(refresh[:10], res.stdout)
+        self.assertIn("no 'Signed-off-by: Name <email>' trailer", res.stdout)
+
+    def test_boundary_new_branch_and_unresolved_pushed_ref_judge_everything(self) -> None:
+        """All-zero, empty, and unresolvable pushed refs treat every commit as new."""
+        self.repo.git(["checkout", "-q", "-b", "renovate/intel-neo"])
+        commit_paths(self.repo, ("build-config.env",), fx.BOT_IDENT)
+        sha = commit_paths(self.repo, (LOCK_PATH,), RELEASE_BOT)
+        for ref, unresolved in (("0" * 40, False), ("", False), ("f" * 40, True)):
+            with self.subTest(from_ref=ref):
+                res = run_gate(
+                    self.repo,
+                    "--merge-base",
+                    "main",
+                    exc_root=self.exc_root,
+                    include_range=False,
+                    from_ref=ref,
+                )
+                self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+                self.assertIn(sha[:10], res.stdout)
+                self.assertIn("is not the branch opener", res.stdout)
+                if unresolved:
+                    self.assertIn("does not resolve", res.stdout)
+                else:
+                    self.assertNotIn("does not resolve", res.stdout)
+
+    def test_negative_pushed_ref_outside_pre_push_is_usage_error(self) -> None:
+        """Passing --pushed-ref in PR mode exits 2 naming --merge-base; env is ignored."""
+        commit_paths(self.repo, ("build-config.env",), fx.BOT_IDENT)
+        res = run_gate(
+            self.repo, "--pushed-ref", "HEAD", exc_root=self.exc_root, include_range=True
+        )
+        self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+        self.assertIn("--pushed-ref requires --merge-base", res.stderr)
+        ignored = run_gate(
+            self.repo,
+            "--author",
+            fx.BOT_LOGIN,
+            "--author-type",
+            "Bot",
+            exc_root=self.exc_root,
+            include_range=True,
+            from_ref="f" * 40,
+        )
+        self.assertEqual(ignored.returncode, 0, ignored.stdout + ignored.stderr)
+        self.assertNotIn("does not resolve", ignored.stdout + ignored.stderr)
 
     def test_repository_wiring_matches_exemption_contract(self) -> None:
         """Checked-in exception list, renovate.json, and workflow agree on identity and path."""

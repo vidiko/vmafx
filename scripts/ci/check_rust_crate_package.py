@@ -156,6 +156,9 @@ def check_size(archive: Path) -> None:
 
 
 def safe_member(member: tarfile.TarInfo, crate_name: str) -> bool:
+    """Accept regular files and directories under the named crate root on relative paths
+    free of parent segments and backslashes.
+    """
     path = PurePosixPath(member.name)
     return (
         not path.is_absolute()
@@ -216,6 +219,7 @@ def unpack_crate(archive: Path, destination: Path) -> Path:
 
 
 def packaged_crate(package_dir: Path, name: str) -> Path:
+    """Return the sole versioned archive for the named crate if it passes the size limit."""
     archives = list(package_dir.glob(f"{name}-[0-9]*.crate"))
     if len(archives) != 1:
         raise PackageError(f"missing or ambiguous packaged crate: {name}")
@@ -253,6 +257,9 @@ def check_packages(root: Path = ROOT, runner: Runner = safe_run) -> None:
 
 
 def main() -> int:
+    """Run the package check, header check, or header sync from CLI options.
+    Return 0 on success or 1 on a reported error.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--sync-headers", action="store_true", help="refresh the packaged headers")

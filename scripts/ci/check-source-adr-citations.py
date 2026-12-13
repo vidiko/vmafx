@@ -32,6 +32,7 @@ from typing import Any, Iterable, Literal, overload
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
+from scripts.lib.git_diagnostic import git_diagnostic  # noqa: E402
 from scripts.lib.safe_subprocess import (  # noqa: E402
     BinaryCommandResult,
     CommandOutputLimitExceeded,
@@ -101,23 +102,10 @@ GIT = shutil.which("git") or "/usr/bin/git"
 GIT_TIMEOUT_S = 60
 # The largest capture is `git ls-files -z` (0.54 MB on 2026-12-04); same bound as the drift check.
 GIT_MAX_OUTPUT_BYTES = 32 * 1_048_576
-# Limit the Git excerpt before adding the ADR label, full SHA, operation, and status.
-GIT_DIAGNOSTIC_LIMIT = 2_000
 
 
 class GateError(RuntimeError):
     """A deterministic repository or registry contract failure."""
-
-
-def git_diagnostic(output: str | bytes | None) -> str:
-    """Return a bounded, single-line Git excerpt.
-
-    The ADR label, full SHA, operation, and status sit outside the excerpt limit.
-    """
-    detail = (output or "")[:GIT_DIAGNOSTIC_LIMIT]
-    if isinstance(detail, bytes):
-        detail = detail.decode("utf-8", errors="replace")
-    return " ".join(detail.split()) or "no diagnostic"
 
 
 @overload

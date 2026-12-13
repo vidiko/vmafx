@@ -43,6 +43,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
+from scripts.lib.git_diagnostic import git_diagnostic  # noqa: E402
 from scripts.lib.safe_subprocess import (  # noqa: E402
     CommandFailed,
     CommandOutputLimitExceeded,
@@ -61,7 +62,6 @@ STATUS_SCAN_LINES = 15
 GIT_TIMEOUT_S = 120
 # One subject line per commit of the whole history (0.6 MB on 2026-12-03).
 GIT_MAX_OUTPUT_BYTES = 32 * 1_048_576
-GIT_DIAGNOSTIC_LIMIT = 2_000
 # A hook or a worktree exports these; they would point `git -C <repo>` at another repository.
 FOREIGN_GIT_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR")
 
@@ -86,14 +86,6 @@ class ShallowHistoryError(RuntimeError):
 
 class GitOperationError(RuntimeError):
     """A Git operation failed while gathering repository history."""
-
-
-def git_diagnostic(stderr: str | bytes | None) -> str:
-    """Return a bounded, single-line Git diagnostic."""
-    detail = (stderr or "")[:GIT_DIAGNOSTIC_LIMIT]
-    if isinstance(detail, bytes):
-        detail = detail.decode("utf-8", errors="replace")
-    return " ".join(detail.split()) or "no diagnostic"
 
 
 def run_git(repo: Path, *args: str) -> str:

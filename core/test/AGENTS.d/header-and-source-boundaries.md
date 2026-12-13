@@ -5,7 +5,9 @@ paths:
   - core/test/test_flush_context_ordering.c
   - core/test/test_luminance_tools.cpp
   - core/test/test_bootstrap_name_contract.py
-invariant: test_dict.cpp and test_feature.cpp are authoritative test files; test_bootstrap_name_contract.py is source-level test.
+  - core/test/test_public_header_install_contract.py
+  - core/test/test_cli_dispatch_contract.py
+invariant: test_dict.cpp/test_feature.cpp are authoritative; bootstrap, header-install and CLI-dispatch are source-level contracts.
 ---
 <!-- markdownlint-disable MD013 -->
 # Header boundary smoke, test twins, and bootstrap names
@@ -30,3 +32,16 @@ same suffix literals away from `bootstrap_names.h`; both implementations can
 remain behaviorally identical until later edit changes only one. Keep
 test in `fast` suite and require both consumers to include header, use
 all four shared symbols, and contain none of four literal definitions.
+
+## Public-header install and CLI-dispatch contracts (#3779/#3786)
+
+`test_public_header_install_contract.py` and
+`test_cli_dispatch_contract.py` parse Meson and `cli_parse.cpp` at the source
+level. Keep their parsers narrow: `installed_header_names()` reads only the
+string literals inside `install_headers()` plus a
+`platform_specific_headers` variable that is actually passed to that call; a
+header in a sources/tests list, a comment, or a string that merely looks like a
+call is not installed. `routed_labels()` ignores comments and accepts both split
+and inline `case ARG_X: handle_x(o); break;` arms, and raises on a switch line it
+cannot classify rather than silently dropping the helper. Planted tests in both
+files pin those behaviors.
