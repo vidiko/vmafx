@@ -256,6 +256,12 @@ repos:
         language: pygrep
         files: '^changelog\.d/.*\.md$'
 
+      - id: changelog-fragment-links
+        name: Changelog fragment links resolve from the repository root
+        entry: python3 -B scripts/docs/check_doc_links.py --changelog-fragments
+        language: system
+        files: '^changelog\.d/[^/]+/.*\.md$'
+
       - id: rc1-tester-report-tests
         name: RC1 tester report unit regressions
         entry: python -m pytest -q tools/rc1-tester/tests

@@ -228,7 +228,8 @@ fi
 # ---------------------------------------------------------------------------
 TMPDIR_LINT="$(mktemp -d)"
 
-mkdir -p "$TMPDIR_LINT/changelog.d/fixed"
+mkdir -p "$TMPDIR_LINT/changelog.d/fixed" "$TMPDIR_LINT/scripts/docs"
+cp "$SCRIPT_DIR/../../docs/check_doc_links.py" "$TMPDIR_LINT/scripts/docs/"
 patched_lint="$TMPDIR_LINT/concat-patched.sh"
 sed "s|REPO_ROOT=.*|REPO_ROOT=\"$TMPDIR_LINT\"|" "$CONCAT_SCRIPT" >"$patched_lint"
 

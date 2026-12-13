@@ -27,9 +27,9 @@
 #   --write    Rewrite CHANGELOG.md in place with the rendered body.
 #   --lint     Check the fragment files only: every fragment must sit in a
 #              known section, must not be empty, and its first non-blank line
-#              outside HTML comments must start with a list item ("- "). A pull
-#              request runs this; the rendered CHANGELOG.md is written at
-#              landing (ADR-2197).
+#              outside HTML comments must start with a list item ("- ").
+#              Relative links must resolve from the repository root. Pull requests
+#              run this; CHANGELOG.md is written at landing (ADR-2197).
 #
 # Splice contract (ADR-0913):
 #   The Unreleased block lives between the "## [Unreleased] ..." header
@@ -243,7 +243,9 @@ case "${1:-}" in
     # carry it (ADR-2197).
     warn_unknown_subdirs || exit 1
     rc=0
+    fragments=()
     while IFS= read -r frag; do
+      fragments+=("$frag")
       if [[ ! -s "$frag" ]] || ! grep -q '[^[:space:]]' "$frag"; then
         printf 'ERROR: %s is empty.\n' "${frag#"$REPO_ROOT"/}" >&2
         rc=1
@@ -253,10 +255,12 @@ case "${1:-}" in
       fi
     done < <(find "$FRAG_ROOT" -mindepth 2 -maxdepth 2 -type f -name '*.md' ! -name '.*' \
       -not -path "$FRAG_ROOT/releases/*" | LC_ALL=C sort)
+    python3 -B "$REPO_ROOT/scripts/docs/check_doc_links.py" --root "$REPO_ROOT" \
+      --changelog-fragments "${fragments[@]}" >&2 || rc=1
     exit "$rc"
     ;;
   --help | -h)
-    sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'
     exit 0
     ;;
   "") ;;
