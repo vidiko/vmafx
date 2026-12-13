@@ -24,6 +24,7 @@ import stat
 import sys
 import tempfile
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator, TypeGuard
@@ -38,6 +39,7 @@ sys.path.insert(
     ),
 )
 
+from scripts.lib.safe_subprocess import CommandTimedOut
 from scripts.lib.safe_subprocess import run as run_command
 
 REPO = "vidiko/vmafx"
@@ -154,39 +156,58 @@ def _format_age(age: timedelta) -> str:
     return f"{minutes}m {seconds}.{age.microseconds // 1000:03d}s"
 
 
-def _check_workflow_runs_total(total_count: Any, count: int) -> None:
-    """Validate optional total_count against single-page workflow_runs bounds."""
+@dataclass(frozen=True)
+class _QueuedMergeGroupItem:
+    """One queued merge_group workflow run or queued job within an in-progress run."""
+
+    run_id: int
+    age: timedelta
+    job_id: int | None = None
+
+
+def _check_inventory_total(total_count: Any, count: int, noun: str) -> None:
+    """Validate optional total_count against single-page inventory bounds."""
     if total_count is None:
         return
     if type(total_count) is not int or total_count < count or total_count >= INVENTORY_LIMIT:
-        raise Refused("workflow run inventory is incomplete or malformed")
+        raise Refused(f"{noun} inventory is incomplete or malformed")
 
 
-def _is_valid_workflow_run(item: Any) -> TypeGuard[dict[str, Any]]:
-    """Return whether item is a workflow_runs dict with positive int id and non-blank head_sha."""
+def _has_id_and_text(item: Any, text_field: str) -> TypeGuard[dict[str, Any]]:
+    """Return whether item is a dict with a positive int id and non-blank text_field."""
     if not isinstance(item, dict):
         return False
-    head_sha = item.get("head_sha")
-    return _is_positive_int(item.get("id")) and isinstance(head_sha, str) and bool(head_sha.strip())
+    value = item.get(text_field)
+    return _is_positive_int(item.get("id")) and isinstance(value, str) and bool(value.strip())
+
+
+def _parse_actions_page(payload: Any, key: str, noun: str, text_field: str) -> list[dict[str, Any]]:
+    """Validate a single-page GitHub Actions list response below INVENTORY_LIMIT."""
+    if not isinstance(payload, dict):
+        raise Refused(f"GitHub returned malformed {noun}s")
+    items = payload.get(key)
+    if not isinstance(items, list):
+        raise Refused(f"GitHub returned malformed {noun}s")
+    if len(items) >= INVENTORY_LIMIT:
+        raise Refused(f"{noun} inventory is incomplete; page limit reached")
+    _check_inventory_total(payload.get("total_count"), len(items), noun)
+    validated: list[dict[str, Any]] = []
+    # Bounded by INVENTORY_LIMIT (rejected above when len(items) >= INVENTORY_LIMIT).
+    for item in items[:INVENTORY_LIMIT]:
+        if not _has_id_and_text(item, text_field):
+            raise Refused(f"GitHub returned malformed {noun}s")
+        validated.append(item)
+    return validated
 
 
 def _parse_workflow_runs(payload: Any) -> list[dict[str, Any]]:
     """Validate a single-page GitHub Actions workflow_runs response below INVENTORY_LIMIT."""
-    if not isinstance(payload, dict):
-        raise Refused("GitHub returned malformed workflow runs")
-    runs = payload.get("workflow_runs")
-    if not isinstance(runs, list):
-        raise Refused("GitHub returned malformed workflow runs")
-    if len(runs) >= INVENTORY_LIMIT:
-        raise Refused("workflow run inventory is incomplete; page limit reached")
-    _check_workflow_runs_total(payload.get("total_count"), len(runs))
-    validated: list[dict[str, Any]] = []
-    # Bounded by INVENTORY_LIMIT (rejected above when len(runs) >= INVENTORY_LIMIT).
-    for item in runs[:INVENTORY_LIMIT]:
-        if not _is_valid_workflow_run(item):
-            raise Refused("GitHub returned malformed workflow runs")
-        validated.append(item)
-    return validated
+    return _parse_actions_page(payload, "workflow_runs", "workflow run", "head_sha")
+
+
+def _parse_workflow_jobs(payload: Any) -> list[dict[str, Any]]:
+    """Validate a single-page GitHub Actions workflow jobs response below INVENTORY_LIMIT."""
+    return _parse_actions_page(payload, "jobs", "workflow job", "status")
 
 
 def _select_action_required_runs(runs: list[dict[str, Any]], reviewed_head: str) -> list[int]:
@@ -199,35 +220,72 @@ def _select_action_required_runs(runs: list[dict[str, Any]], reviewed_head: str)
     return selected
 
 
+def _queued_item_rank(item: _QueuedMergeGroupItem) -> tuple[timedelta, bool, int, int]:
+    """Order queued merge_group items by greatest age, run before job, then lowest ID."""
+    return (item.age, item.job_id is None, -item.run_id, -(item.job_id or 0))
+
+
+def _pick_older_item(
+    current: _QueuedMergeGroupItem | None, candidate: _QueuedMergeGroupItem | None
+) -> _QueuedMergeGroupItem | None:
+    """Return whichever queued merge_group item has the higher starvation rank."""
+    if candidate is None:
+        return current
+    if current is None or _queued_item_rank(candidate) > _queued_item_rank(current):
+        return candidate
+    return current
+
+
 def _oldest_queued_merge_group(
     runs: list[dict[str, Any]], current_time: datetime
-) -> tuple[int, timedelta] | None:
-    """Return (run_id, age) of the oldest queued merge_group run from _parse_workflow_runs."""
+) -> _QueuedMergeGroupItem | None:
+    """Return the oldest queued merge_group run item from _parse_workflow_runs."""
     if current_time.tzinfo is None:
         raise Refused("reference timestamp lacks timezone")
-    oldest: tuple[timedelta, int] | None = None
+    oldest: _QueuedMergeGroupItem | None = None
     # Bounded by INVENTORY_LIMIT (at most 99 workflow runs after _parse_workflow_runs).
     for run in runs[:INVENTORY_LIMIT]:
-        run_id: int = run["id"]
         created_at = _parse_iso_time(run.get("created_at"), "workflow run timestamp")
-        age = current_time - created_at
-        if oldest is None or (age, -run_id) > (oldest[0], -oldest[1]):
-            oldest = (age, run_id)
-    if oldest is None:
-        return None
-    return oldest[1], oldest[0]
+        candidate = _QueuedMergeGroupItem(run_id=run["id"], age=current_time - created_at)
+        oldest = _pick_older_item(oldest, candidate)
+    return oldest
 
 
-def _starvation_message(oldest: tuple[int, timedelta] | None) -> str | None:
-    """Return starvation message when oldest queued merge_group run exceeds the age bound."""
-    if oldest is None:
+def _oldest_queued_merge_group_job(
+    run_id: int, jobs: list[dict[str, Any]], current_time: datetime
+) -> tuple[int, _QueuedMergeGroupItem | None]:
+    """Return (queued_job_count, oldest_queued_job) for one in-progress merge_group run."""
+    if current_time.tzinfo is None:
+        raise Refused("reference timestamp lacks timezone")
+    queued_count = 0
+    oldest: _QueuedMergeGroupItem | None = None
+    # Bounded by INVENTORY_LIMIT (at most 99 workflow jobs after _parse_workflow_jobs).
+    for job in jobs[:INVENTORY_LIMIT]:
+        if job["status"] != "queued":
+            continue
+        queued_count += 1
+        created_at = _parse_iso_time(job.get("created_at"), "workflow job timestamp")
+        candidate = _QueuedMergeGroupItem(
+            run_id=run_id,
+            age=current_time - created_at,
+            job_id=job["id"],
+        )
+        oldest = _pick_older_item(oldest, candidate)
+    return queued_count, oldest
+
+
+def _starvation_message(oldest: _QueuedMergeGroupItem | None) -> str | None:
+    """Return starvation message when oldest queued merge_group work exceeds the age bound."""
+    if oldest is None or oldest.age <= timedelta(minutes=MERGE_GROUP_STARVED_MINUTES):
         return None
-    run_id, age = oldest
-    if age <= timedelta(minutes=MERGE_GROUP_STARVED_MINUTES):
-        return None
+    target = (
+        f"run {oldest.run_id}"
+        if oldest.job_id is None
+        else f"job {oldest.job_id} (run {oldest.run_id})"
+    )
     return (
-        f"merge queue starved: oldest queued merge_group run {run_id} "
-        f"age {_format_age(age)} exceeds {MERGE_GROUP_STARVED_MINUTES}m"
+        f"merge queue starved: oldest queued merge_group {target} "
+        f"age {_format_age(oldest.age)} exceeds {MERGE_GROUP_STARVED_MINUTES}m"
     )
 
 
@@ -779,13 +837,31 @@ class Train:
         raw = self.gh_api(f"repos/{REPO}/actions/runs?{query}")
         return _parse_workflow_runs(json.loads(raw))
 
+    def _workflow_run_jobs(self, run_id: int) -> list[dict[str, Any]]:
+        """Fetch and validate one bounded page of jobs for a workflow run."""
+        raw = self.gh_api(f"repos/{REPO}/actions/runs/{run_id}/jobs?per_page={INVENTORY_LIMIT}")
+        return _parse_workflow_jobs(json.loads(raw))
+
     def _merge_group_starvation(self, current_time: datetime) -> tuple[int, str | None]:
-        """Return (queued_count, starvation_message) for queued merge_group runs."""
+        """Return (queued_count, starvation_message) for queued merge_group runs and jobs."""
         queued = self._workflow_runs(f"event=merge_group&status=queued&per_page={INVENTORY_LIMIT}")
-        return len(queued), _starvation_message(_oldest_queued_merge_group(queued, current_time))
+        oldest = _oldest_queued_merge_group(queued, current_time)
+        queued_count = len(queued)
+        in_progress = self._workflow_runs(
+            f"event=merge_group&status=in_progress&per_page={INVENTORY_LIMIT}"
+        )
+        # Bounded by INVENTORY_LIMIT (at most 99 workflow runs after _parse_workflow_runs).
+        for run in in_progress[:INVENTORY_LIMIT]:
+            jobs = self._workflow_run_jobs(run["id"])
+            job_queued_count, oldest_job = _oldest_queued_merge_group_job(
+                run["id"], jobs, current_time
+            )
+            queued_count += job_queued_count
+            oldest = _pick_older_item(oldest, oldest_job)
+        return queued_count, _starvation_message(oldest)
 
     def _require_unstarved_merge_queue(self, current_time: datetime) -> int:
-        """Raise Refused when any queued merge_group run exceeds MERGE_GROUP_STARVED_MINUTES."""
+        """Raise Refused when any queued merge_group work exceeds MERGE_GROUP_STARVED_MINUTES."""
         queued_count, starvation = self._merge_group_starvation(current_time)
         if starvation is not None:
             raise Refused(starvation)
@@ -799,6 +875,12 @@ class Train:
         for run_id in run_ids[:INVENTORY_LIMIT]:
             try:
                 self.gh_api(f"repos/{REPO}/actions/runs/{run_id}/approve", method="POST")
+            except CommandTimedOut as exc:
+                failed += 1
+                print(
+                    f"merge-train: run {run_id} approve timed out (state unknown): {exc}",
+                    file=sys.stderr,
+                )
             except Refused as exc:
                 failed += 1
                 print(f"merge-train: run {run_id} approve failed: {exc}", file=sys.stderr)
