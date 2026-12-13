@@ -36,7 +36,11 @@ and [ADR-0913](../docs/adr/0913-changelog-renderer-splice-contract.md).
    filename is sorted lexicographically inside the section, so a task-id
    prefix (e.g. `T7-39-changelog-fragments.md`) gives implicit ordering.
 3. Write a Markdown bullet (or a small block of bullets) — same shape as
-   what you would have pasted into `CHANGELOG.md`.
+   what you would have pasted into `CHANGELOG.md`. A new fragment must also
+   carry at least one relative Markdown link to the tracked file, workflow,
+   test or ADR it describes, so the rendered entry has evidence behind it.
+   `scripts/ci/check-changelog-fragment-links.py` checks fragments added by a
+   pull request; existing fragments are grandfathered.
 4. Do not edit `CHANGELOG.md`: a pull request carries the fragment only
    (`scripts/ci/deliverables-check.sh` refuses one that edits it). The
    render is written when pull requests land (`make docs-render`; the
