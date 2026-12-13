@@ -48,11 +48,22 @@ CHART_TEMPLATES = REPO_ROOT / "deploy" / "helm" / "vmafx" / "templates"
 NODE_BUILD_STEP = "Build vmafx-node image (cpu variant, e2e tag)"
 SERVER_BUILD_STEP = "Build vmafx-server image (cpu variant, e2e tag)"
 IMAGE_NAMES = (
-    "ghcr.io/vmafx/vmafx-operator:e2e-test",
-    "ghcr.io/vmafx/vmafx-node:e2e-test",
-    "ghcr.io/vmafx/vmafx-server:e2e-test",
-    "ghcr.io/vmafx/vmafx-controller:e2e-test",
-    "ghcr.io/vmafx/vmafx-e2e-driver:e2e-test",
+    "ghcr.io/vidiko/vmafx-operator:e2e-test",
+    "ghcr.io/vidiko/vmafx-node:e2e-test",
+    "ghcr.io/vidiko/vmafx-server:e2e-test",
+    "ghcr.io/vidiko/vmafx-controller:e2e-test",
+    "ghcr.io/vidiko/vmafx-e2e-driver:e2e-test",
+)
+# The chart's default repositories name the published release images; the
+# cases point the chart at the loaded images by repository.
+IMAGE_REPOSITORIES = frozenset(name.rsplit(":", 1)[0] for name in IMAGE_NAMES)
+# The workflow step that builds each loaded image, in IMAGE_NAMES order.
+BUILD_STEP_IMAGES = (
+    ("Build vmafx-operator image (e2e tag)", IMAGE_NAMES[0]),
+    (NODE_BUILD_STEP, IMAGE_NAMES[1]),
+    (SERVER_BUILD_STEP, IMAGE_NAMES[2]),
+    ("Build vmafx-controller image (e2e tag)", IMAGE_NAMES[3]),
+    ("Build failover driver image (e2e tag)", IMAGE_NAMES[4]),
 )
 
 
@@ -463,6 +474,39 @@ class E2ERuntimeContractTest(unittest.TestCase):
         self.assertIn("isinstance(score, bool)", score_script)
         self.assertIn("isinstance(feature_vmaf, bool)", score_script)
 
+    def test_chart_cases_install_the_loaded_image_repositories(self) -> None:
+        install = INSTALL_STEP.read_text(encoding="utf-8")
+        values = (HA_DIR / "values.yaml").read_text(encoding="utf-8")
+
+        self.assertIn("--set image.repository=ghcr.io/vidiko/vmafx-server\n", install)
+        self.assertIn("--set operator.image.repository=ghcr.io/vidiko/vmafx-operator\n", install)
+        self.assertRegex(values, r"(?m)^image:\n  repository: ghcr\.io/vidiko/vmafx-server$")
+        self.assertRegex(values, r"(?m)^    repository: ghcr\.io/vidiko/vmafx-controller$")
+        self.assertRegex(values, r"(?m)^    repository: ghcr\.io/vidiko/vmafx-node$")
+        # A repository the workflow does not build and load is missing from
+        # the kind node: the Pod either fails (pullPolicy Never) or pulls a
+        # published image instead of the tested one.
+        named = re.findall(r"(?m)image\.repository=(\S+)$", install)
+        named += re.findall(r"(?m)^\s+repository:\s+(\S+)$", values)
+        self.assertEqual(len(named), 5)
+        for repository in named:
+            with self.subTest(repository=repository):
+                self.assertIn(repository, IMAGE_REPOSITORIES)
+
+    def test_build_steps_tag_the_loaded_image_names(self) -> None:
+        # The load step names each image; a build step tagging another
+        # repository leaves that name unbuilt on the runner.
+        for step_name, image in BUILD_STEP_IMAGES:
+            with self.subTest(step=step_name):
+                step = _workflow_step(self.workflow, step_name)
+                tags = re.findall(r"(?m)^\s+tags:\s+(.+?)\s*$", step)
+                self.assertEqual(len(tags), 1)
+                names = [name.strip() for name in tags[0].split(",")]
+                self.assertIn(image, names)
+                repository = image.rsplit(":", 1)[0]
+                for name in names:
+                    self.assertEqual(name.rsplit(":", 1)[0], repository)
+
     def test_failover_images_are_built_from_their_dockerfiles(self) -> None:
         controller = _workflow_step(self.workflow, "Build vmafx-controller image (e2e tag)")
         driver = _workflow_step(self.workflow, "Build failover driver image (e2e tag)")
@@ -511,7 +555,8 @@ class E2ERuntimeContractTest(unittest.TestCase):
         )
         self.assertRegex(manifest, r"(?m)^          port: 8080$")
         self.assertRegex(manifest, r"(?m)^      backoffLimit: 0$")
-        self.assertIn("image: ghcr.io/vmafx/vmafx-e2e-driver:e2e-test", manifest)
+        images = re.findall(r"(?m)^\s+image:\s+(\S+)\s*$", manifest)
+        self.assertEqual(images, [IMAGE_NAMES[4]])
         self.assertIn("imagePullPolicy: Never", manifest)
 
     def test_database_operator_is_pinned_and_checked(self) -> None:

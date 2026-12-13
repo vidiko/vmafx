@@ -220,11 +220,11 @@ kubectl --kubeconfig "${KUBECONFIG_PATH}" wait --for=condition=Established \
 # Pre-load VMAFx images into kind node (avoids pull-backoff in air-gapped CI)
 # ---------------------------------------------------------------------------
 VMAFX_IMAGES=(
-  "ghcr.io/vmafx/vmafx-operator:e2e-test"
-  "ghcr.io/vmafx/vmafx-node:e2e-test"
-  "ghcr.io/vmafx/vmafx-server:e2e-test"
-  "ghcr.io/vmafx/vmafx-controller:e2e-test"
-  "ghcr.io/vmafx/vmafx-e2e-driver:e2e-test"
+  "ghcr.io/vidiko/vmafx-operator:e2e-test"
+  "ghcr.io/vidiko/vmafx-node:e2e-test"
+  "ghcr.io/vidiko/vmafx-server:e2e-test"
+  "ghcr.io/vidiko/vmafx-controller:e2e-test"
+  "ghcr.io/vidiko/vmafx-e2e-driver:e2e-test"
 )
 for img in "${VMAFX_IMAGES[@]}"; do
   if docker image inspect "${img}" >/dev/null 2>&1; then

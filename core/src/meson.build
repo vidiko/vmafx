@@ -3263,6 +3263,20 @@ vmaf_msvc_static_names = cc.get_argument_syntax() == 'msvc' \
 vmaf_static_name_kwargs = vmaf_msvc_static_names ? \
     {'name_prefix' : '', 'name_suffix' : 'lib'} : {}
 
+libvmafx_deps = [
+  thread_lib,
+  math_lib,
+  dl_dependency,
+  stdatomic_dependency,
+  pthread_dependency,
+  cuda_dependency,
+  sycl_dependency,
+  dnn_deps,
+  hip_deps,
+  metal_deps,
+  rust_core_dep,
+  zimg_dependency,
+]
 libvmafx = library(
     'vmafx',
     [libvmafx_sources, rev_target, vmafx_build_commit_h, json_model_c_sources, dnn_sources,
@@ -3272,20 +3286,7 @@ libvmafx = library(
     cpp_args : vmaf_cppflags_common + dnn_defines,
     link_args : vmaf_link_args,
     link_depends : vmafx_link_depends,
-    dependencies : [
-      thread_lib,
-      math_lib,
-      dl_dependency,
-      stdatomic_dependency,
-      pthread_dependency,
-      cuda_dependency,
-      sycl_dependency,
-      dnn_deps,
-      hip_deps,
-      metal_deps,
-      rust_core_dep,
-      zimg_dependency,
-    ],
+    dependencies : libvmafx_deps,
     objects : [
         platform_specific_cpu_objects,
         libvmaf_feature_static_lib.extract_all_objects(recursive: true),
@@ -3376,9 +3377,32 @@ libvmaf = vmaf_default_library == 'static' ? libvmaf_static_lib : libvmaf_shared
 # which carries libvmafx.a.
 libvmaf_public_libs = vmaf_default_library == 'static' ? [libvmaf_static_lib] \
     : [libvmaf_shared_lib, libvmafx_shared_lib]
+# Issue #3777: a shared-only build has no libvmafx.a, but white-box tests and
+# fuzz harnesses call engine-internal symbols the shared libraries hide. Build
+# uninstalled static archives from the same objects. They are only built when a
+# target links vmaf_test_link: a shared build that includes the default test
+# targets builds the compat archive once, while a build with tests disabled
+# does not build it.
+libvmafx_test_static = disabler()
+libvmaf_test_static = disabler()
+if vmaf_default_library == 'shared'
+    libvmafx_test_static = static_library('vmafx_test',
+        objects : libvmafx.extract_all_objects(recursive : true),
+        dependencies : libvmafx_deps,
+        build_by_default : false,
+        install : false,
+    )
+    libvmaf_test_static = static_library('vmaf_test',
+        libvmaf_compat_sources,
+        kwargs : libvmaf_compat_kwargs + vmaf_static_name_kwargs,
+        link_with : libvmafx_test_static,
+        build_by_default : false,
+        install : false,
+    )
+endif
 # What a white-box test links: the static libraries when built (libvmafx.a
-# exports the engine's internal symbols), else the shared ones.
-vmaf_test_link = vmaf_default_library == 'shared' ? [libvmaf_shared_lib, libvmafx_shared_lib] \
+# exports the engine's internal symbols), else the internal archives above.
+vmaf_test_link = vmaf_default_library == 'shared' ? [libvmaf_test_static] \
     : [libvmaf_static_lib]
 
 # ADR-1360: fail the build, not the first cold start, when AOT goes inert.

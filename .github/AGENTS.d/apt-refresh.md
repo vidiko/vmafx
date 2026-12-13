@@ -20,7 +20,7 @@ bash scripts/ci/apt-install-cached.sh refresh
 Direct `sudo apt-get ... update` in `.github/workflows/*.yml` or
 `.github/actions/*/action.yml` fails `AptUpdateFailClosedContract`. Container
 commands without `sudo` (such as `docker run ... apt-get --error-on=any -o
-Acquire::Retries=3 update`) remain governed by general refresh rules.
+Acquire::Retries=30 update`) remain governed by general refresh rules.
 
 Full checker rules:
 [apt-update-fail-closed](../../scripts/ci/AGENTS.d/apt-update-fail-closed.md)

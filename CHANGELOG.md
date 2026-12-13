@@ -508,6 +508,12 @@ Contributed by luoye-cpu.
   with no entry, and an entry path that is gone. See ADR-2485.
 
 
+- **DCO sign-off check when committing.** The `dco-sign-off-commit-msg` hook
+  checks the pending commit message and identities before Git creates a commit,
+  catching missing or mismatched sign-offs and prohibited attribution locally.
+  See `docs/development/dco.md`.
+
+
 - **DCO sign-off check before every push.** The `dco-sign-off` pre-push hook
   runs `scripts/ci/check-dco.py --merge-base origin/master` on the commits a push
   adds, so a commit that never passed the local commit-msg hook, such as a
@@ -877,6 +883,13 @@ Contributed by luoye-cpu.
   ([Wrap your own planes](docs/api/pictures.md#wrap-your-own-planes-vmaf_picture_wrap)).
 
 
+- **Planted-case check helper** (`scripts/dev/plant_check.py`): runs the clean, plant and
+  restore builds of a planted-defect check on a git work tree, restores with `git apply -R`,
+  and fails when a restored object differs from the clean build or a planted object never
+  changed, so a stale object can no longer pass for a broken fix
+  ([guide](docs/development/plant-check.md)).
+
+
 - **The golden job pins all eight HDR models on real PQ with motion.** The new
   prerelease `fixtures-pq-sollevante-v1` holds an 8-frame 1080p clip derived from
   *Sol Levante* (Netflix Open Content, CC BY 4.0).
@@ -1045,6 +1058,14 @@ Contributed by luoye-cpu.
   naming the first difference (exit 0 match, 1 difference, 2 cannot check);
   `vmafx_report_open()`, `vmafx_report_field()` and `vmafx_report_verify()`
   do the same for API users. Documented in `docs/usage/provenance.md`.
+
+
+- **Semgrep rule vmaf-py-cleanup-process-control-oserror.** Adds a Semgrep rule
+  that refuses unguarded process-control calls (`terminate`, `kill`,
+  `send_signal`, `os.kill`, `os.killpg`) inside `except` handlers and `finally`
+  blocks in `safe_subprocess.py` and its vendored `rc1-tester` copy. Requiring
+  cleanup paths to catch or suppress `OSError` prevents a cleanup failure from
+  replacing the exception being handled.
 
 
 - **Semgrep rule vmaf-no-count-store-before-bound-check.** Adds a Semgrep rule to detect
@@ -1414,6 +1435,25 @@ Contributed by luoye-cpu.
   `docs/development/api-generation.md` now names the import layout table,
   the FFmpeg and GStreamer format headers, `docs/usage/pixel-formats.md` and
   the Q30 RGB coefficient table that `scripts/codegen/vmafx-api.py` writes.
+
+
+- CI refreshes list APT sources and name a missing Ubuntu package index after
+  one retry. Ubuntu dev-image installs retry failed fetches up to 30 times.
+
+
+- **APT fetches retry for about 13 minutes instead of 7 seconds.** Every
+  index refresh, and every install that already carried a retry option, now
+  passes `-o Acquire::Retries=30`, so a mirror answering 503 no longer fails
+  a dev image build within seconds (the merge queue stalled on such failures
+  on 2026-12-09). `APT_ACQUIRE_RETRIES` in
+  [`test_fail_closed_ci.py`](scripts/ci/test_fail_closed_ci.py) pins the
+  value, and the refresh contract refuses any other count.
+  [`test_apt_retry_window.py`](scripts/ci/tests/test_apt_retry_window.py)
+  runs apt against a loopback mirror that answers 503: 30 failures still
+  refresh, 31 fail and name the file (ADR-3660).
+  Affected workflow steps get 14 extra minutes each, with matching job budget
+  increases and a 19-minute step floor enforced by the
+  [job timeout budget checker](scripts/ci/check_job_timeout_budget.py).
 
 
 - **New Bandit findings in changed Python files now fail at pre-commit and pre-push, before Codacy sees them.**
@@ -1806,6 +1846,9 @@ Contributed by luoye-cpu.
   when a script exits nonzero without a declared failure.
 
 
+- **Go binding (breaking)**: `pkg/vmafx` returns the ABI version it was generated from with `BindingABIVersion() (major, minor, patch uint32)` instead of the constants `ABIVersionMajor`, `ABIVersionMinor` and `ABIVersionPatch`, so an ABI version bump no longer counts as a Go API break in the API compatibility gate. Replace the constants with the three results of `BindingABIVersion()`; `ABIVersion()` still returns the ABI version of the loaded library. See [Language bindings](docs/api/vmafx/bindings.md#checking-the-abi-version).
+
+
 - **The route for Go saliency inference is decided.** [ADR-2377](docs/adr/2377-go-saliency-through-mobilesal-binding.md)
   records that `vmafx-tune` runs the saliency model through the core's MobileSal extractor and the
   generated Go binding, with no second ONNX Runtime integration. No code changes yet; RC5 implements
@@ -1953,6 +1996,13 @@ Contributed by luoye-cpu.
 - **The Windows icx-cl and icpx builds no longer print an override warning on every compile.** The strict floating-point line of `intel-llvm-cl` is `/fp:precise /clang:-fno-fast-math /clang:-fcomplex-arithmetic=full /clang:-ffp-contract=off` instead of `/fp:precise /Qfma-`, and the SYCL compiles and device link of the MSVC build take the `-fno-fast-math -fcomplex-arithmetic=full` reset the Linux icpx already has. Same arithmetic: equal compiler front-end arguments apart from the complex-arithmetic token, equal predefined macros, byte-identical objects and device bitcode ([Research-2170](docs/research/2170-windows-strict-fp-spelling-2026-10-07.md), [ADR-2170](docs/adr/2170-warnings-are-errors-per-leg.md)).
 
 
+- **LLVM tests pin refresh aborts and fallback only on archive package errors.**
+  Fallback covers a missing package or failed archive install.
+  `test_refresh_check_rejects_a_fallback_on_refresh_failure` and
+  `test_fallback_check_rejects_unguarded_archive_steps` reject planted mutants.
+  The hosted runner note now points to `scripts/ci/install-llvm.sh`.
+
+
 - **Fix lane briefs now name the changelog directive hook.** `.config/lane-brief.yaml` makes the lane launcher refuse a `task: fix` brief that does not name `changelog-fragment-no-lint-directive`, the pre-commit hook that refuses a `markdownlint` directive in a `changelog.d/` fragment. `scripts/ci/tests/test_lane_brief_config.py` pins the clause and replays planted briefs against the launcher's reader; see [Lane brief requirements](docs/development/agent-reference.md).
 
 
@@ -1962,11 +2012,26 @@ Contributed by luoye-cpu.
 - **Fix lane briefs now carry a `markdownlint-cli2` check line.** `.config/lane-brief.yaml` makes the lane launcher refuse a `task: fix` brief that lacks `*.md change: markdownlint-cli2`, so every fix brief either names the touched Markdown files linted by the pre-commit hook or records that none apply. `scripts/ci/tests/test_lane_brief_config.py` pins the clause and replays planted briefs against the launcher's reader; see [Lane brief requirements](docs/development/agent-reference.md).
 
 
+- The local Git hooks guide now says to run `lefthook install` once after
+  pulling a change to `lefthook.yml` and names every Git hook stage that
+  Lefthook manages. A hooks test fails when `lefthook.yml` declares a Git hook
+  stage that the guide's upgrade paragraph does not name, so a new stage
+  cannot land without the guide naming it.
+
+
 - **`M_PI` and `M_E` come from `<math.h>` on every platform (Netflix/vmaf
   `4e150067b`).** The build defines `_USE_MATH_DEFINES` on Windows (MSVC,
   clang-cl, icx-cl and MinGW-w64), and the local copies of the constants
   (fourteen in the feature sources, the SYCL twins included, and four in
   tests) are gone. Scores are unchanged: the copies held the same double.
+
+
+- **The merge queue builds up to two queued pull requests at once.** A third
+  waits for a build slot. With five simultaneous builds, the jobs for one
+  queued pull request waited a median of 60 minutes for a runner. Up to five
+  pull requests can still merge together after checks pass. See the
+  [repository security policy](.github/repository-security-policy.json) and
+  [ADR-3660](docs/adr/3660-apt-retry-window-and-queue-bound.md).
 
 
 - **GitHub merge-queue `merge_group` support for `Required Checks Aggregator` ([ADR-3556](docs/adr/3556-merge-queue-merge-group.md)).** `required-aggregator.yml` and every workflow that produces a required check owed outside `pull_request` now trigger on `merge_group` (`types: [checks_requested]`, `branches: [master]`) under the `full` CI tier and full impact plan. On `merge_group`, the aggregator exempts `pullRequestOnly` contexts and both OpenSSF Scorecard gates (`Scorecard PR Gate` ran on the pull request; `Scorecard Master Gate` runs on the `master` push after the merge), while publish, Pages, and registry-push steps remain restricted to their existing events.
@@ -2469,6 +2534,14 @@ Contributed by luoye-cpu.
   refuses. Updates stay below Python 3.15 during the 1.0.0 freeze (ADR-3312).
 
 
+- Reviewed Renovate updates now carry `hold`. The catch-all rule omits the label
+  so automerged updates can land. Regression tests detect missing reviewed rules,
+  missing or misplaced holds, holds that can reach automerged updates,
+  unsupported selectors on review or automerge rules, and `overrideDatasource`,
+  `overrideDepName`, or `overridePackageName` overrides on any package rule.
+  The merge train guard now refuses pull requests that carry `hold`.
+
+
 - The backend receipt of the JSON report (`backend_used`, `feature_backends`)
   is written by the library's report writer instead of being spliced into the
   file by the `vmaf` CLI, so reports written through the API carry it too;
@@ -2537,6 +2610,14 @@ Contributed by luoye-cpu.
 
 
 - **Float-identity semgrep rule narrowed.** The `vmaf-test-float-identity-via-float-bits` Semgrep rule restricts the NaN idiom to call-free operands, exempts hexadecimal and suffixed integer literals, permits all standard integer casts, and guards macro and constant exemptions via a test-time declaration scanner.
+
+
+- **One Git diagnostic formatter for the ADR gates.** `check-adr-status-drift.py`
+  and `check-source-adr-citations.py` now import `git_diagnostic` from
+  `scripts/lib/git_diagnostic.py` instead of each keeping its own copy, so the
+  2,000-character excerpt limit, invalid-UTF-8 handling and whitespace folding
+  have one implementation and one boundary test. A contract test fails when
+  either gate defines the formatter or its limit again.
 
 
 - The deliverables gate (`scripts/ci/deliverables-check.sh`) and the pull
@@ -2942,6 +3023,34 @@ Contributed by luoye-cpu.
 - **Go security scan:** the node's eBPF binding no longer trips gosec G101 (hard-coded credentials): its bpf2go identifier is `rcloneTracker`, whose generated constant names hold no credential word, and `make lint-go` also scans generated Go files with `.gosec.json` (issue 3630).
 
 
+- **Tooling:** the pre-push affected-tests
+  [runner](https://github.com/vidiko/vmafx/blob/master/scripts/ci/run_affected_suites.py)
+  now reports each failed test's assertion or setup-error message and a bounded
+  tail of its traceback, instead of only the test name, so a failure that does
+  not reproduce still leaves evidence in the log (issue 3755;
+  [tests](https://github.com/vidiko/vmafx/blob/master/scripts/ci/tests/test_run_affected_suites.py)).
+
+
+- **Release changelog archives:** rewrite relative Markdown link targets when
+  archiving oversized release notes (#3772).
+  `rollover-changelog-fragments.sh` now calls
+  [archive_links.py](scripts/release/archive_links.py) after computing
+  `rendered_sha256` so root-relative and `../` links resolve from
+  `docs/changelog-archive/` while inline cuts and receipts stay unchanged, and
+  the existing [1.0.0-rc.1](docs/changelog-archive/1.0.0-rc.1.md) and
+  [1.0.0-rc.3](docs/changelog-archive/1.0.0-rc.3.md) archives are rewritten to
+  match ([release guide](docs/development/release.md)).
+  Running `archive_links.py` from the command line refuses a file that already
+  carries the archive header so archive-relative targets are not rewritten a
+  second time.
+
+
+- **build:** `-Ddefault_library=shared` now links white-box tests and fuzz harnesses against uninstalled `vmafx_test`/`vmaf_test` static archives, so `fuzz_json_model` and the DNN session/ORT tests keep their engine-internal symbols instead of failing at link time; the `Shared-only white-box link` CI job runs on pull requests, configures the shared-only build, and links the affected targets (#3777). See [core/src/meson.build](https://github.com/vidiko/vmafx/blob/master/core/src/meson.build) and [.github/workflows/libvmaf-build-matrix.yml](https://github.com/vidiko/vmafx/blob/master/.github/workflows/libvmaf-build-matrix.yml).
+
+
+- **Align the `packaging` pin across the build locks and check co-installed locks.** The release wheels dry run installs `requirements/locks/package-build.txt` and `requirements/locks/twine.txt` in one `pip install`; after a dependency update the two pinned `packaging` 26.3 and 26.4, so pip stopped with `ResolutionImpossible`. Every lock now pins `packaging` 26.4, and `scripts/ci/check_python_dependency_locks.py check` refuses a pip command whose hash locks pin a shared package to different versions.
+
+
 - **ADR allocator scans open pull request heads to avoid fork PR collisions.**
   In claim mode, `scripts/adr/next-free.sh` queries `gh` for open pull request
   head commit SHAs and scans their `docs/adr` trees alongside origin branches.
@@ -2969,6 +3078,24 @@ Contributed by luoye-cpu.
 
 
 - CI: ADR Collision Guard fetches without `--depth` so tip grafts do not break `--is-ancestor` descendant checks.
+
+
+- **CI:** `ADR Collision Guard` no longer fails a pull request on an ADR file
+  that another open pull request carries unchanged (same path, mode and
+  content), or on the ADR files of an open pull request whose branch was merged
+  into it, as long as it still holds them as files. A directory put in place of
+  such a file counts as a removal. An ADR file of a merged-in pull request
+  that the checked one removed still fails when the checked one adds
+  another ADR file with that number, because a squash landing of the merged-in
+  pull request would keep it next to the replacement. Two ADR files in one pull
+  request with the same number now fail. Against an open pull request that is
+  neither stacked on the checked one nor merged into it, another ADR with the
+  same number, or the same file name with other content or another mode, still
+  fails; a pull request from a fork never counts as stacked through its branch
+  name. Only top-level `docs/adr/NNNN-*.md` files count as ADR files in both
+  phases, also when the name holds a space
+  ([adr-workflow](docs/development/adr-workflow.md#what-the-ci-gate-counts-as-a-collision),
+  [ADR-3648](docs/adr/3648-adr-guard-merged-and-carried.md)).
 
 
 - ADR workflow guide: step 4 no longer tells contributors to append to the
@@ -3193,6 +3320,15 @@ Contributed by luoye-cpu.
   `cpp/world-writable-file-creation` (1500) and `cpp/unused-static-variable` (1499): `test_read_pictures_convert` creates its model file owner-only and defines the 16-bit target only where zimg uses it.
 
 
+- **Hooks:** the `commit-msg` stage runs only `conventional-pre-commit` and the four checks that read the message file (`check-merge-conflict`, `mixed-line-ending`, `detect-private-key`, `check-old-org-refs`). The project default now limits hooks with no configured or manifest stages to `pre-commit`, `pre-push` and `manual` ([`.pre-commit-config.yaml`](.pre-commit-config.yaml), [`scripts/githooks/tests/test_commit_msg_stage.py`](scripts/githooks/tests/test_commit_msg_stage.py)). The ADR drift check refuses every shallow clone before reading any commits and explains Git failures ([`scripts/ci/check-adr-status-drift.py`](scripts/ci/check-adr-status-drift.py), [`scripts/ci/tests/test_check_adr_status_drift.py`](scripts/ci/tests/test_check_adr_status_drift.py)). The ADR citation check fails on an absent retirement commit after looking it up again once it has read whether the clone is shallow, names its ADR and full SHA, and advises `git fetch --unshallow` only when the clone is shallow. Git refuses `--unshallow` in a complete repository. The citation check reports lookup failures with Git's diagnostic when available. The source ADR citation check requires UTF-8 names for all tracked paths and reports the escaped filename bytes when it rejects a name. It also rejects a name whose bytes change when spelled in the filesystem encoding. It also rejects a name that Windows would read as a different path: a backslash, a drive prefix, a colon, a trailing dot or space, or a reserved device name such as `NUL`. It also rejects two names that differ only in ASCII letter case, such as `A.c` and `a.c`, and two names that the checkout stores as one file, as a case-insensitive Windows or macOS checkout can, because it would count that file's citations twice; the error names both ([`scripts/ci/check-source-adr-citations.py`](scripts/ci/check-source-adr-citations.py), [`scripts/ci/tests/test_check_source_adr_citations.py`](scripts/ci/tests/test_check_source_adr_citations.py)). A capture that exceeds its bound now closes the child’s pipes ([`scripts/lib/safe_subprocess.py`](scripts/lib/safe_subprocess.py), [`scripts/lib/test_safe_subprocess.py`](scripts/lib/test_safe_subprocess.py)). The shared runner handles asyncio timeouts on Python 3.10, waits for stdin closure within the deadline, finishes process-group cleanup after repeated cancellation, and ends the process group when cancellation arrives after a clean child exit. On Windows the child now starts inside its own job object, so timeout, output overflow and cancellation also end descendants that outlive the direct child.
+
+
+- **Windows job containment cleanup.** Failed Windows job containment in
+  `safe_subprocess.py` and its vendored `rc1-tester` copy now suppresses
+  `OSError` rather than only `ProcessLookupError` when killing the suspended
+  child, so a kill `OSError` no longer loses the original containment error.
+
+
 - **The controller no longer writes its job queue into the working directory.**
   With `VMAFX_DB_PATH` unset, `vmafx-controller` opened `vmafx-controller.db`
   relative to the directory it started in, which is how three queue files ended
@@ -3235,6 +3371,13 @@ Contributed by luoye-cpu.
 
 
 - **DCO checks refuse bot-authored commits outside the bot's own branch before squash landing.** PR and pre-push checks now catch review-bot authors even with a valid human sign-off, explain the landed co-author failure, and suggest re-authoring or dropping the commit. Dependency-bot branches (`BOT_LOGINS`) remain supported in PR and pre-push checks. Render branches of `vmafx-release-bot[bot]` remain supported in PR checks, where the forge reports the bot as the opener; pre-push checks refuse their commits, because that bot is outside `BOT_LOGINS` (ADR-3544).
+
+
+- **The DCO pre-push hook no longer refuses a release-bot lock refresh that is
+  already on the pull request branch.** Only that refresh shape is exempted,
+  and only once the commit is already pushed to the remote branch (ADR-3658).
+  Review-bot commits pulled from a branch and unsigned outgoing commits stay
+  refused.
 
 
 - CI: the `Dev Container Build work` job runs on `ubuntu-26.04` again. A new
@@ -3288,6 +3431,12 @@ Contributed by luoye-cpu.
   Python and Rust package `Documentation` links and the README now use
   `https://vmafx.dev/`. Links to `https://vmafx.github.io/vmafx/...` keep
   working: GitHub Pages redirects each path to the same path on `vmafx.dev`.
+
+
+- **Draft claim check:** `scripts/ci/draft_claims.py` no longer reads digits joined to an
+  identifier by an underscore in a draft (such as `cos_1deg_sq` or `sm_75`) as numeric
+  claims; evidence files still split at underscores, so a file name such as
+  `src01_hrc00_576x324.yuv` still supplies `576x324`.
 
 
 - **Copyright headers drop vendor tool notices and the provenance gate enforces ADR-0861.**
@@ -3529,6 +3678,13 @@ Contributed by luoye-cpu.
   the index pollution and the test failed on the framework update.
 
 
+- Tests: the installer signal-cleanup test failed when a hook or launcher
+  started it with SIGINT ignored, because the child shell inherited the
+  ignored signal and could not trap it. The test now gives its child shell
+  the default SIGINT handling for the run and restores the inherited setting
+  afterwards.
+
+
 - **Integer ADM sizes detail sub-band working buffers for the low-resolution scale.**
   `init_buffers()` in `integer_adm.c` previously allocated full scale-0 buffers (`buf_sz_one`)
   for all 18 scale 1..3 integer detail bands. Sizing them with `buf_sz_s1` based on
@@ -3554,6 +3710,20 @@ Contributed by luoye-cpu.
   slope of exactly zero. NumPy's `Polynomial.convert()` trims a trailing zero
   coefficient, so such a line came back as one coefficient; it is now padded back to
   intercept and slope.
+
+
+- **Hooks:** a direct `lefthook run commit-msg --no-tty FILE` (no Git hook
+  shim, as a landing tool's commit message judge runs it in a fresh clone) no
+  longer stops with `commit-msg needs the message file`. On Linux,
+  `scripts/git-hooks/framework-hooks.sh` reads FILE from the lefthook process
+  that started it (`/proc/<pid>/cmdline`, NUL-separated data, never shell
+  source), accepts only the known `lefthook run` flags and exactly one file,
+  resolves a relative file against lefthook's working directory and refuses a
+  symlink. The same path keeps a shim installed before `rc:` working on Linux;
+  on macOS and Windows a direct run still stops with the error. CI installs the
+  lefthook release named by `LEFTHOOK_VERSION` in `build-config.env` (tracked
+  by Renovate) in the Windows lefthook job and in Tooling Tests, whose new
+  regression tests run the real lefthook.
 
 
 - **Hooks:** run the Conventional Commits `commit-msg` stage from
@@ -3643,6 +3813,13 @@ Contributed by luoye-cpu.
 
 
 - Build: the Windows MinGW-w64 (UCRT64) build links again with link-time optimisation. `VMAFX_EXPORT` no longer expands to an ELF visibility attribute under MinGW GCC, which ignores it and warned at every LTO use; it is empty there, as `VMAF_EXPORT` already was. Exported symbols are unchanged.
+
+
+- Fix `mkdirp()` on Windows when the process runs on a different drive than
+  the target path. The old walk tried to create the drive root and received
+  `EACCES`. The walk now skips the bare drive designator (#3724,
+  [`mkdirp.cpp`](core/src/feature/mkdirp.cpp),
+  [`test_mkdirp.c`](core/test/test_mkdirp.c)).
 
 
 - **Build:** the Windows ARM64 MSVC build links again on MSVC 19.52. `core/src/model.c` declared the built-in models' `src_*_json_len` lengths as `int`, while `xxd -i` defines them as `unsigned int`; MSVC 19.52 reports that mismatch under `/LTCG` as warning C4744, and `/WX` made it fatal for `vmaf.exe`, `vmafx.exe` and four other binaries. The declarations now use `unsigned int`.
@@ -3742,6 +3919,57 @@ Contributed by luoye-cpu.
   `float_psnr` and `ciede` twins up to 15 bits, the `psnr_hvs` twins up to 11
   bits. Before, twins outside the five `picture_copy()` families were accepted
   unmeasured, and the `float_moment` twins returned unscaled moments there.
+
+
+- Renew the dated old organisation reference exceptions through 2026-12-22.
+  They expired on 2026-12-11, so the reference check failed on every pull
+  request while none of their triggers had moved: the vidiko images are not
+  published, the next ffmpeg-patches series is not yet signed under the vidiko
+  identity, and Praetor still renders the old names
+  ([ADR-3642](docs/adr/3642-old-org-exception-renewal.md); checker
+  [`check-old-org-refs.py`](scripts/ci/check-old-org-refs.py), tests
+  [`test_check_old_org_refs.py`](scripts/ci/tests/test_check_old_org_refs.py)).
+
+
+- Renew the dated old organisation reference exceptions through 2026-12-11, so
+  the reference check passes again while the image move to vidiko is pending
+  ([ADR-3642](docs/adr/3642-old-org-exception-renewal.md); checker
+  [`check-old-org-refs.py`](scripts/ci/check-old-org-refs.py), tests
+  [`test_check_old_org_refs.py`](scripts/ci/tests/test_check_old_org_refs.py)).
+
+
+- **CI:** the agent instruction files (`AGENTS.md` and the seven files
+  `praetorctl compile-context` renders from it) no longer name the former
+  organisation's repository, so the old-organisation check drops them from
+  its dated inline-marker exception: an old-organisation reference in any
+  of them is a finding even with the marker on its line, before the
+  exception window ends on 2026-12-11 (checker
+  [`check-old-org-refs.py`](scripts/ci/check-old-org-refs.py), tests
+  [`test_check_old_org_refs.py`](scripts/ci/tests/test_check_old_org_refs.py)).
+
+
+- **CI:** the Kubernetes end-to-end harness builds, loads and installs its
+  `e2e-test` images under the `ghcr.io/vidiko/` names instead of the former
+  organisation's. Both kuttl cases set the chart's image repositories to
+  those local tags, and the runtime contract test checks that every
+  repository they set is one the workflow builds and loads. The
+  old-organisation check drops the six harness files from its image
+  exception; the chart defaults stay in it until the release images are
+  published under `vidiko`.
+
+
+- **CI:** the issue-reference provenance checker
+  ([`check-issue-reference-provenance.py`](scripts/ci/check-issue-reference-provenance.py))
+  and its tests
+  ([`test_issue_reference_provenance.py`](scripts/ci/tests/test_issue_reference_provenance.py))
+  no longer spell the former organisation's repository path: the two
+  contracts for the `docs/state.md` cross-reference entry anchor on the
+  entry's title without the repository name, and the tests build the
+  former-organisation forms from a split constant. The old-organisation
+  check drops the checker, its tests and `docs/state.md` from its dated
+  inline-marker exception (`MARKER_RULE` in
+  [`check-old-org-refs.py`](scripts/ci/check-old-org-refs.py)) before
+  that window ends on 2026-12-11.
 
 
 - Correct fork links after the organisation moves and reject obsolete GitHub organisation references with a documented pre-commit check.
@@ -3883,6 +4111,12 @@ Contributed by luoye-cpu.
   `d141862c430b`, whose API gate builds go-apidiff in a pinned build module with x/tools v0.51.0.
 
 
+- Tests: under load, the PR-body input test reported a slow ffmpeg surface
+  check as hung. Each gate now has 120 seconds to finish before the test
+  reports a hang (`hang_bound_s` in
+  [`test-pr-body-input-selection.sh`](https://github.com/vidiko/vmafx/blob/master/scripts/ci/tests/test-pr-body-input-selection.sh)).
+
+
 - Local Git hooks: pre-commit's node hooks (`markdownlint-cli2`) now run on
   Node.js 24.22.1, the `NODE_VERSION` in `build-config.env`. Unpinned,
   pre-commit on Windows built them at the newest entry of the Node.js index,
@@ -4012,6 +4246,21 @@ Contributed by luoye-cpu.
 - **CI:** Renovate skips Python pre-commit hook dependency pins mirrored from `requirements/locks/tooling-tests.txt`, so it no longer opens pre-commit hook updates that break the tooling lock tests.
 
 
+- **Renovate groups both uv pins, and the lock check rejects one-sided updates.**
+  `test_checked_in_config_owns_uv_pins` checks that Renovate keeps both
+  files visible and groups the `tooling-tests.in` pin with the lock
+  manifest’s `uv_version`; `test_uv_group_requires_both_updates` checks
+  the `minimumGroupSize` threshold. One-sided rejection is covered by
+  `test_check_rejects_manifest_only_bump` and
+  `test_check_rejects_tooling_input_only_bump` for `check`,
+  `test_write_rejects_mismatch_before_running_uv` for `write`, and
+  `test_mismatched_input_refused_before_uv_runs` for `bootstrap-uv`.
+  The refresh job runs `bootstrap-uv` with the old uv to prepare the
+  reviewed uv before regenerating the locks
+  (`test_stale_tooling_lock_regenerates_after_bootstrap`).
+  `test_checked_in_workflow_has_the_required_shape` checks the step order.
+
+
 - **The report field `fps` is documented per platform.** `docs/usage/cli.md` said `fps` is always CPU time. It comes from the C library's `clock()`, which counts process CPU time on Linux and macOS but elapsed wall time with the Microsoft C runtime on Windows, so `fps` values from different platforms are not comparable; `wall_fps` is the field to compare. The hardware coverage page now says that a GPU row counts matching devices, not reports.
 
 
@@ -4087,6 +4336,15 @@ Contributed by luoye-cpu.
   With no `sudo` prefix, `DEBIAN_FRONTEND=noninteractive` became the command
   name and the install stopped with "command not found"; the variable now goes
   through `env`. The header names the 26.04 codename correctly (Resolute).
+
+
+- **Tests:** the node readiness test stub closes a sidecar connection that
+  `Accept` returns while the stub is stopping, so
+  `TestSidecarReadiness_NotReadyAfterListenerCloses` no longer times out when
+  the client stays connected; `TestUnixSidecarStubClosesConnAcceptedDuringStop`
+  pins the race. The test stubs also report close errors at cleanup instead
+  of dropping them (`TestUnixSidecarStubCleanupReportsCloseError`, in
+  [readiness_test.go](cmd/vmafx-node/readiness_test.go)).
 
 
 - Tests: the sidecar test that replaces a stale socket no longer fails at
@@ -4229,6 +4487,11 @@ Contributed by luoye-cpu.
   `scripts/lib/drop-git-env.sh`.
 
 
+- Tests: the `mkdirp` unit test no longer checks a directory by name and
+  then removes it by name (CodeQL `cpp/toctou-race-condition`). It now
+  proves the directory exists by removing it and checking the result.
+
+
 - **The GPU tester images find libzimg again.** Since zimg became a default dependency, the GPU
   build stages of `docker/Dockerfile.tester` stage `libzimg.so.2` in `/opt/vmafx/lib`, but the
   NVIDIA runtime stage did not copy that directory and none of the three GPU runtime stages had it
@@ -4297,6 +4560,14 @@ Contributed by luoye-cpu.
 
 
 - **Installed merge-train adapters work outside a checkout.** Releases include the gateway's derived `scripts.lib` dependencies and bind every library hash at launch. Caller and state-directory packages cannot replace release imports; library-only updates create a new release without changing the old one. A relative import, a `scripts.*` import outside `scripts.lib`, or a dynamic `__import__`/`import_module` call now refuses the preview instead of shipping a release that fails to import.
+
+
+- **The upstream push gate counts `libvmaf/tools/test/` as a test directory for C04.** Upstream
+  Netflix/vmaf keeps the tests of the `vmaf` tool there, so a branch that added one beside a
+  `libvmaf/tools/` change still needed a C04 self-review reason
+  ([`upstream_push_gate.py`](scripts/dev/upstream_push_gate.py)). A `libvmaf/tools/` source change
+  without any test still fails C04
+  ([`test_upstream_push_gate.py`](scripts/dev/tests/test_upstream_push_gate.py)).
 
 
 - CI: the upstream watchers wait out the delay a GitHub search rate limit states. In run 39123672700
@@ -4467,6 +4738,36 @@ Contributed by luoye-cpu.
   selector ([ADR-3286](../../docs/adr/3286-arc-runners-fork-guard.md)).
 
 
+- **`filelock` moves from 4.2.7 to 4.3.3 in the nine Python hash locks that pin it.** OSV lists 30
+  advisories against 4.2.7. `filelock` is a transitive, lock-only pin, so Renovate never opened an
+  update for it: the locks in
+  [`requirements/locks/manifest.json`](https://github.com/vidiko/vmafx/blob/master/requirements/locks/manifest.json)
+  sit in Renovate's `ignorePaths`, and its OSV alerts cover direct dependencies only. `osv-scanner`
+  2.7.1 over all 30 manifest locks reports 9 vulnerable package rows before the bump and none after
+  it; `make python-locks-check` passes on the new hashes.
+- **New `OSV Lockfiles` check scans every Python hash lock for known advisories.**
+  [`scripts/ci/osv-lockfile-gate.py`](https://github.com/vidiko/vmafx/blob/master/scripts/ci/osv-lockfile-gate.py)
+  (`make osv-lockfile-gate`, tested in
+  [`scripts/ci/tests/test_osv_lockfile_gate.py`](https://github.com/vidiko/vmafx/blob/master/scripts/ci/tests/test_osv_lockfile_gate.py))
+  runs `osv-scanner` over each lock in
+  [`requirements/locks/manifest.json`](https://github.com/vidiko/vmafx/blob/master/requirements/locks/manifest.json)
+  and fails a pull request that adds or keeps an unignored vulnerable pin; a
+  scan that does not complete fails too, and a local run with another version
+  is named in the output. The `OSV Lockfiles` job in
+  [`.github/workflows/security-scans.yml`](https://github.com/vidiko/vmafx/blob/master/.github/workflows/security-scans.yml)
+  installs the pinned, checksum-verified release and first proves itself on a
+  planted `filelock==4.2.7` lock with an empty scanner config, which must fail.
+  It is required through the aggregator.
+- **`check_python_dependency_locks.py write --upgrade-package NAME` upgrades a pinned package.**
+  [`scripts/ci/check_python_dependency_locks.py`](https://github.com/vidiko/vmafx/blob/master/scripts/ci/check_python_dependency_locks.py)
+  regenerates only the locks that pin `NAME`: the named packages move, plus any pins their new
+  releases require, while other compatible pins stay, so a fix for a lock-only advisory is one
+  command (tested in
+  [`scripts/ci/tests/test_python_dependency_locks.py`](https://github.com/vidiko/vmafx/blob/master/scripts/ci/tests/test_python_dependency_locks.py);
+  see
+  [`docs/development/dependency-advisories.md`](https://github.com/vidiko/vmafx/blob/master/docs/development/dependency-advisories.md)).
+
+
 - **The Go toolchain moves from 1.27.2 to 1.27.3** for GO-2026-6809 (`crypto/x509`). `go.mod`
   declares `go 1.27.3`, and the release, development and observability images build on the
   `golang:1.27-trixie` digest that carries Go 1.27.3. `govulncheck ./...` reached
@@ -4477,6 +4778,13 @@ Contributed by luoye-cpu.
   declares `go 1.27.4`, and the release, development and observability images build on the
   `golang:1.27-trixie` digest that carries Go 1.27.4. `govulncheck ./...` reached
   `net/http.Write` under Go 1.27.3; it now reports no reachable vulnerable symbol.
+
+
+- **The Go toolchain moves from 1.27.4 to 1.27.5** for GO-2026-7037,
+  GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051 and GO-2026-7052.
+  `go.mod` declares `go 1.27.5`, and the release, development and
+  observability images use the `golang:1.27-trixie` digest that carries
+  Go 1.27.5 (`sha256:0927a69e8e51`).
 
 
 - **`github.com/andybalholm/brotli` moves from v1.2.6 to v1.2.7** for GO-2026-6888
@@ -4502,6 +4810,13 @@ Contributed by luoye-cpu.
   check every ancestor namespace transition). `scripts/ci/govulncheck-gate.py` failed on both
   advisories, which have no `not_affected` statement; with v0.62.0 it reports no finding for
   `golang.org/x/net`.
+
+
+- **`golang.org/x/net` moves from v0.63.0 to v0.64.0** for GO-2026-7051 (excessive CPU use in
+  IDNA processing in `net/http`), which `govulncheck` traces from the operator's trainer status
+  poll (`cmd/vmafx-operator/internal/controller/vmafxmodeltraining_controller.go`). v0.64.0
+  requires `golang.org/x/crypto` v0.60.0, so that module moves from v0.59.0 too. With both,
+  `scripts/ci/govulncheck-gate.py` and the pre-push `security` hook report no finding.
 
 
 - **The `cpp/large-parameter` exception names code-scanning alert 1602.** Regenerating the compatibility conformance table moved the by-value `vmaf_picture_wrap()` thunk, so CodeQL reopened alert 1547 as 1602 on the same file and rule. The declared exception in `.config/lint-exceptions.d/codeql-large-parameter.toml` already covers that file; its header now lists 1602, which is dismissed as "won't fix" with the same expiry.

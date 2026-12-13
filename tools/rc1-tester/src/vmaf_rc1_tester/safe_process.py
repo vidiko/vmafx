@@ -122,7 +122,11 @@ def run_bounded(
     max_output_bytes: int,
     cwd: str | None = None,
 ) -> CommandResult:
-    """Run one direct argv command with process-group and output bounds."""
+    """Run one direct argv command with process-group and output bounds.
+
+    A timeout or an output limit raises with the runner's exception as its cause, so a failure
+    to end the stopped command's job or process tree stays readable: see ``cleanup_failure``.
+    """
     if timeout_seconds <= 0 or max_output_bytes <= 0:
         raise CommandValidationError("timeout and output bounds must be positive")
     try:
@@ -142,9 +146,19 @@ def run_bounded(
     except shared.CommandValidationError as exc:
         raise CommandValidationError(str(exc)) from None
     except shared.CommandTimedOut as exc:
-        raise CommandTimedOut(timeout_seconds, exc.stdout or "", exc.stderr or "") from None
+        raise CommandTimedOut(timeout_seconds, exc.stdout or "", exc.stderr or "") from exc
     except shared.CommandOutputLimitExceeded as exc:
         raise CommandOutputLimitExceeded(
             max_output_bytes, exc.stdout or "", exc.stderr or ""
-        ) from None
+        ) from exc
     return CommandResult(result.returncode, result.stdout, result.stderr)
+
+
+def cleanup_failure(error: CommandTimedOut | CommandOutputLimitExceeded) -> BaseException | None:
+    """The failure to end a stopped command's job or process tree, or None when it ended.
+
+    ``run_bounded`` chains the runner's limit exception, and the runner chains that failure
+    to it (``scripts/lib/safe_subprocess.py``, ``_finalize_result``).
+    """
+    runner_error = error.__cause__
+    return None if runner_error is None else runner_error.__cause__

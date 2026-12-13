@@ -222,9 +222,9 @@ ensure_clang_tidy() {
     die "apt.llvm.org key does not match the pinned SHA-256; refusing to install"
   printf 'deb [signed-by=%s] https://apt.llvm.org/%s/ llvm-toolchain-%s-%s main\n' \
     "$key" "$codename" "$codename" "$CLANG_TIDY_MAJOR" >/etc/apt/sources.list.d/llvm-tidy.list
-  DEBIAN_FRONTEND=noninteractive apt-get --error-on=any -o Acquire::Retries=3 update -qq ||
+  DEBIAN_FRONTEND=noninteractive apt-get --error-on=any -o Acquire::Retries=30 update -qq ||
     die "apt.llvm.org package list refresh failed; refusing to install from stale package lists"
-  DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends \
+  DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=30 install -y -qq --no-install-recommends \
     "clang-tidy-${CLANG_TIDY_MAJOR}" >/dev/null ||
     die "clang-tidy ${CLANG_TIDY_MAJOR} did not install"
   "$CLANG_TIDY_BIN_PATH" --version | grep -qF "LLVM version ${CLANG_TIDY_MAJOR}." ||
@@ -240,9 +240,9 @@ ensure_clang_compiler() {
     ls /usr/lib/llvm-${CLANG_TIDY_MAJOR}/lib/clang/*/lib/linux/libclang_rt.fuzzer-*.a >/dev/null 2>&1; then
     return 0
   fi
-  DEBIAN_FRONTEND=noninteractive apt-get --error-on=any -o Acquire::Retries=3 update -qq ||
+  DEBIAN_FRONTEND=noninteractive apt-get --error-on=any -o Acquire::Retries=30 update -qq ||
     die "clang-${CLANG_TIDY_MAJOR} package list refresh failed; refusing to install from stale package lists"
-  DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends \
+  DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=30 install -y -qq --no-install-recommends \
     "clang-${CLANG_TIDY_MAJOR}" "libclang-rt-${CLANG_TIDY_MAJOR}-dev" >/dev/null ||
     die "clang-${CLANG_TIDY_MAJOR} did not install"
   command -v "clang-${CLANG_TIDY_MAJOR}" >/dev/null ||
@@ -257,10 +257,10 @@ have_cross_toolchain() {
 # skips the download.
 ensure_cross_toolchain() {
   have_cross_toolchain && return 0
-  DEBIAN_FRONTEND=noninteractive apt-get --error-on=any -o Acquire::Retries=3 update -qq ||
+  DEBIAN_FRONTEND=noninteractive apt-get --error-on=any -o Acquire::Retries=30 update -qq ||
     die "aarch64 cross toolchain package list refresh failed; refusing to install from stale package lists"
   # shellcheck disable=SC2086  # a fixed list of package names
-  DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends \
+  DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=30 install -y -qq --no-install-recommends \
     $CROSS_PACKAGES >/dev/null ||
     die "the aarch64 cross toolchain did not install"
   have_cross_toolchain || die "the aarch64 cross toolchain did not install"
@@ -276,10 +276,10 @@ have_gstreamer_dev() {
 # image that carries them skips the download.
 ensure_gstreamer_dev() {
   have_gstreamer_dev && return 0
-  DEBIAN_FRONTEND=noninteractive apt-get --error-on=any -o Acquire::Retries=3 update -qq ||
+  DEBIAN_FRONTEND=noninteractive apt-get --error-on=any -o Acquire::Retries=30 update -qq ||
     die "GStreamer package list refresh failed; refusing to install from stale package lists"
   # shellcheck disable=SC2086  # a fixed list of package names
-  DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends \
+  DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=30 install -y -qq --no-install-recommends \
     $GSTREAMER_PACKAGES >/dev/null ||
     die "the GStreamer development files did not install"
   have_gstreamer_dev || die "the GStreamer development files did not install"
@@ -290,10 +290,10 @@ ensure_gstreamer_dev() {
 # its cross sysroot has no arm64 zimg.
 ensure_zimg_dev() {
   pkg-config --exists 'zimg >= 2.7' && return 0
-  DEBIAN_FRONTEND=noninteractive apt-get --error-on=any -o Acquire::Retries=3 update -qq ||
+  DEBIAN_FRONTEND=noninteractive apt-get --error-on=any -o Acquire::Retries=30 update -qq ||
     die "zimg package list refresh failed; refusing to install from stale package lists"
   # shellcheck disable=SC2086  # a fixed list of package names
-  DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends \
+  DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=30 install -y -qq --no-install-recommends \
     $ZIMG_PACKAGES >/dev/null ||
     die "zimg's development files did not install"
   pkg-config --exists 'zimg >= 2.7' || die "zimg's development files did not install"
@@ -322,9 +322,9 @@ ensure_rust_toolchain() {
   export PATH="$CARGO_HOME/bin:$PATH" RUSTUP_TOOLCHAIN="$version"
   have_rust_toolchain "$version" && return 0
   if ! command -v rustup >/dev/null; then
-    DEBIAN_FRONTEND=noninteractive apt-get --error-on=any -o Acquire::Retries=3 update -qq ||
+    DEBIAN_FRONTEND=noninteractive apt-get --error-on=any -o Acquire::Retries=30 update -qq ||
       die "rustup package list refresh failed; refusing to install from stale package lists"
-    DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends \
+    DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=30 install -y -qq --no-install-recommends \
       rustup >/dev/null ||
       die "rustup did not install"
   fi

@@ -88,7 +88,10 @@
         "oneapi-src/level-zero"
       ],
       "groupName": "Intel NEO compute stack (matched set)",
-      "automerge": false
+      "automerge": false,
+      "addLabels": [
+        "hold"
+      ]
     },
     {
       "description": "Group GitHub Actions minor+patch+digest bumps; auto-merge — digest-only is mechanical and CI catches drift.",
@@ -117,18 +120,28 @@
         "major"
       ],
       "groupName": "GitHub Actions (major)",
-      "automerge": false
+      "automerge": false,
+      "addLabels": [
+        "hold"
+      ]
     },
     {
       "description": "The Scorecard gate trusts one tool identity (VERSION, TOOL_COMMIT, ACTION_COMMIT in scripts/ci/scorecard_gate.py), which a person moves in the same pull request after comparing docs/checks/internal/checks.yaml at both tool commits (docs/development/ossf-scorecard.md); so the action travels in its own reviewed pull request, not in the grouped auto-merged GitHub Actions one, where its v2.6.0 bump failed every Scorecard gate of pull request 3488.",
       "matchManagers": [
         "github-actions"
       ],
+      "matchDatasources": [
+        "github-tags",
+        "github-digest"
+      ],
       "matchPackageNames": [
         "ossf/scorecard-action"
       ],
       "groupName": "OpenSSF Scorecard action (gate identity)",
-      "automerge": false
+      "automerge": false,
+      "addLabels": [
+        "hold"
+      ]
     },
     {
       "description": "Group pre-commit hook rev bumps; auto-merge — mechanical, lint catches drift.",
@@ -225,15 +238,53 @@
         "minor"
       ],
       "groupName": "Python (minor)",
-      "automerge": false
+      "automerge": false,
+      "addLabels": [
+        "hold"
+      ]
     },
     {
-      "description": "Group numpy across ALL managers (pep621 + pip_requirements + setuptools/setup.py) into ONE PR. numpy is pinned in ai/, mcp-server/, python/, ensemble-kit/, roi-score/ via a mix of pyproject.toml, setup.py and requirements*.txt, so the per-manager Python groups split a single numpy bump into two PRs (e.g. #1040 pep621/setup.py + #1041 pip_requirements). This package rule overrides the group for numpy so future bumps land together. Minor needs review (NaN/dtype ABI risk in the DNN + AI stack).",
+      "description": "Group numpy across Python managers (pep621 + pip_requirements + pip_setup + setup-cfg) from PyPI into ONE PR. numpy is pinned in ai/, mcp-server/, python/, ensemble-kit/, roi-score/ via a mix of pyproject.toml, setup.py and requirements*.txt, so the per-manager Python groups split a single numpy bump into two PRs (e.g. #1040 pep621/setup.py + #1041 pip_requirements). This package rule overrides the group for numpy so future bumps land together. Minor needs review (NaN/dtype ABI risk in the DNN + AI stack).",
+      "matchManagers": [
+        "pep621",
+        "pip_requirements",
+        "pip_setup",
+        "setup-cfg"
+      ],
+      "matchDatasources": [
+        "pypi"
+      ],
       "matchPackageNames": [
         "numpy"
       ],
       "groupName": "numpy (all managers)",
-      "automerge": false
+      "automerge": false,
+      "addLabels": [
+        "hold"
+      ]
+    },
+    {
+      "description": "Group uv across pip_requirements and custom.regex into one pull request: uv generates every hash lock, its two pins (requirements/locks/tooling-tests.in and uv_version in requirements/locks/manifest.json) must move in one pull request (scripts/ci/check_python_dependency_locks.py refuses a mismatch, as on pull request 3484), and the lock refresh regenerates the locks after the bump, so it is reviewed rather than auto-merged.",
+      "matchManagers": [
+        "pip_requirements",
+        "custom.regex"
+      ],
+      "matchPackageNames": [
+        "uv"
+      ],
+      "matchDatasources": [
+        "pypi"
+      ],
+      "matchFileNames": [
+        "requirements/locks/tooling-tests.in",
+        "requirements/locks/manifest.json"
+      ],
+      "groupName": "uv (lock generator, all managers)",
+      "minimumGroupSize": 2,
+      "automerge": false,
+      "addLabels": [
+        "hold"
+      ]
     },
     {
       "description": "Group clang-format across pre-commit and pip after their manager groups: scripts/codegen/tests/test_vmafx_api_layout.py requires the hook rev and tooling pin to agree.",
@@ -269,7 +320,10 @@
         "major"
       ],
       "groupName": "Go deps (major)",
-      "automerge": false
+      "automerge": false,
+      "addLabels": [
+        "hold"
+      ]
     },
     {
       "description": "Group all Cargo (Rust) minor + patch updates; auto-merge — Rust's semantic versioning is reliable and CI catches UB/breakage.",
@@ -297,7 +351,10 @@
         "major"
       ],
       "groupName": "Cargo deps (major)",
-      "automerge": false
+      "automerge": false,
+      "addLabels": [
+        "hold"
+      ]
     },
     {
       "description": "Batch every Docker base-image digest/pin refresh into one PR. Ungrouped, each image opened its own PR and its own full CI matrix run; on 2026-08-30 that fan-out starved the Required Checks Aggregator so no dependency PR could merge at all.",
@@ -322,6 +379,9 @@
       ],
       "minimumReleaseAgeBehaviour": "timestamp-optional",
       "automerge": false,
+      "addLabels": [
+        "hold"
+      ],
       "labels": [
         "dependencies",
         "cuda",
@@ -334,7 +394,10 @@
         "renovatebot/github-action"
       ],
       "groupName": "Renovate self-hosted action",
-      "automerge": false
+      "automerge": false,
+      "addLabels": [
+        "hold"
+      ]
     },
     {
       "description": "ROCm image version bump — manual review required. ROCm bumps carry KFD ioctl ABI and compiler risk; set ROCM_VERSION in build-config.env, re-check the /opt/rocm/core-<major>.<minor> paths, the prune lists (dev/Containerfile rocm-src, scripts/ci/install-rocm-from-image.sh) and tools/rc1-tester/image/hip-runtime.json, and run the HIP device suite before merging (ADR-1225, ADR-0604, ADR-0603).",
@@ -343,6 +406,9 @@
       ],
       "groupName": "ROCm (hip runtime)",
       "automerge": false,
+      "addLabels": [
+        "hold"
+      ],
       "labels": [
         "dependencies",
         "rocm",
@@ -381,6 +447,9 @@
       ],
       "groupName": "dev-image pinned deps",
       "automerge": false,
+      "addLabels": [
+        "hold"
+      ],
       "labels": [
         "dependencies",
         "dev-image"
@@ -523,7 +592,10 @@
         "rust"
       ],
       "groupName": "Rust toolchain",
-      "automerge": false
+      "automerge": false,
+      "addLabels": [
+        "hold"
+      ]
     },
     {
       "description": "ADR-3312 pattern: the nodenv manager does not update .node-version; the CI Node.js custom manager owns it, because nodenv reads another datasource and would open a second pull request that moves only this file.",
@@ -555,6 +627,9 @@
       ],
       "groupName": "CI Node.js",
       "automerge": false,
+      "addLabels": [
+        "hold"
+      ],
       "draftPR": false
     },
     {
@@ -581,6 +656,9 @@
       ],
       "minimumReleaseAge": "0 days",
       "automerge": false,
+      "addLabels": [
+        "hold"
+      ],
       "labels": [
         "dependencies",
         "dev-image",
@@ -636,6 +714,18 @@
       ],
       "datasourceTemplate": "go",
       "depNameTemplate": "golang.org/x/vuln"
+    },
+    {
+      "customType": "regex",
+      "description": "lefthook v2 release owned by build-config.env (LEFTHOOK_VERSION) and installed with go install by the standards-gate Windows lefthook job and the Tooling Tests job. The /v2 module path pins the major version; a v3 needs a module path change by hand.",
+      "managerFilePatterns": [
+        "/^build-config\\.env$/"
+      ],
+      "matchStrings": [
+        "(?:^|\\n)LEFTHOOK_VERSION=\"(?<currentValue>v[0-9.]+)\""
+      ],
+      "datasourceTemplate": "go",
+      "depNameTemplate": "github.com/evilmartians/lefthook/v2"
     },
     {
       "customType": "regex",
@@ -856,6 +946,19 @@
       "datasourceTemplate": "custom.ubuntu-apt-snapshot",
       "depNameTemplate": "ubuntu-apt-snapshot",
       "versioningTemplate": "regex:^(?<major>[0-9]{8})T(?<minor>[0-9]{6})Z$"
+    },
+    {
+      "customType": "regex",
+      "description": "uv lock generator: requirements/locks/manifest.json's uv_version and requirements/locks/tooling-tests.in's uv== pin (pip_requirements) are one dependency. This manager reads uv_version with pep440 versioning so both copies share the same update type and group into one pull request; scripts/ci/check_python_dependency_locks.py refuses a manifest input whose uv pin differs from uv_version.",
+      "managerFilePatterns": [
+        "/^requirements/locks/manifest\\.json$/"
+      ],
+      "matchStrings": [
+        "\"uv_version\"\\s*:\\s*\"(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)\""
+      ],
+      "datasourceTemplate": "pypi",
+      "depNameTemplate": "uv",
+      "versioningTemplate": "pep440"
     }
   ],
   "vulnerabilityAlerts": {

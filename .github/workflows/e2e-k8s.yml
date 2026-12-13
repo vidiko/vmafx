@@ -149,7 +149,7 @@ jobs:
           file: docker/Dockerfile.operator
           push: false
           load: true
-          tags: ghcr.io/vmafx/vmafx-operator:${{ env.E2E_IMAGE_TAG }},ghcr.io/vmafx/vmafx-operator:e2e-test
+          tags: ghcr.io/vidiko/vmafx-operator:${{ env.E2E_IMAGE_TAG }},ghcr.io/vidiko/vmafx-operator:e2e-test
           cache-from: type=local,src=${{ runner.temp }}/.buildx-cache
           cache-to: type=local,dest=${{ runner.temp }}/.buildx-cache-new,mode=max
           build-args: |
@@ -164,7 +164,7 @@ jobs:
           target: node-cpu
           push: false
           load: true
-          tags: ghcr.io/vmafx/vmafx-node:${{ env.E2E_IMAGE_TAG }},ghcr.io/vmafx/vmafx-node:e2e-test
+          tags: ghcr.io/vidiko/vmafx-node:${{ env.E2E_IMAGE_TAG }},ghcr.io/vidiko/vmafx-node:e2e-test
           cache-from: type=local,src=${{ runner.temp }}/.buildx-cache
           cache-to: type=local,dest=${{ runner.temp }}/.buildx-cache-new,mode=max
 
@@ -176,7 +176,7 @@ jobs:
           target: go-server
           push: false
           load: true
-          tags: ghcr.io/vmafx/vmafx-server:${{ env.E2E_IMAGE_TAG }},ghcr.io/vmafx/vmafx-server:e2e-test
+          tags: ghcr.io/vidiko/vmafx-server:${{ env.E2E_IMAGE_TAG }},ghcr.io/vidiko/vmafx-server:e2e-test
           cache-from: type=local,src=${{ runner.temp }}/.buildx-cache
           cache-to: type=local,dest=${{ runner.temp }}/.buildx-cache-new,mode=max
           build-args: |
@@ -190,7 +190,7 @@ jobs:
           target: controller
           push: false
           load: true
-          tags: ghcr.io/vmafx/vmafx-controller:${{ env.E2E_IMAGE_TAG }},ghcr.io/vmafx/vmafx-controller:e2e-test
+          tags: ghcr.io/vidiko/vmafx-controller:${{ env.E2E_IMAGE_TAG }},ghcr.io/vidiko/vmafx-controller:e2e-test
           cache-from: type=local,src=${{ runner.temp }}/.buildx-cache
           cache-to: type=local,dest=${{ runner.temp }}/.buildx-cache-new,mode=max
           build-args: |
@@ -205,7 +205,7 @@ jobs:
           target: driver
           push: false
           load: true
-          tags: ghcr.io/vmafx/vmafx-e2e-driver:e2e-test
+          tags: ghcr.io/vidiko/vmafx-e2e-driver:e2e-test
           cache-from: type=local,src=${{ runner.temp }}/.buildx-cache
           cache-to: type=local,dest=${{ runner.temp }}/.buildx-cache-new,mode=max
 
@@ -218,11 +218,11 @@ jobs:
       - name: Export images as tar for transfer to e2e job
         run: |
           docker save \
-            ghcr.io/vmafx/vmafx-operator:e2e-test \
-            ghcr.io/vmafx/vmafx-node:e2e-test \
-            ghcr.io/vmafx/vmafx-server:e2e-test \
-            ghcr.io/vmafx/vmafx-controller:e2e-test \
-            ghcr.io/vmafx/vmafx-e2e-driver:e2e-test \
+            ghcr.io/vidiko/vmafx-operator:e2e-test \
+            ghcr.io/vidiko/vmafx-node:e2e-test \
+            ghcr.io/vidiko/vmafx-server:e2e-test \
+            ghcr.io/vidiko/vmafx-controller:e2e-test \
+            ghcr.io/vidiko/vmafx-e2e-driver:e2e-test \
             -o "${RUNNER_TEMP}/vmafx-e2e-images.tar"
 
       - name: Upload image tar
@@ -412,11 +412,11 @@ jobs:
         run: |
           bash test/e2e/assert-kind-context.sh
           kind load docker-image \
-            ghcr.io/vmafx/vmafx-operator:e2e-test \
-            ghcr.io/vmafx/vmafx-node:e2e-test \
-            ghcr.io/vmafx/vmafx-server:e2e-test \
-            ghcr.io/vmafx/vmafx-controller:e2e-test \
-            ghcr.io/vmafx/vmafx-e2e-driver:e2e-test \
+            ghcr.io/vidiko/vmafx-operator:e2e-test \
+            ghcr.io/vidiko/vmafx-node:e2e-test \
+            ghcr.io/vidiko/vmafx-server:e2e-test \
+            ghcr.io/vidiko/vmafx-controller:e2e-test \
+            ghcr.io/vidiko/vmafx-e2e-driver:e2e-test \
             --name "${KIND_CLUSTER_NAME}"
 
       # ---- Run kuttl tests ----
