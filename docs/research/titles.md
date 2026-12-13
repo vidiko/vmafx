@@ -10,7 +10,7 @@ hide:
 <!-- markdownlint-disable MD013 MD024 MD025 MD038 -->
 # Research digest titles
 
-Every research digest, one heading each (821), so the site search finds a digest by its title; digest bodies are not in the search index ([ADR-1512](../adr/1512-docs-search-user-pages-only.md)).
+Every research digest, one heading each (823), so the site search finds a digest by its title; digest bodies are not in the search index ([ADR-1512](../adr/1512-docs-search-user-pages-only.md)).
 
 ## Research-0001: Cache shape for `bisect-model-quality` nightly
 
@@ -2775,6 +2775,14 @@ Every research digest, one heading each (821), so the site search finds a digest
 ## Research-3755: affected-tests failure details (2026-12-06)
 
 [3755-affected-test-failure-details](3755-affected-test-failure-details.md)
+
+## Research-3777: Shared-only white-box link
+
+[3777-shared-whitebox-link](3777-shared-whitebox-link.md)
+
+## Research-3786: Contract parser scope
+
+[3786-contract-parser-scope](3786-contract-parser-scope.md)
 
 ## ADR-0108 Six-Deliverables Compliance Audit — 2026-05-29
 

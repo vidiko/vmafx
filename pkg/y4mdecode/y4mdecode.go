@@ -25,6 +25,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -119,15 +121,18 @@ const stderrLimit = 4096
 
 // Stream is a running decode: ffmpeg's Y4M output. Read returns ffmpeg's
 // failure, or ErrNoFrame, in place of io.EOF; Close stops ffmpeg.
+// One reader may read while another goroutine calls Close.
 type Stream struct {
 	cmd       *exec.Cmd
 	out       io.ReadCloser
 	stderr    *limitedBuffer
 	src       string
+	closed    atomic.Bool
+	waitOnce  sync.Once
+	waitErr   error
 	total     int64
 	headerEnd int64 // offset of the header's newline, -1 until seen
-	done      bool
-	err       error
+	readErr   error // terminal result, accessed only by the reader
 }
 
 // Open starts ffmpeg on src and returns its Y4M output. ctx bounds ffmpeg.
@@ -151,10 +156,13 @@ func Open(ctx context.Context, ffmpeg, src string, w Window) (*Stream, error) {
 	return &Stream{cmd: cmd, out: out, stderr: stderr, src: src, headerEnd: -1}, nil
 }
 
-// Read implements io.Reader.
+// Read implements io.Reader. Reads started after Close return io.ErrClosedPipe.
 func (s *Stream) Read(p []byte) (int, error) {
-	if s.done {
-		return 0, s.err
+	if s.closed.Load() {
+		return 0, io.ErrClosedPipe
+	}
+	if s.readErr != nil {
+		return 0, s.readErr
 	}
 	n, err := s.out.Read(p)
 	if n > 0 && s.headerEnd < 0 {
@@ -166,14 +174,19 @@ func (s *Stream) Read(p []byte) (int, error) {
 	if err == nil {
 		return n, nil
 	}
-	s.done = true
-	s.err = s.finish(err)
-	return n, s.err
+	s.readErr = s.finish(err)
+	return n, s.readErr
+}
+
+// wait reaps ffmpeg and shares the result with Read and Close.
+func (s *Stream) wait() error {
+	s.waitOnce.Do(func() { s.waitErr = s.cmd.Wait() })
+	return s.waitErr
 }
 
 // finish waits for ffmpeg once the output ended and names the outcome.
 func (s *Stream) finish(readErr error) error {
-	waitErr := s.cmd.Wait()
+	waitErr := s.wait()
 	if waitErr != nil {
 		return fmt.Errorf("y4mdecode: decode %q failed: %w: %s",
 			filepath.Base(s.src), waitErr, strings.TrimSpace(s.stderr.String()))
@@ -189,22 +202,24 @@ func (s *Stream) finish(readErr error) error {
 
 // Close stops ffmpeg if it still runs and reaps it.
 func (s *Stream) Close() error {
-	if s.done {
+	if s.closed.Swap(true) {
 		return nil
 	}
-	s.done = true
-	s.err = io.ErrClosedPipe
-	var killErr error
+	var stopErr error
 	if err := s.cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
-		killErr = fmt.Errorf("y4mdecode: stop ffmpeg: %w", err)
+		stopErr = fmt.Errorf("y4mdecode: stop ffmpeg: %w", err)
+	}
+	// Interrupt a blocked pipe read before waiting for the process to be reaped.
+	if err := s.out.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+		stopErr = errors.Join(stopErr, fmt.Errorf("y4mdecode: close ffmpeg stdout: %w", err))
 	}
 	// ffmpeg killed above exits with a signal; only a failure to reap it is
 	// an error.
 	var exitErr *exec.ExitError
-	if err := s.cmd.Wait(); err != nil && !errors.As(err, &exitErr) {
-		return errors.Join(killErr, fmt.Errorf("y4mdecode: reap ffmpeg: %w", err))
+	if err := s.wait(); err != nil && !errors.As(err, &exitErr) {
+		return errors.Join(stopErr, fmt.Errorf("y4mdecode: reap ffmpeg: %w", err))
 	}
-	return killErr
+	return stopErr
 }
 
 // limitedBuffer keeps the first limit bytes written to it.
