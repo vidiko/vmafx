@@ -256,6 +256,16 @@ repos:
         language: pygrep
         files: '^changelog\.d/.*\.md$'
 
+      # A fragment's claim reaches readers through the rendered CHANGELOG.md, so it links
+      # the tracked file or test that shows it (reviews of #3705, #3763, #3792; #3800).
+      # Fragments written before the hook are listed, dated, in
+      # .config/lint-exceptions.d/changelog-fragment-evidence-link.toml.
+      - id: changelog-fragment-evidence-link
+        name: Changelog fragments link their claims to tracked evidence
+        entry: python3 -B scripts/ci/check-fragment-evidence-links.py
+        language: system
+        files: '^changelog\.d/(added|changed|deprecated|fixed|removed|security)/[^/]+\.md$'
+
       - id: rc1-tester-report-tests
         name: RC1 tester report unit regressions
         entry: python -m pytest -q tools/rc1-tester/tests
@@ -1628,6 +1638,22 @@ repos:
         entry: python3 -B scripts/docs/tests/test_agents_index.py
         language: system
         files: '^(scripts/docs/(agents_index|agents_migration_check|tests/test_agents_index)\.py|scripts/dev/project_modernization_audit\.py|\.pre-commit-config\.yaml)$'
+        pass_filenames: false
+        stages: [pre-commit, pre-push]
+
+      - id: check-agents-cochange
+        name: Co-changed tests naming an explicit AGENTS.d governed path belong to its paths
+        entry: python3 -B scripts/docs/agents_cochange_check.py
+        language: system
+        files: '(^|/)(AGENTS\.d/[^/]+\.md|test_[^/]*\.py|test-[^/]*\.sh|[^/]*_test\.go)$'
+        pass_filenames: false
+        stages: [pre-commit, pre-push]
+
+      - id: test-agents-cochange
+        name: AGENTS.d co-change check keeps positive, negative and boundary cases
+        entry: python3 -B scripts/docs/tests/test_agents_cochange_check.py
+        language: system
+        files: '^(scripts/docs/(agents_cochange_check|agents_index|tests/test_agents_cochange_check)\.py|\.pre-commit-config\.yaml)$'
         pass_filenames: false
         stages: [pre-commit, pre-push]
 
