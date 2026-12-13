@@ -169,6 +169,42 @@ file. This is documented in the root `AGENTS.md` and is hard rule 8 of the
 without calling `--claim` passes the local pre-commit hook but may collide at
 the CI `adr-collision-check` gate.
 
+### What the CI gate counts as a collision
+
+`ADR Collision Guard` (job `adr-collision-check` in
+`.github/workflows/rule-enforcement.yml`) checks every ADR file a pull request
+adds, in two phases. Phase 1 fails when the pull request base already has an
+ADR with the same number, or when two ADR files the pull request adds share a
+number. Phase 2 reads the heads of the other open pull
+requests and fails when one of them holds an ADR file with a number this pull
+request adds. Phase 2 passes over three cases, because none of them makes
+either side renumber:
+
+| Open pull request | Why phase 2 passes over it |
+| --- | --- |
+| stacked on this one: its base branch chain leads to this branch, or its head descends from this head | its ADR files include this pull request's own |
+| merged into this one: this head contains its head, for each of its ADR files this head still holds as a file | the file is part of this pull request, and phase 1 compares it with the pull request's other ADR files |
+| carrying the same ADR file: same path, same mode, same content | the two merge cleanly, whichever lands first |
+
+An ADR file that a merged-in pull request holds and this pull request removed
+still fails when this pull request adds another ADR file with that number: the
+merge queue squashes, so if the merged-in pull request lands first, its file
+stays on master next to this pull request's ADR with the same number.
+Replacing that file with a directory also counts as removing it. Against an
+open pull request that is neither stacked on this one nor merged into it, the
+same file name with other content or another mode, or another file with the same
+number, still fails. Both phases count only top-level `docs/adr/NNNN-*.md`
+files: a stub, a note, a directory or a file in a subfolder with a number in its
+name holds no ADR number. A stacked chain runs over head branches of this
+repository only: a pull request from a fork whose head branch is named like the
+base branch, or like a branch in the chain, is not stacked on this one.
+`scripts/ci/test_adr_collision_guard_workflow_contract.py` runs both phases
+against planted pull requests for each row and each failing case, and plants a
+mutation of each skip (stacked chain, descendant head, contained head, held
+file, equal tree entry, same-repository head) and of the phase 1 comparison.
+[ADR-3648](../adr/3648-adr-guard-merged-and-carried.md) records the rules
+and the options it rejected.
+
 ## Generated metadata
 
 Edit ADR files and index fragments as the sources. The README index and the

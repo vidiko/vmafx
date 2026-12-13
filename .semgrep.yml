@@ -372,3 +372,83 @@ rules:
       first, then store (or reset the count on the failure path).
     languages: [c, cpp]
     severity: ERROR
+
+  - id: vmaf-py-cleanup-process-control-oserror
+    paths:
+      include:
+        - /scripts/lib/safe_subprocess.py
+        - /tools/rc1-tester/src/vmaf_rc1_tester/_safe_subprocess.py
+    # Process-control call in an `except` handler or `finally` block without an `OSError`
+    # guard: a raised `OSError` (such as `PermissionError` when Windows refuses
+    # `TerminateProcess` on an exited child) replaces the exception being handled.
+    # Origin: PR 3745 (`_reap_windows_child` and `_contain_windows_child`).
+    #
+    # Filters:
+    # - pattern-either (call): .terminate/.kill/.send_signal on $X, or os.kill / os.killpg.
+    # - metavariable-regex ($X): receiver ending in transport, process, proc, popen, or child.
+    # - pattern-either (site): focus-metavariable on except $T, except $T as $V, or finally body.
+    # - pattern-not-inside (try): 4 patterns excluding inner except OSError and tuple forms.
+    # - pattern-not-inside (with): excludes with contextlib.suppress(..., OSError, ...).
+    # Scope: scripts/lib/safe_subprocess.py and its vendored rc1-tester copy (paths.include).
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern-either:
+                  - pattern: $X.terminate()
+                  - pattern: $X.kill()
+                  - pattern: $X.send_signal(...)
+              - metavariable-regex:
+                  metavariable: $X
+                  regex: ^(?:.*\.)?_?(?:transport|process|proc|popen|child)$
+          - pattern: os.kill(...)
+          - pattern: os.killpg(...)
+      - pattern-either:
+          - patterns:
+              - pattern-inside: |
+                  try:
+                      ...
+                  except $T:
+                      $...HANDLER
+              - focus-metavariable: $...HANDLER
+          - patterns:
+              - pattern-inside: |
+                  try:
+                      ...
+                  except $T as $V:
+                      $...HANDLER
+              - focus-metavariable: $...HANDLER
+          - patterns:
+              - pattern-inside: |
+                  try:
+                      ...
+                  finally:
+                      $...HANDLER
+              - focus-metavariable: $...HANDLER
+      - pattern-not-inside: |
+          try:
+              ...
+          except OSError:
+              ...
+      - pattern-not-inside: |
+          try:
+              ...
+          except OSError as $E:
+              ...
+      - pattern-not-inside: |
+          try:
+              ...
+          except (..., OSError, ...):
+              ...
+      - pattern-not-inside: |
+          try:
+              ...
+          except (..., OSError, ...) as $E:
+              ...
+      - pattern-not-inside: |
+          with contextlib.suppress(..., OSError, ...):
+              ...
+    message: >-
+      Process-control call on a cleanup path (except handler or finally) can
+      raise OSError and replace the exception being handled; catch OSError.
+    languages: [python]
+    severity: ERROR

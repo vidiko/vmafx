@@ -101,7 +101,7 @@ make verify-all
 # AGENTS.md — VMAFx
 
 > **CORRECT REPO: `vidiko/vmafx` (active) — NOT `lusoris/vmaf` (archived)**
-> Moved from `VMAFx/vmafx` on 2026-11-20; the old organisation keeps a rename notice. <!-- old-org-ok -->
+> Moved from former `VMAFx` organisation on 2026-11-20; old organisation keeps rename notice.
 > Fork renamed + transferred. All work, PRs, gh commands -> `vidiko/vmafx`. Session start: `gh repo set-default vidiko/vmafx`.
 
 ## GLOBAL PROJECT RULES (TOP PRIORITY)

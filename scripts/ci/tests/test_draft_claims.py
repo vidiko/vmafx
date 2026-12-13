@@ -65,6 +65,48 @@ class DraftClaimsTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("draft tokens 2, missing 0", result.stdout)
 
+    def test_identifier_digits_are_not_claims(self) -> None:
+        draft = self.file(
+            "draft", "The kernel keeps `cos_1deg_sq` and builds for `sm_75`; suite 28 of 28."
+        )
+        result = self.run_checker(draft, self.file("evidence", "suite 28 of 28"))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["draft tokens 1, missing 0"])
+
+    def test_planted_standalone_numbers_stay_claims(self) -> None:
+        draft = self.file("draft", "The kernel needs 1deg of margin on sm 75.")
+        result = self.run_checker(draft, self.file("evidence", "suite 28 of 28"))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(
+            result.stdout.splitlines(),
+            ["missing in evidence: 1deg", "missing in evidence: 75", "draft tokens 2, missing 2"],
+        )
+
+    def test_underscore_on_either_side_skips_the_whole_token(self) -> None:
+        evidence = self.file("evidence", "suite 28 of 28")
+        joined = self.file("joined", "x_2026_12_08, 2026_tail, head_2026 and 1.25_rc")
+        result = self.run_checker(joined, evidence)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["draft tokens 0, missing 0"])
+        alone = self.file("alone", "Released in 2026 as 1.25.")
+        result = self.run_checker(alone, evidence)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(
+            result.stdout.splitlines(),
+            [
+                "missing in evidence: 2026",
+                "missing in evidence: 1.25",
+                "draft tokens 2, missing 2",
+            ],
+        )
+
+    def test_evidence_still_splits_at_underscores(self) -> None:
+        draft = self.file("draft", "Scored 576x324 and 1deg.")
+        evidence = self.file("evidence", "src01_hrc00_576x324.yuv cos_1deg_sq")
+        result = self.run_checker(draft, evidence)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["draft tokens 2, missing 0"])
+
     def test_balanced_link_target_and_numeric_label(self) -> None:
         draft = self.file("draft", "[29](https://example.test/a(b)/98765)")
         result = self.run_checker(draft, self.file("evidence", "nothing"))
