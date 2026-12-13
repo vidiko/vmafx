@@ -17,3 +17,5 @@
   between scans. In Linux stand-in tests, a child born after .NET lists its
   parent's children can also escape if it is reparented before the rescan.
   [Details](https://vmafx.dev/development/ci/#when-to-use-a-windows-job-object).
+  Code: [`setup-zimg-windows.ps1`](scripts/ci/setup-zimg-windows.ps1); tests:
+  [`test_setup_zimg_windows.py`](scripts/ci/tests/test_setup_zimg_windows.py).
