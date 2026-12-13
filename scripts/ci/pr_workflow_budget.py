@@ -30,6 +30,21 @@ import yaml  # type: ignore[import-untyped]  # no PyYAML stubs in the hook envir
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW_DIR = ROOT / ".github" / "workflows"
 BUDGET = 27
+MAX_WORKFLOWS = 512
+MAX_PATHS = 64
+
+# Narrowly path-filtered pull_request workflows that create no check suite on
+# pull requests outside their declared paths. Each entry pins the exact
+# `on.pull_request.paths` tuple; dropping or widening `paths:` makes the
+# workflow count towards BUDGET again, and a missing file under WORKFLOW_DIR
+# fails as a stale exemption.
+PATH_FILTERED: dict[str, tuple[str, ...]] = {
+    "tester-image-owner-check.yml": (
+        "docs/usage/tester-image.md",
+        "scripts/ci/check_tester_image_owner_id.ps1",
+        ".github/workflows/tester-image-owner-check.yml",
+    ),
+}
 
 
 def triggers(doc: Any) -> list[str]:
@@ -47,31 +62,88 @@ def triggers(doc: Any) -> list[str]:
     return []
 
 
+def pull_request_paths(doc: Any) -> tuple[str, ...] | None:
+    """Exact ``on.pull_request.paths`` strings, or ``None`` when unfiltered."""
+    if not isinstance(doc, dict):
+        return None
+    on = doc.get("on", doc.get(True))
+    if not isinstance(on, dict):
+        return None
+    pr_cfg = on.get("pull_request")
+    if not isinstance(pr_cfg, dict):
+        return None
+    paths = pr_cfg.get("paths")
+    if not isinstance(paths, list) or not paths or len(paths) > MAX_PATHS:
+        return None
+    if not all(isinstance(item, str) for item in paths):
+        return None
+    return tuple(paths)
+
+
+def is_declared_path_filtered(name: str, doc: Any) -> bool:
+    """Return True only when ``name`` matches its pinned ``PATH_FILTERED`` paths."""
+    expected = PATH_FILTERED.get(name)
+    if expected is None:
+        return False
+    return pull_request_paths(doc) == expected
+
+
+def stale_path_filtered(directory: Path, *, require_present: bool = True) -> list[str]:
+    """Return findings for ``PATH_FILTERED`` entries missing or drifted in ``directory``."""
+    findings: list[str] = []
+    for name, expected in sorted(PATH_FILTERED.items()):
+        path = directory / name
+        if not path.is_file():
+            if require_present:
+                findings.append(f"{name}: declared in PATH_FILTERED but missing from {directory}")
+            continue
+        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+        actual = pull_request_paths(doc)
+        if "pull_request" not in triggers(doc) or actual != expected:
+            findings.append(
+                f"{name}: pull_request.paths {actual!r} does not match pinned {expected!r}"
+            )
+    return findings
+
+
 def pr_workflows(directory: Path) -> list[str]:
-    """The file names of the workflows a ``pull_request`` event starts."""
+    """The file names of unfiltered ``pull_request`` workflows in ``directory``."""
     names: list[str] = []
-    for path in sorted(directory.iterdir()):
+    entries = sorted(directory.iterdir())
+    if len(entries) > MAX_WORKFLOWS:
+        msg = f"more than {MAX_WORKFLOWS} directory entries in {directory}"
+        raise OSError(msg)
+    for path in entries[:MAX_WORKFLOWS]:
         if path.suffix not in (".yml", ".yaml") or not path.is_file():
             continue
         doc = yaml.safe_load(path.read_text(encoding="utf-8"))
-        if "pull_request" in triggers(doc):
+        if "pull_request" in triggers(doc) and not is_declared_path_filtered(path.name, doc):
             names.append(path.name)
     return names
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Check pull-request workflow count and pinned path-filtered declarations."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--dir", type=Path, default=WORKFLOW_DIR, help="workflow directory")
     parser.add_argument("--budget", type=int, default=BUDGET, help="largest allowed count")
     args = parser.parse_args(argv)
     try:
         names = pr_workflows(args.dir)
+        stale = stale_path_filtered(
+            args.dir,
+            require_present=args.dir.resolve() == WORKFLOW_DIR.resolve(),
+        )
     except (OSError, yaml.YAMLError) as exc:
         print(f"pr_workflow_budget: cannot read {args.dir}: {exc}", file=sys.stderr)
         return 2
     for name in names:
         print(f"  {name}")
     print(f"{len(names)} pull-request workflows, budget {args.budget}")
+    if stale:
+        for item in stale:
+            print(f"pr_workflow_budget: {item}", file=sys.stderr)
+        return 1
     if len(names) > args.budget:
         print(
             f"pr_workflow_budget: {len(names) - args.budget} over budget; fold the new lane into an"

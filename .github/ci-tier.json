@@ -153,6 +153,12 @@
       "job": "reuse",
       "reason": "Written by praetor (ADR-2784) and kept in its hosted gate shape, edited only to pin the actions to commits: its first step fails closed on a draft and every later step is skipped, so a draft does no work, but the job itself still starts and reports a red check. A job-level skip would report success on a draft, which praetor's audit warns against. `test_praetor_managed_jobs_stop_on_a_draft_before_any_work` proves the step shape.",
       "expires": "2027-12-31"
+    },
+    {
+      "workflow": "tester-image-owner-check.yml",
+      "job": "owner-id-check",
+      "reason": "Path-filtered Windows PowerShell 5.1 check on docs/usage/tester-image.md, scripts/ci/check_tester_image_owner_id.ps1 and the workflow itself (issue 3636, MEL category D): runs without ci-tier.yml so pull requests from this repository exercise both attestation owner-ID blocks under 5.1.",
+      "expires": "2027-12-31"
     }
   ],
   "push_branch_exceptions": []

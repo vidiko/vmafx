@@ -1,0 +1,67 @@
+# Copyright 2026 Lusoris
+# SPDX-License-Identifier: EUPL-1.2
+
+name: Tester Owner-ID Check
+
+# Issue 3636: run the two Windows PowerShell attestation owner-ID verification
+# blocks of docs/usage/tester-image.md under Windows PowerShell 5.1
+# (`shell: powershell`). In 5.1, ConvertFrom-Json emits a JSON array as one
+# object instead of enumerating it, so `@(gh ... | ConvertFrom-Json)` wraps an
+# empty `[]` response as Count 1 and silently passes when it must throw. The
+# job does not depend on ci-tier.yml so pull requests from this repository run
+# it whenever the page, the script, or this workflow changes.
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "docs/usage/tester-image.md"
+      - "scripts/ci/check_tester_image_owner_id.ps1"
+      - ".github/workflows/tester-image-owner-check.yml"
+  pull_request:
+    branches: [master]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "docs/usage/tester-image.md"
+      - "scripts/ci/check_tester_image_owner_id.ps1"
+      - ".github/workflows/tester-image-owner-check.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: tester-image-owner-check-${{ github.ref == 'refs/heads/master' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
+permissions:
+  contents: read
+
+jobs:
+  owner-id-check:
+    name: Owner-ID Check (PS 5.1)
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: windows-2025
+    # 10-minute cap: hosted Windows runner provisioning, sparse checkout, and stubbed PS 5.1 run.
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            docs/usage/tester-image.md
+            scripts/ci/check_tester_image_owner_id.ps1
+          sparse-checkout-cone-mode: false
+
+      - name: Verify attestation owner-ID blocks in Windows PowerShell 5.1
+        run: |
+          Write-Host ("PowerShell {0} ({1})" -f $PSVersionTable.PSVersion, $PSVersionTable.PSEdition)
+          if ($PSVersionTable.PSEdition -ne 'Desktop') {
+              throw "Expected Windows PowerShell 5.1 (Desktop), got PSEdition '$($PSVersionTable.PSEdition)'."
+          }
+          & .\scripts\ci\check_tester_image_owner_id.ps1
+          if ($LASTEXITCODE -ne 0) {
+              exit $LASTEXITCODE
+          }
