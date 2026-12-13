@@ -21,8 +21,13 @@
 #ifndef _WIN32
 #include <fcntl.h>
 #include <limits.h>
+#include <poll.h>
+#include <signal.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #endif
 
@@ -1116,19 +1121,29 @@ static char *test_tmpdir_rejects_unprotected_shared_directory(void)
     return check_shared_tmpdir("shared");
 }
 
-static char *test_tmpdir_requires_writable_directory_with_buffer(char *dir)
+static char *check_unwritable_tmpdir_with_mode(char *dir, int (*mode_fn)(const char *, mode_t))
 {
     if (geteuid() == 0)
         return NULL;
     mu_assert("create temporary directory",
               setup_scratch_dir(dir, TEST_BUFFER_256, "unwritable") == 0);
-    mu_assert("remove write permission", set_directory_mode(dir, S_IRUSR | S_IXUSR) == 0);
-    char *msg = check_invalid_tmpdir(dir, -EACCES);
-    int chmod_rc = set_directory_mode(dir, S_IRWXU);
-    int remove_rc = rmdir(dir);
-    mu_assert("restore permissions", chmod_rc == 0);
-    mu_assert("remove test directory", remove_rc == 0);
+    char *msg = "remove write permission";
+    int chmod_rc = 0;
+    if (mode_fn(dir, S_IRUSR | S_IXUSR) == 0) {
+        msg = check_invalid_tmpdir(dir, -EACCES);
+        chmod_rc = mode_fn(dir, S_IRWXU);
+    }
+    const int remove_rc = rmdir(dir);
+    if (chmod_rc != 0 && !msg)
+        msg = "restore permissions";
+    if (remove_rc != 0 && !msg)
+        msg = "remove test directory";
     return msg;
+}
+
+static char *test_tmpdir_requires_writable_directory_with_buffer(char *dir)
+{
+    return check_unwritable_tmpdir_with_mode(dir, set_directory_mode);
 }
 
 static char *test_tmpdir_requires_writable_directory(void)
@@ -1171,22 +1186,127 @@ static char *test_tmpdir_accepts_sticky_shared_tmp(void)
     return check_valid_tmpdir("/tmp");
 }
 
-static char *test_tmpdir_accepts_private_under_0755_with_buffers(char *parent, char *child)
+static char *stage_private_child_dir(const char *parent, char *child, size_t child_cap,
+                                     int (*mode_fn)(const char *, mode_t), int *made_child)
+{
+    const mode_t mode_0755 =
+        (mode_t)S_IRWXU | (mode_t)S_IRGRP | (mode_t)S_IXGRP | (mode_t)S_IROTH | (mode_t)S_IXOTH;
+    if (mode_fn(parent, mode_0755) != 0)
+        return "set parent 0755";
+    const int cn = snprintf(child, child_cap, "%s/private", parent);
+    if (cn <= 0 || (size_t)cn >= child_cap)
+        return "child path fits";
+    if (mkdir(child, S_IRWXU) != 0)
+        return "create child directory";
+    *made_child = 1;
+    if (mode_fn(child, S_IRWXU) != 0)
+        return "set child 0700";
+    return NULL;
+}
+
+static char *check_private_under_0755_with_mode(char *parent, char *child, size_t child_cap,
+                                                int (*mode_fn)(const char *, mode_t))
 {
     mu_assert("create parent directory",
               setup_scratch_dir(parent, TEST_BUFFER_256, "parent0755") == 0);
-    const mode_t mode_0755 =
-        (mode_t)S_IRWXU | (mode_t)S_IRGRP | (mode_t)S_IXGRP | (mode_t)S_IROTH | (mode_t)S_IXOTH;
-    mu_assert("set parent 0755", set_directory_mode(parent, mode_0755) == 0);
-    const int cn = snprintf(child, TEST_BUFFER_512, "%s/private", parent);
-    mu_assert("child path fits", cn > 0 && (size_t)cn < TEST_BUFFER_512);
-    mu_assert("create child directory", mkdir(child, S_IRWXU) == 0);
-    mu_assert("set child 0700", set_directory_mode(child, S_IRWXU) == 0);
-    char *msg = check_valid_tmpdir(child);
-    const int rm_child = rmdir(child);
+    int made_child = 0;
+    char *msg = stage_private_child_dir(parent, child, child_cap, mode_fn, &made_child);
+    if (!msg)
+        msg = check_valid_tmpdir(child);
+    const int rm_child = made_child ? rmdir(child) : 0;
     const int rm_parent = rmdir(parent);
-    mu_assert("remove child directory", rm_child == 0);
-    mu_assert("remove parent directory", rm_parent == 0);
+    if (rm_child != 0 && !msg)
+        msg = "remove child directory";
+    if (rm_parent != 0 && !msg)
+        msg = "remove parent directory";
+    return msg;
+}
+
+static char *test_tmpdir_accepts_private_under_0755_with_buffers(char *parent, char *child)
+{
+    return check_private_under_0755_with_mode(parent, child, TEST_BUFFER_512, set_directory_mode);
+}
+
+static int g_fail_mode_on_call = 0;
+static int g_mode_call_count = 0;
+
+static int injected_directory_mode(const char *dir, mode_t mode)
+{
+    g_mode_call_count++;
+    if (g_mode_call_count == g_fail_mode_on_call)
+        return -1;
+    return set_directory_mode(dir, mode);
+}
+
+static int scrub_if_present(const char *path)
+{
+    if (!path || path[0] == '\0')
+        return 0;
+    struct stat st;
+    if (lstat(path, &st) != 0)
+        return errno == ENOENT ? 0 : -1;
+    if (set_directory_mode(path, S_IRWXU) != 0 || rmdir(path) != 0)
+        return -1;
+    return 1;
+}
+
+static char *check_tmpdir_parent_setup_cleanup(char *parent, char *child)
+{
+    if (geteuid() != 0) {
+        g_mode_call_count = 0;
+        g_fail_mode_on_call = 1;
+        char *msg = check_unwritable_tmpdir_with_mode(parent, injected_directory_mode);
+        const int leaked = scrub_if_present(parent);
+        mu_assert("unwritable setup failure reported", msg != NULL);
+        mu_assert("unwritable setup failure removed directory", leaked == 0);
+    }
+    g_mode_call_count = 0;
+    g_fail_mode_on_call = 1;
+    char *msg =
+        check_private_under_0755_with_mode(parent, child, TEST_BUFFER_512, injected_directory_mode);
+    const int leaked_parent = scrub_if_present(parent);
+    mu_assert("parent mode failure reported", msg != NULL);
+    mu_assert("parent mode failure removed parent", leaked_parent == 0);
+    return NULL;
+}
+
+static char *check_tmpdir_child_setup_cleanup(char *parent, char *child)
+{
+    parent[0] = '\0';
+    child[0] = '\0';
+    char *msg = check_private_under_0755_with_mode(parent, child, 4u, set_directory_mode);
+    int leaked_parent = scrub_if_present(parent);
+    mu_assert("short child buffer failure reported", msg != NULL);
+    mu_assert("short child buffer removed parent", leaked_parent == 0);
+
+    parent[0] = '\0';
+    child[0] = '\0';
+    g_mode_call_count = 0;
+    g_fail_mode_on_call = 2;
+    msg =
+        check_private_under_0755_with_mode(parent, child, TEST_BUFFER_512, injected_directory_mode);
+    const int leaked_child = scrub_if_present(child);
+    leaked_parent = scrub_if_present(parent);
+    mu_assert("child mode failure reported", msg != NULL);
+    mu_assert("child mode failure removed child and parent",
+              leaked_child == 0 && leaked_parent == 0);
+    return NULL;
+}
+
+static char *check_tmpdir_setup_cleanup_cases(char *parent, char *child)
+{
+    char *msg = check_tmpdir_parent_setup_cleanup(parent, child);
+    return msg ? msg : check_tmpdir_child_setup_cleanup(parent, child);
+}
+
+static char *test_tmpdir_setup_failure_cleans_up_directories(void)
+{
+    char *parent = calloc(TEST_BUFFER_256, 1u);
+    char *child = calloc(TEST_BUFFER_512, 1u);
+    char *msg =
+        (parent && child) ? check_tmpdir_setup_cleanup_cases(parent, child) : "allocation failed";
+    free(child);
+    free(parent);
     return msg;
 }
 
@@ -1601,11 +1721,8 @@ static char *check_umask_outcome(const char *dir, char *path, char *record)
     return NULL;
 }
 
-/* Stage and verify the Sigstore fixture in @p dir after proving umask 0400 is active. */
-static char *run_umask_in_dir(char *dir, char *path, char *record)
+static char *run_umask_staged(const char *dir, char *path, char *record)
 {
-    if (setup_scratch_dir(dir, TEST_BUFFER_256, "umask") != 0)
-        return "create private root";
     char *msg = probe_restrictive_umask(dir, path);
     const char *missing = NULL;
     if (!msg)
@@ -1616,7 +1733,62 @@ static char *run_umask_in_dir(char *dir, char *path, char *record)
     const int cleaned = cleanup_fake_cosign_fixture(dir);
     if (cleaned != 0 && !msg)
         msg = "remove umask fixture";
-    return need_skip ? skip_missing_stub_tool(missing) : msg;
+    if (msg)
+        return msg;
+    return need_skip ? skip_missing_stub_tool(missing) : NULL;
+}
+
+/* Stage and verify the Sigstore fixture in @p dir after proving umask 0400 is active. */
+static char *run_umask_in_dir(char *dir, char *path, char *record)
+{
+    if (setup_scratch_dir(dir, TEST_BUFFER_256, "umask") != 0)
+        return "create private root";
+    return run_umask_staged(dir, path, record);
+}
+
+static char *check_umask_cleanup_beats_skip(char *dir, char *path, char *record)
+{
+    if (setup_scratch_dir(dir, TEST_BUFFER_256, "umask_err") != 0)
+        return "create private root";
+    if (write_in_dir(dir, "pinned", "1") != 0) {
+        const int rm_rc = rmdir(dir);
+        return rm_rc == 0 ? "plant pinned file" : "clean failed umask root";
+    }
+    char *path_save = NULL;
+    if (save_env("PATH", &path_save) != 0)
+        return "save PATH";
+    char *msg = "set empty PATH";
+    int skipped = 0;
+    if (setenv("PATH", "", 1) == 0) {
+        const int prev_skip = mu_skipped;
+        mu_skipped = 0;
+        msg = run_umask_staged(dir, path, record);
+        skipped = mu_skipped;
+        mu_skipped = prev_skip;
+    }
+    const int restored = restore_env("PATH", path_save);
+    const int unlinked = cleanup_in_dir(dir, "pinned");
+    const int removed = rmdir(dir);
+    mu_assert("restore PATH", restored == 0);
+    mu_assert("remove planted file", unlinked == 0 && removed == 0);
+    mu_assert("cleanup error must not mark test skipped", skipped == 0);
+    mu_assert("cleanup error returned", msg != NULL && strcmp(msg, "remove umask fixture") == 0);
+    return NULL;
+}
+
+static char *test_umask_cleanup_failure_beats_missing_tool_skip(void)
+{
+    char *tmpdir_save = NULL;
+    mu_assert_msg(enter_tmp_env(&tmpdir_save));
+    char *dir = calloc(TEST_BUFFER_256, 1u);
+    char *path = calloc(TEST_BUFFER_512, 1u);
+    char *record = calloc(1u, sizeof("1"));
+    char *msg =
+        (dir && path && record) ? check_umask_cleanup_beats_skip(dir, path, record) : "alloc";
+    free(record);
+    free(path);
+    free(dir);
+    return leave_tmp_env(tmpdir_save, msg);
 }
 
 /* Exercise vmaf_dnn_verify_signature() under the umask 0400 wrapper of
@@ -1908,6 +2080,193 @@ static char *test_verify_bundle_join_overflow(void)
     return msg;
 }
 
+static void noop_sigusr1_handler(int sig)
+{
+    (void)sig;
+}
+
+static int reap_helper_pid(pid_t pid, int force_kill)
+{
+    if (pid <= 0)
+        return 0;
+    if (force_kill && kill(pid, SIGKILL) != 0 && errno != ESRCH)
+        return -1;
+    int status = 0;
+    for (unsigned i = 0u; i < 4096u; i++) {
+        if (waitpid(pid, &status, 0) >= 0 || errno != EINTR)
+            return 0;
+    }
+    return -1;
+}
+
+static int set_fd_nonblock(int fd)
+{
+    const int flags = fcntl(fd, F_GETFL);
+    if (flags < 0)
+        return -1;
+    const unsigned next_flags = (unsigned)flags | (unsigned)O_NONBLOCK;
+    return fcntl(fd, F_SETFL, (int)next_flags) < 0 ? -1 : 0;
+}
+
+/* Returns poll()'s result for input on fd: above 0 once a byte or end-of-file is
+ * waiting, 0 on timeout, -1 on error. A probe instead of read() keeps the
+ * byte-sized pipe checks free of flawfinder's buffer findings. */
+static int pipe_input_ready(int fd, int timeout_ms)
+{
+    struct pollfd probe = {.fd = fd, .events = POLLIN, .revents = 0};
+    return poll(&probe, 1u, timeout_ms);
+}
+
+/* Waits up to 30 s for the ready byte; returns 1 once at least one byte is
+ * readable, 0 on end-of-file without a byte, a timeout or an error. */
+static int wait_pipe_byte(int fd)
+{
+    int ready = -1;
+    for (unsigned i = 0u; i < 64u; i++) {
+        ready = pipe_input_ready(fd, 30000);
+        if (ready >= 0 || errno != EINTR)
+            break;
+    }
+    int waiting = 0;
+    if (ready <= 0 || ioctl(fd, FIONREAD, &waiting) != 0)
+        return 0;
+    return waiting >= 1 ? 1 : 0;
+}
+
+static void run_wait_sleeper_child(int ready_write_fd, int hold_read_fd)
+{
+    if (set_fd_nonblock(hold_read_fd) != 0)
+        _exit(2);
+    if (write(ready_write_fd, "1", 1u) != 1 || close(ready_write_fd) != 0)
+        _exit(2);
+    for (unsigned step = 0u; step < 400u; step++) {
+        if (pipe_input_ready(hold_read_fd, 0) != 0)
+            break;
+        const struct timespec pause = {0, 10000000L};
+        if (nanosleep(&pause, NULL) != 0 && errno != EINTR)
+            break;
+    }
+    if (close(hold_read_fd) != 0)
+        _exit(2);
+    _exit(0);
+}
+
+static void run_pipe_eintr_sender(pid_t parent_pid, int ready_read_fd, int stop_read_fd)
+{
+    const int got_byte = wait_pipe_byte(ready_read_fd);
+    if (close(ready_read_fd) != 0 || got_byte != 1)
+        _exit(2);
+    if (set_fd_nonblock(stop_read_fd) != 0)
+        _exit(2);
+    for (unsigned step = 0u; step < 4000u; step++) {
+        if (pipe_input_ready(stop_read_fd, 0) != 0)
+            break;
+        if (kill(parent_pid, SIGUSR1) != 0)
+            break;
+        const struct timespec pause = {0, 500000L};
+        if (nanosleep(&pause, NULL) != 0 && errno != EINTR)
+            break;
+    }
+    if (close(stop_read_fd) != 0)
+        _exit(2);
+    _exit(0);
+}
+
+static char *drive_cosign_wait_eintr(int *ready_pipe, int *hold_pipe, int *stop_pipe)
+{
+    const pid_t self = getpid();
+    const pid_t child = fork();
+    if (child < 0)
+        return "fork sleeper child";
+    if (child == 0) {
+        if (close(ready_pipe[0]) != 0 || close(hold_pipe[1]) != 0 || close(stop_pipe[0]) != 0 ||
+            close(stop_pipe[1]) != 0)
+            _exit(2);
+        run_wait_sleeper_child(ready_pipe[1], hold_pipe[0]);
+    }
+    const pid_t sender = fork();
+    if (sender < 0) {
+        const int reaped = reap_helper_pid(child, 1);
+        return reaped == 0 ? "fork sender child" : "reap sleeper after fork failure";
+    }
+    if (sender == 0) {
+        if (close(ready_pipe[1]) != 0 || close(hold_pipe[0]) != 0 || close(hold_pipe[1]) != 0 ||
+            close(stop_pipe[1]) != 0)
+            _exit(2);
+        run_pipe_eintr_sender(self, ready_pipe[0], stop_pipe[0]);
+    }
+    const int closed_parent = (close(ready_pipe[0]) == 0 && close(ready_pipe[1]) == 0 &&
+                               close(hold_pipe[0]) == 0 && close(stop_pipe[0]) == 0);
+    const int wait_rc = closed_parent ? vmaf_dnn_cosign_wait(child) : -EIO;
+    const int leaked_alive = (kill(child, 0) == 0 || errno != ESRCH);
+    const int closed_stop = close(stop_pipe[1]);
+    const int closed_hold = close(hold_pipe[1]);
+    const int reaped_sender = reap_helper_pid(sender, 0);
+    const int cleaned_child = leaked_alive ? reap_helper_pid(child, 1) : 0;
+    mu_assert("wait helper pipe cleanup", closed_parent && closed_stop == 0 && closed_hold == 0 &&
+                                              reaped_sender == 0 && cleaned_child == 0);
+    mu_assert("cosign wait returns -EINTR at retry cap", wait_rc == -EINTR);
+    mu_assert("cosign child reaped before vmaf_dnn_cosign_wait returns", !leaked_alive);
+    return NULL;
+}
+
+static char *open_and_drive_wait_pipes(void)
+{
+    int ready_pipe[2] = {-1, -1};
+    int hold_pipe[2] = {-1, -1};
+    int stop_pipe[2] = {-1, -1};
+    if (pipe(ready_pipe) != 0)
+        return "open ready pipe";
+    if (pipe(hold_pipe) != 0) {
+        const int c0 = close(ready_pipe[0]);
+        const int c1 = close(ready_pipe[1]);
+        return (c0 == 0 && c1 == 0) ? "open hold pipe" : "close ready pipe";
+    }
+    if (pipe(stop_pipe) != 0) {
+        const int closed = (close(hold_pipe[0]) == 0) + (close(hold_pipe[1]) == 0) +
+                           (close(ready_pipe[0]) == 0) + (close(ready_pipe[1]) == 0);
+        return closed == 4 ? "open stop pipe" : "close wait pipes";
+    }
+    return drive_cosign_wait_eintr(ready_pipe, hold_pipe, stop_pipe);
+}
+
+static char *test_cosign_wait_reaps_child_on_eintr_cap(void)
+{
+    struct sigaction sa = {0};
+    struct sigaction old_sa = {0};
+    sa.sa_handler = noop_sigusr1_handler;
+    if (sigemptyset(&sa.sa_mask) != 0 || sigaction(SIGUSR1, &sa, &old_sa) != 0)
+        return "install SIGUSR1 handler";
+    sigset_t usr1_mask;
+    sigset_t old_mask;
+    char *msg = "unblock SIGUSR1";
+    if (sigemptyset(&usr1_mask) == 0 && sigaddset(&usr1_mask, SIGUSR1) == 0 &&
+        sigprocmask(SIG_UNBLOCK, &usr1_mask, &old_mask) == 0) {
+        msg = open_and_drive_wait_pipes();
+        if (sigprocmask(SIG_SETMASK, &old_mask, NULL) != 0)
+            msg = "restore SIGUSR1 signal mask";
+    }
+    if (sigaction(SIGUSR1, &old_sa, NULL) != 0)
+        return "restore SIGUSR1 handler";
+    return msg;
+}
+
+static char *test_cosign_wait_exit_outcomes(void)
+{
+    const pid_t ok_child = fork();
+    mu_assert("fork ok child", ok_child >= 0);
+    if (ok_child == 0)
+        _exit(0);
+    mu_assert("zero exit returns 0", vmaf_dnn_cosign_wait(ok_child) == 0);
+
+    const pid_t fail_child = fork();
+    mu_assert("fork failing child", fail_child >= 0);
+    if (fail_child == 0)
+        _exit(1);
+    mu_assert("nonzero exit returns -EPROTO", vmaf_dnn_cosign_wait(fail_child) == -EPROTO);
+    return NULL;
+}
+
 static char *check_custom_registry_outcome(const char *dir, int expected_err,
                                            enum spawn_expectation spawn, char *path, char *record)
 {
@@ -1979,6 +2338,9 @@ static const MuTest common_tests[] = {
 
 #ifndef _WIN32
 static const MuTest platform_tests[] = {
+    MU_TEST(test_cosign_wait_exit_outcomes),
+    MU_TEST(test_cosign_wait_reaps_child_on_eintr_cap),
+    MU_TEST(test_tmpdir_setup_failure_cleans_up_directories),
     MU_TEST(test_verify_missing_registry),
     MU_TEST(test_verify_no_matching_entry),
     MU_TEST(test_verify_missing_bundle),
@@ -2050,6 +2412,7 @@ char *run_tests(void)
     mu_skipped = 1;
     return NULL;
 #else
+    mu_run_test(test_umask_cleanup_failure_beats_missing_tool_skip);
     mu_run_test(test_verify_restrictive_umask_accepted);
     return NULL;
 #endif

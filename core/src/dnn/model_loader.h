@@ -213,6 +213,12 @@ VMAF_EXPORT int vmaf_dnn_verify_signature(const char *onnx_path, const char *reg
  * private_only 1 (the mkdtemp(3) directory) euid must own it and no group or
  * other bit may be set. Returns 0 when the rule holds, -EACCES otherwise. */
 int vmaf_dnn_temp_dir_mode_ok(uid_t owner, mode_t mode, uid_t euid, int private_only);
+
+/* Wait for a spawned cosign child @p pid: 0 when it exits 0, -EPROTO on a
+ * non-zero or signalled exit, or a negative errno (terminating and reaping the
+ * child first if interrupted waits hit the retry cap). Internal, declared here
+ * for core/test/dnn/test_tiny_model_verify.c. */
+int vmaf_dnn_cosign_wait(pid_t pid);
 #endif
 
 #ifdef __cplusplus

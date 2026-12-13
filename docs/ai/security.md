@@ -164,21 +164,59 @@ identity with anything before or after it.
 
 The identity includes the organisation's login, `vidiko`. The certificate's
 numeric owner ID, `340303765`, binds the certificate to the organisation even
-if GitHub reassigns the login. After `cosign verify-blob` succeeds, check that
-ID in the same bundle's signing certificate with `jq` and Python 3. The
-recipe uses `pyasn1` and `pyasn1-modules`, as in the
-[release guide](../development/release.md#check-the-signers-owner-id). Run it
-in the same shell so `jq` reads the same `"$work/bundle.json"` copy.
+if GitHub reassigns the login, and `cosign verify-blob` also accepts legacy
+bundles whose signing certificate sits in top-level `cert`. Check that the
+same `"$work/bundle.json"` copy is a single-certificate Sigstore v0.3 bundle
+whose `verificationMaterial.certificate.rawBytes` carries owner ID `340303765`
+using Python 3 with `pyasn1` and `pyasn1-modules`, as in the
+[release guide](../development/release.md#check-the-signers-owner-id):
 
 ```bash
-set -o pipefail
-if jq -er '.verificationMaterial.certificate.rawBytes' "$work/bundle.json" | python3 -c '
-import base64, sys
+if python3 - "$work/bundle.json" <<'PY'; then
+import base64, json, pathlib, sys
 from pyasn1.codec.der.decoder import decode
 from pyasn1.type.char import UTF8String
 from pyasn1_modules.rfc5280 import Certificate
 
-der = base64.b64decode(sys.stdin.buffer.read().strip(), validate=True)
+def no_dups(pairs):
+    obj = {}
+    for k, v in pairs:
+        if k in obj:
+            raise ValueError(f"duplicate key: {k}")
+        obj[k] = v
+    return obj
+
+try:
+    raw = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+    doc = json.loads(raw, object_pairs_hook=no_dups)
+except (OSError, UnicodeDecodeError, ValueError):
+    sys.exit(1)
+if not isinstance(doc, dict):
+    sys.exit(1)
+if set(doc) - {"mediaType", "verificationMaterial", "messageSignature", "dsseEnvelope"}:
+    sys.exit(1)
+if ("messageSignature" in doc) == ("dsseEnvelope" in doc):
+    sys.exit(1)
+if doc.get("mediaType") not in {
+    "application/vnd.dev.sigstore.bundle.v0.3+json",
+    "application/vnd.dev.sigstore.bundle+json;version=0.3",
+}:
+    sys.exit(1)
+vm = doc.get("verificationMaterial")
+if not isinstance(vm, dict) or "certificate" not in vm:
+    sys.exit(1)
+if set(vm) - {"certificate", "tlogEntries", "timestampVerificationData"}:
+    sys.exit(1)
+cert_obj = vm["certificate"]
+if not isinstance(cert_obj, dict) or set(cert_obj) != {"rawBytes"}:
+    sys.exit(1)
+raw_b64 = cert_obj["rawBytes"]
+if not isinstance(raw_b64, str) or not raw_b64.isascii():
+    sys.exit(1)
+try:
+    der = base64.b64decode(raw_b64, validate=True)
+except ValueError:
+    sys.exit(1)
 cert, rest = decode(der, asn1Spec=Certificate())
 owners = [ext["extnValue"].asOctets() for ext in cert["tbsCertificate"]["extensions"]
           if str(ext["extnID"]) == "1.3.6.1.4.1.57264.1.17"]
@@ -186,10 +224,10 @@ if rest or len(owners) != 1:
     sys.exit(1)
 owner, rest = decode(owners[0], asn1Spec=UTF8String())
 sys.exit(bool(rest) or str(owner) != "340303765")
-'; then
+PY
   echo "owner ID OK"
 else
-  echo "owner ID mismatch" >&2
+  echo "bundle format or owner ID mismatch" >&2
   false
 fi
 ```
@@ -211,7 +249,8 @@ The `--tiny-model-verify` flag does all of this at load time
   signature (`-EPROTO`). `TMPDIR` must be absolute and name a directory. It is
   resolved with `realpath(3)`, and every directory from `/` down to it must be
   owned by root or the current user; a group- or other-writable one must have
-  the sticky bit.
+  the sticky bit. That check reads owner UID and mode bits only; extended ACLs
+  set by the trusted owner or root are trusted like their mode bits.
 - It is off by default for dev-friendliness and strongly recommended in
   production.
 - It drives `vmaf_dnn_verify_signature()` in

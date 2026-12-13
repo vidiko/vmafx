@@ -121,8 +121,13 @@ vmaf -r ref.y4m -d dis.y4m \
 The loader runs these steps:
 
 1. Parse the full `model/tiny/registry.json` (alongside the `.onnx` by
-   default; `-EBADMSG` if it does not parse to the end) and look up the
-   model's basename among the direct elements of the top-level `models` array.
+   default) and look up the model's basename among the direct elements of the
+   top-level `models` array. Malformed JSON, a repeated or non-array `models`
+   field, or a repeated or non-string `onnx` or `sigstore_bundle` entry field
+   returns `-EBADMSG` — except an `onnx` key missing `:` before any matching
+   entry closes, which still fails closed with `-ENOENT`. Other entry fields
+   are skipped as raw JSON values; run `validate_model_registry.py` for full
+   schema validation.
 2. Append `.sigstore.json` to the caller's ONNX file name. Require
    `sigstore_bundle` to match that name exactly (`-EINVAL` on mismatch),
    then resolve the derived name inside the registry directory.
@@ -137,7 +142,10 @@ The loader runs these steps:
    `--certificate-oidc-issuer https://token.actions.githubusercontent.com` and
    the `.onnx` path, through `posix_spawnp(3p)` with an explicit argv array, no
    shell. The expression is anchored at both ends. `TMPDIR` must be an absolute
-   directory path; a shared writable directory must have the sticky bit.
+   directory path whose resolved directories from `/` down belong to root or
+   the effective user, and a shared writable directory must have the sticky
+   bit. That check reads owner UID and mode bits only; extended ACLs set by
+   the trusted owner or root are trusted like their mode bits.
 5. Refuse to load on a non-zero exit, a missing `cosign`, a missing bundle, a
    missing registry entry, or a certificate of another identity or owner.
 

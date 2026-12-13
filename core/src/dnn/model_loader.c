@@ -15,6 +15,7 @@
 
 #ifndef _WIN32
 #include <fcntl.h>
+#include <signal.h>
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -1489,6 +1490,35 @@ static void copy_n_terminated(char *dst, const char *src, size_t len)
     dst[len] = '\0';
 }
 
+static int terminate_and_reap_cosign(pid_t pid)
+{
+    assert(pid > 0);
+    if (kill(pid, SIGKILL) != 0 && errno != ESRCH)
+        vmaf_log(VMAF_LOG_LEVEL_WARNING, "cannot kill interrupted cosign (%d)\n", errno);
+    enum { MAX_REAP_ATTEMPTS = 4096 };
+    int status = 0;
+    for (unsigned reap = 0u; reap < MAX_REAP_ATTEMPTS; reap++) {
+        if (waitpid(pid, &status, 0) >= 0 || errno != EINTR)
+            return -EINTR;
+    }
+    vmaf_log(VMAF_LOG_LEVEL_WARNING, "cannot reap interrupted cosign\n");
+    return -EINTR;
+}
+
+int vmaf_dnn_cosign_wait(pid_t pid)
+{
+    assert(pid > 0);
+    enum { MAX_WAIT_ATTEMPTS = 128 };
+    int status = 0;
+    for (unsigned attempt = 0u; attempt < MAX_WAIT_ATTEMPTS; attempt++) {
+        if (waitpid(pid, &status, 0) >= 0)
+            return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : -EPROTO;
+        if (errno != EINTR)
+            return -errno;
+    }
+    return terminate_and_reap_cosign(pid);
+}
+
 /* Spawn `cosign verify-blob` on @p onnx_path with @p bundle_abs and wait for
  * it. Returns 0 only when cosign exits 0 (fail-closed).
  *
@@ -1521,15 +1551,7 @@ static int run_cosign_verify(const char *cosign_path, const char *bundle_abs, co
     if (sp != 0)
         return -sp;
 
-    enum { MAX_WAIT_ATTEMPTS = 128 };
-    int status = 0;
-    for (unsigned attempt = 0u; attempt < MAX_WAIT_ATTEMPTS; attempt++) {
-        if (waitpid(pid, &status, 0) >= 0)
-            return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : -EPROTO;
-        if (errno != EINTR)
-            return -errno;
-    }
-    return -EINTR;
+    return vmaf_dnn_cosign_wait(pid);
 }
 
 /* Search-only directory open: O_PATH (Linux) and O_SEARCH (POSIX) need no read
@@ -1663,6 +1685,8 @@ static int temp_dir_openat(int parent, const char *name, uid_t euid, int private
         return -errno;
     struct stat st;
     int err = fstat(fd, &st) != 0 ? -errno : 0;
+    /* Reads owner UID and mode bits only; extended ACLs set by the trusted
+     * owner or root are trusted like the owner's mode bits. */
     if (err == 0)
         err = vmaf_dnn_temp_dir_mode_ok(st.st_uid, st.st_mode, euid, private_only);
     if (err == 0)

@@ -885,22 +885,59 @@ and `--signer-workflow`, replace `vidiko` with the organisation name in the
 and use `288567244` in both the attestation and blob certificate owner checks.
 
 This checks the attestation certificate, not the separate cosign blob signature.
-For a cosign bundle (`<artifact>.bundle`), read the owner ID from the bundle's
-signing certificate after `cosign verify-blob` passes. The command needs `jq`
-and Python 3 with `pyasn1` and `pyasn1-modules`. It checks Fulcio extension
-`1.3.6.1.4.1.57264.1.17` (source repository owner identifier). Run it in the
-same shell so `jq` reads the copy
-in `$work`:
+For a cosign bundle (`<artifact>.bundle`), require a single-certificate
+Sigstore v0.3 bundle (rejecting legacy, duplicate-key and mixed-format bundles
+so the certificate checked here is the one `cosign verify-blob` verifies) and
+read Fulcio extension `1.3.6.1.4.1.57264.1.17` (source repository owner
+identifier) using Python 3 with `pyasn1` and `pyasn1-modules`. Run it in the
+same shell on the private copy in `$work`:
 
 ```bash
-set -o pipefail
-if jq -er '.verificationMaterial.certificate.rawBytes' "$work/vmaf.bundle" | python3 -c '
-import base64, sys
+if python3 - "$work/vmaf.bundle" <<'PY'; then
+import base64, json, pathlib, sys
 from pyasn1.codec.der.decoder import decode
 from pyasn1.type.char import UTF8String
 from pyasn1_modules.rfc5280 import Certificate
 
-der = base64.b64decode(sys.stdin.buffer.read().strip(), validate=True)
+def no_dups(pairs):
+    obj = {}
+    for k, v in pairs:
+        if k in obj:
+            raise ValueError(f"duplicate key: {k}")
+        obj[k] = v
+    return obj
+
+try:
+    raw = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+    doc = json.loads(raw, object_pairs_hook=no_dups)
+except (OSError, UnicodeDecodeError, ValueError):
+    sys.exit(1)
+if not isinstance(doc, dict):
+    sys.exit(1)
+if set(doc) - {"mediaType", "verificationMaterial", "messageSignature", "dsseEnvelope"}:
+    sys.exit(1)
+if ("messageSignature" in doc) == ("dsseEnvelope" in doc):
+    sys.exit(1)
+if doc.get("mediaType") not in {
+    "application/vnd.dev.sigstore.bundle.v0.3+json",
+    "application/vnd.dev.sigstore.bundle+json;version=0.3",
+}:
+    sys.exit(1)
+vm = doc.get("verificationMaterial")
+if not isinstance(vm, dict) or "certificate" not in vm:
+    sys.exit(1)
+if set(vm) - {"certificate", "tlogEntries", "timestampVerificationData"}:
+    sys.exit(1)
+cert_obj = vm["certificate"]
+if not isinstance(cert_obj, dict) or set(cert_obj) != {"rawBytes"}:
+    sys.exit(1)
+raw_b64 = cert_obj["rawBytes"]
+if not isinstance(raw_b64, str) or not raw_b64.isascii():
+    sys.exit(1)
+try:
+    der = base64.b64decode(raw_b64, validate=True)
+except ValueError:
+    sys.exit(1)
 cert, rest = decode(der, asn1Spec=Certificate())
 owners = [ext["extnValue"].asOctets() for ext in cert["tbsCertificate"]["extensions"]
           if str(ext["extnID"]) == "1.3.6.1.4.1.57264.1.17"]
@@ -908,10 +945,10 @@ if rest or len(owners) != 1:
     sys.exit(1)
 owner, rest = decode(owners[0], asn1Spec=UTF8String())
 sys.exit(bool(rest) or str(owner) != "340303765")
-'; then
+PY
   echo "owner ID OK"
 else
-  echo "owner ID mismatch" >&2
+  echo "bundle format or owner ID mismatch" >&2
   false
 fi
 ```

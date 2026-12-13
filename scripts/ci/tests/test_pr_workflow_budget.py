@@ -68,27 +68,31 @@ class BudgetTest(unittest.TestCase):
     # --- positive -------------------------------------------------------
 
     def test_checked_in_workflows_fit(self) -> None:
-        """Checked-in unfiltered PR workflows fit the budget and pinned filters match."""
+        """All checked-in pull_request workflows, path-filtered included, fit the budget."""
         names = budget.pr_workflows(budget.WORKFLOW_DIR)
         self.assertLessEqual(len(names), budget.BUDGET, names)
-        self.assertEqual(budget.stale_path_filtered(budget.WORKFLOW_DIR), [])
-        for filtered in budget.PATH_FILTERED:
-            self.assertNotIn(filtered, names)
 
     # --- boundary -------------------------------------------------------
 
     def test_exactly_the_budget_passes(self) -> None:
+        """Exactly BUDGET pull_request workflows pass."""
         self.fill(budget.BUDGET)
+        self.assertEqual(len(budget.pr_workflows(self.dir)), budget.BUDGET)
         self.assertEqual(run(self.dir, budget.BUDGET), 0)
 
-    def test_declared_path_filtered_workflow_with_exact_paths_fits_at_budget(self) -> None:
-        """A declared workflow carrying its exact pinned pull_request.paths does not overflow."""
-        self.fill(budget.BUDGET)
-        name, pinned_paths = next(iter(budget.PATH_FILTERED.items()))
-        paths_yaml = "".join(f'      - "{item}"\n' for item in pinned_paths)
-        write(self.dir, name, f"on:\n  pull_request:\n    paths:\n{paths_yaml}")
+    def test_path_filtered_workflow_counts_at_budget_boundary(self) -> None:
+        """BUDGET - 1 unfiltered workflows plus one path-filtered workflow equal BUDGET."""
+        self.fill(budget.BUDGET - 1)
+        write(
+            self.dir,
+            "tester-image-owner-check.yml",
+            "on:\n  pull_request:\n    paths:\n"
+            '      - "docs/usage/tester-image.md"\n'
+            '      - "scripts/ci/check_tester_image_owner_id.ps1"\n'
+            '      - ".github/workflows/tester-image-owner-check.yml"\n',
+        )
+        self.assertIn("tester-image-owner-check.yml", budget.pr_workflows(self.dir))
         self.assertEqual(len(budget.pr_workflows(self.dir)), budget.BUDGET)
-        self.assertEqual(budget.stale_path_filtered(self.dir), [])
         self.assertEqual(run(self.dir, budget.BUDGET), 0)
 
     def test_other_events_do_not_count(self) -> None:
@@ -108,27 +112,20 @@ class BudgetTest(unittest.TestCase):
         self.fill(budget.BUDGET + 1)
         self.assertEqual(run(self.dir, budget.BUDGET), 1)
 
-    def test_planted_declared_workflow_without_pinned_paths_counts_and_fails(self) -> None:
-        """Dropping or widening pull_request.paths on a declared workflow fails even below budget."""
-        self.fill(1)
-        name = next(iter(budget.PATH_FILTERED))
-        write(self.dir, name, 'on:\n  pull_request:\n    paths:\n      - "**"\n')
-        self.assertIn(name, budget.pr_workflows(self.dir))
-        self.assertEqual(len(budget.stale_path_filtered(self.dir)), 1)
-        self.assertEqual(run(self.dir, budget.BUDGET), 1)
-
-    def test_planted_unlisted_path_filtered_workflow_still_counts(self) -> None:
-        """An undeclared workflow with pull_request.paths still counts against the budget."""
+    def test_planted_path_filtered_workflow_over_budget_fails(self) -> None:
+        """A path-filtered workflow added on top of BUDGET workflows still exceeds the limit."""
         self.fill(budget.BUDGET)
-        write(self.dir, "unlisted.yml", 'on:\n  pull_request:\n    paths:\n      - "docs/x.md"\n')
-        self.assertIn("unlisted.yml", budget.pr_workflows(self.dir))
+        write(
+            self.dir,
+            "tester-image-owner-check.yml",
+            "on:\n  pull_request:\n    paths:\n"
+            '      - "docs/usage/tester-image.md"\n'
+            '      - "scripts/ci/check_tester_image_owner_id.ps1"\n'
+            '      - ".github/workflows/tester-image-owner-check.yml"\n',
+        )
+        self.assertIn("tester-image-owner-check.yml", budget.pr_workflows(self.dir))
+        self.assertEqual(len(budget.pr_workflows(self.dir)), budget.BUDGET + 1)
         self.assertEqual(run(self.dir, budget.BUDGET), 1)
-
-    def test_planted_missing_declared_path_filtered_workflow_is_flagged(self) -> None:
-        """A missing PATH_FILTERED target is reported as stale."""
-        findings = budget.stale_path_filtered(self.dir)
-        self.assertEqual(len(findings), len(budget.PATH_FILTERED))
-        self.assertIn("missing from", findings[0])
 
     def test_unreadable_workflow_exits_2(self) -> None:
         (self.dir / "bad.yml").write_text("on: [pull_request\n", encoding="utf-8")

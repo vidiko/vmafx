@@ -437,7 +437,9 @@ VMAF_EXPORT const char *vmaf_dnn_session_attached_ep(VmafDnnSession *sess);
  * checked bundle (written inside a mode 0700 `mkdtemp(3)` directory under
  * an existing absolute `TMPDIR`, defaulting to `/tmp`). Root or the effective
  * user must own each resolved directory from the base through its ancestors.
- * Group- or other-writable directories require the sticky bit.
+ * Group- or other-writable directories require the sticky bit. The directory
+ * check reads owner UID and mode bits only; extended ACLs set by root or the
+ * effective user are trusted like their mode bits.
  *
  * Designed to fail closed: any error short-circuits model load. Wired
  * through the CLI by `--tiny-model-verify`.
@@ -448,23 +450,26 @@ VMAF_EXPORT const char *vmaf_dnn_session_attached_ep(VmafDnnSession *sess);
  *                       `model/tiny/registry.json` for a bare file name.
  *
  * @return 0 on successful verification, -ENOENT on missing registry /
- *         missing bundle / no matching entry, -EBADMSG on malformed registry
- *         JSON (the registry does not parse to the end, `models` is not an
- *         array of objects, or an entry field is repeated or has the wrong
- *         type), -EACCES when
- *         `cosign` is unavailable on PATH or the temporary directory fails
- *         ownership, permission or sticky-bit checks, -EPROTO when the
- *         bundle is not a valid v0.3 bundle or its certificate names another
- *         identity or owner or cosign exits non-zero, -EFBIG when the
+ *         missing bundle / no matching entry (or when an entry's `onnx` key
+ *         lacks `:` before any matching entry closes), -EBADMSG on other
+ *         malformed registry JSON (the registry does not parse to the end,
+ *         `models` is repeated or not an array of objects, or an entry's
+ *         `onnx` or `sigstore_bundle` field is repeated or not a string),
+ *         -EACCES when `cosign` is unavailable on PATH or the temporary
+ *         directory fails ownership, permission or sticky-bit checks, -EPROTO
+ *         when the bundle is not a valid v0.3 bundle or its certificate names
+ *         another identity or owner or cosign exits non-zero, -EFBIG when the
  *         registry or bundle exceeds 1 MiB, -EIO / -ENOMEM when the registry
- *         or bundle cannot be read or allocated, -ENAMETOOLONG when a
- *         derived path including its terminator exceeds `PATH_MAX` or PATH
- *         exceeds the cosign search limit, another negative errno
- *         when its private copy cannot be written, -ENOSYS on
- *         Windows (the supply-chain workflow runs on Linux/macOS only),
- *         -EINVAL on a NULL @p onnx_path, a mismatched bundle name, a bundle
- *         that is a symlink, a registry or bundle that is not a regular file,
- *         or a `TMPDIR` that is relative, missing or not a directory.
+ *         or bundle cannot be read or allocated, -ENAMETOOLONG when a derived
+ *         path including its terminator exceeds `PATH_MAX` or PATH exceeds the
+ *         cosign search limit, -EINTR when waiting for `cosign` hits the
+ *         signal-interrupt retry cap (after terminating and reaping the child),
+ *         another negative errno on filesystem, spawn, wait or private-copy
+ *         errors, -ENOSYS on Windows (the supply-chain workflow runs on
+ *         Linux/macOS only), -EINVAL on a NULL @p onnx_path, a mismatched
+ *         bundle name, a bundle that is a symlink, a registry or bundle that
+ *         is not a regular file, or a `TMPDIR` that is relative, missing or
+ *         not a directory.
  *
  * @note Thread safety: Safe to call from any thread; uses no shared mutable state.
  */
