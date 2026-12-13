@@ -207,6 +207,8 @@ class GiteaArtifactCheckTests(unittest.TestCase):
                       path: out
             """)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("1 file(s): every artifact step has a Gitea path", result.stdout)
+        self.assertNotIn("run_attempt", result.stdout + result.stderr)
 
     def test_download_name_with_run_attempt_fails(self) -> None:
         """Downloading by a name containing github.run_attempt fails and --write keeps it."""
@@ -276,6 +278,8 @@ class GiteaArtifactCheckTests(unittest.TestCase):
             GOOD.replace("name: log", "name: log-${{ github.run_id }}-${{ github.run_attempt }}")
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("1 file(s): every artifact step has a Gitea path", result.stdout)
+        self.assertNotIn("run_attempt", result.stdout + result.stderr)
 
     def test_download_v3_twin_with_run_attempt_reported_once(self) -> None:
         """A paired Gitea v3 download twin is not reported a second time."""
