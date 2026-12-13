@@ -1490,18 +1490,31 @@ static void copy_n_terminated(char *dst, const char *src, size_t len)
     dst[len] = '\0';
 }
 
+/* Kill cosign and reap it before the caller removes the private copy.
+ *
+ * Every catchable signal stays blocked while the reap runs: a blocked signal
+ * runs no handler, so it cannot interrupt waitpid(), and a flood of signals
+ * (a profiling timer, say, while the killed child is still being torn down)
+ * cannot use up the bounded retries before the child is reaped. The caller's
+ * signal mask is restored before this returns. */
 static int terminate_and_reap_cosign(pid_t pid)
 {
     assert(pid > 0);
     if (kill(pid, SIGKILL) != 0 && errno != ESRCH)
         vmaf_log(VMAF_LOG_LEVEL_WARNING, "cannot kill interrupted cosign (%d)\n", errno);
     enum { MAX_REAP_ATTEMPTS = 4096 };
+    sigset_t all_signals;
+    sigset_t caller_mask;
+    const int masked = sigfillset(&all_signals) == 0 &&
+                       pthread_sigmask(SIG_BLOCK, &all_signals, &caller_mask) == 0;
     int status = 0;
-    for (unsigned reap = 0u; reap < MAX_REAP_ATTEMPTS; reap++) {
-        if (waitpid(pid, &status, 0) >= 0 || errno != EINTR)
-            return -EINTR;
-    }
-    vmaf_log(VMAF_LOG_LEVEL_WARNING, "cannot reap interrupted cosign\n");
+    int reaped = 0;
+    for (unsigned reap = 0u; reap < MAX_REAP_ATTEMPTS && !reaped; reap++)
+        reaped = waitpid(pid, &status, 0) >= 0 || errno != EINTR;
+    if (masked && pthread_sigmask(SIG_SETMASK, &caller_mask, NULL) != 0)
+        vmaf_log(VMAF_LOG_LEVEL_WARNING, "cannot restore the signal mask after reaping cosign\n");
+    if (!reaped)
+        vmaf_log(VMAF_LOG_LEVEL_WARNING, "cannot reap interrupted cosign\n");
     return -EINTR;
 }
 

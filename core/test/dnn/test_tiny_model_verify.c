@@ -2172,6 +2172,30 @@ static void run_pipe_eintr_sender(pid_t parent_pid, int ready_read_fd, int stop_
     _exit(0);
 }
 
+/* Calls vmaf_dnn_cosign_wait() and sets @p mask_kept to 1 when the calling
+ * thread's signal mask holds the same probe signals afterwards. The reap phase
+ * blocks every catchable signal and must restore the caller's mask. */
+static int cosign_wait_keeping_mask(pid_t child, int *mask_kept)
+{
+    static const int probes[] = {SIGUSR1, SIGUSR2, SIGALRM, SIGTERM, SIGINT, SIGCHLD};
+    sigset_t before;
+    sigset_t after;
+    *mask_kept = 0;
+    if (sigprocmask(SIG_BLOCK, NULL, &before) != 0)
+        return -EIO;
+    const int rc = vmaf_dnn_cosign_wait(child);
+    if (sigprocmask(SIG_BLOCK, NULL, &after) != 0)
+        return rc;
+    int same = 1;
+    for (size_t i = 0u; i < sizeof(probes) / sizeof(probes[0]); i++)
+        same = same && sigismember(&before, probes[i]) == sigismember(&after, probes[i]);
+    *mask_kept = same;
+    return rc;
+}
+
+/* The SIGUSR1 sender keeps firing until stop_pipe closes, which happens only
+ * after vmaf_dnn_cosign_wait() returns, so it interrupts both the bounded wait
+ * and the reap that follows it. */
 static char *drive_cosign_wait_eintr(int *ready_pipe, int *hold_pipe, int *stop_pipe)
 {
     const pid_t self = getpid();
@@ -2197,7 +2221,8 @@ static char *drive_cosign_wait_eintr(int *ready_pipe, int *hold_pipe, int *stop_
     }
     const int closed_parent = (close(ready_pipe[0]) == 0 && close(ready_pipe[1]) == 0 &&
                                close(hold_pipe[0]) == 0 && close(stop_pipe[0]) == 0);
-    const int wait_rc = closed_parent ? vmaf_dnn_cosign_wait(child) : -EIO;
+    int mask_kept = 0;
+    const int wait_rc = closed_parent ? cosign_wait_keeping_mask(child, &mask_kept) : -EIO;
     const int leaked_alive = (kill(child, 0) == 0 || errno != ESRCH);
     const int closed_stop = close(stop_pipe[1]);
     const int closed_hold = close(hold_pipe[1]);
@@ -2207,6 +2232,7 @@ static char *drive_cosign_wait_eintr(int *ready_pipe, int *hold_pipe, int *stop_
                                               reaped_sender == 0 && cleaned_child == 0);
     mu_assert("cosign wait returns -EINTR at retry cap", wait_rc == -EINTR);
     mu_assert("cosign child reaped before vmaf_dnn_cosign_wait returns", !leaked_alive);
+    mu_assert("caller signal mask restored after the reap", mask_kept);
     return NULL;
 }
 
