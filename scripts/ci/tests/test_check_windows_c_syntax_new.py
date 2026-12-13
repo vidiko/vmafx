@@ -1,0 +1,712 @@
+#!/usr/bin/env python3
+# Copyright 2026 Lusoris
+# SPDX-License-Identifier: EUPL-1.2
+"""Planted-defect recall and boundary tests for scripts/ci/check_windows_c_syntax_new.py.
+
+Each repository test builds an isolated git repository with a base commit on
+`master`, changes C sources under `core/` on branch `change`, and runs the
+Windows C syntax check against `master`:
+
+- positive: unchanged diagnostics in a `_WIN32`-gated file pass (including line
+  shifts and file renames); clean files gated via `host_machine.system() == 'windows'`
+  in `meson.build` pass using Meson's `include_directories(...)` and the
+  `config.h` stand-in; non-gated files are skipped;
+- negative: struct table rows one initializer short (`-Wmissing-field-initializers`,
+  PR 3725 head e97df62d4e) or one initializer too many (`-Wexcess-initializers`,
+  PR 3725 head 966a575281) fail with exit 1 and name the offending line;
+- boundary: a fatal `#include` error in head only prints `not checked: <file>: ...`
+  and fails with exit 1; the same fatal `#include` error in both base and head
+  prints the pre-existing `not checked:` note and exits 0; a missing compiler
+  exits 2 with the reason; an empty diff exits 0 with a note.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import importlib.util
+import io
+import os
+import shlex
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import yaml  # type: ignore[import-untyped]
+from identify import extensions
+
+REPO = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(REPO))
+
+from scripts.ci import check_windows_c_syntax_new as check  # noqa: E402
+from scripts.ci.tests.scanner_test_support import (  # noqa: E402
+    assert_push_contract,
+    isolate_pre_commit_environment,
+    scanner_hooks,
+)
+from scripts.lib.safe_subprocess import run as run_command  # noqa: E402
+
+SKIP_LIVE_ZIG_REASON = (
+    "ziglang is absent from this test environment (tooling-tests lock omits ziglang); "
+    "alternate coverage: the test-windows-c-syntax-new pre-commit hook runs this suite "
+    "with ziglang==0.17.1 installed, and the parser/boundary classes in this file always run"
+)
+
+CORE_MESON = """\
+project('fixture-vmaf', ['c'])
+libvmaf_inc = include_directories(['include'])
+if host_machine.system() == 'linux'
+    add_project_arguments('-D_GNU_SOURCE', language: ['c'])
+elif host_machine.system() == 'windows'
+    vmaf_math_constant_args = ['-D_USE_MATH_DEFINES']
+    add_project_arguments(vmaf_math_constant_args, language: ['c'])
+endif
+if not cc.check_header('stdatomic.h', args : [])
+    stdatomic_dep = declare_dependency(include_directories : include_directories('src/compat/gcc'))
+endif
+if not cc.check_header('pthread.h', args : [])
+    pthread_dep = declare_dependency(include_directories : include_directories('src/compat/win32'))
+endif
+if not cc.check_header('getopt.h', args : [])
+    getopt_dep = declare_dependency(
+        include_directories : include_directories('tools/compat/win32', 'tools'),
+    )
+endif
+subdir('src')
+subdir('test')
+"""
+
+CORE_SRC_MESON = """\
+src_dir = './'
+feature_dir = './feature/'
+vmaf_base_inc = include_directories(src_dir, feature_dir + 'common')
+if is_mcp_enabled and host_machine.system() != 'windows'
+    subdir('mcp')
+endif
+"""
+
+CORE_TEST_MESON = """\
+test_inc = include_directories('.', 'extra_inc')
+if host_machine.system() == 'windows'
+    test_win_only = executable('test_win_only',
+        ['test.c', 'test_win_only.c'],
+        include_directories : [libvmaf_inc, test_inc, include_directories('../src/')],
+    )
+endif
+if host_machine.system() == 'windows' and (cc.get_id() == 'gcc' or cc.get_id() == 'clang')
+    test_win_compound = executable('test_win_compound', ['test.c', 'test_win_compound.c'])
+endif
+if host_machine.system() == 'linux' or host_machine.system() == 'darwin'
+    test_unix_disjunction = executable('test_unix_disjunction', ['test_unix_disjunction.c'])
+endif
+if host_machine.system() != 'windows'
+    test_posix_only = executable('test_posix_only',
+        ['test.c', 'test_posix_only.c'],
+        include_directories : [include_directories('posix_inc')],
+    )
+    subdir('fuzz')
+endif
+if host_machine.system() == 'linux'
+    test_linux_only = executable('test_linux_only', ['test.c', 'test_linux_only.c'])
+endif
+"""
+
+CONFIG_CONSUMER_H = """\
+#ifndef FIXTURE_CONFIG_CONSUMER_H
+#define FIXTURE_CONFIG_CONSUMER_H
+#include "config.h"
+#if !ARCH_X86_64 || !VMAF_BUILT_IN_MODELS || ARCH_AARCH64
+#error "stand-in config.h did not define expected x86_64 macros"
+#endif
+#endif
+"""
+
+CUSTOM_TABLE_H = """\
+#ifndef FIXTURE_CUSTOM_TABLE_H
+#define FIXTURE_CUSTOM_TABLE_H
+struct lookup_case {
+    const char *path;
+    int expected_rc;
+    int lookups;
+    const char *create;
+};
+#endif
+"""
+
+BASE_WARN_C = """\
+#ifdef _WIN32
+#include <windows.h>
+#include "config_consumer.h"
+
+int win_helper(void)
+{
+    int unused_base_var = 7;
+    return 0;
+}
+#endif
+"""
+
+CLEAN_WIN_ONLY_C = """\
+#include <math.h>
+#include <stddef.h>
+#include "config_consumer.h"
+#include "custom_table.h"
+
+static const struct lookup_case cases[] = {
+    {"C:\\\\", 0, 1, NULL},
+    {"C:\\\\leaf", 0, 2, "C:\\\\leaf"},
+};
+
+int check_cases(void)
+{
+    return cases[0].lookups + (int)(sizeof(cases) / sizeof(cases[0])) + (M_PI > 3.0 ? 0 : 1);
+}
+"""
+
+SHORT_INIT_WIN_ONLY_C = """\
+#include <stddef.h>
+#include "config_consumer.h"
+#include "custom_table.h"
+
+static const struct lookup_case cases[] = {
+    {"C:\\\\", 0, 1},
+    {"C:\\\\leaf", 0, 2, "C:\\\\leaf"},
+};
+
+int check_cases(void)
+{
+    return cases[0].lookups + (int)(sizeof(cases) / sizeof(cases[0]));
+}
+"""
+
+EXCESS_INIT_WIN_ONLY_C = """\
+#include <stddef.h>
+#include "config_consumer.h"
+#include "custom_table.h"
+
+static const struct lookup_case cases[] = {
+    {"C:\\\\", 0, 1, NULL},
+    {"C:\\\\retry", 0, 3, "C:\\\\retry", "C:\\\\extra"},
+};
+
+int check_cases(void)
+{
+    return cases[0].lookups + (int)(sizeof(cases) / sizeof(cases[0]));
+}
+"""
+
+
+def _git_env() -> dict[str, str]:
+    """Build an isolated Git environment stripping caller `GIT_*` state."""
+    return {
+        **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@example.invalid",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@example.invalid",
+    }
+
+
+def _run_git(root: Path, *args: str) -> None:
+    """Run one isolated Git command inside `root` and assert exit 0."""
+    git = shutil.which("git")
+    assert git is not None
+    proc = run_command(
+        [
+            git,
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            f"core.hooksPath={root / 'no-hooks'}",
+            *args,
+        ],
+        allowed_executables=(git,),
+        cwd=root,
+        env=_git_env(),
+        capture_output=True,
+        text=True,
+        timeout_seconds=60,
+    )
+    if proc.returncode != 0:
+        raise AssertionError(proc.stderr)
+
+
+def _write_repo_file(root: Path, relative: str, content: str) -> Path:
+    """Write UTF-8 LF text to `root / relative`, creating parent directories."""
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8", newline="\n")
+    return path
+
+
+class _GitRepoTestCase(unittest.TestCase):
+    """Base test case managing an isolated disposable Git repository."""
+
+    def init_base_repo(self, files: dict[str, str]) -> None:
+        """Create a scratch Git repository with `files` committed on `master`."""
+        isolate_pre_commit_environment(self)
+        temp = tempfile.TemporaryDirectory(prefix="vmafx-win-c-syntax-")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        _run_git(self.root, "init", "-q", "-b", "master")
+        for rel, text in files.items():
+            _write_repo_file(self.root, rel, text)
+        _run_git(self.root, "add", ".")
+        _run_git(self.root, "commit", "-q", "-m", "base")
+        _run_git(self.root, "switch", "-q", "-c", "change")
+
+    def invoke_main(self, argv: list[str]) -> tuple[int, str, str]:
+        """Run `check.main(argv)` inside `self.root` and return `(rc, stdout, stderr)`."""
+        out = io.StringIO()
+        err = io.StringIO()
+        previous = Path.cwd()
+        os.chdir(self.root)
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                status = check.main(argv)
+        finally:
+            os.chdir(previous)
+        return status, out.getvalue(), err.getvalue()
+
+    def run_push_hook(
+        self,
+        *,
+        from_ref: str | None = None,
+        to_ref: str | None = None,
+        extra: tuple[str, ...] = (),
+    ) -> tuple[int, str, str]:
+        """Execute the `.pre-commit-config.yaml` push entry inside `self.root`."""
+        _run_git(self.root, "branch", "-f", "origin/master", "master")
+        _, hook = scanner_hooks("windows-c-syntax")
+        copied = (
+            "scripts/__init__.py",
+            "scripts/lib/safe_subprocess.py",
+            "scripts/lib/new_scanner_findings.py",
+            "scripts/ci/check_windows_c_syntax_new.py",
+        )
+        for relative in copied:
+            target = self.root / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(REPO / relative, target)
+        env = _git_env()
+        if to_ref is not None:
+            env["PRE_COMMIT_FROM_REF"] = from_ref or "master"
+            env["PRE_COMMIT_TO_REF"] = to_ref
+            env["PRE_COMMIT_REMOTE_BRANCH"] = "refs/heads/change"
+        env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", os.defpath)
+        argv = [sys.executable, *shlex.split(hook["entry"])[1:], *extra]
+        proc = run_command(
+            argv,
+            allowed_executables=(sys.executable,),
+            cwd=self.root,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout_seconds=180,
+        )
+        return proc.returncode, proc.stdout, proc.stderr
+
+
+class CheckWindowsCSyntaxContract(unittest.TestCase):
+    """Hook registration, file classification, token stripping, and Meson parser checks."""
+
+    def test_push_and_test_hook_contract(self) -> None:
+        """Verify pre-commit, pre-push, and planted-recall test hooks mirror flawfinder-new."""
+        assert_push_contract(self, "windows-c-syntax")
+        commit, _ = scanner_hooks("windows-c-syntax")
+        self.assertEqual(commit["types_or"], ["c"])
+        self.assertEqual(commit["additional_dependencies"], ["ziglang==0.17.1"])
+        config = yaml.safe_load((REPO / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
+        hooks = {hook["id"]: hook for repo in config["repos"] for hook in repo["hooks"]}
+        self.assertIn("test-windows-c-syntax-new", hooks)
+        test_hook = hooks["test-windows-c-syntax-new"]
+        self.assertIn("ziglang==0.17.1", test_hook["additional_dependencies"])
+        self.assertIs(test_hook["pass_filenames"], False)
+
+    def test_hook_type_c_covers_dot_c_and_skips_headers(self) -> None:
+        """Confirm `types_or: [c]` selects `.c` files while `.h` files are skipped."""
+        self.assertIn("c", extensions.EXTENSIONS["c"])
+        meson_tree = check.MesonTree()
+        self.assertTrue(
+            check.is_windows_compiled_c("core/src/x.c", b"#ifdef _WIN32\n#endif\n", meson_tree)
+        )
+        self.assertFalse(
+            check.is_windows_compiled_c("core/src/x.h", b"#ifdef _WIN32\n#endif\n", meson_tree)
+        )
+        self.assertFalse(
+            check.is_windows_compiled_c("tools/x.c", b"#ifdef _WIN32\n#endif\n", meson_tree)
+        )
+
+    def test_win32_token_ignores_comments_and_string_literals(self) -> None:
+        """Ignore `_WIN32` inside comments and string literals; detect real preprocessor tokens."""
+        self.assertFalse(check.has_win32_token(b"/* _WIN32 only */\nint x = 0;\n"))
+        self.assertFalse(check.has_win32_token(b'// _WIN32 comment\nconst char *s = "_WIN32";\n'))
+        self.assertFalse(check.has_win32_token(b"int _WIN32_EXTRA = 1;\n"))
+        self.assertTrue(check.has_win32_token(b"#ifdef _WIN32\nint x;\n#endif\n"))
+        self.assertTrue(check.has_win32_token(b"#if defined(_WIN\\\n32)\nint x;\n#endif\n"))
+
+    def test_meson_block_structure_and_includes(self) -> None:
+        """Read Windows-only blocks, off-Windows exclusions, and include directories dynamically."""
+        with tempfile.TemporaryDirectory(prefix="vmafx-meson-parse-") as tmp:
+            root = Path(tmp)
+            _write_repo_file(root, "core/meson.build", CORE_MESON)
+            _write_repo_file(root, "core/src/meson.build", CORE_SRC_MESON)
+            _write_repo_file(root, "core/test/meson.build", CORE_TEST_MESON)
+            parsed = check.parse_meson_tree(root)
+            self.assertTrue(
+                check.is_windows_compiled_c("core/test/test_win_only.c", b"int f(void);\n", parsed)
+            )
+            self.assertTrue(
+                check.is_windows_compiled_c(
+                    "core/test/test_win_compound.c", b"int f(void);\n", parsed
+                )
+            )
+            self.assertFalse(
+                check.is_windows_compiled_c(
+                    "core/test/test_unix_disjunction.c", b"#ifdef _WIN32\n#endif\n", parsed
+                )
+            )
+            self.assertFalse(
+                check.is_windows_compiled_c(
+                    "core/test/test_posix_only.c", b"#ifdef _WIN32\n#endif\n", parsed
+                )
+            )
+            self.assertFalse(
+                check.is_windows_compiled_c(
+                    "core/test/test_linux_only.c", b"#ifdef _WIN32\n#endif\n", parsed
+                )
+            )
+            self.assertFalse(
+                check.is_windows_compiled_c(
+                    "core/test/fuzz/fuzz_one.c", b"#ifdef _WIN32\n#endif\n", parsed
+                )
+            )
+            self.assertFalse(
+                check.is_windows_compiled_c(
+                    "core/src/mcp/server.c", b"#ifdef _WIN32\n#endif\n", parsed
+                )
+            )
+            flags = check.include_flags_for("core/test/test_win_only.c", root, root / "gen", parsed)
+            self.assertIn(f"-I{root / 'core/include'}", flags)
+            self.assertIn(f"-I{root / 'core/src/feature/common'}", flags)
+            self.assertIn(f"-I{root / 'core/test/extra_inc'}", flags)
+            self.assertNotIn(f"-I{root / 'core/src/compat/gcc'}", flags)
+            self.assertNotIn(f"-I{root / 'core/src/compat/win32'}", flags)
+            self.assertNotIn(f"-I{root / 'core/tools/compat/win32'}", flags)
+            self.assertNotIn(f"-I{root / 'core/test/posix_inc'}", flags)
+            self.assertIn("-D_USE_MATH_DEFINES", parsed.defines)
+            self.assertNotIn("-D_GNU_SOURCE", parsed.defines)
+
+    def test_external_header_diagnostic_is_kept(self) -> None:
+        """Diagnostics whose primary location is outside `tree_root` map to the include line."""
+        with tempfile.TemporaryDirectory(prefix="vmafx-diag-parse-") as tmp:
+            base = Path(tmp)
+            tree_root = base / "repo"
+            ext_dir = base / "sys_inc"
+            source = _write_repo_file(
+                tree_root,
+                "core/test/macro_caller.c",
+                "#ifdef _WIN32\n#include <sys_macro.h>\nint f(void) { return 0; }\n#endif\n",
+            )
+            ext_hdr = _write_repo_file(ext_dir, "sys_macro.h", "#define BAD 1\n")
+            stderr_text = (
+                f"In file included from {source}:2:\n"
+                f"{ext_hdr}:1:9: warning: macro expansion type mismatch [-Wint-conversion]\n"
+            )
+            findings, fatal_line, fatal_key, saw_error = check._parse_diagnostics(
+                stderr_text, source, tree_root
+            )
+            self.assertIsNone(fatal_line)
+            self.assertIsNone(fatal_key)
+            self.assertFalse(saw_error)
+            self.assertEqual(
+                findings,
+                [
+                    (
+                        2,
+                        "warning: sys_macro.h: macro expansion type mismatch [-Wint-conversion]",
+                        "#include <sys_macro.h>",
+                    )
+                ],
+            )
+
+
+class CheckWindowsCSyntaxBoundariesWithoutZig(_GitRepoTestCase):
+    """Boundary tests that run in every environment without requiring `ziglang`."""
+
+    def setUp(self) -> None:
+        """Create a minimal baseline Git repository on `master`."""
+        self.init_base_repo(
+            {
+                "core/meson.build": CORE_MESON,
+                "core/src/meson.build": CORE_SRC_MESON,
+                "core/test/meson.build": CORE_TEST_MESON,
+                "core/src/plain.c": "int plain(void) { return 0; }\n",
+            }
+        )
+
+    def test_missing_compiler_exits_two_with_reason(self) -> None:
+        """A missing `zig` compiler returns exit 2 with an error message, never a pass."""
+        _write_repo_file(self.root, "core/test/gated.c", "#ifdef _WIN32\nint x;\n#endif\n")
+        with (
+            mock.patch("importlib.util.find_spec", return_value=None),
+            mock.patch("shutil.which", return_value=None),
+        ):
+            status, out, err = self.invoke_main(["--base-branch", "master", "core/test/gated.c"])
+        self.assertEqual(status, 2)
+        self.assertEqual(out, "")
+        self.assertIn("zig is not on PATH", err)
+
+    def test_empty_diff_exits_zero_with_note(self) -> None:
+        """An empty file list or empty outgoing diff exits 0 and prints a note."""
+        git_bin = shutil.which("git")
+        assert git_bin is not None
+        with mock.patch.object(check, "find_zig_or_none", return_value=git_bin):
+            for argv in (["--base-branch", "master", "--outgoing"], ["--base-branch", "master"]):
+                status, out, err = self.invoke_main(argv)
+                self.assertEqual(status, 0, err)
+                self.assertIn("no changed files in diff; 0 Windows-gated C files checked", out)
+
+    def test_non_gated_files_are_skipped(self) -> None:
+        """Non-gated `core/*.c`, header files, and files outside `core/` are skipped."""
+        _write_repo_file(self.root, "core/src/plain.c", "int plain(void) { return 1; }\n")
+        _write_repo_file(self.root, "core/include/win.h", "#ifdef _WIN32\n#error bad\n#endif\n")
+        _write_repo_file(self.root, "tools/win_outside.c", "#ifdef _WIN32\n#error bad\n#endif\n")
+        git_bin = shutil.which("git")
+        assert git_bin is not None
+        with mock.patch.object(check, "find_zig_or_none", return_value=git_bin):
+            status, out, err = self.invoke_main(
+                [
+                    "--base-branch",
+                    "master",
+                    "core/src/plain.c",
+                    "core/include/win.h",
+                    "tools/win_outside.c",
+                ]
+            )
+        self.assertEqual(status, 0, err)
+        self.assertIn("no Windows-gated core/*.c files in diff; 0 files checked", out)
+
+    def test_outgoing_rejects_positional_files(self) -> None:
+        """Combining `--outgoing` with positional files is refused with exit 2."""
+        status, _, err = self.run_push_hook(extra=("core/src/plain.c",))
+        self.assertEqual(status, 2, err)
+        self.assertIn("--outgoing cannot be combined", err)
+
+    def test_outgoing_without_merge_base_exits_two(self) -> None:
+        """Unrelated histories without a merge base fail closed with exit 2."""
+        _run_git(self.root, "checkout", "-q", "--orphan", "unrelated")
+        _run_git(self.root, "commit", "-q", "-m", "unrelated root")
+        git_bin = shutil.which("git")
+        assert git_bin is not None
+        with (
+            mock.patch.object(check, "find_zig_or_none", return_value=git_bin),
+            mock.patch.dict(os.environ, {"PRE_COMMIT_TO_REF": "unrelated"}),
+        ):
+            status, _, err = self.invoke_main(["--base-branch", "master", "--outgoing"])
+        self.assertEqual(status, 2, err)
+        self.assertIn("no merge base", err)
+
+
+@unittest.skipIf(
+    check.find_zig_or_none() is None and importlib.util.find_spec("ziglang") is None,
+    SKIP_LIVE_ZIG_REASON,
+)
+class CheckWindowsCSyntaxNewLive(_GitRepoTestCase):
+    """End-to-end positive, negative, and boundary tests compiling with `zig cc`."""
+
+    def setUp(self) -> None:
+        """Verify `zig` is runnable and initialize the synthetic `core/` repository."""
+        self.assertIsNotNone(check.find_zig_or_none(), "ziglang is installed without a zig binary")
+        self.init_base_repo(
+            {
+                "core/meson.build": CORE_MESON,
+                "core/src/meson.build": CORE_SRC_MESON,
+                "core/test/meson.build": CORE_TEST_MESON,
+                "core/src/config_consumer.h": CONFIG_CONSUMER_H,
+                "core/test/extra_inc/custom_table.h": CUSTOM_TABLE_H,
+                "core/test/existing_warn.c": BASE_WARN_C,
+            }
+        )
+
+    def test_unchanged_diagnostics_in_gated_file_pass(self) -> None:
+        """A pre-existing warning in a `_WIN32` file still passes when lines shift."""
+        shifted = "/* header comment */\n\n" + BASE_WARN_C
+        _write_repo_file(self.root, "core/test/existing_warn.c", shifted)
+        status, out, err = self.invoke_main(
+            ["--base-branch", "master", "core/test/existing_warn.c"]
+        )
+        self.assertEqual(status, 0, err)
+        self.assertEqual(out, "")
+
+    def test_renamed_gated_file_keeps_base_diagnostics(self) -> None:
+        """A Git-detected rename compares against the pre-rename merge-base copy."""
+        _run_git(self.root, "mv", "core/test/existing_warn.c", "core/test/renamed_warn.c")
+        _run_git(self.root, "commit", "-q", "-m", "rename gated file")
+        status, out, err = self.run_push_hook(to_ref="change")
+        self.assertEqual(status, 0, err)
+        self.assertEqual(out, "")
+
+    def test_clean_meson_windows_block_file_without_win32_token_passes(self) -> None:
+        """A clean file listed inside `if host_machine.system() == 'windows'` passes."""
+        _write_repo_file(self.root, "core/test/test_win_only.c", CLEAN_WIN_ONLY_C)
+        status, out, err = self.invoke_main(
+            ["--base-branch", "master", "core/test/test_win_only.c"]
+        )
+        self.assertEqual(status, 0, err)
+        self.assertEqual(out, "")
+
+    def test_non_gated_and_off_windows_c_files_are_skipped(self) -> None:
+        """Files without `_WIN32` outside Windows blocks or inside Linux blocks are skipped."""
+        _write_repo_file(
+            self.root, "core/test/portable.c", "int ok(void) { int u = 1; return 0; }\n"
+        )
+        _write_repo_file(
+            self.root,
+            "core/test/test_linux_only.c",
+            "#ifdef _WIN32\nint broken = ;\n#endif\n",
+        )
+        status, out, err = self.invoke_main(
+            ["--base-branch", "master", "core/test/portable.c", "core/test/test_linux_only.c"]
+        )
+        self.assertEqual(status, 0, err)
+        self.assertIn("no Windows-gated core/*.c files in diff; 0 files checked", out)
+
+    def test_struct_row_one_initializer_short_fails_and_names_line(self) -> None:
+        """A struct table row missing one initializer (PR 3725 e97df62d4e) fails at its line."""
+        _write_repo_file(self.root, "core/test/test_win_only.c", SHORT_INIT_WIN_ONLY_C)
+        status, out, err = self.invoke_main(
+            ["--base-branch", "master", "core/test/test_win_only.c"]
+        )
+        self.assertEqual(status, 1, err)
+        self.assertIn("core/test/test_win_only.c:6:", out)
+        self.assertIn("-Wmissing-field-initializers", out)
+        self.assertIn('{"C:\\\\", 0, 1},', out)
+
+    def test_struct_row_one_initializer_too_many_fails_and_names_line(self) -> None:
+        """A struct table row with an excess initializer (PR 3725 966a575281) fails at its line."""
+        _write_repo_file(self.root, "core/test/test_win_only.c", EXCESS_INIT_WIN_ONLY_C)
+        status, out, err = self.invoke_main(
+            ["--base-branch", "master", "core/test/test_win_only.c"]
+        )
+        self.assertEqual(status, 1, err)
+        self.assertIn("core/test/test_win_only.c:7:", out)
+        self.assertIn("-Wexcess-initializers", out)
+        self.assertIn('{"C:\\\\retry", 0, 3, "C:\\\\retry", "C:\\\\extra"},', out)
+
+    def test_existing_file_reports_only_newly_added_diagnostic(self) -> None:
+        """Adding a warning to a file with a pre-existing warning reports only the new one."""
+        updated = BASE_WARN_C + "\nstatic int extra_unused(void) { int added_var = 2; return 0; }\n"
+        _write_repo_file(self.root, "core/test/existing_warn.c", updated)
+        status, out, err = self.invoke_main(
+            ["--base-branch", "master", "core/test/existing_warn.c"]
+        )
+        self.assertEqual(status, 1, err)
+        self.assertIn("added_var", out)
+        self.assertNotIn("unused_base_var", out)
+
+    def test_push_hook_catches_absent_worktree_file_on_docs_followup(self) -> None:
+        """The `--outgoing` push hook catches a Windows-only C defect when `master` is checked out."""
+        _write_repo_file(self.root, "core/test/test_win_only.c", SHORT_INIT_WIN_ONLY_C)
+        _run_git(self.root, "add", "core/test/test_win_only.c")
+        _run_git(self.root, "commit", "-q", "-m", "add windows test")
+        _run_git(self.root, "branch", "previous-tip")
+        _write_repo_file(self.root, "README.md", "docs follow-up\n")
+        _run_git(self.root, "add", "README.md")
+        _run_git(self.root, "commit", "-q", "-m", "docs")
+        _run_git(self.root, "switch", "-q", "master")
+        self.assertFalse((self.root / "core/test/test_win_only.c").exists())
+        status, out, err = self.run_push_hook(from_ref="previous-tip", to_ref="change")
+        self.assertEqual(status, 1, err)
+        self.assertIn("core/test/test_win_only.c:6:", out)
+        self.assertIn("-Wmissing-field-initializers", out)
+
+    def test_push_hook_resolves_included_c_and_cuh_support_files(self) -> None:
+        """Materialized outgoing and base trees retain included `.c` and `.cuh` files."""
+        _run_git(self.root, "switch", "-q", "master")
+        _write_repo_file(
+            self.root, "core/src/inline_unit.c", "static int unit_val(void) { return 4; }\n"
+        )
+        _write_repo_file(self.root, "core/src/cuda_stub.cuh", "#define STUB_FOUR 4\n")
+        _run_git(self.root, "add", "core/src/inline_unit.c", "core/src/cuda_stub.cuh")
+        _run_git(self.root, "commit", "-q", "-m", "add support files")
+        _run_git(self.root, "switch", "-q", "-C", "change")
+        unity_c = (
+            "#ifdef _WIN32\n"
+            '#include "cuda_stub.cuh"\n'
+            '#include "inline_unit.c"\n'
+            "int use_both(void) { return unit_val() - STUB_FOUR; }\n"
+            "#endif\n"
+        )
+        _write_repo_file(self.root, "core/test/test_unity_inc.c", unity_c)
+        _run_git(self.root, "add", "core/test/test_unity_inc.c")
+        _run_git(self.root, "commit", "-q", "-m", "add unity test")
+        _run_git(self.root, "switch", "-q", "master")
+        status, out, err = self.run_push_hook(to_ref="change")
+        self.assertEqual(status, 0, err)
+        self.assertEqual(out, "")
+
+    def test_fatal_include_error_in_head_only_is_a_finding(self) -> None:
+        """A fatal `#include` error in head when base compiled prints `not checked:` and exits 1."""
+        broken = '#ifdef _WIN32\n#include "missing_head_only.h"\n#endif\n'
+        _write_repo_file(self.root, "core/test/existing_warn.c", broken)
+        status, out, err = self.invoke_main(
+            ["--base-branch", "master", "core/test/existing_warn.c"]
+        )
+        self.assertEqual(status, 1, err)
+        self.assertIn("not checked: core/test/existing_warn.c:", out)
+        self.assertIn("missing_head_only.h", out)
+
+    def test_fatal_include_error_in_both_prints_note_and_exits_zero(self) -> None:
+        """A pre-existing fatal `#include` error in both base and head prints a note and exits 0."""
+        fatal_base = '#ifdef _WIN32\n#include "preexisting_sdk.h"\nint x;\n#endif\n'
+        _run_git(self.root, "switch", "-q", "master")
+        _write_repo_file(self.root, "core/test/fatal_both.c", fatal_base)
+        _run_git(self.root, "add", "core/test/fatal_both.c")
+        _run_git(self.root, "commit", "-q", "-m", "base with missing sdk")
+        _run_git(self.root, "switch", "-q", "-C", "change")
+        _write_repo_file(self.root, "core/test/fatal_both.c", "/* edited */\n" + fatal_base)
+        status, out, err = self.invoke_main(["--base-branch", "master", "core/test/fatal_both.c"])
+        self.assertEqual(status, 0, err)
+        self.assertIn("not checked: core/test/fatal_both.c:", out)
+        self.assertIn("preexisting_sdk.h", out)
+
+    def test_different_fatal_include_error_in_head_fails(self) -> None:
+        """Replacing a pre-existing fatal `#include` with a different fatal `#include` exits 1."""
+        fatal_base = '#ifdef _WIN32\n#include "preexisting_sdk.h"\n#endif\n'
+        _run_git(self.root, "switch", "-q", "master")
+        _write_repo_file(self.root, "core/test/fatal_changed.c", fatal_base)
+        _run_git(self.root, "add", "core/test/fatal_changed.c")
+        _run_git(self.root, "commit", "-q", "-m", "base fatal")
+        _run_git(self.root, "switch", "-q", "-C", "change")
+        _write_repo_file(
+            self.root,
+            "core/test/fatal_changed.c",
+            '#ifdef _WIN32\n#include "brand_new_missing.h"\n#endif\n',
+        )
+        status, out, err = self.invoke_main(
+            ["--base-branch", "master", "core/test/fatal_changed.c"]
+        )
+        self.assertEqual(status, 1, err)
+        self.assertIn("not checked: core/test/fatal_changed.c:", out)
+        self.assertIn("brand_new_missing.h", out)
+
+    def test_fixture_ignores_outer_hook_refs(self) -> None:
+        """Outer `PRE_COMMIT_*_REF` variables do not leak into isolated test runs."""
+        injected = {"PRE_COMMIT_TO_REF": "f" * 40, "PRE_COMMIT_FROM_REF": "e" * 40}
+        stream = io.StringIO()
+        with mock.patch.dict(os.environ, injected):
+            suite = unittest.TestSuite(
+                [CheckWindowsCSyntaxNewLive("test_unchanged_diagnostics_in_gated_file_pass")]
+            )
+            result = unittest.TextTestRunner(stream=stream).run(suite)
+            self.assertEqual(result.testsRun, 1)
+            self.assertTrue(result.wasSuccessful(), stream.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

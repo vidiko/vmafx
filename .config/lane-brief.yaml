@@ -34,3 +34,5 @@ required_by_stage:
     - "grep the test tree for each changed literal"
     # A review missed a build option's missing header package and unwanted link.
     - "build-option change: meson setup"
+    # A review approved PR 3725 while a Windows-only C test failed the Windows -Werror build.
+    - "Windows-gated C change: run windows-c-syntax-new"

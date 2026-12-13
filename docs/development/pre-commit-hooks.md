@@ -753,6 +753,25 @@ python3 scripts/ci/tests/test_shfmt_scope.py
 bash scripts/ci/tests/test-native-pre-commit.sh
 ```
 
+## Merge-base delta checks (`flawfinder-new`, `bandit-new`, `windows-c-syntax-new`)
+
+Three hook trios compare changed sources against their merge-base copy through
+`scripts/lib/new_scanner_findings.py`, refusing only added findings and running
+`--outgoing` unconditionally at `pre-push` (`pass_filenames: false`,
+`always_run: true`):
+
+- `flawfinder-new`, `flawfinder-new-push` and `test-flawfinder-new` run
+  `scripts/ci/check_flawfinder_new.py` on changed C/C++ sources.
+- `bandit-new`, `bandit-new-push` and `test-bandit-new` run
+  `scripts/ci/check_bandit_new.py` against `bandit.yml` on Python sources.
+- `windows-c-syntax-new`, `windows-c-syntax-new-push` and
+  `test-windows-c-syntax-new` run `scripts/ci/check_windows_c_syntax_new.py`
+  with pinned `zig cc` (`ziglang==0.17.1`, `-target x86_64-windows-gnu
+  -std=c11 -Wall -Wextra`) on changed `core/**/*.c` files compiled by the
+  Windows build (`_WIN32` tokens or `host_machine.system() == 'windows'`
+  blocks in `meson.build`), using Meson's include directories and a stand-in
+  `config.h`.
+
 ## Regression checks
 
 ```bash
