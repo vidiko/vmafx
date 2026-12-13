@@ -108,9 +108,26 @@ def stub_md5_path(root: Path, *, with_md5: bool) -> str:
             "print(hashlib.md5(pathlib.Path(sys.argv[1]).read_bytes(), "
             'usedforsecurity=False).hexdigest())" "$2"\n',
             encoding="utf-8",
+            newline="\n",
         )
         md5_stub.chmod(0o700)
     return str(shim)
+
+
+_PATH_WRITE_TEXT = Path.write_text
+
+
+def write_text_as_windows(
+    self: Path,
+    data: str,
+    encoding: str | None = None,
+    errors: str | None = None,
+    newline: str | None = None,
+) -> int:
+    """Write like ``Path.write_text`` on native Windows: CRLF unless ``newline`` is set."""
+    return _PATH_WRITE_TEXT(
+        self, data, encoding=encoding, errors=errors, newline="\r\n" if newline is None else newline
+    )
 
 
 @unittest.skipIf(
@@ -198,6 +215,17 @@ class FetchTestYuvs(unittest.TestCase):
             self.assertEqual(server.requests, [])
         self.assertEqual(done.returncode, 2)
         self.assertIn("third.yuv is not a fixture of this script", done.stderr)
+
+    def test_md5_stub_stays_lf_where_text_mode_writes_crlf(self) -> None:
+        """Boundary: the md5 stub keeps LF line endings where Windows text mode writes CRLF."""
+        if BASH is None:
+            self.skipTest("needs bash")
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(Path, "write_text", write_text_as_windows),
+        ):
+            shim = Path(stub_md5_path(Path(tmp), with_md5=True))
+            self.assertNotIn(b"\r", (shim / "md5").read_bytes())
 
     def test_bsd_md5_verifies_restored_and_downloaded_fixtures(self) -> None:
         """Positive: without md5sum, BSD ``md5 -q`` verifies restored and downloaded clips."""
@@ -821,7 +849,9 @@ class FixtureCachePhases(unittest.TestCase):
         # Run the action's bash in a temporary workspace with a local fetch stand-in.
         stub = root / "scripts/test/fetch-test-yuvs.sh"
         stub.parent.mkdir(parents=True, exist_ok=True)
-        stub.write_text('printf "%s\\n" "$@" > arguments\nexit "$FETCH_RC"\n')
+        stub.write_text(
+            'printf "%s\\n" "$@" > arguments\nexit "$FETCH_RC"\n', encoding="utf-8", newline="\n"
+        )
         program = (
             'cd "$1"\nexport RUNNER_TEMP="$PWD" GITHUB_OUTPUT="$PWD/output"\n'
             'export FIXTURE_NAMES="$2" FETCH_RC="$3" RESOURCE=true RESOURCE_HIT=false\n'
@@ -838,6 +868,18 @@ class FixtureCachePhases(unittest.TestCase):
             with self.assertRaisesRegex(unittest.SkipTest, "^needs bash$"):
                 self.run_step("manifest", root)
             self.assertEqual(list(root.iterdir()), [])
+
+    def test_fetch_stand_in_runs_where_text_mode_writes_crlf(self) -> None:
+        """Boundary: the fetch stand-in keeps LF endings and exits 0 under Windows text mode."""
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(Path, "write_text", write_text_as_windows),
+        ):
+            root = Path(tmp)
+            done = self.run_step("manifest", root)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertNotIn(b"\r", (root / "scripts/test/fetch-test-yuvs.sh").read_bytes())
+            self.assertEqual((root / "arguments").read_text(), "--list-paths\n")
 
     def test_get_clears_a_previous_marker_before_a_failed_fetch(self) -> None:
         self.assertEqual(self.steps[0], self.by_id["manifest"])
