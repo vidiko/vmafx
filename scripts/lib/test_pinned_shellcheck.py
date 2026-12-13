@@ -52,28 +52,52 @@ def test_unparseable_version_output(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert "pip install shellcheck-py==0.11.0.1" in message
 
 
+ALLOWLISTED_SHAPES = (
+    f"repos:\n  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n    rev: 'v0.11.0.1'\n",
+    f'repos:\n  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n    rev: "v0.11.0.1"\n',
+    f"repos:\n  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n    rev: v0.11.0.1 # pinned\n",
+    f'repos:\n  - repo: {pinned_shellcheck.SHELLCHECK_REPO} # hook\n    rev: "v0.11.0.1"  # pinned\n',
+    f"repos:\r\n  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\r\n    rev: v0.11.0.1\r\n",
+    (
+        "repos:\n"
+        "  - repo: https://github.com/pre-commit/pre-commit-hooks\n"
+        "    rev: v6.0.0\n"
+        f"  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n"
+        "    hooks:\n"
+        "      - id: shellcheck\n"
+        "    rev: v0.11.0.1\n"
+        "  - repo: local\n"
+        "    hooks:\n"
+        "      - id: demo\n"
+    ),
+)
+
+REFUSED_SHAPES = (
+    f"repos:\n  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n    rev: 0.11.0.1\n",
+    f"repos:\n  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n    rev: v0.11.0.1.2\n",
+    f"repos:\n  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n    rev: 'v0.11.0.1\"\n",
+    f"repos:\n  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n    rev: v0.11.0.1#comment\n",
+    f"repos:\n  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n    rev:\n",
+    f"repos:\n  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n    rev: |\n      v0.11.0.1\n",
+    f'repos:\n  - repo: "{pinned_shellcheck.SHELLCHECK_REPO}"\n    rev: v0.11.0.1\n',
+    f"repos:\n  - {{repo: {pinned_shellcheck.SHELLCHECK_REPO}, rev: v0.11.0.1}}\n",
+    (
+        "repos:\n"
+        f"  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n"
+        "    repo: https://example.invalid/override\n"
+        "    rev: v0.11.0.1\n"
+    ),
+    f"repos:\n\t- repo: {pinned_shellcheck.SHELLCHECK_REPO}\n\t  rev: v0.11.0.1\n",
+    f"- repo: {pinned_shellcheck.SHELLCHECK_REPO}\n  rev: v0.11.0.1\n",
+    f"repos:\n  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n    rev: v0.11.0.1\nrepos:\n",
+)
+
+OVERSIZED_CONFIG = "#\n" * (pinned_shellcheck.MAX_CONFIG_LINES + 1)
+
+
 def test_pin_accepts_allowlisted_shapes(tmp_path: Path) -> None:
     """Positive and boundary: optional quotes, trailing comments, CRLF and sibling hooks parse."""
-    cases = (
-        f"repos:\n  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n    rev: 'v0.11.0.1'\n",
-        f'repos:\n  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n    rev: "v0.11.0.1"\n',
-        f"repos:\n  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n    rev: v0.11.0.1 # pinned\n",
-        f'repos:\n  - repo: {pinned_shellcheck.SHELLCHECK_REPO} # hook\n    rev: "v0.11.0.1"  # pinned\n',
-        f"repos:\r\n  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\r\n    rev: v0.11.0.1\r\n",
-        (
-            "repos:\n"
-            "  - repo: https://github.com/pre-commit/pre-commit-hooks\n"
-            "    rev: v6.0.0\n"
-            f"  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n"
-            "    hooks:\n"
-            "      - id: shellcheck\n"
-            "    rev: v0.11.0.1\n"
-            "  - repo: local\n"
-            "    hooks:\n"
-            "      - id: demo\n"
-        ),
-    )
-    for index, body in enumerate(cases):
+    for index, body in enumerate(ALLOWLISTED_SHAPES):
         config = tmp_path / f"allow-{index}.yaml"
         config.write_text(body, encoding="utf-8")
         assert pinned_shellcheck.read_pin(config) == ("0.11.0", "0.11.0.1")
@@ -130,26 +154,7 @@ def test_pin_refuses_duplicate_rev(tmp_path: Path) -> None:
 
 def test_pin_refuses_other_shapes(tmp_path: Path) -> None:
     """Negative and boundary: value and block shapes outside the allow-list fail closed."""
-    cases = (
-        f"repos:\n  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n    rev: 0.11.0.1\n",
-        f"repos:\n  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n    rev: v0.11.0.1.2\n",
-        f"repos:\n  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n    rev: 'v0.11.0.1\"\n",
-        f"repos:\n  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n    rev: v0.11.0.1#comment\n",
-        f"repos:\n  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n    rev:\n",
-        f"repos:\n  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n    rev: |\n      v0.11.0.1\n",
-        f'repos:\n  - repo: "{pinned_shellcheck.SHELLCHECK_REPO}"\n    rev: v0.11.0.1\n',
-        f"repos:\n  - {{repo: {pinned_shellcheck.SHELLCHECK_REPO}, rev: v0.11.0.1}}\n",
-        (
-            "repos:\n"
-            f"  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n"
-            "    repo: https://example.invalid/override\n"
-            "    rev: v0.11.0.1\n"
-        ),
-        f"repos:\n\t- repo: {pinned_shellcheck.SHELLCHECK_REPO}\n\t  rev: v0.11.0.1\n",
-        f"- repo: {pinned_shellcheck.SHELLCHECK_REPO}\n  rev: v0.11.0.1\n",
-        f"repos:\n  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n    rev: v0.11.0.1\nrepos:\n",
-    )
-    for index, body in enumerate(cases):
+    for index, body in enumerate(REFUSED_SHAPES):
         config = tmp_path / f"bad-{index}.yaml"
         config.write_text(body, encoding="utf-8")
         with pytest.raises(pinned_shellcheck.ShellCheckError):
@@ -161,9 +166,27 @@ def test_pin_refuses_missing_or_oversized_file(tmp_path: Path) -> None:
     with pytest.raises(pinned_shellcheck.ShellCheckError, match="cannot read"):
         pinned_shellcheck.read_pin(tmp_path / "missing.yaml")
     oversized = tmp_path / ".pre-commit-config.yaml"
-    oversized.write_text("#\n" * (pinned_shellcheck.MAX_CONFIG_LINES + 1), encoding="utf-8")
+    oversized.write_text(OVERSIZED_CONFIG, encoding="utf-8")
     with pytest.raises(pinned_shellcheck.ShellCheckError, match="exceeds"):
         pinned_shellcheck.read_pin(oversized)
+
+
+def test_parse_pin_text_shapes_and_line_cap() -> None:
+    """Positive, negative and boundary: parse_pin validates text directly with source labels."""
+    for body in ALLOWLISTED_SHAPES:
+        assert pinned_shellcheck.parse_pin(body, "synthetic.yaml") == ("0.11.0", "0.11.0.1")
+    for body in REFUSED_SHAPES:
+        with pytest.raises(pinned_shellcheck.ShellCheckError, match=r"^synthetic\.yaml: "):
+            pinned_shellcheck.parse_pin(body, "synthetic.yaml")
+    tail = ALLOWLISTED_SHAPES[0]
+    padding_lines = pinned_shellcheck.MAX_CONFIG_LINES - len(tail.split("\n"))
+    at_cap = "#\n" * padding_lines + tail
+    assert len(at_cap.split("\n")) == pinned_shellcheck.MAX_CONFIG_LINES
+    assert pinned_shellcheck.parse_pin(at_cap, "synthetic.yaml") == ("0.11.0", "0.11.0.1")
+    with pytest.raises(pinned_shellcheck.ShellCheckError, match=r"^synthetic\.yaml: exceeds "):
+        pinned_shellcheck.parse_pin(at_cap + "#\n", "synthetic.yaml")
+    with pytest.raises(pinned_shellcheck.ShellCheckError, match=r"^synthetic\.yaml: exceeds "):
+        pinned_shellcheck.parse_pin(OVERSIZED_CONFIG, "synthetic.yaml")
 
 
 def test_real_config_matches_yaml_safe_load() -> None:

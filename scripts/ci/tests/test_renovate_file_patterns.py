@@ -2019,7 +2019,8 @@ class NodeCiVersionGroup(unittest.TestCase):
 
 SHELLCHECK_PRECOMMIT_DOCS = "https://docs.renovatebot.com/modules/manager/pre-commit/"
 PRECOMMIT_HOOK_URL = re.compile(
-    r"^[ \t]*- repo:[ \t]*(https://github\.com/([^/\s#]+/[^/\s#]+?))(?:\.git)?[ \t]*(?:#.*)?$",
+    r"^[ \t]*- repo:[ \t]*(https://github\.com/([^/\s#]+/[^/\s#]+?))"
+    r"(?:\.git)?[ \t]*(?:#[^\r\n]*)?\r?$",
     re.MULTILINE,
 )
 
@@ -2033,15 +2034,13 @@ def _shellcheck_repo_dep_name(precommit_text: str) -> tuple[str, str] | None:
     ]
     if len(matches) != 1:
         return None
-    rev_match = re.search(
-        rf"^[ \t]*- repo:[ \t]*{re.escape(pinned_shellcheck.SHELLCHECK_REPO)}(?:[ \t]+#.*)?\n"
-        r"[ \t]+rev:[ \t]*['\"]?v([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)['\"]?",
-        precommit_text,
-        re.MULTILINE,
-    )
-    if rev_match is None:
+    try:
+        _binary_version, package_version = pinned_shellcheck.parse_pin(
+            precommit_text, PRECOMMIT_CONFIG
+        )
+    except pinned_shellcheck.ShellCheckError:
         return None
-    return matches[0], rev_match[1]
+    return matches[0], package_version
 
 
 def _fold_precommit_dep_enabled(
@@ -2254,6 +2253,51 @@ class ShellCheckPreCommitPin(unittest.TestCase):
                 "the shellcheck check does not model matchConfidence=['high']"
             ],
         )
+
+    def test_comment_between_repo_and_rev_parses(self) -> None:
+        """Positive: an indented comment between repo: and rev: yields no expected-pin finding."""
+        text = (
+            "repos:\n"
+            f"  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n"
+            "    # Renovate disabled: coupled to actionlint and composite-action hooks.\n"
+            "    rev: v0.11.0.1\n"
+            "    hooks:\n"
+            "      - id: shellcheck\n"
+        )
+        self.assertEqual(self.findings(files={PRECOMMIT_CONFIG: text}), [])
+
+    def test_hooks_before_rev_parses(self) -> None:
+        """Positive: hooks: before rev: in the ShellCheck block yields no expected-pin finding."""
+        text = (
+            "repos:\n"
+            f"  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n"
+            "    hooks:\n"
+            "      - id: shellcheck\n"
+            "    rev: v0.11.0.1\n"
+        )
+        self.assertEqual(self.findings(files={PRECOMMIT_CONFIG: text}), [])
+
+    def test_missing_or_malformed_shellcheck_pin_reports_expected_pin(self) -> None:
+        """Negative: missing the ShellCheck repo or its rev: reports the expected-pin finding."""
+        expected = [
+            f"{PRECOMMIT_CONFIG}: expected one GitHub {pinned_shellcheck.SHELLCHECK_REPO} pin"
+        ]
+        no_shellcheck = (
+            "repos:\n"
+            "  - repo: https://github.com/pre-commit/pre-commit-hooks\n"
+            "    rev: v6.0.0\n"
+            "    hooks:\n"
+            "      - id: end-of-file-fixer\n"
+        )
+        missing_rev = (
+            "repos:\n"
+            f"  - repo: {pinned_shellcheck.SHELLCHECK_REPO}\n"
+            "    hooks:\n"
+            "      - id: shellcheck\n"
+        )
+        for label, text in (("no_shellcheck", no_shellcheck), ("missing_rev", missing_rev)):
+            with self.subTest(case=label):
+                self.assertEqual(self.findings(files={PRECOMMIT_CONFIG: text}), expected)
 
 
 if __name__ == "__main__":

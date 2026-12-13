@@ -60,126 +60,131 @@ class _ScanState:
     rev: str | None = None
 
 
-def _close_shellcheck_block(state: _ScanState, config: Path) -> None:
+def _close_shellcheck_block(state: _ScanState, source: str) -> None:
     """Ensure a closing ShellCheck repo block carried its rev: line."""
     if state.in_shellcheck and state.rev is None:
-        raise ShellCheckError(f"{config}: missing rev for {SHELLCHECK_REPO}")
+        raise ShellCheckError(f"{source}: missing rev for {SHELLCHECK_REPO}")
     state.in_shellcheck = False
     state.in_hooks = False
 
 
-def _parse_rev_entry(stripped: str, current_rev: str | None, config: Path) -> str:
+def _parse_rev_entry(stripped: str, current_rev: str | None, source: str) -> str:
     """Validate one allow-listed rev: line inside the ShellCheck repo block."""
     if current_rev is not None:
-        raise ShellCheckError(f"{config}: duplicate rev for {SHELLCHECK_REPO}")
+        raise ShellCheckError(f"{source}: duplicate rev for {SHELLCHECK_REPO}")
     match = REV_VALUE.fullmatch(stripped)
     if match is None:
-        raise ShellCheckError(f"{config}: invalid rev for {SHELLCHECK_REPO}: {stripped!r}")
+        raise ShellCheckError(f"{source}: invalid rev for {SHELLCHECK_REPO}: {stripped!r}")
     return match[1] or match[2] or match[3]
 
 
 def _step_shellcheck_member(
-    state: _ScanState, stripped: str, indent: int, repo_indent: int, config: Path
+    state: _ScanState, stripped: str, indent: int, repo_indent: int, source: str
 ) -> None:
     """Process one indented line inside the ShellCheck repo block."""
     key_indent = repo_indent + 2
     if indent == key_indent:
         state.in_hooks = False
         if REV_KEY.fullmatch(stripped):
-            state.rev = _parse_rev_entry(stripped, state.rev, config)
+            state.rev = _parse_rev_entry(stripped, state.rev, source)
             return
         if HOOKS_HEADER.fullmatch(stripped):
             state.in_hooks = True
             return
         raise ShellCheckError(
-            f"{config}: unsupported entry in {SHELLCHECK_REPO} block: {stripped!r}"
+            f"{source}: unsupported entry in {SHELLCHECK_REPO} block: {stripped!r}"
         )
     if indent < key_indent or not state.in_hooks or REV_KEY.fullmatch(stripped):
-        raise ShellCheckError(f"{config}: unexpected line in {SHELLCHECK_REPO} block: {stripped!r}")
+        raise ShellCheckError(f"{source}: unexpected line in {SHELLCHECK_REPO} block: {stripped!r}")
 
 
-def _step_repo_item(state: _ScanState, stripped: str, config: Path) -> None:
+def _step_repo_item(state: _ScanState, stripped: str, source: str) -> None:
     """Process one sequence item at repo_indent under repos:."""
     if not stripped.startswith("- "):
-        raise ShellCheckError(f"{config}: invalid repos: entry: {stripped!r}")
-    _close_shellcheck_block(state, config)
+        raise ShellCheckError(f"{source}: invalid repos: entry: {stripped!r}")
+    _close_shellcheck_block(state, source)
     if SHELLCHECK_REPO_LINE.fullmatch(stripped):
         if state.saw_shellcheck:
-            raise ShellCheckError(f"{config}: duplicate repo {SHELLCHECK_REPO}")
+            raise ShellCheckError(f"{source}: duplicate repo {SHELLCHECK_REPO}")
         state.saw_shellcheck = True
         state.in_shellcheck = True
         return
     if SHELLCHECK_REPO in stripped:
         raise ShellCheckError(
-            f"{config}: unsupported repo entry for {SHELLCHECK_REPO}: {stripped!r}"
+            f"{source}: unsupported repo entry for {SHELLCHECK_REPO}: {stripped!r}"
         )
 
 
-def _step_top_line(state: _ScanState, stripped: str, indent: int, config: Path) -> None:
+def _step_top_line(state: _ScanState, stripped: str, indent: int, source: str) -> None:
     """Process one non-blank, non-comment line outside repos:."""
     if indent == 0 and REPOS_HEADER.fullmatch(stripped):
         if state.saw_repos:
-            raise ShellCheckError(f"{config}: duplicate repos: section")
+            raise ShellCheckError(f"{source}: duplicate repos: section")
         state.saw_repos = True
         state.in_repos = True
         state.repo_indent = None
         return
     if SHELLCHECK_REPO in stripped:
-        raise ShellCheckError(f"{config}: {SHELLCHECK_REPO} outside repos:")
+        raise ShellCheckError(f"{source}: {SHELLCHECK_REPO} outside repos:")
 
 
-def _step_repos_line(state: _ScanState, stripped: str, indent: int, config: Path) -> None:
+def _step_repos_line(state: _ScanState, stripped: str, indent: int, source: str) -> None:
     """Process one non-blank, non-comment line while inside repos:."""
     if indent == 0 and not stripped.startswith("- "):
-        _close_shellcheck_block(state, config)
+        _close_shellcheck_block(state, source)
         state.in_repos = False
-        _step_top_line(state, stripped, indent, config)
+        _step_top_line(state, stripped, indent, source)
         return
     if state.repo_indent is None:
         state.repo_indent = indent
     if indent < state.repo_indent:
-        raise ShellCheckError(f"{config}: inconsistent indentation under repos:")
+        raise ShellCheckError(f"{source}: inconsistent indentation under repos:")
     if indent == state.repo_indent:
-        _step_repo_item(state, stripped, config)
+        _step_repo_item(state, stripped, source)
         return
     if state.in_shellcheck:
-        _step_shellcheck_member(state, stripped, indent, state.repo_indent, config)
+        _step_shellcheck_member(state, stripped, indent, state.repo_indent, source)
     elif SHELLCHECK_REPO in stripped:
-        raise ShellCheckError(f"{config}: unexpected {SHELLCHECK_REPO} entry: {stripped!r}")
+        raise ShellCheckError(f"{source}: unexpected {SHELLCHECK_REPO} entry: {stripped!r}")
 
 
-def _load_config_lines(config: Path) -> list[str]:
-    """Read and bound the LF/CRLF lines of .pre-commit-config.yaml."""
-    try:
-        raw = config.read_text(encoding="utf-8")
-    except (OSError, UnicodeError) as exc:
-        raise ShellCheckError(f"{config}: cannot read the ShellCheck pin: {exc}") from exc
-    raw_lines = raw.split("\n")
+def _split_config_lines(text: str, source: str) -> list[str]:
+    """Split and bound the LF/CRLF lines of a pre-commit config."""
+    raw_lines = text.split("\n")
     if len(raw_lines) > MAX_CONFIG_LINES:
-        raise ShellCheckError(f"{config}: exceeds {MAX_CONFIG_LINES} lines")
+        raise ShellCheckError(f"{source}: exceeds {MAX_CONFIG_LINES} lines")
     return [line.removesuffix("\r") for line in raw_lines[:MAX_CONFIG_LINES]]
 
 
-def read_pin(config: Path) -> tuple[str, str]:
-    """Read the binary version and Python package version from the ShellCheck revision."""
-    lines = _load_config_lines(config)
+def parse_pin(text: str, source: str) -> tuple[str, str]:
+    """Parse the binary version and Python package version from pre-commit config text."""
+    lines = _split_config_lines(text, source)
     state = _ScanState()
     for line in lines[:MAX_CONFIG_LINES]:
         if COMMENT_OR_BLANK.fullmatch(line):
             continue
         stripped = line.lstrip(" ")
         if "\r" in stripped or stripped.startswith("\t"):
-            raise ShellCheckError(f"{config}: invalid whitespace in {line!r}")
+            raise ShellCheckError(f"{source}: invalid whitespace in {line!r}")
         indent = len(line) - len(stripped)
         if state.in_repos:
-            _step_repos_line(state, stripped, indent, config)
+            _step_repos_line(state, stripped, indent, source)
         else:
-            _step_top_line(state, stripped, indent, config)
-    _close_shellcheck_block(state, config)
+            _step_top_line(state, stripped, indent, source)
+    _close_shellcheck_block(state, source)
     if not state.saw_shellcheck or state.rev is None:
-        raise ShellCheckError(f"{config}: missing repo {SHELLCHECK_REPO}")
+        raise ShellCheckError(f"{source}: missing repo {SHELLCHECK_REPO}")
     package = state.rev.removeprefix("v")
     return package.rsplit(".", 1)[0], package
+
+
+def read_pin(config: Path) -> tuple[str, str]:
+    """Read the binary version and Python package version from the ShellCheck revision."""
+    try:
+        raw = config.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise ShellCheckError(f"{config}: cannot read the ShellCheck pin: {exc}") from exc
+    return parse_pin(raw, str(config))
 
 
 def _binary_error(
