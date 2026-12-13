@@ -210,6 +210,19 @@
       "enabled": false
     },
     {
+      "description": "The shellcheck-py input pin in requirements/locks/tooling-tests.in (compiled into requirements/locks/tooling-tests.txt, which installs shellcheck on PATH for the tooling suite) is coupled to the ShellCheck hook rev and the shellcheck-py additional_dependencies pins on the actionlint and composite-action hooks in .pre-commit-config.yaml: the input pin, hook rev and additional_dependencies pins move together by hand until the lock refresh owns them (issue 3656), and scripts/lib/pinned_shellcheck.py and scripts/ci/tests/test_run_actionlint.py require the ShellCheck pins to agree.",
+      "matchManagers": [
+        "pip_requirements"
+      ],
+      "matchFileNames": [
+        "requirements/locks/tooling-tests.in"
+      ],
+      "matchPackageNames": [
+        "shellcheck-py"
+      ],
+      "enabled": false
+    },
+    {
       "description": "Python patch updates auto-merge; minor + major need review.",
       "matchManagers": [
         "pep621",
