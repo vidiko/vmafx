@@ -69,7 +69,11 @@ def md5(data: bytes) -> str:
 
 
 def fetch(
-    server: StandIn, directory: Path, *names: str, second_md5: str = md5(SECOND)
+    server: StandIn,
+    directory: Path,
+    *names: str,
+    second_md5: str = md5(SECOND),
+    path: str | None = None,
 ) -> TextCommandResult:
     """Source the script, point it at the stand-in server and run main()."""
     assert BASH is not None
@@ -77,12 +81,42 @@ def fetch(
         'source "$1"; shift\n'
         f'FIXTURES=("first.yuv {md5(FIRST)}" "second.yuv {second_md5}")\n'
         'YUV_DIR="$1"; BASE_URL="$2"; shift 2\n'
-        'main "$@"\n'
+        + (f'PATH="{path}"\n' if path else "")
+        + 'main "$@"\n'
     )
     return run_bash("-c", program, "fetch", str(SCRIPT), str(directory), server.url("yuv"), *names)
 
 
-@unittest.skipIf(BASH is None or shutil.which("md5sum") is None, "needs bash and md5sum")
+def stub_md5_path(root: Path, *, with_md5: bool) -> str:
+    """Build a PATH directory without md5sum, optionally holding a BSD ``md5 -q`` stub."""
+    shim = root / "bin"
+    shim.mkdir()
+    links.skip_without_symlinks(shim)
+    for tool in ("awk", "dirname", "mkdir", "python3", "rm"):
+        found = shutil.which(tool)
+        assert found is not None, f"missing required tool: {tool}"
+        (shim / tool).symlink_to(found)
+    if with_md5:
+        assert BASH is not None
+        md5_stub = shim / "md5"
+        md5_stub.write_text(
+            f"#!{BASH}\n"
+            "set -eu\n"
+            '[ "${1:-}" = "-q" ] && [ "$#" -eq 2 ]\n'
+            "exec python3 -I -c "
+            '"import hashlib, pathlib, sys; '
+            "print(hashlib.md5(pathlib.Path(sys.argv[1]).read_bytes(), "
+            'usedforsecurity=False).hexdigest())" "$2"\n',
+            encoding="utf-8",
+        )
+        md5_stub.chmod(0o700)
+    return str(shim)
+
+
+@unittest.skipIf(
+    BASH is None or (shutil.which("md5sum") is None and shutil.which("md5") is None),
+    "needs bash and md5sum or md5",
+)
 class FetchTestYuvs(unittest.TestCase):
     def test_list_paths_matches_the_manifest(self) -> None:
         manifest = run_bash("-c", 'source "$1"; select_fixtures', "manifest", str(SCRIPT))
@@ -164,6 +198,65 @@ class FetchTestYuvs(unittest.TestCase):
             self.assertEqual(server.requests, [])
         self.assertEqual(done.returncode, 2)
         self.assertIn("third.yuv is not a fixture of this script", done.stderr)
+
+    def test_bsd_md5_verifies_restored_and_downloaded_fixtures(self) -> None:
+        """Positive: without md5sum, BSD ``md5 -q`` verifies restored and downloaded clips."""
+        with tempfile.TemporaryDirectory() as tmp, StandIn(bodies=BODIES) as server:
+            root = Path(tmp)
+            shim = stub_md5_path(root, with_md5=True)
+            self.assertFalse((Path(shim) / "md5sum").exists())
+            directory = root / "yuv"
+            directory.mkdir()
+            (directory / "first.yuv").write_bytes(FIRST)
+            done = fetch(server, directory, path=shim)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(server.requests, ["/yuv/second.yuv"])
+            self.assertEqual((directory / "second.yuv").read_bytes(), SECOND)
+            self.assertIn("ok      first.yuv (md5 verified)", done.stdout)
+            self.assertIn(SUMMARY.format(1, 0, 1, 0), done.stdout)
+            again = fetch(server, directory, path=shim)
+            self.assertEqual(again.returncode, 0, again.stderr)
+            self.assertEqual(server.requests, ["/yuv/second.yuv"])
+            self.assertIn("ok      second.yuv (md5 verified)", again.stdout)
+            self.assertIn(SUMMARY.format(2, 0, 0, 0), again.stdout)
+
+    def test_bsd_md5_refuses_a_download_with_the_wrong_content(self) -> None:
+        """Negative: without md5sum, BSD ``md5 -q`` still refuses a wrong-content download."""
+        with tempfile.TemporaryDirectory() as tmp, StandIn(bodies=BODIES) as server:
+            root = Path(tmp)
+            shim = stub_md5_path(root, with_md5=True)
+            done = fetch(server, root / "yuv", second_md5="0" * 32, path=shim)
+            self.assertEqual(done.returncode, 1)
+            self.assertEqual(server.requests, ["/yuv/first.yuv", "/yuv/second.yuv"])
+        self.assertIn(
+            f"second.yuv md5 mismatch after download (got {md5(SECOND)}, want {'0' * 32})",
+            done.stderr,
+        )
+        self.assertIn(SUMMARY.format(0, 0, 1, 1), done.stdout)
+
+    def test_without_md5sum_or_md5_fails_without_refetching(self) -> None:
+        """Boundary: without md5sum or md5, provision fails naming the missing tool."""
+        with tempfile.TemporaryDirectory() as tmp, StandIn(bodies=BODIES) as server:
+            root = Path(tmp)
+            shim = stub_md5_path(root, with_md5=False)
+            directory = root / "yuv"
+            directory.mkdir()
+            (directory / "first.yuv").write_bytes(FIRST)
+            (directory / "second.yuv").write_bytes(SECOND)
+            restored = fetch(server, directory, path=shim)
+            self.assertEqual(restored.returncode, 1)
+            self.assertEqual(server.requests, [])
+            self.assertEqual((directory / "first.yuv").read_bytes(), FIRST)
+            self.assertNotIn("stale", restored.stdout)
+            self.assertNotIn("md5 mismatch", restored.stderr)
+            self.assertIn("neither md5sum nor md5 is on PATH", restored.stderr)
+            self.assertIn(SUMMARY.format(0, 0, 0, 1), restored.stdout)
+            fresh = fetch(server, root / "fresh", path=shim)
+            self.assertEqual(fresh.returncode, 1)
+            self.assertEqual(server.requests, ["/yuv/first.yuv"])
+            self.assertNotIn("md5 mismatch", fresh.stderr)
+            self.assertIn("neither md5sum nor md5 is on PATH", fresh.stderr)
+            self.assertIn(SUMMARY.format(0, 0, 0, 1), fresh.stdout)
 
 
 SYNTHETIC_CREDIT = b"Source: synthetic credit\n"
