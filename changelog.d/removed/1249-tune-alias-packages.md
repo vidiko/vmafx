@@ -1,6 +1,8 @@
 - **vmafx-tune**: removed transitional Go import paths
   `pkg/tune/codec`, `pkg/tune/predictor` and `pkg/tune/pyjson`. Import
-  `pkg/codecadapter`, `pkg/predictor` and `pkg/pyjson` instead (ADR-1137).
+  [`pkg/codecadapter`](pkg/codecadapter), [`pkg/predictor`](pkg/predictor) and
+  [`pkg/pyjson`](pkg/pyjson) instead
+  ([ADR-1137](docs/adr/1137-go-dedup-tune-shadow.md)).
 
   - Replace `tune/predictor.New(path, log)` with `predictor.NewWithModel(ctx, path, log)`. Pass a context that lives as long as the predictor is in use. Pass `slog.Default()` where you previously passed `nil`.
   - Replace `tune/predictor.PickCRF(p, features, target, codec)` with `p.PickCRF(features, target, codec)`.

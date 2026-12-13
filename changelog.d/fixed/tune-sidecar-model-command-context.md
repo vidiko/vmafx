@@ -10,4 +10,6 @@
   `host-uuid` file beside it can stay), or pass a new `--predictor-version`
   such as `predictor_v2` on every later `sidecar --model` run: the old fit
   stays on disk under `predictor_v1` and loads again whenever the flag is
-  left out. Runs without `--model` need no reset.
+  left out. Runs without `--model` need no reset. Test:
+  `TestBuildSidecarPredictorKeepsCommandContext` in
+  [`sidecar_test.go`](cmd/vmafx-tune/cmd/sidecar_test.go).
