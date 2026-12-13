@@ -4,6 +4,9 @@
   now lives on the command context, and the 30 s load timeout is gone.
   A fit saved by `sidecar --model` before this fix learned its correction
   against the analytical curve, and the default `predictor_v1` namespace
-  still loads it. Pass a new `--predictor-version` (for example
-  `predictor_v2`) on the first run after upgrading so the load discards that
-  fit and starts cold. Runs without `--model` need no reset.
+  still loads it. Before the next `sidecar --model` run, delete
+  `${XDG_CACHE_HOME:-~/.cache}/vmaf-tune/sidecar/predictor_v1/` (the
+  `host-uuid` file beside it can stay), or pass a new `--predictor-version`
+  such as `predictor_v2` on every later `sidecar --model` run: the old fit
+  stays on disk under `predictor_v1` and loads again whenever the flag is
+  left out. Runs without `--model` need no reset.
