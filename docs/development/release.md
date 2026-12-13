@@ -631,13 +631,25 @@ them next to any other file. The outputs are written by one command,
   forge reports it CLEAN, like every other pull request. Nobody has to open it:
   the `docs-render-pr` workflow runs on every push to `master` and hourly as a
   fallback (since GitHub drops scheduled runs), calling
-  `scripts/ci/check_render_on_master.py --open-after-hours 6`, and once a
-  render has been owed on master for 6 hours `scripts/ci/open-render-pr.sh`
-  renders the master tip on branch `chore/docs-render-auto`, opens the pull
-  request as the release bot and arms auto-merge; when master moves it renders
-  again, and when master's render is current it closes its own pull request
+  `scripts/ci/check_render_on_master.py --open-after-hours 6`. If the last
+  render was inexact on its own tree, or a render has been owed for 6 hours,
+  `scripts/ci/open-render-pr.sh` renders the master tip on branch
+  `chore/docs-render-auto`, opens the pull request as the release bot and arms
+  auto-merge. A queued render based on the master tip stays queued. If master
+  moves, the workflow renders again and compares the generated files with the
+  queued branch. A match stays queued. If the files differ, the workflow
+  checks poll and sleep bounds before dequeuing the pull request, confirms
+  removal, re-reads the queue before pushing the fresh render and arms
+  auto-merge again. When the fresh render matches master, the workflow
+  closes the open render pull request instead of pushing.
+  A failed queue query, or an answer whose merge-queue flag is not `true` or
+  `false` or whose pull request node ID is not a nonempty string, stops the
+  workflow before it can dequeue, close or push. When master's render is
+  current it dequeues first if queued and
+  closes its own pull request
   ([ADR-3373](../adr/3373-scheduled-render-pull-request.md),
-  [ADR-3552](../adr/3552-docs-render-on-master-push.md)). To run it at
+  [ADR-3552](../adr/3552-docs-render-on-master-push.md),
+  [ADR-3627](../adr/3627-render-check-in-the-merge-group.md)). To run it at
   once: `gh workflow run docs-render-pr.yml`. To see what it would decide:
   `python3 scripts/ci/check_render_on_master.py --open-after-hours 6`;
 - **at the release cut:** see
@@ -652,10 +664,20 @@ a current render passes; otherwise the last commit that touched a rendered
 file must pass `make docs-render-check` on its own tree (a hand edit or a
 stale render is red at any age), and the render owed since the first landing
 after it warns for up to 24 hours and turns master red after
-that. An ordinary pull request does not run it: `make docs-fragments-check`
-checks the fragments themselves (changelog sections, ADR index rows, rebase-note
-headings) and the outputs that stay in the pull request (exact-twin table,
-AGENTS indexes, charts, vendored assets).
+that.
+
+The same `Docs` job runs `python3 scripts/ci/check_render_on_master.py
+--group-base <base-sha>` on the merge-group head with the event's base SHA.
+It checks the last first-parent commit in `<base-sha>..HEAD` that touches a
+rendered path. That commit's own tree must pass `make docs-render-check`.
+Groups without a render commit pass at any age. A failure identifies the
+render commit to regenerate after the preceding changes land
+([ADR-3627](../adr/3627-render-check-in-the-merge-group.md)).
+
+On an ordinary pull request, `make docs-fragments-check` checks the
+fragments (changelog sections, ADR index rows, rebase-note headings) and the
+outputs that stay in the pull request (exact-twin table, AGENTS indexes,
+charts, vendored assets).
 
 The render needs full history: the order of the index rows and of the rebase
 notes is the order the fragments landed on the branch, read by
@@ -834,7 +856,7 @@ provenance does not verify is never published.
 Every workflow that creates a GitHub release or publishes release assets
 attaches build-provenance bundles as `*.intoto.jsonl` files (ADR-3316). This
 satisfies the OpenSSF Scorecard Signed-Releases check requirement (scorecard
-v5.6.0), which scores a release 10 when a release asset name ends in
+v5.7.0), which scores a release 10 when a release asset name ends in
 `.intoto.jsonl` (compared to 8 for cryptographic signature bundles alone).
 
 The `.intoto.jsonl` asset contains the normalized single-line in-toto SLSA
@@ -960,6 +982,12 @@ fragments so existing release-train history is preserved.
   Markdown bullet under `changelog.d/<section>/<topic>.md`. The fragment is
   the source of truth; the rendered `CHANGELOG.md` is a build artefact that a
   pull request does not carry ([ADR-2197](../adr/2197-render-generated-docs-at-landing.md)).
+  Two pull requests carry it: the render-only pull request
+  ([ADR-3295](../adr/3295-render-only-pull-request.md)), which adds no
+  fragment and owes no other deliverable (`scripts/ci/deliverables-check.sh`
+  section 2a'), and the generated release pull request at the cut
+  ([Cutting a release from fragments](#cutting-a-release-from-fragments)),
+  whose workflow does not run that gate.
 - **Filename convention:** lowercase kebab-case, optionally prefixed with the
   task ID (`T7-39-foo.md`) or ADR number (`adr-0312-deferral-retired.md`)
   for implicit lexical ordering within the section.
@@ -1040,6 +1068,12 @@ under `changelog.d/releases/`. The removals are recoverable from Git
 history. A second identical invocation is a no-op.
 
 A long body goes to `docs/changelog-archive/X.Y.Z.md` (see `--archive-over`).
+Relative links in the archived copy are rewritten with
+`scripts/release/archive_links.py` to resolve from `docs/changelog-archive/`,
+while the receipt's `rendered_sha256` still covers the rendered body before
+that rewrite.
+The script refuses a file that already carries the archive header, since a
+second pass would rewrite archive-relative targets again.
 The first release's archive holds the whole fragment history and is larger than
 the 1 MB `check-added-large-files` limit, so top-level Markdown files in that
 directory are exempt from it
@@ -1479,7 +1513,7 @@ index linking to it:
 ## [1.0.0-rc.1] - 2026-09-27
 
 This release collects 2790 changelog entries.
-They are recorded in full, unedited, in
+They are recorded in full in
 [`docs/changelog-archive/1.0.0-rc.1.md`](docs/changelog-archive/1.0.0-rc.1.md) — too long to read inline here.
 
 | Section | Entries |
@@ -1491,6 +1525,7 @@ They are recorded in full, unedited, in
 | Security | 56 |
 ```
 
-Nothing is discarded: the archive is tracked, and the rollover receipt still
-records the sha256 of the complete rendered body. Pass `--archive-over 0` to
-force the old inline behaviour.
+Nothing is discarded: the archive is tracked with relative links rewritten to
+resolve from `docs/changelog-archive/`, and the rollover receipt still records
+the sha256 of the complete rendered body before that rewrite. Pass
+`--archive-over 0` to force the old inline behaviour.

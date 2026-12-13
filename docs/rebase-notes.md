@@ -8,6 +8,52 @@ search:
 # Rebase notes
 
 <!-- rebase-notes:fragments:begin (rendered from docs/rebase-notes.d/; do not edit) -->
+## Shared-only white-box archives (#3777) (2026-12-07)
+
+`r241/3777-shared-archive`, no ADR (build fix). Fork-only: in a
+`-Ddefault_library=shared` build `core/src/meson.build` must keep
+`libvmafx_test.a` and `libvmaf_test.a` as uninstalled, non-default static
+archives and `vmaf_test_link` must point at them. Reverting either line makes
+`fuzz_json_model` and the DNN white-box tests link only the shared libraries
+again. The `Shared-only white-box link` job in
+`.github/workflows/libvmaf-build-matrix.yml` guards the configure-and-link path
+on pull requests.
+
+## Contract parser scope (#3786) (2026-12-07)
+
+`r242/3786-contract-parsers`, no ADR (test-only hardening). The header contract
+must keep reading only `install_headers()` string literals plus a
+`platform_specific_headers` variable actually passed to that call; a header in
+a sources/tests list or a Meson string that looks like a call is not installed.
+The CLI contract must keep ignoring comments and splicing both split and inline
+`case ARG_X: handle_x(o); break;` arms, and must raise on a switch line it cannot
+classify. Reverting either parser to a whole-file regex makes the planted tests
+in `core/test/test_public_header_install_contract.py` and
+`core/test/test_cli_dispatch_contract.py` fail.
+
+## Scorecard gate trusts v5.7.0 (2026-11-25)
+
+- `scripts/ci/scorecard_gate.py`: `VERSION`, `TOOL_COMMIT` and
+  `ACTION_COMMIT` name Scorecard v5.7.0 and `ossf/scorecard-action` v2.6.0.
+  Fork-only, nothing upstream to merge.
+- **On sync or a later bump**: Renovate opens the `ossf/scorecard-action` bump
+  in its own reviewed pull request (`OpenSSF Scorecard action (gate identity)`
+  in `renovate.json`), which is where `VERSION`, `TOOL_COMMIT` and
+  `ACTION_COMMIT` move together with `scorecard.yml` and `security-scans.yml`;
+  `test_every_scan_uses_the_action_the_gate_reviewed` fails otherwise. Compare
+  `docs/checks/internal/checks.yaml` of both tool commits before keeping
+  `WEIGHTS`.
+
+## Check the render in the merge group (2026-11-23)
+
+- Keep full history for the Docs job on `push` and `merge_group`. The
+  merge-group step passes the event base SHA through `env` to
+  `scripts/ci/check_render_on_master.py --group-base`.
+- Check the last render commit on its own tree so fragment landings after
+  it can still owe a render. The opener repairs an inexact last render
+  immediately. See [ADR-3627](adr/3627-render-check-in-the-merge-group.md).
+- Tests: `scripts/ci/tests/test_check_render_on_master.py`.
+
 ## Fatbin compression entry flags (2026-11-20)
 
 - `core/src/check_device_compression.py` reads fatbin entry flags and excludes

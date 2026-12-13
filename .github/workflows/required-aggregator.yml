@@ -144,6 +144,9 @@ jobs:
               'Cppcheck',
               'Dependency Review',
               'Gitleaks',
+              // osv-scanner over every manifest hash lock; Renovate ignores
+              // those locks (docs/development/dependency-advisories.md).
+              'OSV Lockfiles',
               'Docs',
               'ShellCheck + shfmt',
               'Netflix CPU Golden',
@@ -227,6 +230,7 @@ jobs:
               'macOS clang',
               'macOS clang+DNN',
               'macOS Metal',
+              'Shared-only white-box link',
               // Backend build legs — a backend that ships must not be able to
               // stop compiling without blocking a merge. All four are hosted
               // compile/link lanes; none needs a GPU.

@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: EUPL-1.2
 # Install clang, lldb, lld, clangd and clang-tidy. Prefer the distribution
 # archive; ratchet consumers select --source=apt.llvm.org for their baseline.
-# Remove runner Microsoft/Azure sources before either installer refreshes apt.
+# Refresh and verify the Ubuntu package index through apt-install-cached.sh in both modes.
 # llvm.sh is content-pinned: upstream changes require review and a new digest.
 # Run as root: install-llvm.sh <llvm-major> [--source=archive-first|--source=apt.llvm.org]
 set -euo pipefail
@@ -29,10 +29,9 @@ if (($# > 2)); then
 fi
 packages=("clang-$major" "lldb-$major" "lld-$major" "clangd-$major" "clang-tidy-$major")
 
-"$BASH" "$(dirname "${BASH_SOURCE[0]}")/apt-install-cached.sh" drop-sources
+"$BASH" "$(dirname "${BASH_SOURCE[0]}")/apt-install-cached.sh" refresh
 
 if [[ $source_mode == --source=archive-first ]]; then
-  apt-get --error-on=any -o Acquire::Retries=3 update -q
   archive_available=1
   for package in "${packages[@]}"; do
     if ! apt-cache show "$package" >/dev/null 2>&1; then
@@ -53,6 +52,7 @@ echo "install-llvm: LLVM $major from apt.llvm.org"
 # Reviewed https://apt.llvm.org/llvm.sh, 2026-11-03. License: Apache-2.0 WITH LLVM-exception.
 LLVM_INSTALLER_SHA256=03878e08f47b66cc95bc4b544b0db3c6d9ce8d60e6cf2492ae357984330a9eae
 tmp_files=()
+# Remove the temporary llvm.sh download on exit, including exits triggered by INT or TERM.
 _cleanup() {
   rm -f "${tmp_files[@]}"
 }

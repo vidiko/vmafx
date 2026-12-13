@@ -37,6 +37,8 @@ ffmpeg-patches/*.patch text eol=lf
 # `set -euo pipefail` and leaves a carriage return in sourced values.
 *.sh text eol=lf
 build-config.env text eol=lf
+# /bin/sh sources this in lefthook shims (test_praetor_hashed_files_lf.py).
+.config/lefthook/hook-args.rc text eol=lf
 
 # CSV golden fixtures are byte-for-byte expectations, and Python's csv module
 # writes CRLF (its default lineterminator). `* text=auto` above would normalise

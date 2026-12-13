@@ -485,6 +485,7 @@ nav:
       - gRPC score streaming: architecture/grpc-streaming.md
       - MCP direct libvmaf path (CGO): architecture/mcp-cgo-direct-migration.md
       - VmafPicture v2 migration: architecture/vmaf-picture-v2-migration.md
+      - Encode packages and torcul: architecture/torcul-capability-map.md
   - Development:
       - Engineering principles: principles.md
       - Build flags: development/build-flags.md
@@ -512,6 +513,7 @@ nav:
       - "Accumulator bounds: SYCL and Metal": development/accumulator-bounds-sycl-metal.md
       - RC3 home GPU retest: development/rc3-home-gpu-retest.md
       - Fuzzing: development/fuzzing.md
+      - Planted-case checks: development/plant-check.md
       - IDE setup: development/ide-setup.md
       - oneAPI install: development/oneapi-install.md
       - SYCL toolchains: development/sycl-toolchains.md

@@ -48,7 +48,9 @@ Suite coupled to `.github/workflows/e2e-k8s.yml` +
 `scripts/ci/test_e2e_runtime_contract.py`: operator, CPU node, Go server,
 controller, failover driver images built/exported/loaded together, even
 though default chart leaves node workload off. Update all three
-surfaces in one change.
+surfaces in one change. Local tags = `ghcr.io/vidiko/...`; chart defaults
+name release repositories, so case install + `controller-ha/values.yaml`
+set every image repository; contract test pins each to loaded set.
 
 Case `02-controller-ha` (ADR-2350): release `vmafx`, namespace `vmafx-ha`,
 values `controller-ha/values.yaml` (2 controller replicas, postgres store on
