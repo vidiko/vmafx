@@ -158,7 +158,7 @@
       "workflow": "tester-image-owner-check.yml",
       "job": "owner-id-check",
       "reason": "Path-filtered Windows PowerShell 5.1 check on docs/usage/tester-image.md, scripts/ci/check_tester_image_owner_id.ps1 and the workflow itself (issue 3636, MEL category D): runs without ci-tier.yml so pull requests from this repository exercise both attestation owner-ID blocks under 5.1.",
-      "expires": "2027-12-31"
+      "expires": "2027-04-12"
     }
   ],
   "push_branch_exceptions": []
