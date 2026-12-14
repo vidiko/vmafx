@@ -10110,6 +10110,7 @@ test(
         vmaf,
         meson.project_source_root() / '..' / 'python' / 'test' / 'resource' / 'yuv',
         meson.project_source_root() / '..' / 'model',
+        'zimg=' + is_zimg_enabled.to_string(),
     ],
     suite : ['fast'],
     timeout : 300,
