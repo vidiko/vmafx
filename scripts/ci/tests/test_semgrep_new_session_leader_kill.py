@@ -381,6 +381,50 @@ def rebinding_after_group_signal(cmd):
     proc.kill()
 """
 
+# signal_process_group passes its signal to os.killpg: every call form (bare or module-qualified
+# callee, three group expressions, positional or keyword arguments in either order) exempts the
+# child for a real signal and reports a signal-0 probe, literal or propagated (PR 3827 round 8).
+SPG_CALLEES = ("signal_process_group", "safe_subprocess.signal_process_group")
+SPG_GROUPS = ("proc.pid", "os.getpgid(proc.pid)", "getpgid(proc.pid)")
+SPG_ARGS = (
+    "{group}, {sig}",
+    "{group}, selected_signal={sig}",
+    "group_id={group}, selected_signal={sig}",
+    "selected_signal={sig}, group_id={group}",
+)
+SPG_SIGNALS = (("sigterm", "signal.SIGTERM"), ("zero", "0"), ("zero_constant", "probe"))
+SPG_HEADER = (
+    "import os",
+    "import signal",
+    "import subprocess",
+    "from os import getpgid",
+    "",
+    "from scripts.lib import safe_subprocess",
+    "from scripts.lib.safe_subprocess import signal_process_group",
+)
+
+
+def _spg_matrix_source() -> str:
+    """Return one function per call form and signal; `# reported` marks the signal-0 kills."""
+    lines = list(SPG_HEADER)
+    for c, callee in enumerate(SPG_CALLEES):
+        for g, group in enumerate(SPG_GROUPS):
+            for a, args in enumerate(SPG_ARGS):
+                for label, sig in SPG_SIGNALS:
+                    lines += ["", "", f"def spg_{c}_{g}_{a}_{label}(cmd):"]
+                    if sig == "probe":
+                        lines.append("    probe = 0")
+                    lines.append("    proc = subprocess.Popen(cmd, start_new_session=True)")
+                    lines.append(f"    {callee}({args.format(group=group, sig=sig)})")
+                    lines.append("    proc.kill()" + ("" if label == "sigterm" else "  # reported"))
+    return "\n".join(lines) + "\n"
+
+
+SPG_MATRIX_PY = _spg_matrix_source()
+SPG_MATRIX_HITS = tuple(
+    n for n, line in enumerate(SPG_MATRIX_PY.splitlines(), 1) if "# reported" in line
+)
+
 PLANTED_HITS = tuple(n for n, line in enumerate(PLANTED_PY.splitlines(), 1) if "# reported" in line)
 BOUNDARY_HITS = tuple(
     n for n, line in enumerate(BOUNDARY_PY.splitlines(), 1) if "# reported" in line
@@ -423,6 +467,17 @@ class SemgrepNewSessionLeaderKill(cleanup_harness.SemgrepRuleHarness):
         project = self.planted_project((target,), source=BOUNDARY_PY)
         lines = self.scan(project, [target], extra_args=("--no-git-ignore",))
         self.assertEqual(lines, {target: list(BOUNDARY_HITS)})
+
+    def test_boundary_signal_process_group_call_form_matrix(self) -> None:
+        """Boundary: every signal_process_group form exempts SIGTERM and reports a signal-0 probe."""
+        forms = len(SPG_CALLEES) * len(SPG_GROUPS) * len(SPG_ARGS)
+        self.assertEqual(forms, 24)
+        self.assertEqual(SPG_MATRIX_PY.count("\ndef spg_"), forms * len(SPG_SIGNALS))
+        self.assertEqual(len(SPG_MATRIX_HITS), forms * 2)
+        target = "scripts/ci/spg_matrix_leader_kill.py"
+        project = self.planted_project((target,), source=SPG_MATRIX_PY)
+        lines = self.scan(project, [target], extra_args=("--no-git-ignore",))
+        self.assertEqual(lines, {target: list(SPG_MATRIX_HITS)})
 
     def test_known_gap_rebinding_after_group_signal_is_unreported(self) -> None:
         """Known gap (issue 3838): a group signal also exempts a kill after the name is rebound.
