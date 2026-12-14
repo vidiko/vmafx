@@ -119,6 +119,56 @@ The script exits 65 for a source it rejects. It rejects:
 | Area | `area:` names an `_area-<slug>.md`; every area has a page; summary 1 to 400 characters |
 | Anything else in `AGENTS.d/` | only Markdown pages, `_index.md` and `_area-<slug>.md` |
 
+## Co-changed test check
+
+`scripts/docs/agents_cochange_check.py` (hook `check-agents-cochange`, tested by
+`scripts/docs/tests/test_agents_cochange_check.py` via `test-agents-cochange`)
+checks that a test changed alongside a governed file is listed in the governing
+topic page:
+
+```bash
+python3 scripts/docs/agents_cochange_check.py
+```
+
+For every non-underscore `AGENTS.d/<slug>.md` page, the script reads its
+front matter with `split_front_matter` and `parse_front_matter` from
+`scripts/docs/agents_index.py` and collects its explicit `paths:` entries
+(entries without `*`, `?` or `[`). For every changed test file whose basename
+matches `test_*.py`, `test-*.sh` or `*_test.go` and that the page's `paths:`
+does not already cover (by exact entry or `fnmatch` glob), the script reports
+the test when its text names an explicit entry of that page (literally or as
+joined path segments) that is also in the same change.
+
+The check is diff-only by design. Across the existing tree, thousands of
+historical `(test, page)` pairs name a shared workflow or configuration file
+that an unrelated topic page also lists, so a whole-tree rule is unusable.
+When `PRE_COMMIT_FROM_REF` and `PRE_COMMIT_TO_REF` are set (`pre-commit run
+--from-ref ... --to-ref ...` in pull-request CI and at `pre-push`), it diffs
+`git diff --name-only --diff-filter=ACMR FROM...TO` and reads blobs from
+`PRE_COMMIT_TO_REF`; otherwise it diffs the staged index
+(`git diff --cached --name-only --diff-filter=ACMR`) and reads the working
+tree. During a merge (`MERGE_HEAD` present) it keeps only the staged paths that
+also differ from every merged head, the resolution set `pre-commit` itself
+selects, so a resolution that edits an `AGENTS.d` page is not checked against
+everything the other side brought in. With a ref range (a push, or a pull-request
+run) it keeps only the paths that also differ from the default branch
+(`refs/remotes/origin/HEAD`, else `refs/remotes/origin/master`), so a push whose new
+commits merge `master` is not charged with what `master` brought; without either
+ref the whole range counts. When the change set is empty — such as a whole-tree `--all-files` run on
+a `master` push or merge group (`scripts/ci/precommit_scope.py`) — it prints
+one line noting that there was no diff to compare and that pull-request runs
+cover co-changed tests, and exits `0`. Findings exit `1`; Git failures,
+malformed front matter or inputs above `MAX_PAGES`, `MAX_PAGE_ENTRIES`,
+`MAX_CHANGED_FILES` or `MAX_FILE_BYTES` fail closed on `stderr` with exit `2`.
+
+To fix a finding, add the reported test path (or a repository-relative glob
+covering it) to `paths:` in the reported `AGENTS.d/<slug>.md` page and
+regenerate the directory's index:
+
+```bash
+python3 scripts/docs/agents_index.py --write <directory>
+```
+
 ## Areas
 
 When the table of one directory would pass the 16,000-byte index budget, group
