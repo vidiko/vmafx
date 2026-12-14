@@ -4295,6 +4295,13 @@ Contributed by luoye-cpu.
   master owed its render past the 24-hour bound.
 
 
+- **Release PR exemption covers the whole changelog cut:** the fragment rollover also
+  empties the evidence-link exception list, and that path was missing from the release
+  PR's allow-list, so the authoring gates refused the cut. The list now holds it, and
+  [a test](scripts/release/tests/test-rollover-changelog-fragments.sh) feeds every path a
+  real rollover writes into [the exemption](scripts/ci/release-pr-exempt.sh).
+
+
 - Build: the production CUDA and ROCm images build again. The CUDA image compiled against nv-codec-headers one release behind the dev image, without the `cuArray3DGetDescriptor` the device-frame import calls; it now uses `n13.1.15.0`, pinned once in `build-config.env` (`NV_CODEC_HEADERS_TAG`, `NV_CODEC_HEADERS_COMMIT`). `meson setup` with CUDA enabled stops with a message when the installed headers are older. The image licence scan now finds the `import_convert` kernels under `core/src/cuda` and `core/src/hip`.
 
 
