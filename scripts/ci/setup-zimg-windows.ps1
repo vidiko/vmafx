@@ -324,6 +324,11 @@ function Wait-Attempt {
         if ($Root.Process.WaitForExit([int][Math]::Min($PollMilliseconds, $left))) {
             return $true
         }
+        # The attempt may have expired during that wait: give it up before another poll,
+        # so a process table read that fails now cannot cost the retry.
+        if ($Milliseconds - $clock.ElapsedMilliseconds -le 0) {
+            return $false
+        }
         try {
             Add-ProcessTree -Root $Root -Seen $Seen -Unidentified $Unidentified
         }

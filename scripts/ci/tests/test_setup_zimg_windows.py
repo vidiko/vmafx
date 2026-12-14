@@ -282,6 +282,15 @@ def stop_children(run: ScriptRun) -> None:
             os.kill(pid, signal.SIGKILL)
 
 
+def recorded_children(stub_dir: Path) -> tuple[int, ...]:
+    """Read the child PIDs the stand-in recorded, also when the run raised."""
+    return tuple(
+        int(pid)
+        for path in sorted(stub_dir.glob("child*"))
+        for pid in path.read_text(encoding="utf-8").split()
+    )
+
+
 def run_script(
     tmp_path: Path,
     modes: tuple[str, ...],
@@ -327,11 +336,7 @@ def run_script(
         returncode=result.returncode,
         output=str(result.stdout),
         calls=int(calls.read_text(encoding="utf-8")) if calls.exists() else 0,
-        children=tuple(
-            int(pid)
-            for path in sorted(stub_dir.glob("child*"))
-            for pid in path.read_text(encoding="utf-8").split()
-        ),
+        children=recorded_children(stub_dir),
         exports=tuple(env_file.read_text(encoding="utf-8").splitlines()),
         roots=tuple(
             int(path.read_text(encoding="utf-8")) for path in sorted(stub_dir.glob("root*"))
@@ -505,6 +510,32 @@ def test_a_stop_that_ignores_the_exit_code_tries_a_finished_install_again(
     assert (run.calls, run.exports) == (2, ()), run.output
     assert run.returncode != 0
     assert "Last attempt ran past 900 s" in run.diagnostic
+
+
+# Every process-table read Wait-Attempt makes fails. A 1 s attempt is one poll pass whose wait
+# spends the whole budget, so a read after that wait would fail an attempt whose stop succeeds
+# and cost it the retry.
+FAILING_POLL = (
+    POLL_SCAN,
+    POLL_SCAN.replace(
+        "Add-ProcessTree -Root $Root -Seen $Seen -Unidentified $Unidentified",
+        'throw "planted process table read failure"',
+    ),
+)
+
+
+def test_a_poll_after_the_attempt_expired_does_not_cost_the_retry(tmp_path: Path) -> None:
+    script = mutant(tmp_path, *FAILING_POLL)
+    work = tmp_path / "work"
+    work.mkdir()
+    run = run_script(work, ("hang", "ok"), "-AttemptSeconds", "1", script=script)
+    try:
+        assert (run.returncode, run.calls, len(run.children)) == (0, 2, 1), run.output
+        assert "vcpkg stand-in call 2: ok" in run.output
+        assert "planted process table read failure" not in run.output
+        assert not running(run.children[0])
+    finally:
+        stop_children(run)
 
 
 def test_two_hung_attempts_fail_the_step(tmp_path: Path) -> None:
@@ -735,23 +766,41 @@ def test_the_defaults_are_two_attempts_of_900_seconds_and_a_60_second_stop() -> 
     assert "$PollMilliseconds = 2000\n" in script
 
 
+# The planted wait writes this file in the stand-in's directory just before it blocks, so a
+# time-out shows the step stalled in that wait and not before vcpkg started.
+WAIT_MARKER = "unbounded-wait"
+UNBOUNDED_WAIT = (
+    "$Root.Process.WaitForExit([int][Math]::Min($PollMilliseconds, $left))",
+    "$(Set-Content -LiteralPath (Join-Path $env:STUB_DIR "
+    f"'{WAIT_MARKER}') -Value waiting; $Root.Process.WaitForExit())",
+)
+
+
 def test_an_attempt_without_a_time_limit_hangs_the_step(tmp_path: Path) -> None:
-    script = mutant(
-        tmp_path,
-        "$Root.Process.WaitForExit([int][Math]::Min($PollMilliseconds, $left))",
-        "$Root.Process.WaitForExit()",
-    )
+    script = mutant(tmp_path, *UNBOUNDED_WAIT)
     work = tmp_path / "work"
     work.mkdir()
-    with pytest.raises(CommandTimedOut):
-        run_script(
-            work,
-            ("hang", "ok"),
-            "-AttemptSeconds",
-            "2",
-            script=script,
-            timeout_seconds=10,
-        )
+    stub_dir = work / "stub"
+    try:
+        with pytest.raises(CommandTimedOut):
+            run_script(
+                work,
+                ("hang", "ok"),
+                "-AttemptSeconds",
+                "2",
+                script=script,
+                timeout_seconds=10,
+            )
+        assert (stub_dir / WAIT_MARKER).is_file()
+        children = recorded_children(stub_dir)
+        assert len(children) == 1
+        # The outer deadline stops the whole process group: the stand-in's child must be gone
+        # before the cleanup below, which only removes what a failed run leaves behind.
+        assert still_running_after_stop(children) == ()
+    finally:
+        for pid in recorded_children(stub_dir):
+            if running(pid):
+                os.kill(pid, signal.SIGKILL)
 
 
 KILL_OF_VCPKG_ALONE = ("$member.Kill($true)", "if ($member -eq $Root.Process) { $member.Kill() }")
@@ -1595,7 +1644,9 @@ DETACH_OUTPUT = (
 def test_process_table_read_failure_still_stops_the_tree(tmp_path: Path) -> None:
     # A plant that aborts cleanup leaves vcpkg live. Keep its pipes separate
     # so the harness can observe the step's error and then tear down the stand-in.
-    for phase, seconds, abort in (("poll", "5", POLL_ABORTS), ("final", "2", STOP_ABORTS)):
+    # The final case leaves room for one poll read (at 2 s) before the attempt expires: the
+    # attempt then gives up without another poll, so the planted second read is the stop's.
+    for phase, seconds, abort in (("poll", "5", POLL_ABORTS), ("final", "3", STOP_ABORTS)):
         for cleanup in (True, False):
             case = tmp_path / f"{phase}-{cleanup}"
             case.mkdir()
@@ -1616,7 +1667,7 @@ def test_process_table_read_failure_still_stops_the_tree(tmp_path: Path) -> None
                 assert f"{phase} process table read failed: planted table read error" in output
                 assert [running(pid) for pid in (*run.roots, *run.children)] == [not cleanup] * 4
                 if cleanup and phase == "final":
-                    assert "Last attempt ran past 2 s (exit code " in output
+                    assert f"Last attempt ran past {seconds} s (exit code " in output
             finally:
                 stop_children(run)
 
