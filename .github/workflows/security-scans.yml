@@ -1,4 +1,5 @@
-# Security scans: SAST (semgrep + CodeQL), secret scanning, dependency review.
+# Security scans: SAST (semgrep + CodeQL), secret scanning, dependency review,
+# Python lock vulnerability gate (osv-scanner).
 
 name: Security
 # Security — Semgrep / CodeQL / Gitleaks / Dependency Review.
@@ -12,6 +13,9 @@ on:
     # ADR-0331 — `ready_for_review` lets the per-job draft gate fire
     # CI when a draft PR is promoted to ready-for-review.
     types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
+    types: [checks_requested]
+    branches: [master]
   schedule:
     - cron: "0 6 * * 1"   # weekly Mon 06:00 UTC
   workflow_dispatch:
@@ -60,7 +64,7 @@ jobs:
       # pull limit failed this job, run 37989639868). Same digest as on
       # Docker Hub; scripts/ci/tests/test_docker_hub_mirror.py refuses a
       # job container, service or docker:// step on Docker Hub.
-      image: mirror.gcr.io/semgrep/semgrep:latest@sha256:529ee8a277ec8adc5b534d7c74eea0a47e9de21d62852b6ba7ac6ba9566845c3
+      image: mirror.gcr.io/semgrep/semgrep:latest@sha256:6e1b04340e60e910fbb4ddbf3c857ab0918f064417ad5ac530014ccb3cf8c8f1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Run semgrep (local rules — gate on ERRORs)
@@ -99,7 +103,7 @@ jobs:
             --sarif --output=semgrep-registry.sarif
       - name: Upload local-rules SARIF
         if: always()
-        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370  # v4.39.1
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
         with:
           sarif_file: semgrep-local.sarif
           category: semgrep-local
@@ -152,7 +156,8 @@ jobs:
     name: CodeQL (C/C++)
     runs-on: ubuntu-26.04
     # Measured max 31.9m (2026-10-23); step caps sum 15 (5+5+5), limit 55 covers sum plus 1.25x 31.2m rest (54m).
-    timeout-minutes: 55
+    # ADR-3660: plus 14 min per raised APT step cap (1 raised, was 55).
+    timeout-minutes: 69
     permissions:
       contents: read
       security-events: write   # codeql-action/analyze uploads SARIF
@@ -175,11 +180,10 @@ jobs:
       - name: Configure C/C++ build (outside extraction)
         id: apt-install
         # Measured max 0.7m (2026-10-23); 5 min is at least 1.25x the slowest healthy run.
-        timeout-minutes: 5
+        # ADR-3660: plus 14 min for the APT retry window (was 5).
+        timeout-minutes: 19
         run: |
-          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAPT::Keep-Downloaded-Packages "true";\n' \
-            | sudo tee /etc/apt/apt.conf.d/80ci-retries >/dev/null
-          sudo apt-get update
+          bash scripts/ci/apt-install-cached.sh refresh
           mkdir -p "${RUNNER_TEMP}/apt-archives"
           if compgen -G "${RUNNER_TEMP}/apt-archives/*.deb" >/dev/null; then
             sudo cp -f "${RUNNER_TEMP}/apt-archives"/*.deb /var/cache/apt/archives/
@@ -221,7 +225,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/apt-archives
           key: apt-${{ runner.os }}-${{ runner.arch }}-codeql-cpp-${{ hashFiles('.github/apt/codeql-cpp.txt') }}
-      - uses: github/codeql-action/init@9b3254085494b55a0f7c4c2b3d2d52cc712ce370  # v4.39.1
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
         with:
           languages: cpp
           queries: security-and-quality
@@ -229,7 +233,7 @@ jobs:
       - name: Build
         run: |
           meson compile -C "${{ runner.temp }}/build"
-      - uses: github/codeql-action/analyze@9b3254085494b55a0f7c4c2b3d2d52cc712ce370  # v4.39.1
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
         with:
           category: "/language:cpp"
 
@@ -247,12 +251,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
-      - uses: github/codeql-action/init@9b3254085494b55a0f7c4c2b3d2d52cc712ce370  # v4.39.1
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
         with:
           languages: python
           queries: security-and-quality
           config-file: ./.github/codeql-config.yml
-      - uses: github/codeql-action/analyze@9b3254085494b55a0f7c4c2b3d2d52cc712ce370  # v4.39.1
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
         with:
           category: "/language:python"
 
@@ -277,12 +281,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
-      - uses: github/codeql-action/init@9b3254085494b55a0f7c4c2b3d2d52cc712ce370  # v4.39.1
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
         with:
           languages: actions
           queries: security-and-quality
           config-file: ./.github/codeql-config.yml
-      - uses: github/codeql-action/analyze@9b3254085494b55a0f7c4c2b3d2d52cc712ce370  # v4.39.1
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
         with:
           category: "/language:actions"
 
@@ -308,9 +312,10 @@ jobs:
       - name: Install gitleaks
         run: |
           GITLEAKS_VERSION=8.24.3
-          curl -sSfL --max-time 300 \
-            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
-            | tar -xz -C /usr/local/bin gitleaks
+          curl --retry 3 --retry-all-errors -sSfL --max-time 300 -o "$RUNNER_TEMP/gitleaks.tar.gz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C /usr/local/bin gitleaks
+          rm -f "$RUNNER_TEMP/gitleaks.tar.gz"
           gitleaks version
       # Scan the history of the checked-out commit only. Without --log-opts
       # gitleaks runs `git log --all`, and fetch-depth: 0 fetches every
@@ -331,10 +336,72 @@ jobs:
             --exit-code 1
       - name: Upload SARIF to Security tab
         if: always()
-        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370  # v4.39.1
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
         with:
           sarif_file: gitleaks.sarif
           category: gitleaks
+
+  osv-lockfiles:
+    needs: tier
+    if: needs.tier.outputs.light == 'true'
+    # required-aggregator
+    name: OSV Lockfiles
+    # Linux only (HISS-21). The gate reads committed lock text, which is the
+    # same on every platform, and the pinned osv-scanner download is the Linux
+    # build. Alternate evidence: scripts/ci/tests/test_osv_lockfile_gate.py
+    # runs in the Tooling Tests (tooling-tests) job of
+    # .github/workflows/tests-and-quality-gates.yml on ubuntu-26.04.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      # The hash locks of requirements/locks/manifest.json are in Renovate's
+      # ignorePaths, so this job is what catches an advisory against a
+      # transitive pin (docs/development/dependency-advisories.md).
+      - name: Install the pinned osv-scanner
+        shell: bash
+        run: |
+          version="$(sed -n 's/^OSV_SCANNER_VERSION="\(v[0-9.]*\)"$/\1/p' build-config.env)"
+          sha="$(sed -n 's/^OSV_SCANNER_SHA256="\([0-9a-f]\{64\}\)"$/\1/p' build-config.env)"
+          if [[ -z "${version}" || -z "${sha}" ]]; then
+            echo "::error::build-config.env needs OSV_SCANNER_VERSION and OSV_SCANNER_SHA256."
+            exit 1
+          fi
+          url="https://github.com/google/osv-scanner/releases/download/${version}/osv-scanner_linux_amd64"
+          mkdir -p "${RUNNER_TEMP}/osv-scanner"
+          curl -fsSL --retry 3 --retry-all-errors --max-time 300 -o "${RUNNER_TEMP}/osv-scanner/osv-scanner" "${url}"
+          echo "${sha}  ${RUNNER_TEMP}/osv-scanner/osv-scanner" | sha256sum -c -
+          chmod +x "${RUNNER_TEMP}/osv-scanner/osv-scanner"
+          echo "${RUNNER_TEMP}/osv-scanner" >> "${GITHUB_PATH}"
+      # Canary: the gate must fail on a lock that pins filelock 4.2.7, the pin
+      # that carried 30 advisories into nine locks. A scanner, database or
+      # parser change that stops reporting it turns this step red instead of
+      # the gate below passing on nothing. Both the lock and an empty scanner
+      # config live in RUNNER_TEMP, so no repository scanner counts the lock
+      # and an accepted ignore in osv-scanner.toml never silences the canary.
+      - name: Gate fails on a planted vulnerable lock
+        shell: bash
+        run: |
+          printf 'filelock==4.2.7\n' > "${RUNNER_TEMP}/planted-requirements.txt"
+          : > "${RUNNER_TEMP}/canary-osv-scanner.toml"
+          set +e
+          python3 scripts/ci/osv-lockfile-gate.py \
+            --scanner-config "${RUNNER_TEMP}/canary-osv-scanner.toml" \
+            --lock "${RUNNER_TEMP}/planted-requirements.txt" \
+            2>"${RUNNER_TEMP}/planted-gate.log"
+          status=$?
+          set -e
+          cat "${RUNNER_TEMP}/planted-gate.log" >&2
+          if [[ "${status}" -ne 1 ]] || ! grep -Fq 'filelock==4.2.7 has ' "${RUNNER_TEMP}/planted-gate.log"; then
+            echo "::error::osv-lockfile-gate exited ${status} on the planted filelock 4.2.7 lock (status is not 1 or finding line is missing)."
+            exit 1
+          fi
+      - name: Python lock vulnerability gate
+        run: python3 scripts/ci/osv-lockfile-gate.py
 
   dependency-review:
     needs: tier
@@ -345,7 +412,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - uses: actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294  # v5.0.0
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec  # v5.0.1
         with:
           fail-on-severity: high
           deny-licenses: GPL-3.0, AGPL-3.0
@@ -396,7 +463,7 @@ jobs:
             --receipt "$RUNNER_TEMP/scorecard-source.json"
 
       - name: Scan PR files (partial scope; never published)
-        uses: ossf/scorecard-action@fa7117db83c52d787ae5a89f350999701505d78e  # v2.5.0
+        uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5  # v2.6.0
         with:
           results_file: scorecard-local.json
           results_format: json

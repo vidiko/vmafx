@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [master]
     types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
+    types: [checks_requested]
+    branches: [master]
   workflow_dispatch:
 
 concurrency:
@@ -33,7 +36,8 @@ jobs:
     name: go vet + go test
     runs-on: ubuntu-26.04
     # Measured max 53.6m (2026-10-23); step caps sum 19 (5+9+5) plus 1.25x 47m rest = 78 (slowest steps: eBPF object 29.4m, libvmaf build 20.2m); limit 90 covers sum.
-    timeout-minutes: 90
+    # ADR-3660: plus 14 min per raised APT step cap (1 raised, was 90).
+    timeout-minutes: 104
     env:
       # pkg/libvmaf intentionally has no implicit -lvmaf fallback: every build
       # selects the just-built fork library instead of a runner's distro copy.
@@ -69,7 +73,7 @@ jobs:
 
       - name: Set up Go
         if: steps.impact.outputs.go_checks == 'true'
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod  # single source of truth: the go directive in go.mod (Renovate bumps it)
           cache: true
@@ -112,18 +116,10 @@ jobs:
         id: apt-install
         if: steps.impact.outputs.go_checks == 'true'
         # Measured max 6.6m (2026-10-23); 9 min is at least 1.25x the slowest healthy run.
-        timeout-minutes: 9
+        # ADR-3660: plus 14 min for the APT retry window (was 9).
+        timeout-minutes: 23
         run: |
-          # The hosted runner ships pre-provisioned Microsoft/Azure apt
-          # sources (packages.microsoft.com) that intermittently 403 /
-          # "no longer signed", failing `apt-get update` with exit 100.
-          # vmaf needs none of them — drop them first. See
-          # T-CI-APT-MS-REPO-FLAKE (same fix as the Coverage Gate).
-          sudo rm -f /etc/apt/sources.list.d/*microsoft* \
-                     /etc/apt/sources.list.d/*azure*
-          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAPT::Keep-Downloaded-Packages "true";\n' \
-            | sudo tee /etc/apt/apt.conf.d/80ci-retries >/dev/null
-          sudo apt-get update
+          bash scripts/ci/apt-install-cached.sh refresh
           mkdir -p "${RUNNER_TEMP}/apt-archives"
           if compgen -G "${RUNNER_TEMP}/apt-archives/*.deb" >/dev/null; then
             sudo cp -f "${RUNNER_TEMP}/apt-archives"/*.deb /var/cache/apt/archives/
@@ -155,34 +151,16 @@ jobs:
       # session API, so this job builds libvmaf WITH ONNX Runtime: the
       # runner's smoke test and the real-ORT branches of pkg/libvmaf's
       # dnn_test.go then run for real instead of only the -ENOSYS stub.
-      # Same tarball + pkg-config recipe as dev/Containerfile (ORT_VERSION
-      # is tracked by renovate in both places).
+      # Install the pinned CPU package and its pkg-config metadata.
       - name: Install ONNX Runtime (CPU)
         if: steps.impact.outputs.go_checks == 'true'
         env:
           ORT_VERSION: "1.30.0"
-          ORT_SHA256: "a5ed5a3cac51fbb2e90da632ae43d19212faaa20e76484e62bcb7c23ddb3b3fd"
         run: |
           set -euo pipefail
-          ort_name="onnxruntime-linux-x64-${ORT_VERSION}.tgz"
-          ort_archive="${RUNNER_TEMP}/${ort_name}"
-          ort_url="https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VERSION}/${ort_name}"
-          curl -fSL --retry 5 --retry-delay 5 --retry-all-errors --remove-on-error \
-            --max-time 300 \
-            --output "${ort_archive}" \
-            "${ort_url}"
-          printf '%s  %s\n' "${ORT_SHA256}" "${ort_archive}" \
-            | sha256sum --check --strict
-          sudo tar -xzf "${ort_archive}" -C /opt/
-          sudo ln -sfn "/opt/onnxruntime-linux-x64-${ORT_VERSION}" /opt/onnxruntime
-          # The tarball ships no pkg-config file; meson's enable_dnn needs one.
-          sudo install -d /usr/local/lib/pkgconfig
-          # prefix/exec_prefix/libdir/includedir are pkg-config template
-          # variables that must reach the .pc file literally, so their dollars
-          # are escaped inside a double-quoted format (same recipe as
-          # dev/Containerfile) rather than hidden in single quotes.
-          printf "prefix=/opt/onnxruntime\nexec_prefix=\${prefix}\nlibdir=\${exec_prefix}/lib\nincludedir=\${prefix}/include\n\nName: libonnxruntime\nDescription: ONNX Runtime C API\nVersion: %s\nLibs: -L\${libdir} -lonnxruntime\nCflags: -I\${includedir}\n" "${ORT_VERSION}" \
-            | sudo tee /usr/local/lib/pkgconfig/libonnxruntime.pc >/dev/null
+          sudo install -d -o "$(id -u)" /opt/onnxruntime /usr/local/lib/pkgconfig
+          python3 scripts/ci/ort_nuget_install.py --version "${ORT_VERSION}" \
+            --prefix /opt/onnxruntime
           echo "/opt/onnxruntime/lib" | sudo tee /etc/ld.so.conf.d/onnxruntime.conf
           sudo ldconfig
           pkg-config --modversion libonnxruntime
@@ -262,7 +240,7 @@ jobs:
         # Go 1.27.1. Go back to a release tag once one includes x/tools v0.50.0.
         run: bash scripts/ci/go-fetch-retry.sh install github.com/securego/gosec/v2/cmd/gosec@v2.29.1-0.20260914113419-9e8e5d91f2f3
 
-      - name: gosec (exclude generated)
+      - name: gosec
         if: steps.impact.outputs.go_checks == 'true'
         # The flags and why each is there live with the target in the
         # Makefile, so `make lint` and this step run the same scan.

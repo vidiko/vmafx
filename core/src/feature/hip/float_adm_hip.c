@@ -42,6 +42,7 @@
 #include "feature/adm_score.h"
 #include "feature/float_adm_gpu_common.h"
 #include "feature/nonfinite_score.h"
+#include "../float_moment_scaler.h"
 #include "feature_collector.h"
 #include "feature_extractor.h"
 #include "feature_name.h"
@@ -63,9 +64,6 @@
  * translation unit whose sources spell the null pointer constant `NULL` and
  * MSVC's documented /std:clatest C23 feature set does not include `nullptr`
  * while the required Windows build compiles this TU with cl.exe. ADR-1138. */
-
-extern const unsigned char float_adm_score_hsaco[];
-extern const unsigned int float_adm_score_hsaco_len;
 #endif /* HAVE_HIPCC */
 
 #ifndef DEFAULT_ADM_MIN_VAL
@@ -331,14 +329,7 @@ static int fadm_launch_dwt_vert(FloatAdmStateHip *s, FadmScaleGeom *g, hipStream
 {
     const size_t bpp = (s->bpc <= 8u) ? 1u : 2u;
     ptrdiff_t raw_stride = (ptrdiff_t)(s->width * bpp);
-    float scaler = 1.0f;
-    if (s->bpc == 10u) {
-        scaler = 4.0f;
-    } else if (s->bpc == 12u) {
-        scaler = 16.0f;
-    } else if (s->bpc == 16u) {
-        scaler = 256.0f;
-    }
+    const float scaler = (float)vmaf_float_moment_scaler(s->bpc);
     float pixel_offset = -128.0f;
 
     const bool has_parent = (g->scale > 0);

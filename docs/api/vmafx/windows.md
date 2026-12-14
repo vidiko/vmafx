@@ -3,9 +3,9 @@
 A window score is a pooled score over a range of frames that you ask for
 before the frames are final and read when they are: the per-window
 statistics of a live encode (`n_stats`,
-[#2138](https://github.com/VMAFx/vmafx/issues/2138)), or a rolling score a
+[#2138](https://github.com/vidiko/vmafx/issues/2138)), or a rolling score a
 live-production plugin shows without blocking its render thread
-([#2238](https://github.com/VMAFx/vmafx/issues/2238)). The calls are part of
+([#2238](https://github.com/vidiko/vmafx/issues/2238)). The calls are part of
 the [VMAFx API preview](index.md) and are declared in `vmafx/score.h`; the
 [reference page](score.md) lists every field. The design is recorded in
 [ADR-2074](../../adr/2074-vmafx-window-scores.md).
@@ -212,11 +212,12 @@ is filling, and reuses a frame once its release fence
 ## A live plugin
 
 `core/test/test_vmafx_window_live.c` imitates a live-production plugin on the
-CPU device: a render thread paces frames at 60 per second, renders each into
-a texture of a ring of `vmafx_context_max_in_flight() + 1`, signals its
-acquire fence, imports it with `vmafx_context_import_frame()` and submits it;
-a window clock cuts 0.2-second windows, and windows of 12 frames are also
-submitted ahead; a poller thread polls every window. It holds that
+CPU device and GPU backends (CUDA, SYCL, HIP): a render thread paces frames at
+60 per second, renders each into a texture (GL texture with GL sync fence on GPU)
+of a ring of `vmafx_context_max_in_flight() + 1`, signals its acquire fence,
+imports it with `vmafx_context_import_frame()` and submits it; a window clock cuts
+0.2-second windows, and windows of 12 frames are also submitted ahead; a poller
+thread polls every window. It holds that
 
 - every window equals an offline session on the same frames bit for bit, and
   `core/test/test_vmafx_window_cli.py` holds the windows against the `vmaf`

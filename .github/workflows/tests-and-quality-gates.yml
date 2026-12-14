@@ -11,6 +11,9 @@ on:
     # ADR-0331 (design notes)
     types: [opened, synchronize, reopened, ready_for_review]
     # ADR-0341, ADR-1140, ADR-2169, ADR-3293 (design notes)
+  merge_group:
+    types: [checks_requested]
+    branches: [master]
   workflow_dispatch:
 
 permissions:
@@ -40,7 +43,7 @@ jobs:
     # required-aggregator
     name: Netflix CPU Golden
     runs-on: ubuntu-26.04
-    timeout-minutes: 95
+    timeout-minutes: 109
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -74,7 +77,7 @@ jobs:
       - name: Install build deps
         id: apt-install
         if: steps.impact.outputs.golden_harness == 'true'
-        timeout-minutes: 28
+        timeout-minutes: 42
         env:
           TMPDIR: ${{ runner.temp }}
         run: |
@@ -98,28 +101,37 @@ jobs:
       - name: Build (CPU, release)
         if: steps.impact.outputs.golden_harness == 'true'
         working-directory: core
+        env:
+          TIER_FULL: ${{ needs.tier.outputs.full }}
+          C_CORE: ${{ steps.impact.outputs.c_core }}
         run: |
           # shellcheck disable=SC2046  # the helper prints one option per line, split on purpose
           meson setup build -Denable_cuda=false -Denable_sycl=false \
             -Denable_zimg=true \
             -Denable_float=true -Denable_avx512=true --buildtype=release \
             -Dwerror=true $(../scripts/ci/werror-args.sh true)
-          meson compile -C build
+          if ! python3 ../scripts/ci/heavy_link_targets.py --job netflix-golden \
+            --build-dir build --tier-full "$TIER_FULL" --c-core "$C_CORE" \
+            >"${RUNNER_TEMP}/link-targets.txt" 2>"${RUNNER_TEMP}/link-summary.txt"; then
+            cat "${RUNNER_TEMP}/link-summary.txt" >&2
+            exit 2
+          fi
+          mapfile -t targets < "${RUNNER_TEMP}/link-targets.txt"
+          if [ "${#targets[@]}" -eq 0 ]; then echo "::error::heavy-link-targets printed no targets"; exit 2; fi
+          ninja -C build "${targets[@]}"
+          echo "::notice::$(cat "${RUNNER_TEMP}/link-summary.txt") (ADR-3625)"
 
       - name: Restore Netflix vmaf_resource fixtures
-        id: fixtures
         if: steps.impact.outputs.golden_harness == 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        uses: ./.github/actions/netflix-fixtures
         with:
-          path: python/test/resource
-          key: vmaf-fixtures-resource-v1-${{ hashFiles('python/test/*_test.py', 'python/test/resource/test_*.py') }}
-          restore-keys: |
-            vmaf-fixtures-resource-v1-
-            vmaf-fixtures-resource-
+          phase: get
 
-      - name: Drop unusable restored fixtures
-        if: steps.impact.outputs.golden_harness == 'true'
-        run: bash scripts/ci/prune-corrupt-fixtures.sh --restore-tracked python/test/resource
+      - name: Finish provisioning Netflix fixtures
+        if: ${{ success() && steps.impact.outputs.golden_harness == 'true' }}
+        uses: ./.github/actions/netflix-fixtures
+        with:
+          phase: finish
 
       - name: Get the PQ fixture
         if: steps.impact.outputs.golden_harness == 'true'
@@ -174,13 +186,6 @@ jobs:
         with:
           phase: finish
 
-      - name: Save Netflix vmaf_resource fixtures
-        if: ${{ success() && (steps.impact.outputs.golden_harness == 'true') && steps.fixtures.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: python/test/resource
-          key: vmaf-fixtures-resource-v1-${{ hashFiles('python/test/*_test.py', 'python/test/resource/test_*.py') }}
-
   # ADR-0726 (design notes)
 
   # ADR-3339 (design notes)
@@ -189,7 +194,7 @@ jobs:
     if: needs.tier.outputs.light == 'true'
     name: Compat ABI Parity
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    timeout-minutes: 59
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -225,7 +230,7 @@ jobs:
       - name: Install build deps
         id: apt-install
         if: steps.impact.outputs.golden_harness == 'true'
-        timeout-minutes: 10
+        timeout-minutes: 24
         env:
           TMPDIR: ${{ runner.temp }}
         run: |
@@ -241,18 +246,16 @@ jobs:
           path: ${{ runner.temp }}/apt-archives
           key: apt-${{ runner.os }}-${{ runner.arch }}-compat-abi-parity-${{ hashFiles('.github/apt/compat-abi-parity.txt') }}
 
-      - name: Restore Netflix vmaf_resource fixtures
-        if: steps.impact.outputs.golden_harness == 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: python/test/resource
-          key: vmaf-golden-fixtures-v3-${{ hashFiles('scripts/test/fetch-test-yuvs.sh') }}
-
       - name: Fetch Netflix fixtures if missing
         if: steps.impact.outputs.golden_harness == 'true'
-        run: |
-          mkdir -p python/test/resource/yuv
-          bash scripts/test/fetch-test-yuvs.sh
+        uses: ./.github/actions/netflix-fixtures
+        with:
+          phase: get
+      - name: Finish provisioning Netflix fixtures
+        if: steps.impact.outputs.golden_harness == 'true'
+        uses: ./.github/actions/netflix-fixtures
+        with:
+          phase: finish
 
       - name: Run Compat ABI Parity Probe
         if: steps.impact.outputs.golden_harness == 'true'
@@ -299,8 +302,8 @@ jobs:
     if: needs.tier.outputs.full == 'true'
     name: "Sanitizers (${{ matrix.sanitizer }})"
     # ADR-0359, ADR-3286 (design notes)
-    runs-on: ${{ vars.ARC_RUNNERS_ENABLED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'arc-runners' || 'ubuntu-26.04' }}
-    timeout-minutes: 30
+    runs-on: ${{ vars.ARC_RUNNERS_ENABLED == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) && 'arc-runners' || 'ubuntu-26.04' }}
+    timeout-minutes: 44
     strategy:
       fail-fast: false
       matrix:
@@ -336,7 +339,7 @@ jobs:
       - name: Install deps
         id: apt-install
         if: steps.impact.outputs.c_core == 'true'
-        timeout-minutes: 10
+        timeout-minutes: 24
         run: |
           bash scripts/ci/apt-install-cached.sh configure
           # ADR-0692 (design notes)
@@ -423,7 +426,7 @@ jobs:
     name: Tiny AI
     runs-on: ubuntu-26.04
     # ADR-3367 (design notes)
-    timeout-minutes: 55
+    timeout-minutes: 69
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -455,7 +458,7 @@ jobs:
       - name: Install build deps
         id: apt-install
         if: steps.impact.outputs.tiny_ai == 'true'
-        timeout-minutes: 20
+        timeout-minutes: 34
         run: |
           bash scripts/ci/apt-install-cached.sh install .github/apt/tiny-ai.txt
           # ADR-0692 (design notes)
@@ -473,45 +476,44 @@ jobs:
         if: steps.impact.outputs.tiny_ai == 'true'
         env:
           ORT_VERSION: "1.22.0"
-          ORT_SHA256: "8344d55f93d5bc5021ce342db50f62079daf39aaafb5d311a451846228be49b3"
         run: |
           set -euo pipefail
-          ort_name="onnxruntime-linux-x64-${ORT_VERSION}.tgz"
-          ort_archive="${RUNNER_TEMP}/${ort_name}"
-          ort_url="https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VERSION}/${ort_name}"
-          curl -fSL --retry 5 --retry-delay 5 --retry-all-errors --remove-on-error \
-            --max-time 600 --output "${ort_archive}" \
-            "${ort_url}"
-          printf '%s  %s\n' "${ORT_SHA256}" "${ort_archive}" \
-            | sha256sum --check --strict
-          sudo tar -xzf "${ort_archive}" -C /opt/
-          sudo ln -sfn "/opt/onnxruntime-linux-x64-${ORT_VERSION}" /opt/onnxruntime
-          sudo install -d /usr/local/lib/pkgconfig
-          cat <<EOF | sudo tee /usr/local/lib/pkgconfig/libonnxruntime.pc >/dev/null
-          prefix=/opt/onnxruntime
-          exec_prefix=\${prefix}
-          libdir=\${exec_prefix}/lib
-          includedir=\${prefix}/include
-
-          Name: libonnxruntime
-          Description: ONNX Runtime C API
-          Version: ${ORT_VERSION}
-          Libs: -L\${libdir} -lonnxruntime
-          Cflags: -I\${includedir}
-          EOF
-          # Strip the leading YAML indent that `cat <<EOF` preserved.
-          sudo sed -i 's/^          //' /usr/local/lib/pkgconfig/libonnxruntime.pc
+          sudo install -d -o "$(id -u)" /opt/onnxruntime /usr/local/lib/pkgconfig
+          python3 scripts/ci/ort_nuget_install.py --version "${ORT_VERSION}" \
+            --prefix /opt/onnxruntime
           echo "/opt/onnxruntime/lib" | sudo tee /etc/ld.so.conf.d/onnxruntime.conf
           sudo ldconfig
       - name: Build libvmaf (dnn enabled)
         if: steps.impact.outputs.tiny_ai == 'true'
         working-directory: core
+        env:
+          TIER_FULL: ${{ needs.tier.outputs.full }}
+          C_CORE: ${{ steps.impact.outputs.c_core }}
         run: |
           # shellcheck disable=SC2046  # the helper prints one option per line, split on purpose
           meson setup build -Denable_cuda=false -Denable_sycl=false \
             -Denable_dnn=enabled --buildtype=release \
             -Dwerror=true $(../scripts/ci/werror-args.sh true)
-          meson compile -C build
+          if ! python3 ../scripts/ci/heavy_link_targets.py --job dnn --build-dir build \
+            --tier-full "$TIER_FULL" --c-core "$C_CORE" \
+            >"${RUNNER_TEMP}/link-targets.txt" 2>"${RUNNER_TEMP}/link-summary.txt"; then
+            cat "${RUNNER_TEMP}/link-summary.txt" >&2
+            exit 2
+          fi
+          mapfile -t targets < "${RUNNER_TEMP}/link-targets.txt"
+          if [ "${#targets[@]}" -eq 0 ]; then echo "::error::heavy-link-targets printed no targets"; exit 2; fi
+          ninja -C build "${targets[@]}"
+          echo "::notice::$(cat "${RUNNER_TEMP}/link-summary.txt") (ADR-3625)"
+      - name: Fetch the Netflix fixtures for Tiny AI
+        if: steps.impact.outputs.tiny_ai == 'true'
+        uses: ./.github/actions/netflix-fixtures
+        with:
+          phase: get
+      - name: Finish provisioning Netflix fixtures
+        if: steps.impact.outputs.tiny_ai == 'true'
+        uses: ./.github/actions/netflix-fixtures
+        with:
+          phase: finish
       - name: Run meson dnn suite
         if: steps.impact.outputs.tiny_ai == 'true'
         working-directory: core
@@ -527,9 +529,6 @@ jobs:
             -r requirements/locks/package-build.txt
           "${venv}/bin/pip" install --require-hashes -r ai/requirements-dev-lock.txt
           "${venv}/bin/pip" install --no-deps --no-build-isolation -e ai
-      - name: Fetch the Netflix golden YUV fixtures
-        if: steps.impact.outputs.tiny_ai == 'true'
-        run: bash scripts/test/fetch-test-yuvs.sh
       - name: Run ai/ pytests
         if: steps.impact.outputs.tiny_ai == 'true'
         env:
@@ -571,7 +570,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: "3.14.9"
+          python-version: "3.14.10"
       - name: Install locked RC1 tester package
         run: |
           python -m pip install --require-hashes \
@@ -600,7 +599,10 @@ jobs:
     # required-aggregator
     name: Tooling Tests
     runs-on: ubuntu-26.04
-    timeout-minutes: 35
+    # docs/development/ci.md (ADR-3367) adds the step caps (44 min, ADR-3660) to 1.25 x the
+    # longest healthy run of the uncapped steps (34.3 min in run 45516254253).
+    # 44 + 1.25 x 34.3 = 86.9 min, rounded up to 87. Pytest still limits each test to 300 s.
+    timeout-minutes: 87
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -608,7 +610,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: "3.14.9"
+          python-version: "3.14.10"
       - name: Every test file belongs to a suite that a required check runs
         run: python scripts/ci/suite_registry.py check
       - name: Restore apt archives
@@ -621,7 +623,7 @@ jobs:
 
       - name: Install the tooling test lock and cppcheck
         id: apt-install
-        timeout-minutes: 10
+        timeout-minutes: 24
         env:
           TMPDIR: ${{ runner.temp }}
         run: |
@@ -637,9 +639,22 @@ jobs:
         with:
           path: ${{ runner.temp }}/apt-archives
           key: apt-${{ runner.os }}-${{ runner.arch }}-tooling-tests-${{ hashFiles('.github/apt/tooling-tests.txt') }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        timeout-minutes: 5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Install the pinned lefthook
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          . ./build-config.env
+          GOBIN="${RUNNER_TEMP}/lh" go install "github.com/evilmartians/lefthook/v2@${LEFTHOOK_VERSION:?}"
+          echo "${RUNNER_TEMP}/lh" >> "${GITHUB_PATH}"
       - name: Run the tooling suite
         env:
           VMAFX_CLANG_FORMAT: clang-format
+          VMAFX_REQUIRE_LEFTHOOK: "1"
         run: python scripts/ci/suite_registry.py run tooling
 
   # ===== Python package suites (ADR-1528) =====
@@ -692,7 +707,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         if: steps.impact.outputs.python == 'true'
         with:
-          python-version: "3.14.9"
+          python-version: "3.14.10"
       - name: Install the build backends
         if: steps.impact.outputs.python == 'true'
         env:
@@ -735,7 +750,7 @@ jobs:
     # required-aggregator
     name: Python Package Tests (vmaf-tune)
     runs-on: ubuntu-26.04
-    timeout-minutes: 35
+    timeout-minutes: 49
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -759,7 +774,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         if: steps.impact.outputs.python == 'true'
         with:
-          python-version: "3.14.9"
+          python-version: "3.14.10"
       - name: Install vmaf-tune and its lock
         if: steps.impact.outputs.python == 'true'
         env:
@@ -797,7 +812,7 @@ jobs:
       - name: Install ffmpeg with libx265
         id: apt-install
         if: steps.impact.outputs.python == 'true'
-        timeout-minutes: 20
+        timeout-minutes: 34
         # ADR-1565 (design notes)
         run: |
           bash scripts/ci/apt-install-cached.sh install .github/apt/vmaf-tune-tests.txt
@@ -813,7 +828,14 @@ jobs:
           key: apt-${{ runner.os }}-${{ runner.arch }}-vmaf-tune-tests-${{ hashFiles('.github/apt/vmaf-tune-tests.txt') }}
       - name: Fetch the Netflix golden YUV fixtures
         if: steps.impact.outputs.python == 'true'
-        run: bash scripts/test/fetch-test-yuvs.sh
+        uses: ./.github/actions/netflix-fixtures
+        with:
+          phase: get
+      - name: Finish provisioning Netflix fixtures
+        if: steps.impact.outputs.python == 'true'
+        uses: ./.github/actions/netflix-fixtures
+        with:
+          phase: finish
       - name: Run the suite
         if: steps.impact.outputs.python == 'true'
         env:
@@ -849,7 +871,7 @@ jobs:
     name: MCP Smoke
     runs-on: ubuntu-26.04
     # ADR-3367 (design notes)
-    timeout-minutes: 55
+    timeout-minutes: 69
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -865,7 +887,7 @@ jobs:
 
       - name: Install build deps
         id: apt-install
-        timeout-minutes: 20
+        timeout-minutes: 34
         run: |
           bash scripts/ci/apt-install-cached.sh install .github/apt/mcp-smoke.txt
           # ADR-0692 (design notes)
@@ -882,6 +904,10 @@ jobs:
 
       - name: Build libvmaf (full MCP transport matrix)
         working-directory: core
+        env:
+          TIER_FULL: ${{ needs.tier.outputs.full }}
+          # mcp-smoke has no equivalent libvmaf-build-matrix row; keep every test link.
+          C_CORE: "false"
         run: |
           # shellcheck disable=SC2046  # the helper prints one option per line, split on purpose
           meson setup build-mcp \
@@ -890,7 +916,16 @@ jobs:
             -Denable_mcp_uds=true -Denable_mcp_stdio=true \
             --buildtype=release \
             -Dwerror=true $(../scripts/ci/werror-args.sh true)
-          meson compile -C build-mcp
+          if ! python3 ../scripts/ci/heavy_link_targets.py --job mcp-smoke \
+            --build-dir build-mcp --tier-full "$TIER_FULL" --c-core "$C_CORE" \
+            >"${RUNNER_TEMP}/link-targets.txt" 2>"${RUNNER_TEMP}/link-summary.txt"; then
+            cat "${RUNNER_TEMP}/link-summary.txt" >&2
+            exit 2
+          fi
+          mapfile -t targets < "${RUNNER_TEMP}/link-targets.txt"
+          if [ "${#targets[@]}" -eq 0 ]; then echo "::error::heavy-link-targets printed no targets"; exit 2; fi
+          ninja -C build-mcp "${targets[@]}"
+          echo "::notice::$(cat "${RUNNER_TEMP}/link-summary.txt") (ADR-3625)"
 
       - name: Pack the vmaf CLI for the vmaf-tune suite
         # ADR-1528 (design notes)
@@ -917,6 +952,16 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+      - name: Fetch the Netflix golden YUV fixtures
+        # ADR-1528 (design notes)
+        uses: ./.github/actions/netflix-fixtures
+        with:
+          phase: get
+      - name: Finish provisioning Netflix fixtures
+        uses: ./.github/actions/netflix-fixtures
+        with:
+          phase: finish
+
       - name: Run embedded MCP C smoke test
         # ADR-0209, ADR-2094 (design notes)
         working-directory: core
@@ -938,10 +983,6 @@ jobs:
             -r mcp-server/vmaf-mcp/requirements-dev-lock.txt
           "${venv}/bin/pip" install --no-deps --no-build-isolation \
             -e mcp-server/vmaf-mcp
-
-      - name: Fetch the Netflix golden YUV fixtures
-        # ADR-1528 (design notes)
-        run: bash scripts/test/fetch-test-yuvs.sh
 
       - name: Run Python MCP server pytests
         env:
@@ -970,7 +1011,7 @@ jobs:
     # required-aggregator
     name: Coverage Gate
     runs-on: ubuntu-26.04
-    timeout-minutes: 120
+    timeout-minutes: 148
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -1002,11 +1043,9 @@ jobs:
       - name: Install deps
         id: apt-install
         if: steps.impact.outputs.golden_harness == 'true'
-        timeout-minutes: 35
+        timeout-minutes: 49
         run: |
-          sudo rm -f /etc/apt/sources.list.d/*microsoft* \
-                     /etc/apt/sources.list.d/*azure*
-          bash scripts/ci/apt-install-cached.sh install .github/apt/coverage.txt
+          bash scripts/ci/apt-install-cached.sh install .github/apt/coverage.txt --no-install-recommends
           # ADR-0692 (design notes)
           sudo pip3 install --break-system-packages --ignore-installed --quiet --require-hashes \
             -r requirements/locks/build.txt
@@ -1026,50 +1065,26 @@ jobs:
           path: ${{ runner.temp }}/apt-archives
           key: apt-${{ runner.os }}-${{ runner.arch }}-coverage-${{ hashFiles('.github/apt/coverage.txt') }}
 
-      - name: Cache ONNX Runtime tarball
+      - name: Cache ONNX Runtime package
         if: steps.impact.outputs.golden_harness == 'true'
         id: cache-ort
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ${{ runner.temp }}/ort-cache
-          key: ort-tarball-linux-x64-gpu-1.22.0
+          key: ort-nuget-linux-x64-gpu-${{ hashFiles('scripts/ci/ort-nuget-pins.json') }}
       - name: Install ONNX Runtime (GPU build, CPU + CUDA EPs)
         id: coverage_install_ort
         if: steps.impact.outputs.golden_harness == 'true'
-        timeout-minutes: 10
+        timeout-minutes: 24
         # ADR-0112, ADR-0113 (design notes)
         env:
           ORT_VERSION: "1.22.0"
-          ORT_SHA256: "2a19dbfa403672ec27378c3d40a68f793ac7a6327712cd0e8240a86be2b10c55"
         run: |
           set -euo pipefail
           dpkg -s libcudart12 >/dev/null 2>&1 || sudo apt-get install -y nvidia-cuda-toolkit
-          mkdir -p "${RUNNER_TEMP}/ort-cache"
-          tarball="${RUNNER_TEMP}/ort-cache/onnxruntime-linux-x64-gpu-${ORT_VERSION}.tgz"
-          if [ ! -f "$tarball" ]; then
-            curl -fsSL --retry 3 --retry-delay 5 --max-time 600 -o "$tarball" \
-              "https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VERSION}/onnxruntime-linux-x64-gpu-${ORT_VERSION}.tgz"
-          fi
-          if ! printf '%s  %s\n' "${ORT_SHA256}" "$tarball" | sha256sum --check --strict; then
-            rm -f "$tarball"
-            exit 1
-          fi
-          sudo tar -xzf "$tarball" -C /opt/
-          sudo ln -sfn "/opt/onnxruntime-linux-x64-gpu-${ORT_VERSION}" /opt/onnxruntime
-          sudo install -d /usr/local/lib/pkgconfig
-          cat <<EOF | sudo tee /usr/local/lib/pkgconfig/libonnxruntime.pc >/dev/null
-          prefix=/opt/onnxruntime
-          exec_prefix=\${prefix}
-          libdir=\${exec_prefix}/lib
-          includedir=\${prefix}/include
-
-          Name: libonnxruntime
-          Description: ONNX Runtime C API
-          Version: ${ORT_VERSION}
-          Libs: -L\${libdir} -lonnxruntime
-          Cflags: -I\${includedir}
-          EOF
-          sudo sed -i 's/^          //' /usr/local/lib/pkgconfig/libonnxruntime.pc
+          sudo install -d -o "$(id -u)" /opt/onnxruntime /usr/local/lib/pkgconfig
+          python3 scripts/ci/ort_nuget_install.py --package gpu --version "${ORT_VERSION}" \
+            --prefix /opt/onnxruntime --cache-dir "${RUNNER_TEMP}/ort-cache"
           echo "/opt/onnxruntime/lib" | sudo tee /etc/ld.so.conf.d/onnxruntime.conf
           sudo ldconfig
       - name: Build with gcov instrumentation
@@ -1107,7 +1122,14 @@ jobs:
         run: python3 scripts/ci/prefetch_go_modules.py
       - name: Fetch the Netflix golden YUV fixtures for the unit suite
         if: steps.impact.outputs.golden_harness == 'true'
-        run: bash scripts/test/fetch-test-yuvs.sh
+        uses: ./.github/actions/netflix-fixtures
+        with:
+          phase: get
+      - name: Finish provisioning Netflix fixtures
+        if: steps.impact.outputs.golden_harness == 'true'
+        uses: ./.github/actions/netflix-fixtures
+        with:
+          phase: finish
       - name: Run meson unit suite (with gcov counters)
         id: coverage_meson_suite
         if: steps.impact.outputs.golden_harness == 'true'
@@ -1145,11 +1167,7 @@ jobs:
           PYTHONPATH: ${{ github.workspace }}/python
           LD_LIBRARY_PATH: ${{ github.workspace }}/core/build-coverage/src
         run: |
-          timeout --kill-after=30s 30m python3 scripts/ci/run_pytest_shard.py --shard 1/4 -- \
-            python/test/ -v -m "not slow" --tb=short \
-            --timeout=600 --timeout-method=thread \
-            --ignore=python/test/resource \
-            --deselect python/test/command_line_test.py::CommandLineTest
+          timeout --kill-after=30s 30m python3 scripts/ci/run_pytest_shard.py --shard 1/4 -- @scripts/ci/pytest-coverage-shard.args
       - name: Run Python test suite, shard 2/4
         id: python_coverage_shard_2
         if: steps.impact.outputs.golden_harness == 'true'
@@ -1158,11 +1176,7 @@ jobs:
           PYTHONPATH: ${{ github.workspace }}/python
           LD_LIBRARY_PATH: ${{ github.workspace }}/core/build-coverage/src
         run: |
-          timeout --kill-after=30s 30m python3 scripts/ci/run_pytest_shard.py --shard 2/4 -- \
-            python/test/ -v -m "not slow" --tb=short \
-            --timeout=600 --timeout-method=thread \
-            --ignore=python/test/resource \
-            --deselect python/test/command_line_test.py::CommandLineTest
+          timeout --kill-after=30s 30m python3 scripts/ci/run_pytest_shard.py --shard 2/4 -- @scripts/ci/pytest-coverage-shard.args
       - name: Run Python test suite, shard 3/4
         id: python_coverage_shard_3
         if: steps.impact.outputs.golden_harness == 'true'
@@ -1171,11 +1185,7 @@ jobs:
           PYTHONPATH: ${{ github.workspace }}/python
           LD_LIBRARY_PATH: ${{ github.workspace }}/core/build-coverage/src
         run: |
-          timeout --kill-after=30s 30m python3 scripts/ci/run_pytest_shard.py --shard 3/4 -- \
-            python/test/ -v -m "not slow" --tb=short \
-            --timeout=600 --timeout-method=thread \
-            --ignore=python/test/resource \
-            --deselect python/test/command_line_test.py::CommandLineTest
+          timeout --kill-after=30s 30m python3 scripts/ci/run_pytest_shard.py --shard 3/4 -- @scripts/ci/pytest-coverage-shard.args
       - name: Run Python test suite, shard 4/4
         id: python_coverage_shard_4
         if: steps.impact.outputs.golden_harness == 'true'
@@ -1184,11 +1194,7 @@ jobs:
           PYTHONPATH: ${{ github.workspace }}/python
           LD_LIBRARY_PATH: ${{ github.workspace }}/core/build-coverage/src
         run: |
-          timeout --kill-after=30s 30m python3 scripts/ci/run_pytest_shard.py --shard 4/4 -- \
-            python/test/ -v -m "not slow" --tb=short \
-            --timeout=600 --timeout-method=thread \
-            --ignore=python/test/resource \
-            --deselect python/test/command_line_test.py::CommandLineTest
+          timeout --kill-after=30s 30m python3 scripts/ci/run_pytest_shard.py --shard 4/4 -- @scripts/ci/pytest-coverage-shard.args
       - name: Gather coverage report (gcovr)
         if: ${{ always() && steps.impact.outputs.golden_harness == 'true' }}
         working-directory: core
@@ -1278,9 +1284,12 @@ jobs:
   # ADR-1319 (design notes)
   gpu-full-runner-available:
     needs: tier
-    if: needs.tier.outputs.full == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: needs.tier.outputs.full == 'true' && (github.event_name == 'push' || github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
     name: Probe GPU Full Runner
     runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      pull-requests: read
     timeout-minutes: 5
     outputs:
       available: ${{ steps.probe.outputs.available }}
@@ -1290,15 +1299,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Check gpu-full runner availability
         id: probe
-        env:
-          GH_TOKEN: ${{ secrets.SYCL_RUNNER_PROBE_TOKEN || github.token }}
-          RUNNER_ENABLED: ${{ vars.GPU_COVERAGE_ENABLED }}
-          RUNNER_LABELS: "self-hosted linux gpu-full"
-          RUNNER_DISPLAY_NAME: "Coverage GPU"
-          RUNNER_SWITCH_NAME: "GPU_COVERAGE_ENABLED"
-          RUNNER_RUNBOOK: "docs/development/self-hosted-runner.md"
-          GITHUB_REPOSITORY: ${{ github.repository }}
-        run: bash scripts/ci/check-runner-available.sh
+        uses: ./.github/actions/runner-probe
+        with:
+          token: ${{ secrets.SYCL_RUNNER_PROBE_TOKEN || github.token }}
+          enabled: ${{ vars.GPU_COVERAGE_ENABLED }}
+          labels: "self-hosted linux gpu-full"
+          display-name: "Coverage GPU"
+          switch-name: "GPU_COVERAGE_ENABLED"
+          runbook: "docs/development/self-hosted-runner.md"
 
   coverage-gpu:
     # required-aggregator

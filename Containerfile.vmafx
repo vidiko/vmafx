@@ -4,7 +4,7 @@
 #
 # Containerfile.vmafx — self-contained 3-stage build of THIS branch's VMAFx
 # fork: libvmaf (SYCL-only) + ffmpeg (FFMPEG_TAG, n9.0.2) with the fork's
-# ffmpeg-patches/series.txt applied (`--enable-libvmaf-sycl`), targeting
+# ffmpeg-patches/series.txt applied (`--enable-libvmafx`), targeting
 # Intel Arc/Xe via Level Zero.
 #
 # Test image, not a published release image (ADR-3358,
@@ -44,7 +44,7 @@
 #
 #   podman run --rm --device /dev/dri/renderD128 --group-add keep-groups \
 #     --entrypoint ffmpeg vmafx-sycl-test:latest -hide_banner -filters \
-#     | grep -i libvmaf   # shows both `libvmaf` and `libvmaf_sycl`
+#     | grep -i vmafx   # shows vmafx and vmafx_tune
 #
 # ── Run-time SYCL/GPU parity tests (CANNOT run at `docker build` time — no
 #    /dev/dri in the BuildKit sandbox; run them post-build with the device
@@ -60,11 +60,11 @@
 # =============================================================================
 # Stage 1 — runtime (shared base for `build` and `prod`; no oneAPI compiler)
 # =============================================================================
-FROM ubuntu:26.04@sha256:c098726dd9b9733f3e885f8de0ef375206a311b0a317eadc40d347b1115fb944 AS runtime
+FROM ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db AS runtime
 
 LABEL org.opencontainers.image.title="vmafx"
 LABEL org.opencontainers.image.description="VMAFx fork: libvmaf (SYCL) + ffmpeg with the fork patches, Intel Arc/Xe"
-LABEL org.opencontainers.image.source="https://github.com/VMAFx/vmafx"
+LABEL org.opencontainers.image.source="https://github.com/vidiko/vmafx"
 # FFmpeg is configured --enable-gpl --enable-version3, so the image as a
 # whole is GPL-3.0-or-later; the fork code is EUPL-1.2, Netflix code
 # BSD-2-Clause-Patent.
@@ -84,18 +84,18 @@ ENV DEBIAN_FRONTEND=noninteractive
 # VA-API (iHD driver) and oneVPL: libvpl2 is only the dispatcher; libmfx-gen1.2
 # is the Intel GPU runtime it loads. Without it every QSV decoder/encoder
 # fails with "Error creating a MFX session: -9", which breaks the
-# libvmaf_sycl zero-copy path this image exists to test.
+# vmafx SYCL zero-copy path this image exists to test.
 # hadolint ignore=DL3008,DL3009
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
-    apt-get update && apt-get install -y --no-install-recommends \
+    apt-get --error-on=any -o Acquire::Retries=30 update && apt-get install -y --no-install-recommends \
         ca-certificates curl gnupg python3 \
         libgomp1 zlib1g \
         libva2 libva-drm2 intel-media-va-driver-non-free libvpl2 libmfx-gen1.2 \
         libdav1d7 libzimg2
 COPY build-config.env /tmp/vmafx/build-config.env
 COPY scripts/ci/install-intel-ocloc.sh /tmp/vmafx/scripts/ci/install-intel-ocloc.sh
-COPY dev/scripts/fetch-intel-neo.py /tmp/vmafx/dev/scripts/fetch-intel-neo.py
+COPY dev/scripts/fetch-intel-neo.py dev/scripts/intel-neo-lock.json /tmp/vmafx/dev/scripts/
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     bash /tmp/vmafx/scripts/ci/install-intel-ocloc.sh --components runtime /tmp/vmafx
@@ -128,20 +128,21 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 # umf/tcm/tbb component dirs together without missing-dependency surprises.
 # The ~10 GB it installs never leaves this stage — stage 3 copies out only
 # the specific .so's `ldd` says vmaf/ffmpeg/libvmaf actually link (below).
-RUN curl -fsSL https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB \
-        | gpg --dearmor \
-        | tee /usr/share/keyrings/intel-sw-products.gpg > /dev/null \
+RUN key="$(mktemp)" \
+    && curl --retry 3 --retry-all-errors -fsSL -o "$key" https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB \
+    && gpg --dearmor < "$key" | tee /usr/share/keyrings/intel-sw-products.gpg > /dev/null \
+    && rm -f "$key" \
     && printf 'deb [signed-by=/usr/share/keyrings/intel-sw-products.gpg] https://apt.repos.intel.com/oneapi all main\n' \
         > /etc/apt/sources.list.d/intel-oneapi.list
 
 # hadolint ignore=DL3008,DL3009
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
-    apt-get update && apt-get install -y --no-install-recommends \
+    apt-get --error-on=any -o Acquire::Retries=30 update && apt-get install -y --no-install-recommends \
         intel-basekit \
         meson ninja-build cmake pkg-config nasm git \
         build-essential zlib1g-dev \
-        libdav1d-dev libva-dev libvpl-dev libzimg-dev \
+        libdav1d-dev libdrm-dev libva-dev libvpl-dev libzimg-dev \
         python3 python3-pip python3-venv \
     && if ! dpkg -l intel-basekit 2>/dev/null | grep -q "^ii"; then \
         echo "FATAL: intel-basekit was not installed"; exit 1; fi
@@ -179,7 +180,7 @@ RUN pip3 install --no-cache-dir --break-system-packages --ignore-installed \
 # hadolint ignore=DL3008,DL3009
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
-    apt-get update && apt-get install -y --no-install-recommends xxd \
+    apt-get --error-on=any -o Acquire::Retries=30 update && apt-get install -y --no-install-recommends xxd \
  && if ! command -v xxd >/dev/null; then echo "FATAL: xxd not installed"; exit 1; fi
 
 # ---- libvmaf build inputs: the source tree (core/, ADR-0700) + the JSON
@@ -245,21 +246,18 @@ RUN while IFS= read -r l; do \
         || { echo "PATCH FAILED: $l"; git am --abort; exit 1; }; \
     done < /src/vmafx/ffmpeg-patches/series.txt
 
-# --enable-libvmaf-sycl is the fork's ffmpeg-patches/0003+0005 selector +
-# filter; --disable-filter=vmaf_pre drops the fork's tiny-model patch surface
-# (0002) — no tiny-AI model in this SYCL-only image. PKG_CONFIG_PATH covers
-# both /usr/local (libvmaf.pc, installed above) and the Debian multiarch
+# --enable-libvmafx builds the vmafx and vmafx_tune filters on libvmafx.
+# PKG_CONFIG_PATH covers both /usr/local (libvmaf.pc, installed above) and the Debian multiarch
 # pkgconfig dir (dav1d.pc, vpl.pc from the apt -dev packages).
 RUN PKG_CONFIG_PATH=/usr/local/lib/pkgconfig:/usr/local/lib/x86_64-linux-gnu/pkgconfig:/usr/lib/x86_64-linux-gnu/pkgconfig:/usr/lib/pkgconfig \
     ./configure \
         --enable-gpl --enable-version3 \
-        --enable-libvmaf --enable-libdav1d --enable-vaapi --enable-libvpl \
-        --enable-libvmaf-sycl \
-        --disable-filter=vmaf_pre --disable-doc --disable-debug \
+        --enable-libvmafx --enable-libdav1d --enable-libdrm --enable-vaapi --enable-libvpl \
+        --disable-doc --disable-debug \
  && make -j"$(nproc)" \
  && make install && ldconfig \
  && /usr/local/bin/ffmpeg -version | head -3 \
- && /usr/local/bin/ffmpeg -hide_banner -filters 2>&1 | grep -i libvmaf
+ && /usr/local/bin/ffmpeg -hide_banner -filters 2>&1 | grep -i vmafx
 
 # ---- CPU golden gate (build-time GATE — no /dev/dri here; NEVER run
 # test_sycl_* in this stage). Mirrors scripts/test/run-all-tests.sh
@@ -334,11 +332,15 @@ FROM runtime AS prod
 # extra multiarch search dir is needed. The .pc is dev-only (nothing in prod
 # compiles against libvmaf) but shipped for completeness.
 COPY --from=build /usr/local/lib/x86_64-linux-gnu/libvmaf.so* /usr/local/lib/
+# libvmafx is its own shared library: ffmpeg's vmafx filters (--enable-libvmafx)
+# link it, and `libvmaf.so*` does not match it.
+COPY --from=build /usr/local/lib/x86_64-linux-gnu/libvmafx.so* /usr/local/lib/
 COPY --from=build /usr/local/lib/x86_64-linux-gnu/pkgconfig/libvmaf.pc /usr/local/lib/pkgconfig/
+COPY --from=build /usr/local/lib/x86_64-linux-gnu/pkgconfig/libvmafx.pc /usr/local/lib/pkgconfig/
 COPY --from=build /usr/local/include/libvmaf/ /usr/local/include/libvmaf/
 COPY --from=build /usr/local/bin/vmaf* /usr/local/bin/
 
-# ffmpeg + ffprobe (built with --enable-libvmaf-sycl above).
+# ffmpeg + ffprobe (built with --enable-libvmafx above).
 COPY --from=build /usr/local/bin/ffmpeg /usr/local/bin/ffmpeg
 COPY --from=build /usr/local/bin/ffprobe /usr/local/bin/ffprobe
 
@@ -352,7 +354,13 @@ ENV LD_LIBRARY_PATH=${ONEAPI_ROOT}/compiler/latest/lib:${ONEAPI_ROOT}/umf/latest
 # from `runtime`, restated here for clarity — this is the image users run).
 ENV UR_L0_USE_IMMEDIATE_COMMANDLISTS=0
 
-RUN ldconfig
+# Fail the build when a shipped binary or library misses a runtime library.
+RUN ldconfig \
+ && for bin in /usr/local/bin/vmaf /usr/local/bin/ffmpeg /usr/local/bin/ffprobe \
+               /usr/local/lib/libvmaf.so.* /usr/local/lib/libvmafx.so.*; do \
+      deps="$(ldd "$bin")" || exit 1; \
+      case "$deps" in *'not found'*) echo "FATAL: $bin misses a library: $deps"; exit 1;; esac; \
+    done
 
 # ---- Golden self-check (ADR-3358) ------------------------------------------
 # A LEAN reference-pair verifier so operators can confirm the DEPLOYED binary
@@ -374,7 +382,7 @@ RUN ldconfig
 # hadolint ignore=DL3008,DL3009
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
-    apt-get update && apt-get install -y --no-install-recommends python3 \
+    apt-get --error-on=any -o Acquire::Retries=30 update && apt-get install -y --no-install-recommends python3 \
  && if ! command -v python3 >/dev/null; then echo "FATAL: python3 not installed"; exit 1; fi
 COPY --from=build /src/vmafx/scripts/test/reference_report.py /opt/vmaf-selftest/reference_report.py
 # The 5 Netflix golden YUV fixtures (fetched + MD5-verified in the build stage;

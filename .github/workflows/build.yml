@@ -27,6 +27,9 @@ on:
   pull_request:
     branches: [master]
     types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
+    types: [checks_requested]
+    branches: [master]
   workflow_dispatch:
 
 permissions:
@@ -53,6 +56,8 @@ jobs:
     if: needs.tier.outputs.full == 'true'
     name: Plan build impact
     runs-on: ubuntu-26.04
+    # 5-minute floor: hosted runner setup and checkout jitter; bound is max(5, 2 x p95).
+    timeout-minutes: 5
     outputs:
       selected: ${{ steps.impact.outputs.build_work }}
     steps:
@@ -140,7 +145,8 @@ jobs:
     name: ${{ matrix.check_name }} work
     runs-on: ${{ matrix.os }}
     # Measured max 52.4m (2026-10-23); 80 min covers step caps (5+26+5) plus 1.25x 32m rest (76m).
-    timeout-minutes: 80
+    # ADR-3660: plus 14 min per raised APT step cap (4 raised, was 80).
+    timeout-minutes: 136
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -173,13 +179,13 @@ jobs:
         if: "!matrix.windows"
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: '3.14.9'
+          python-version: '3.14.10'
 
       - name: Setup python (Windows)
         if: matrix.windows
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: '3.14.9'
+          python-version: '3.14.10'
 
       - name: Install build and test tools
         run: |
@@ -200,6 +206,13 @@ jobs:
             }
             New-Item -ItemType Junction -Path "compat/vmaf" -Target (Resolve-Path "compat/python-vmaf")
           }
+
+      - name: Restore Netflix vmaf_resource fixtures
+        if: (startsWith(matrix.os, 'ubuntu') && !matrix.sycl) || matrix.os == 'macos-latest'
+        uses: ./.github/actions/netflix-fixtures
+        with:
+          phase: get
+          resource: 'true'
 
       - name: Run decorator regressions
         run: python -m pytest compat/vmaf/tests/test_decorator_extended.py -v
@@ -222,11 +235,10 @@ jobs:
         id: apt-install
         if: startsWith(matrix.os, 'ubuntu')
         # Measured max 20.4m (2026-10-23); 26 min is at least 1.25x the slowest healthy run.
-        timeout-minutes: 26
+        # ADR-3660: plus 14 min for the APT retry window (was 26).
+        timeout-minutes: 40
         run: |
-          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAPT::Keep-Downloaded-Packages "true";\n' \
-            | sudo tee /etc/apt/apt.conf.d/80ci-retries >/dev/null
-          sudo apt-get update
+          bash scripts/ci/apt-install-cached.sh refresh
           mkdir -p "${RUNNER_TEMP}/apt-archives"
           if compgen -G "${RUNNER_TEMP}/apt-archives/*.deb" >/dev/null; then
             sudo cp -f "${RUNNER_TEMP}/apt-archives"/*.deb /var/cache/apt/archives/
@@ -283,34 +295,11 @@ jobs:
         if: matrix.dnn && startsWith(matrix.os, 'ubuntu')
         env:
           ORT_VERSION: "1.29.0"
-          ORT_SHA256: "c3fddc4f139a045b0c4902c57410f0694f1c2fdf9b6939fbe38b1aeae7cd14ba"
         run: |
           set -euo pipefail
-          ort_name="onnxruntime-linux-x64-${ORT_VERSION}.tgz"
-          ort_archive="${RUNNER_TEMP}/${ort_name}"
-          ort_url="https://github.com/microsoft/onnxruntime/releases/download"
-          ort_url+="/v${ORT_VERSION}/${ort_name}"
-          curl -fSL --retry 3 --retry-all-errors --remove-on-error \
-            --output "${ort_archive}" \
-            "${ort_url}"
-          printf '%s  %s\n' "${ORT_SHA256}" "${ort_archive}" \
-            | sha256sum --check --strict
-          sudo tar -xzf "${ort_archive}" -C /opt/
-          sudo ln -sfn "/opt/onnxruntime-linux-x64-${ORT_VERSION}" /opt/onnxruntime
-          sudo install -d /usr/local/lib/pkgconfig
-          cat <<EOF | sudo tee /usr/local/lib/pkgconfig/libonnxruntime.pc >/dev/null
-          prefix=/opt/onnxruntime
-          exec_prefix=\${prefix}
-          libdir=\${exec_prefix}/lib
-          includedir=\${prefix}/include
-
-          Name: libonnxruntime
-          Description: ONNX Runtime C API
-          Version: ${ORT_VERSION}
-          Libs: -L\${libdir} -lonnxruntime
-          Cflags: -I\${includedir}
-          EOF
-          sudo sed -i 's/^          //' /usr/local/lib/pkgconfig/libonnxruntime.pc
+          sudo install -d -o "$(id -u)" /opt/onnxruntime /usr/local/lib/pkgconfig
+          python3 scripts/ci/ort_nuget_install.py --version "${ORT_VERSION}" \
+            --prefix /opt/onnxruntime
           echo "/opt/onnxruntime/lib" | sudo tee /etc/ld.so.conf.d/onnxruntime.conf
           sudo ldconfig
 
@@ -319,7 +308,8 @@ jobs:
       - name: Install Intel oneAPI (Linux)
         if: matrix.sycl && startsWith(matrix.os, 'ubuntu')
         # Measured max 7.9m (2026-10-23); 10 min is at least 1.25x the slowest healthy run.
-        timeout-minutes: 10
+        # ADR-3660: plus 14 min for the APT retry window (was 10).
+        timeout-minutes: 24
         env:
           CC: gcc
           CXX: g++
@@ -329,13 +319,15 @@ jobs:
           # ocloc compiles the SYCL ahead-of-time images; the Linux compiler
           # does not ship it and meson setup refuses without it (ADR-1360).
           bash scripts/ci/install-intel-ocloc.sh
-          sudo apt-get update
+          bash scripts/ci/apt-install-cached.sh refresh
           sudo -E apt-get -yq install gpg-agent cmake
-          wget -qO- https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB \
-            | sudo gpg --dearmor -o /usr/share/keyrings/oneapi-archive-keyring.gpg
+          wget --tries=3 --retry-connrefused --retry-on-host-error -qO "$RUNNER_TEMP/oneapi-key.asc" \
+            https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB
+          sudo gpg --dearmor -o /usr/share/keyrings/oneapi-archive-keyring.gpg "$RUNNER_TEMP/oneapi-key.asc"
+          rm -f "$RUNNER_TEMP/oneapi-key.asc"
           echo "deb [signed-by=/usr/share/keyrings/oneapi-archive-keyring.gpg] https://apt.repos.intel.com/oneapi all main" \
             | sudo tee /etc/apt/sources.list.d/oneAPI.list
-          sudo apt-get update
+          bash scripts/ci/apt-install-cached.sh refresh
           set -a; . ./build-config.env; set +a
           sudo -E apt-get -yq install "${ONEAPI_APT_PACKAGE}"
           git clone --depth=1 --branch "v${LEVEL_ZERO_VERSION}" \
@@ -363,7 +355,8 @@ jobs:
       - name: Install base deps for CUDA leg (Linux)
         if: matrix.cuda && !matrix.sycl && startsWith(matrix.os, 'ubuntu')
         # Not measured (2026-10-23); 10 min cap covers package install at 1.25x.
-        timeout-minutes: 10
+        # ADR-3660: plus 14 min for the APT retry window (was 10).
+        timeout-minutes: 24
         run: sudo -E apt-get -yq install ccache ninja-build nasm gcc g++
 
       # Vulkan SDK install + cache steps removed per ADR-0726
@@ -391,9 +384,10 @@ jobs:
       - name: Install ROCm / HIP toolchain (Linux)
         if: matrix.hip && startsWith(matrix.os, 'ubuntu')
         # Measured max 1.5m (2026-10-23); 5 min is at least 1.25x the slowest healthy run.
-        timeout-minutes: 5
+        # ADR-3660: plus 14 min for the APT retry window (was 5).
+        timeout-minutes: 19
         run: |
-          sudo apt-get update
+          bash scripts/ci/apt-install-cached.sh refresh
           sudo -E apt-get -yq install --no-install-recommends jq
           # The ROCm image is defined once in build-config.env (ADR-1231),
           # never pinned again here. It was previously a digest literal in
@@ -415,7 +409,7 @@ jobs:
       # ── Windows: MSVC env ────────────────────────────────────────────
       - name: Setup MSVC dev environment
         if: matrix.windows
-        uses: TheMrMilchmann/setup-msvc-dev@368ef7d1ee4d1171b31d4a7f67f4d954f903f5a9  # v4.1.0
+        uses: TheMrMilchmann/setup-msvc-dev@b01428496a7be6ea8716337c299ffccc9fadc0c8  # v4.1.1
         with:
           arch: x64
 
@@ -431,7 +425,7 @@ jobs:
           headers="$(cygpath -u "$RUNNER_TEMP")/nv-codec-headers"
           bash scripts/ci/fetch-nv-codec-headers.sh "$headers"
           mkdir -p nvcodec-prefix/include
-          cp -r "$headers/include/ffnvcodec" nvcodec-prefix/include/
+          cp -R "$headers/include/ffnvcodec" nvcodec-prefix/include/
           echo "INCLUDE=$(cygpath -w "$PWD/nvcodec-prefix/include");${INCLUDE-}" >> "$GITHUB_ENV"
 
       - name: Disable ccache wrap (Windows)
@@ -589,45 +583,6 @@ jobs:
           --no-rebuild --print-errorlogs
 
       # ── Python tox (Linux + macOS) ───────────────────────────────────
-      - name: Restore Netflix vmaf_resource fixtures
-        id: fixtures
-        # Restore-only, with the save split out below and gated on success().
-        # The combined actions/cache action writes its cache from a post-job step
-        # that runs even when the job was CANCELLED or FAILED. Because the key is
-        # content-hashed over python/test/*_test.py, any PR touching a Python test
-        # gets its own key; a run cancelled part-way through tox then saved the
-        # partially-populated python/test/resource tree under that fresh key, and
-        # every later run on the branch got an EXACT hit on the truncated tree.
-        # download_reactively (compat/python-vmaf/config.py) only fetches a fixture
-        # when the file is ABSENT, so a short-but-present file is never repaired and
-        # the branch stays broken until someone deletes the cache by hand. That is
-        # what reddened #1261: master scored test_ssimulacra2_small_160x90 fine from
-        # its own cache while the PR failed on "no frames decoded" from a poisoned
-        # one. Saving only on success() means a cancelled or failing run can no
-        # longer publish a partial fixture tree.
-        if: (startsWith(matrix.os, 'ubuntu') && !matrix.sycl) || matrix.os == 'macos-latest'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: python/test/resource
-          key: vmaf-fixtures-resource-v1-${{ hashFiles('python/test/*_test.py', 'python/test/resource/test_*.py') }}
-          restore-keys: |
-            vmaf-fixtures-resource-v1-
-            vmaf-fixtures-resource-
-
-      - name: Drop unusable restored fixtures
-        # A restored fixture that is empty, or that holds an HTML error page or
-        # a Git-LFS pointer instead of the payload, is worse than a missing one:
-        # download_reactively re-fetches only ABSENT files, so the bad copy is
-        # never repaired and the test fails with "no frames decoded". The
-        # success()-gated save below stops new poisoning; this heals caches
-        # already poisoned, which otherwise need a manual cache deletion.
-        # --restore-tracked: the cache also carries the files git tracks under
-        # python/test/resource in the revision of the run that saved it; a
-        # restore-keys hit writes them over this checkout, so they are put
-        # back to the commit's (T-CI-FIXTURE-CACHE-STALE-TRACKED-2026-10-06).
-        if: (startsWith(matrix.os, 'ubuntu') && !matrix.sycl) || matrix.os == 'macos-latest'
-        run: bash scripts/ci/prune-corrupt-fixtures.sh --restore-tracked python/test/resource
-
       # The motion PQ pin rows read this bundle; a failed download fails the leg.
       - name: Get the PQ fixture
         if: (startsWith(matrix.os, 'ubuntu') && !matrix.sycl) || matrix.os == 'macos-latest'
@@ -678,13 +633,11 @@ jobs:
           phase: finish
 
       - name: Save Netflix vmaf_resource fixtures
-        # Only on success(): a cancelled or failing tox run must never publish
-        # a partial python/test/resource tree under this branch's key.
-        if: success() && ((startsWith(matrix.os, 'ubuntu') && !matrix.sycl) || matrix.os == 'macos-latest') && steps.fixtures.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        if: success() && ((startsWith(matrix.os, 'ubuntu') && !matrix.sycl) || matrix.os == 'macos-latest')
+        uses: ./.github/actions/netflix-fixtures
         with:
-          path: python/test/resource
-          key: vmaf-fixtures-resource-v1-${{ hashFiles('python/test/*_test.py', 'python/test/resource/test_*.py') }}
+          phase: finish
+          resource: 'true'
 
       # ── HIP smoke test ────────────────────────────────────────────────
       - name: Run HIP smoke test (no GPU)
@@ -759,6 +712,8 @@ jobs:
     # required-aggregator
     name: Linux Intel LLVM
     runs-on: ubuntu-26.04
+    # 5-minute floor: hosted runner setup and checkout jitter; bound is max(5, 2 x p95).
+    timeout-minutes: 5
     permissions:
       contents: read
       actions: read
@@ -783,6 +738,8 @@ jobs:
     # required-aggregator
     name: macOS Clang+Metal
     runs-on: ubuntu-26.04
+    # 5-minute floor: hosted runner setup and checkout jitter; bound is max(5, 2 x p95).
+    timeout-minutes: 5
     permissions:
       contents: read
       actions: read
@@ -807,6 +764,8 @@ jobs:
     # required-aggregator
     name: Windows MSVC+CUDA (full)
     runs-on: ubuntu-26.04
+    # Bound max(5, 2 x p95): p95 14.2 min over recent successful runs.
+    timeout-minutes: 29
     permissions:
       contents: read
       actions: read

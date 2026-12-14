@@ -6,13 +6,11 @@
 from __future__ import annotations
 
 import importlib.util
-import json
 import os
 import re
 import shutil
 import sys
 import tempfile
-import textwrap
 import unittest
 from pathlib import Path
 from typing import Any, cast
@@ -21,6 +19,7 @@ import yaml  # type: ignore[import-untyped]
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
+from scripts.ci.required_aggregator_harness import run_required_aggregator
 from scripts.lib.safe_subprocess import run as run_command
 
 # A hang detector, not a timing assertion: these subprocesses finish in tens of
@@ -72,8 +71,9 @@ class ScorecardWorkflowTests(unittest.TestCase):
         self.assertIn("if-no-files-found: error", analysis)
 
     def test_master_uses_only_successful_same_run_artifact_and_exact_head(self) -> None:
+        """Gate consumes only analysis's persisted artifact output and verifies exact head."""
         workflow = (WORKFLOWS / "scorecard.yml").read_text()
-        gate = workflow.split("\n  gate:", 1)[1]
+        analysis, gate = workflow.split("\n  gate:", 1)
         self.assertIn("needs: analysis", gate)
         # A failed analysis still reaches the gate, which then fails; a cancelled run
         # does not (ADR-1686: GitHub keeps running a job whose `if` stays true).
@@ -84,13 +84,21 @@ class ScorecardWorkflowTests(unittest.TestCase):
         self.assertIn("ref: ${{ github.sha }}", gate)
         self.assertIn("EXPECTED_SHA: ${{ github.sha }}", gate)
         self.assertIn("EXPECTED_REPOSITORY: ${{ github.repository }}", gate)
-        # Upload, its Gitea v3 twin (ADR-3368) and the download.
+        # Upload and its Gitea v3 twin (ADR-3368); the gate downloads analysis's output so
+        # a re-run of failed jobs still finds the earlier analysis attempt's artifact.
+        self.assertIn(
+            "    outputs:\n"
+            "      artifact:"
+            " scorecard-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}\n",
+            analysis,
+        )
         self.assertEqual(
             workflow.count(
                 "name: scorecard-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}"
             ),
-            3,
+            2,
         )
+        self.assertIn("          name: ${{ needs.analysis.outputs.artifact }}\n", gate)
         self.assertIn("scorecard_gate.py master", gate)
         self.assertIn("digest-mismatch: error", gate)
         self.assertIn("repos/$EXPECTED_REPOSITORY/git/ref/heads/master", gate)
@@ -203,62 +211,15 @@ class ScorecardWorkflowTests(unittest.TestCase):
             self.assertIn(dependency, hook)
 
     def aggregate(self, event: str, conclusion: str | None, inactive: str = "failure") -> list[str]:
-        workflow = (WORKFLOWS / "required-aggregator.yml").read_text()
-        script = textwrap.dedent(workflow.split("          script: |\n", 1)[1])
-        block = re.search(r"const required = \[(.*?)\];", script, re.DOTALL)
-        self.assertIsNotNone(block)
-        assert block is not None
-        names = re.findall(r"'([^']+)'", block.group(1))
         expected = "Scorecard PR Gate" if event == "pull_request" else "Scorecard Master Gate"
         other = "Scorecard Master Gate" if event == "pull_request" else "Scorecard PR Gate"
-        self.assertIn(expected, names)
-        self.assertIn(other, names)
-        checks = [
-            {
-                "name": name,
-                "conclusion": (
-                    conclusion if name == expected else inactive if name == other else "success"
-                ),
-            }
-            for name in names
-            if name != expected or conclusion is not None
-        ]
-        node = shutil.which("node")
-        self.assertIsNotNone(node, "Node is required for actual Actions-script controls")
-        assert node is not None
-        driver = r"""
-const input = JSON.parse(require('fs').readFileSync(0, 'utf8'));
-const now = Date.now(); let clock = now;
-class VirtualDate extends Date { static now() { clock += 180000; return clock; } }
-const failures = [];
-const checks = input.checks.map(c => ({...c, status: 'completed', started_at: new Date(now).toISOString()}));
-const github = {rest: {
- actions: {getWorkflowRun: async () => ({data: {created_at: new Date(now).toISOString()}}),
-  listWorkflowRunsForRepo: async () => ({data: {workflow_runs: []}})},
- checks: {listForRef: async ({page, per_page}) =>
-  ({data: {check_runs: checks.slice((page - 1) * per_page, page * per_page)}})}
-}};
-const context = {eventName: input.event, sha: 'abc', repo: {owner:'test',repo:'test'},
- payload: {pull_request: {head:{ref:'fix/example',sha:'abc'}}}};
-const core = {info: () => {}, setFailed: message => failures.push(message)};
-const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
-new AsyncFunction('github','context','core','process','Date','setTimeout',input.script)(
- github,context,core,{env:{GITHUB_RUN_ID:'1'}},VirtualDate,callback=>callback()
-).then(()=>process.stdout.write(JSON.stringify(failures))).catch(e=>{console.error(e);process.exitCode=1;});
-"""
-        result = run_command(
-            [node, "-e", driver],
-            allowed_executables=(node,),
-            input_data=json.dumps({"script": script, "event": event, "checks": checks}),
-            text=True,
-            capture_output=True,
-            check=True,
-            timeout_seconds=SUBPROCESS_TIMEOUT_S,
+        return run_required_aggregator(
+            expected,
+            conclusion,
+            event=event,
+            absent_checks=(other,),
+            extra_checks=({"name": other, "conclusion": inactive, "check_suite": {"id": 1}},),
         )
-        messages: object = json.loads(result.stdout)
-        if not isinstance(messages, list) or not all(isinstance(m, str) for m in messages):
-            self.fail("aggregator driver returned malformed failures")
-        return [str(m) for m in messages]
 
     def test_only_success_of_applicable_context_satisfies_aggregator(self) -> None:
         for event in ["pull_request", "push"]:
@@ -361,7 +322,7 @@ class SupersededMasterRunTests(unittest.TestCase):
                 "github.com",
                 "--method",
                 "POST",
-                f"repos/VMAFx/vmafx/actions/runs/{RUN_ID}/cancel",
+                f"repos/vidiko/vmafx/actions/runs/{RUN_ID}/cancel",
             ],
         )
         # The wait is bounded; a run the cancel never reached is red, never green.
@@ -387,7 +348,7 @@ class SupersededMasterRunTests(unittest.TestCase):
                 "RUNNER_TEMP": str(root / "runner"),
                 "GITHUB_STEP_SUMMARY": str(root / "summary.md"),
                 "EXPECTED_SHA": "b" * 40,
-                "EXPECTED_REPOSITORY": "VMAFx/vmafx",
+                "EXPECTED_REPOSITORY": "vidiko/vmafx",
                 "GH_TOKEN": "stub-token",
                 "RUN_ID": RUN_ID,
             }

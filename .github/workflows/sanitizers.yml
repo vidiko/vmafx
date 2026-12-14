@@ -24,6 +24,9 @@ on:
   pull_request:
     branches: [master]
     types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
+    types: [checks_requested]
+    branches: [master]
   schedule:
     # Fuzz nightly at 04:30 UTC. TSan fires on push to master (above).
     - cron: "30 4 * * *"
@@ -61,7 +64,7 @@ jobs:
   # trip it unconditionally (rewrite tracked separately).
   asan-ubsan:
     needs: tier
-    if: needs.tier.outputs.full == 'true' && (github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: needs.tier.outputs.full == 'true' && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     # ADR-1297 — required. `-fsanitize=address,undefined` in one build is a
     # distinct configuration from the separate `Sanitizers (address)` and
     # `Sanitizers (undefined)` rows that were already required: interaction
@@ -72,7 +75,8 @@ jobs:
     name: Sanitizers ASan+UBSan
     runs-on: ubuntu-26.04
     # Measured max 12.6m (2026-10-23); 35 min covers step caps (10+5+5) plus 1.25x 11.9m rest.
-    timeout-minutes: 35
+    # ADR-3660: plus 14 min per raised APT step cap (1 raised, was 35).
+    timeout-minutes: 49
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -111,11 +115,10 @@ jobs:
         if: steps.impact.outputs.c_core == 'true'
         # llvm.sh steps measured max 5.7m over the jobs that run it (2026-10-23; a
         # Tidy Ratchet run passed 5.2m); 10 min is at least 1.25x the slowest.
-        timeout-minutes: 10
+        # ADR-3660: plus 14 min for the APT retry window (was 10).
+        timeout-minutes: 24
         run: |
-          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAPT::Keep-Downloaded-Packages "true";\n' \
-            | sudo tee /etc/apt/apt.conf.d/80ci-retries >/dev/null
-          sudo apt-get update
+          bash scripts/ci/apt-install-cached.sh refresh
           mkdir -p "${RUNNER_TEMP}/apt-archives"
           if compgen -G "${RUNNER_TEMP}/apt-archives/*.deb" >/dev/null; then
             sudo cp -f "${RUNNER_TEMP}/apt-archives"/*.deb /var/cache/apt/archives/
@@ -251,7 +254,8 @@ jobs:
     name: Sanitizers TSan
     runs-on: ubuntu-26.04
     # Measured max 17.0m (2026-10-23); 40 min covers step caps (10+5+5) plus 1.25x 13.4m rest.
-    timeout-minutes: 40
+    # ADR-3660: plus 14 min per raised APT step cap (1 raised, was 40).
+    timeout-minutes: 54
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -290,11 +294,10 @@ jobs:
         if: steps.impact.outputs.c_core == 'true'
         # llvm.sh steps measured max 5.7m over the jobs that run it (2026-10-23; a
         # Tidy Ratchet run passed 5.2m); 10 min is at least 1.25x the slowest.
-        timeout-minutes: 10
+        # ADR-3660: plus 14 min for the APT retry window (was 10).
+        timeout-minutes: 24
         run: |
-          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAPT::Keep-Downloaded-Packages "true";\n' \
-            | sudo tee /etc/apt/apt.conf.d/80ci-retries >/dev/null
-          sudo apt-get update
+          bash scripts/ci/apt-install-cached.sh refresh
           mkdir -p "${RUNNER_TEMP}/apt-archives"
           if compgen -G "${RUNNER_TEMP}/apt-archives/*.deb" >/dev/null; then
             sudo cp -f "${RUNNER_TEMP}/apt-archives"/*.deb /var/cache/apt/archives/
@@ -415,7 +418,8 @@ jobs:
     name: Fuzz ${{ matrix.target }}
     runs-on: ubuntu-26.04
     # Measured max 26.1m (2026-10-23); 55 min covers step caps (10+5+5) plus 1.25x 25.3m rest.
-    timeout-minutes: 55
+    # ADR-3660: plus 14 min per raised APT step cap (1 raised, was 55).
+    timeout-minutes: 69
     strategy:
       fail-fast: false
       matrix:
@@ -452,11 +456,10 @@ jobs:
         id: apt-install
         # llvm.sh steps measured max 5.7m over the jobs that run it (2026-10-23; a
         # Tidy Ratchet run passed 5.2m); 10 min is at least 1.25x the slowest.
-        timeout-minutes: 10
+        # ADR-3660: plus 14 min for the APT retry window (was 10).
+        timeout-minutes: 24
         run: |
-          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAPT::Keep-Downloaded-Packages "true";\n' \
-            | sudo tee /etc/apt/apt.conf.d/80ci-retries >/dev/null
-          sudo apt-get update
+          bash scripts/ci/apt-install-cached.sh refresh
           mkdir -p "${RUNNER_TEMP}/apt-archives"
           if compgen -G "${RUNNER_TEMP}/apt-archives/*.deb" >/dev/null; then
             sudo cp -f "${RUNNER_TEMP}/apt-archives"/*.deb /var/cache/apt/archives/

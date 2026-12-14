@@ -1,6 +1,6 @@
 dependencies:
 - name: prometheus-pushgateway
   repository: https://prometheus-community.github.io/helm-charts
-  version: 3.9.1
-digest: sha256:191c77b104461f812a63d34febd0ed3635bd06cf8b9c81d0454a6a71ce706725
-generated: "2026-10-15T21:44:16.095128846Z"
+  version: 3.11.2
+digest: sha256:50b795bb5e62c65e7a069ca4c46ecaf62cda6a28f858440d62e48acefe9f8a4e
+generated: "2026-11-12T11:47:26.490513034Z"

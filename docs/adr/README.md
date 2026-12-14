@@ -11,7 +11,7 @@ The site search finds an ADR by its title through the
 bodies are not in the search index
 ([ADR-1512](1512-docs-search-user-pages-only.md)). To search their text, use
 GitHub code search, for example
-[`repo:VMAFx/vmafx path:docs/adr/ precision`](https://github.com/search?q=repo%3AVMAFx%2Fvmafx+path%3Adocs%2Fadr%2F+precision&type=code).
+[`repo:vidiko/vmafx path:docs/adr/ precision`](https://github.com/search?q=repo%3Avidiko%2Fvmafx+path%3Adocs%2Fadr%2F+precision&type=code).
 
 This is the **canonical, tracked** decision log for the fork. Every non-trivial
 architectural / policy / scope decision lands here as its own markdown file
@@ -48,7 +48,30 @@ and follows the structure in [0000-template.md](0000-template.md):
   and never reused.
 - **Immutable once Accepted**: the body is frozen. To change a decision, write
   a new ADR with `Status: Supersedes ADR-NNNN` and flip the old one to
-  `Superseded by ADR-MMMM`.
+  `Superseded by ADR-MMMM`. The status line and References section may be
+  edited under these rules. A frozen status may change to Superseded or
+  Deprecated with a blockquote immediately below the metadata. Use
+  `> [!NOTE]` followed by `> Superseded by [ADR-NNNN](NNNN-title.md)`.
+  The linked successor must exist on the proposed branch. A Deprecated note
+  may also contain one final `> Deprecated: <one sentence>` line.
+  Keep the References heading. Append dated `## Status update YYYY-MM-DD`
+  or `### Status update YYYY-MM-DD` sections after the last reference.
+  When editing references and appending an update together, keep retained
+  entries first, in their original order. Link targets may be repaired
+  while preserving link text and titles. Whole-line markdownlint directives,
+  prose reflow, table spacing and blank lines may change outside code.
+  Code spans and fenced examples preserve literal spacing.
+  The check compares the base tip with the proposed merge and protects ADRs
+  frozen on either the base tip or the common ancestor. The pre-push hook
+  checks every pushed ref from Git's push protocol against `origin/master`.
+  For a manual check, pass `--base` and `--head` explicitly.
+  A commit trailer `ADR-Body-Edit: <reason>` of at least 20 characters
+  permits other edits or renames in the ADRs whose
+  base `ADR-NNNN` id the reason names, and only in those; a reason that names
+  no ADR id is refused.
+  Carry the trailer into the squash commit body so the reason remains in master
+  history.
+  `scripts/ci/check-adr-body-freeze.py` enforces this rule.
 - **One decision per ADR** — if you find yourself writing "and also…", split it.
 - **Tagging**: use the flat tag palette below so `grep -l 'Tags:.*cuda'
   docs/adr/*.md` works. New tags are fine when justified.
@@ -744,7 +767,7 @@ public authority; documentation never links into either local root.
 | [ADR-0904](0904-cargo-machete-ignore-build-deps.md) | Pin `cargo-machete` ignore entries for `bindgen` / `cbindgen` build dependencies | Accepted | rust, build, ci, workspace |
 | [ADR-0908](0908-slow-test-audit-2026-05-30.md) | Slow-test audit (2026-05-30) — no >30 s tests found; install `slow` marker as a future gate | Accepted | ci, testing, devx |
 | [ADR-0915](0915-clang-tidy-modernize-sweep.md) | Enable clang-tidy `modernize-*` family with curated opt-outs; discharge top 15 findings (8 nullptr + 6 deprecated-headers + 1 use-auto) on fork-added C++ files | Accepted | lint, ci, cpp, quality-gate, fork-local |
-| [ADR-0860](0860-ffmpeg-patch-chain-no-op-vulkan-shim.md) | Re-include Vulkan FFmpeg patches (0004 + 0006) as no-op shims for chain coherence — unblocks SYCL CI leg | Accepted | 2026-05-30 | ci, ffmpeg, patches, fork-local |
+| [ADR-0860](0860-ffmpeg-patch-chain-no-op-vulkan-shim.md) | Re-include Vulkan FFmpeg patches (0004 + 0006) as no-op shims for chain coherence — unblocks SYCL CI leg | Superseded | 2026-05-30 | ci, ffmpeg, patches, fork-local |
 | [ADR-0882](0882-fuzz-target-audit-json-model-sidecar.md) | Fuzz target audit: add `fuzz_json_model` + `fuzz_dnn_sidecar` libFuzzer harnesses closing deferred targets #3 + #4 from Research-0083. First run surfaced a heap-buffer-overflow in `vmaf_model_destroy` via `parse_slopes` outrunning `feature_names`. | Accepted | 2026-05-30 | ci, security, fuzzing, dnn |
 | [ADR-0861](0861-vmafx-copyright-policy-drop-anthropic.md) | Drop "and Claude (Anthropic)" from fork copyright lines (single notice `Copyright 2026 Lusoris` going forward); partially supersedes ADR-0025 / ADR-0105 format guidance. | Accepted | 2026-05-30 | license, docs, governance, fork-local |
 | [ADR-0892](0892-conventional-commits-and-changelog-fragment-hygiene.md) | Conventional-Commits coverage + Changelog-fragment section hygiene — extend release-please root section list, move `perf/` + `performance/` fragments to `changed/perf-*` | Accepted | 2026-05-30 | process, release, changelog, ci, fork-local |
@@ -1517,7 +1540,7 @@ public authority; documentation never links into either local root.
 | [ADR-3368](3368-gitea-artifact-path.md) | Every `upload-artifact` / `download-artifact` step runs off Gitea only and is followed by a Gitea twin on the v3 pin (or a `::warning::` skip naming the inputs v3 lacks); `scripts/ci/check_gitea_artifact_steps.py` refuses an unpaired step and Renovate holds the v3 pins below v4 | Accepted | ci, github-actions, gitea |
 | [ADR-3369](3369-helm-mcp-component.md) | The Helm chart gains an `mcp` component (off by default) that runs `vmafx-mcp` from the node image, refuses `mcp.enabled` without a token Secret or explicit `mcp.auth.noAuth`, and renders its NetworkPolicies; every node image ships the binary; Intel xe stays a device plugin resource | Accepted | helm, kubernetes, mcp, docker |
 | [ADR-3370](3370-node-container-decode.md) | The node decodes every input that is not `.y4m` / `.yuv`, or that has a time window, with its ffmpeg into a Y4M pipe (`pkg/y4mdecode`, no temp file); `ScoringParams.window_start` / `window_duration` pick a sample; the scoring-root check stays on the source path | Accepted | node, server, ffmpeg, platform |
-| [ADR-3372](3372-perceptual-video-fingerprint.md) | `vmaf-tune` reuses a cached result for a near-duplicate source through PDQ frame hashes at 1 fps (Hamming ≤ 31, quality ≥ 50), only after a duration and aspect check, 30 valid frames and an 85 % match in three segments; any failed step is a refusal; this replaces ADR-0618's first-megabyte key | Proposed | vmaf-tune, cache, ai |
+| [ADR-3372](3372-perceptual-video-fingerprint.md) | `vmaf-tune` reuses a cached result for a near-duplicate source through PDQ frame hashes at 1 fps (Hamming ≤ 31, quality ≥ 50), only after a duration and aspect check, 30 valid frames and an 85 % match in three segments; any failed step is a refusal; this replaces ADR-0618's first-megabyte key | Accepted | vmaf-tune, cache, ai |
 | [ADR-3371](3371-node-sycl-image.md) | Shared oneAPI libvmaf build script and real Level Zero runtime for `vmafx-node-sycl` image | Accepted | docker, container, sycl, node, licensing, ci, oneapi |
 | [ADR-3373](3373-scheduled-render-pull-request.md) | An hourly workflow (`docs-render-pr.yml`) opens or refreshes the render-only pull request once a render has been owed on master for 6 hours, as the release-bot App with a matching sign-off, and arms auto-merge so it lands at CLEAN inside the 24-hour bound; amends ADR-3295 | Accepted | ci, docs, release, process |
 | [ADR-3374](3374-vmaf-tune-classifier-vision-fails-by-name.md) | `vmaf-tune` content classifier extracts ITU-T P.910 SI/TI and metadata; genre tagging via local VLM hook fails by name rather than falling back to unknown; frames strictly loopback/RFC1918; genre labels include lawful adult | Proposed | vmaf-tune, ai, planning |
@@ -1540,3 +1563,44 @@ public authority; documentation never links into either local root.
 | [ADR-3396](3396-zimg-on-by-default.md) | Turns `enable_zimg` on by default across libvmaf so CLI HDR PQ auto-selection succeeds out-of-the-box. When zimg >= 2.7 is missing, `meson setup` fails closed with an error naming the option; an explicit `-Denable_zimg=false` continues to build with HDR operations returning `-ENOTSUP`. Supersedes ADR-1822's opt-in bullet. | Accepted | build, zimg, meson, hdr, dependencies |
 | [ADR-3397](3397-mingw-gcc-dll-lto-off.md) | MinGW GCC builds with `b_lto=true` and `default_library != 'static'` add `-fno-lto` with a configure warning so `ld --out-implib` emits `T` function thunks in `libvmaf.dll.a` / `libvmafx.dll.a` and executables do not abort before `main` on 32-bit pseudo-relocations under ASLR (#3257); static builds and other hosts keep [ADR-1172](1172-bound-lto-link-parallelism.md) LTO, and `scripts/ci/check_mingw_import_thunks.py` gates the import libraries in CI. | Accepted | build, meson, lto, ci, windows |
 | [ADR-3399](3399-rust-crates-published-from-release-pipeline.md) | The `crates-publish` job in `supply-chain.yml` publishes `vmafx-sys` then `vmafx` to crates.io at final `v*` release tags behind `release-publish`, skipping versions already on crates.io; the first upload uses the environment secret `CARGO_REGISTRY_TOKEN`, later ones trusted publishing (OIDC); Rust CI rehearses with `cargo publish --dry-run` (#2320). | Accepted | rust, release, ci, supply-chain |
+| [ADR-3400](3400-meson-testlog-credential-patterns.md) | Extends ADR-1333: the Meson test wrapper also removes pattern-matched credential names, and a pre-commit scan refuses checkouts whose testlog files hold credential-shaped values. | Accepted | security, build, test, meson, ci |
+| [ADR-2166](2166-ffmpeg-series-drops-vulkan-shims.md) | Redesign FFmpeg patch series from 0001, drop Vulkan shims, and retire legacy libvmaf filter modifications | Accepted | 2026-10-31 | ffmpeg, patches, vmafx, vulkan, breaking-change |
+| [ADR-3401](3401-outside-contributor-copyright-holder.md) | Scopes ADR-0861's single Lusoris notice to maintainer-written files; outside contributors name themselves as holders, and the provenance check accepts human names that share a word with an AI product. | Accepted | license, docs, governance |
+| [ADR-3403](3403-ffmpeg-series-forge-api-fallback.md) | `scripts/ci/ffmpeg-shared-series.sh` falls back to `gh release download` through the forge API when direct github.com release download encounters HTTP failures; retains identical sha256, checksum, and cosign verification | Accepted | build, ci, docker, ffmpeg, supply-chain |
+| [ADR-3519](3519-readme-badges-rendered-branch.md) | The ten README status badges are rendered with the pinned shields.io renderer by `.github/workflows/readme-badges.yml` every 15 minutes onto the `badges` branch, from the newest decisive master push run of each workflow and the Scorecard, Best Practices and Codacy APIs; a failed source carries six hours then reads `stale`; every README badge but the Praetor-managed governance badge uses `for-the-badge` | Accepted | ci, docs, readme, supply-chain |
+| [ADR-3532](3532-trusted-executable-launch-links.md) | Preserve trusted Linux/macOS executable launch links; reject nonsticky group/other-writable directories and macOS ACL allow entries; bound traversal and ACL inspection; untrusted chains, other POSIX platforms and Windows launch the resolved file. | Accepted | python, security, testing |
+| [ADR-3533](3533-tidy-gcc-from-ubuntu-archive.md) | Install gcc-15 and g++-15 from the Ubuntu 26.04 archive, matching both tidy baselines; remove live PPA registration and ban registration text in all tracked YAML, shell and container sources. Supersedes ADR-1230 decision 1 only. | Accepted | ci, build, tooling, clang-tidy |
+| [ADR-3534](3534-same-directory-launch-link-trust.md) | Preserve owned executable links in the resolved file's directory by filesystem identity; exempt directory mode and macOS ACL checks only when the resolved file is known unprotected or both entries have replacement protection, retaining ownership checks on every link. | Accepted | python, security, testing |
+| [ADR-3531](3531-dco-attribution-identity-refusal.md) | Refuse model/tool identities, tool co-author trailers and generated footers in PR commits and bodies through the DCO check | Accepted | ci, git, dco, agents, fork-local |
+| [ADR-3535](3535-fixture-git-config-isolation.md) | Reject noncanonical Python Git environment filters and require fixture global/system configuration isolation. | Accepted | ci, testing, git |
+| [ADR-3539](3539-aggregator-app-checks-outside-run-window.md) | Pin check-run producers in `Required Checks Aggregator`, keep the `minCreatedMs` age window on `github-actions` (and missing slugs on `github-actions` names), and wait through `registrationPropagationMs` on SARIF upload jobs so per-SHA `github-advanced-security` checks stay visible after draft transitions without masking new failures. | Accepted | ci |
+| [ADR-3530](3530-bandit-new-merge-base-gate.md) | Reject new Bandit findings against the merge base using each revision's configuration and outgoing commit blobs; scan all tracked Python sources when the configuration changes | Accepted | ci, security, agents |
+| [ADR-3536](3536-ci-tier-full-paths.md) | Escalate own pull requests whose changed paths match `.github/ci-tier.json` `full_paths` (`fnmatch.fnmatchcase`) to the `full` tier, fail closed when changed paths are unavailable, and enforce `git ls-files` drift via `--check-full-paths`. | Accepted (amends [ADR-2169](2169-ci-fewer-runs.md)) | ci, testing |
+| [ADR-3537](3537-apt-update-fail-closed.md) | Require `--error-on=any` and `-o Acquire::Retries=3` on every `apt-get update` invocation across tracked YAML, shell and container sources, enforced by `AptUpdateFailClosedContract` in `scripts/ci/test_fail_closed_ci.py`. | Accepted | ci, build, docker, tooling |
+| [ADR-3544](3544-dco-refuse-bot-authored-commits.md) | Refuse bot-authored commits outside the bot's own branch in PR and pre-push DCO checks before squash landing | Accepted | ci, git, dco, fork-local |
+| [ADR-3541](3541-dev-image-apt-snapshot.md) | Pin Ubuntu development packages through one `UBUNTU_APT_SNAPSHOT` setting; retain a named HTTPS certificate bootstrap exception and propose weekly Renovate updates for manual review. | Accepted | docker, dev, supply-chain, renovate |
+| [ADR-3552](3552-docs-render-on-master-push.md) | Run `docs-render-pr.yml` on every `master` push with the hourly schedule kept as fallback so dropped cron runs cannot leave the render PR behind past the 24-hour bound | Accepted | ci, docs, release, fork-local |
+| [ADR-3545](3545-dev-image-tools-venv-ci.md) | Install `scripts/setup/ubuntu.sh` Python tools into one hash-pinned virtual environment (`VMAFX_TOOLS_VENV`), stage lock files into `docker/dev/ubuntu-26.04*.Dockerfile` via `ARG VMAFX_REPO_ROOT`, reject non-`true`/`false` boolean flags, and gate all three images in `dev-container-build.yml` (`ubuntu_dev_images`). | Accepted | docker, dev, ci |
+| [ADR-3553](3553-lane-brief-review-clause.md) | Require the read-only and final-message clauses in vmafx review lane briefs through `.config/lane-brief.yaml`, so the lane launcher refuses a brief that would end in the rc 79 review guard before the job starts | Accepted | agents, process, ci, fork-local |
+| [ADR-3554](3554-tester-image-own-input-lane.md) | `Tester Image` becomes an own-input lane on `tester_image` so light-tier pull requests (Renovate digest updates included) build and licence-check the amd64 tester image when its inputs change, the aggregator waits for running own-input lane dependencies on the light tier, and `licensing.json` records CPython 3.14.10; amends ADR-2169 | Accepted | ci, build, docker, release, supply-chain, testing |
+| [ADR-3551](3551-aggregator-edited-window.md) | Trigger Required Checks Aggregator on edited pull requests and anchor its check-run window at ready-for-review | Accepted | ci, fork-local |
+| [ADR-3558](3558-node-sidecar-readiness-gpu-affinity.md) | Make `vmafx-node` online-training sidecar opt-in (`VMAFX_SIDECAR_ENABLED` / `node.sidecar.enabled`), switch chart node readiness to HTTP `/readyz` with `grpc` and conditional `sidecar` statuspage checks (amending ADR-1094), and add per-node `node.affinity` for soft GPU product preferences | Accepted | helm, kubernetes, deploy, ai, observability, sycl |
+| [ADR-3555](3555-intel-neo-lock-file.md) | Pin Intel NEO and Level Zero release `.deb` URLs and SHA-256 digests in `dev/scripts/intel-neo-lock.json` so container and CI installs make zero `api.github.com` calls and `release-dry-run.yml` stays credential-free (ADR-1595), with `--write-lock` refresh on `renovate/**` pushes and version-drift enforcement in `check-workflow-versions.py`; amends ADR-1145 and ADR-1368 | Accepted | ci, build, docker, release, supply-chain, sycl, intel, renovate |
+| [ADR-3561](3561-ort-nuget.md) | Pin CI ORT NuGet | Accepted | ci, ai, supply-chain |
+| [ADR-3567](3567-windows-sycl-oneapi-2026-2.md) | Pin Windows SYCL CI to oneAPI 2026.2 | Accepted | ci, windows, sycl, build |
+| [ADR-3560](3560-python-lock-refresh.md) | Refresh Python dependency locks on dependency-update branches | Accepted | ci, python, supply-chain |
+| [ADR-3568](3568-windows-sycl-tester-zip-oneapi-2026-2.md) | Share oneAPI 2026.2 across Windows SYCL CI and the tester zip | Accepted | ci, windows, sycl, build |
+| [ADR-3609](3609-keep-apt-cache-sweep.md) | Keep the apt archive cache script | Accepted | ci, supply-chain |
+| [ADR-3559](3559-upstream-push-gate.md) | Require offline upstream pre-push checks and recorded self-review, sharing the sweep Git runner and attribution policy | Accepted | upstream, process, tooling, testing |
+| [ADR-3556](3556-merge-queue-merge-group.md) | Trigger Required Checks Aggregator and feeding workflows on merge_group for the master merge queue, exempting Scorecard gates and keeping publish steps off merge_group | Accepted (Superseded-in-part by [ADR-3610](3610-queue-fork-admission-reviewed-head.md)) | ci, fork-local |
+| [ADR-3557](3557-aggregator-same-head-queue.md) | Queue same-head pull-request runs on merge-gate workflows | Accepted | ci, fork-local |
+| [ADR-3610](3610-queue-fork-admission-reviewed-head.md) | Admit fork pull requests to the merge queue at the reviewed head through `merge_train_guard.py admit-fork` and `queue-audit` | Accepted | ci, fork-local |
+| [ADR-3611](3611-measurement-non-success-states.md) | Report measurement cells and wrapper runs that were not compared as non-success | Accepted | perf, bench, testing |
+| [ADR-3625](3625-heavy-job-link-profile.md) | Heavy CI job link profiles | Accepted | ci, build |
+| [ADR-3624](3624-landed-release-bot-self-coauthor.md) | Strip the release bot's own co-author line on landed commits | Accepted | ci |
+| [ADR-3627](3627-render-check-in-the-merge-group.md) | Check the render in the merge group | Accepted | ci, docs, release |
+| [ADR-3642](3642-old-org-exception-renewal.md) | Renew the old organisation reference exceptions through 2026-12-11 | Accepted | ci |
+| [ADR-3648](3648-adr-guard-merged-and-carried.md) | ADR guard passes merged-in and carried ADRs and fails own duplicates | Accepted | ci, adr |
+| [ADR-3651](3651-go-binding-abi-version-func.md) | Return the Go binding's ABI version from a function | Accepted | ci, framework, release |
+| [ADR-3658](3658-dco-prepush-pushed-release-bot.md) | Pre-push lets an already-pushed release-bot lock refresh through | Accepted | ci, dco, supply-chain |
+| [ADR-3660](3660-apt-retry-window-and-queue-bound.md) | Retry APT fetches for thirteen minutes and build two queued pull requests at once | Accepted | ci, build, docker, fork-local |

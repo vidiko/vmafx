@@ -42,7 +42,8 @@ jobs:
     runs-on: ubuntu-26.04
     # Step caps 20 min plus 1.25x the longest measured healthy job (19.2m,
     # 2026-10-23), rounded up.
-    timeout-minutes: 45
+    # ADR-3660: plus 14 min per raised APT step cap (1 raised, was 45).
+    timeout-minutes: 59
     strategy:
       fail-fast: false
       matrix:
@@ -103,16 +104,15 @@ jobs:
         id: apt-install
         # llvm.sh steps measured max 5.7m over the jobs that run it (2026-10-23; a
         # Tidy Ratchet run passed 5.2m); 10 min is at least 1.25x the slowest.
-        timeout-minutes: 10
+        # ADR-3660: plus 14 min for the APT retry window (was 10).
+        timeout-minutes: 24
         run: |
-          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAPT::Keep-Downloaded-Packages "true";\n' \
-            | sudo tee /etc/apt/apt.conf.d/80ci-retries >/dev/null
           # clang from apt.llvm.org: ubuntu-24.04's clang 18 reports
           # __cpp_concepts=201907L and libstdc++ gates <expected> on >= 202002L
           # (raised in clang 19), so core/src/dict.cpp cannot compile with the
           # distro clang at any -std= level.
           sudo bash scripts/ci/install-llvm.sh 22
-          sudo apt-get update
+          bash scripts/ci/apt-install-cached.sh refresh
           mkdir -p "${RUNNER_TEMP}/apt-archives"
           if compgen -G "${RUNNER_TEMP}/apt-archives/*.deb" >/dev/null; then
             sudo cp -f "${RUNNER_TEMP}/apt-archives"/*.deb /var/cache/apt/archives/

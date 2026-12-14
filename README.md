@@ -9,19 +9,18 @@
 
   <!-- README-STANDARD badge block: one group, fixed order (docs/README-STANDARD.md) -->
   <!-- 1 release/version -->
-  [![Release](https://img.shields.io/static/v1?label=release&message=v1.0.0-rc.3&style=for-the-badge&color=3b82f6&labelColor=111a35)](https://github.com/VMAFx/vmafx/releases) <!-- x-release-please-version -->
+  [![Release](https://img.shields.io/static/v1?label=release&message=v1.0.0-rc.3&style=for-the-badge&color=3b82f6&labelColor=111a35)](https://github.com/vidiko/vmafx/releases) <!-- x-release-please-version -->
   <!-- 2 CI/build -->
-  [![Tests](https://github.com/VMAFx/vmafx/actions/workflows/tests-and-quality-gates.yml/badge.svg?branch=master&event=push)](https://github.com/VMAFx/vmafx/actions/workflows/tests-and-quality-gates.yml)
-  [![Builds](https://github.com/VMAFx/vmafx/actions/workflows/libvmaf-build-matrix.yml/badge.svg?branch=master&event=push)](https://github.com/VMAFx/vmafx/actions/workflows/libvmaf-build-matrix.yml)
-  [![Lint](https://github.com/VMAFx/vmafx/actions/workflows/lint-and-format.yml/badge.svg?branch=master&event=push)](https://github.com/VMAFx/vmafx/actions/workflows/lint-and-format.yml)
-  [![FFmpeg](https://github.com/VMAFx/vmafx/actions/workflows/ffmpeg-integration.yml/badge.svg?branch=master&event=push)](https://github.com/VMAFx/vmafx/actions/workflows/ffmpeg-integration.yml)
-  [![Go](https://github.com/VMAFx/vmafx/actions/workflows/go-ci.yml/badge.svg?branch=master&event=push)](https://github.com/VMAFx/vmafx/actions/workflows/go-ci.yml)
-  [![Rust](https://github.com/VMAFx/vmafx/actions/workflows/rust-ci.yml/badge.svg?branch=master&event=push)](https://github.com/VMAFx/vmafx/actions/workflows/rust-ci.yml)
+  [![Tests](https://raw.githubusercontent.com/vidiko/vmafx/badges/tests.svg)](https://github.com/vidiko/vmafx/actions/workflows/tests-and-quality-gates.yml)
+  [![Builds](https://raw.githubusercontent.com/vidiko/vmafx/badges/builds.svg)](https://github.com/vidiko/vmafx/actions/workflows/libvmaf-build-matrix.yml)
+  [![Lint](https://raw.githubusercontent.com/vidiko/vmafx/badges/lint.svg)](https://github.com/vidiko/vmafx/actions/workflows/lint-and-format.yml)
+  [![FFmpeg](https://raw.githubusercontent.com/vidiko/vmafx/badges/ffmpeg.svg)](https://github.com/vidiko/vmafx/actions/workflows/ffmpeg-integration.yml)
+  [![Go](https://raw.githubusercontent.com/vidiko/vmafx/badges/go.svg)](https://github.com/vidiko/vmafx/actions/workflows/go-ci.yml)
+  [![Rust](https://raw.githubusercontent.com/vidiko/vmafx/badges/rust.svg)](https://github.com/vidiko/vmafx/actions/workflows/rust-ci.yml)
   <!-- 3 security/scorecard -->
-  [![Security](https://github.com/VMAFx/vmafx/actions/workflows/security-scans.yml/badge.svg?branch=master&event=push)](https://github.com/VMAFx/vmafx/actions/workflows/security-scans.yml)
-  [![OpenSSF Scorecard](https://img.shields.io/badge/OpenSSF-Scorecard-06b6d4?style=for-the-badge&labelColor=111a35)](https://scorecard.dev/viewer/?uri=github.com/VMAFx/vmafx)
-  [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/14549/badge)](https://www.bestpractices.dev/projects/14549)
-  [![Codacy](https://app.codacy.com/project/badge/Grade/ca74eb98b9b94cfc8d60d965b836b55d)](https://app.codacy.com/gh/VMAFx/vmafx/dashboard)
+  [![Security](https://raw.githubusercontent.com/vidiko/vmafx/badges/security.svg)](https://github.com/vidiko/vmafx/actions/workflows/security-scans.yml)
+  [![OpenSSF Scorecard](https://raw.githubusercontent.com/vidiko/vmafx/badges/scorecard.svg)](https://scorecard.dev/viewer/?uri=github.com/vidiko/vmafx)
+  [![OpenSSF Best Practices](https://raw.githubusercontent.com/vidiko/vmafx/badges/best-practices.svg)](https://www.bestpractices.dev/projects/14549)
   [![CodeRabbit](https://img.shields.io/badge/Reviews-CodeRabbit-8b5cf6?style=for-the-badge&logo=coderabbit&logoColor=white&labelColor=111a35)](https://coderabbit.ai)
   <!-- 4 standards -->
   [![HISS-21](https://img.shields.io/badge/Standards-HISS--21-06b6d4?style=for-the-badge&logo=nasa&labelColor=111a35)](AGENTS.md)
@@ -105,16 +104,16 @@ and output options. For compressed inputs such as MP4, use
 
 ## 🧩 Backends at a glance
 
-[![C23](https://img.shields.io/badge/C-23-3b82f6?style=flat-square&labelColor=111a35)](docs/principles.md)
-[![C++23](https://img.shields.io/badge/C%2B%2B-23-3b82f6?style=flat-square&labelColor=111a35)](docs/principles.md)
-[![Go](https://img.shields.io/badge/Go-1.27-06b6d4?style=flat-square&labelColor=111a35)](go.mod)
-[![Rust](https://img.shields.io/badge/Rust-2024-8b5cf6?style=flat-square&labelColor=111a35)](bindings/rust/vmafx-sys/Cargo.toml)
-[![Python](https://img.shields.io/badge/Python-3.14%2B-3b82f6?style=flat-square&labelColor=111a35)](pyproject.toml)
-[![CUDA](https://img.shields.io/badge/CUDA-13.4-06b6d4?style=flat-square&labelColor=111a35)](docs/backends/cuda/overview.md)
-[![ROCm](https://img.shields.io/badge/ROCm-10.1-06b6d4?style=flat-square&labelColor=111a35)](docs/backends/hip/overview.md)
-[![SYCL](https://img.shields.io/badge/SYCL-oneAPI-06b6d4?style=flat-square&labelColor=111a35)](docs/backends/sycl/overview.md)
-[![Metal](https://img.shields.io/badge/Metal-Apple_Silicon-06b6d4?style=flat-square&labelColor=111a35)](docs/backends/metal/index.md)
-[![FFmpeg](https://img.shields.io/badge/FFmpeg-n9.0.2-8b5cf6?style=flat-square&labelColor=111a35)](docs/usage/ffmpeg.md)
+[![C23](https://img.shields.io/badge/C-23-3b82f6?style=for-the-badge&labelColor=111a35)](docs/principles.md)
+[![C++23](https://img.shields.io/badge/C%2B%2B-23-3b82f6?style=for-the-badge&labelColor=111a35)](docs/principles.md)
+[![Go](https://img.shields.io/badge/Go-1.27-06b6d4?style=for-the-badge&labelColor=111a35)](go.mod)
+[![Rust](https://img.shields.io/badge/Rust-2024-8b5cf6?style=for-the-badge&labelColor=111a35)](bindings/rust/vmafx-sys/Cargo.toml)
+[![Python](https://img.shields.io/badge/Python-3.14%2B-3b82f6?style=for-the-badge&labelColor=111a35)](pyproject.toml)
+[![CUDA](https://img.shields.io/badge/CUDA-13.4-06b6d4?style=for-the-badge&labelColor=111a35)](docs/backends/cuda/overview.md)
+[![ROCm](https://img.shields.io/badge/ROCm-10.1-06b6d4?style=for-the-badge&labelColor=111a35)](docs/backends/hip/overview.md)
+[![SYCL](https://img.shields.io/badge/SYCL-oneAPI-06b6d4?style=for-the-badge&labelColor=111a35)](docs/backends/sycl/overview.md)
+[![Metal](https://img.shields.io/badge/Metal-Apple_Silicon-06b6d4?style=for-the-badge&labelColor=111a35)](docs/backends/metal/index.md)
+[![FFmpeg](https://img.shields.io/badge/FFmpeg-n9.0.2-8b5cf6?style=for-the-badge&labelColor=111a35)](docs/usage/ffmpeg.md)
 
 Every GPU-backed feature extractor has at least one device twin, and each twin
 is held to the CPU reference by the cross-backend parity gate. The coverage
@@ -177,12 +176,12 @@ pull-request expectations. The [engineering principles](docs/principles.md)
 cover coding and numerical-correctness standards; the
 [repository guide](docs/architecture/index.md) explains the source layout.
 
-- [Report a bug or request a feature](https://github.com/VMAFx/vmafx/issues)
-- [Good first issues](https://github.com/VMAFx/vmafx/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
+- [Report a bug or request a feature](https://github.com/vidiko/vmafx/issues)
+- [Good first issues](https://github.com/vidiko/vmafx/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
   for a first contribution
-- [Help wanted](https://github.com/VMAFx/vmafx/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22)
+- [Help wanted](https://github.com/vidiko/vmafx/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22)
   for issues open to anyone
-- [Ask a question](https://github.com/VMAFx/vmafx/discussions) or read
+- [Ask a question](https://github.com/vidiko/vmafx/discussions) or read
   [how to get support](SUPPORT.md)
 - [Code of conduct](CODE_OF_CONDUCT.md)
 - [Accessibility](ACCESSIBILITY.md)
@@ -212,7 +211,7 @@ Sponsors are thanked in [SPONSORS.md](SPONSORS.md);
 ## 📈 Roadmap and releases
 
 - [Roadmap and release goals](docs/roadmap.md)
-- [Releases and downloads](https://github.com/VMAFx/vmafx/releases)
+- [Releases and downloads](https://github.com/vidiko/vmafx/releases)
 - [Changelog](CHANGELOG.md)
 - [Release process](docs/development/release.md)
 
@@ -269,6 +268,6 @@ private scratch-link policy.
 **Debt Baseline**: `.standards-baseline.json` anchors the debt ratchet at
 0 recorded infractions; audit forbids growth.
 
-[praetor-docs-badge]: https://github.com/vmafx/vmafx/actions/workflows/praetor-docs.yml/badge.svg
-[praetor-docs-runs]: https://github.com/vmafx/vmafx/actions/workflows/praetor-docs.yml
+[praetor-docs-badge]: https://github.com/vidiko/vmafx/actions/workflows/praetor-docs.yml/badge.svg
+[praetor-docs-runs]: https://github.com/vidiko/vmafx/actions/workflows/praetor-docs.yml
 <!-- praetor:readme-governance:end -->

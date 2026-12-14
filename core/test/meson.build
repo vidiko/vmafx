@@ -803,6 +803,25 @@ test('test_cli_frame_reader_asserts_contract',
     timeout : 30,
 )
 
+# Every top-level public header in core/include/libvmaf/ is installed by
+# meson.build or listed with its exemption reason, so installed builds never
+# miss a new public API header.
+test('test_public_header_install_contract',
+    import('python').find_installation(),
+    args : files('test_public_header_install_contract.py'),
+    suite : ['fast'],
+    timeout : 30,
+)
+
+# Every case label handled inside a cli_parse.cpp handle_* switch is routed
+# there by process_single_cli_opt(), so getopt-accepted flags are never ignored.
+test('test_cli_dispatch_contract',
+    import('python').find_installation(),
+    args : files('test_cli_dispatch_contract.py'),
+    suite : ['fast'],
+    timeout : 30,
+)
+
 # The two pages AGENTS.md imports (rebase-sensitive invariants, hard rules) stay
 # grouped, linked and true; every agent reads them (docs audit 2026-10-03).
 test('test_agent_pages_contract',
@@ -911,6 +930,15 @@ test('test_device_target_header_dependencies',
 test('test_cuda_module_lifecycle_contract',
     import('python').find_installation(),
     args : files('test_cuda_module_lifecycle_contract.py'),
+    suite : ['fast'],
+    timeout : 30,
+)
+
+# The Metal init unwind helpers release the lifecycle and the context only
+# when the context exists, and return the init error (#3185). Device-free.
+test('test_metal_unwind_contract',
+    import('python').find_installation(),
+    args : files('test_metal_unwind_contract.py'),
     suite : ['fast'],
     timeout : 30,
 )
@@ -2202,6 +2230,52 @@ test_cjson = executable('test_cjson',
     kwargs : test_link_kwargs,
 )
 test('test_cjson', test_cjson, suite : ['fast'])
+
+# Compile declarations and xxd definitions together: cross-TU type mismatches
+# otherwise evade ordinary builds, even with LTO on some compilers.
+if json_model_c_sources.length() > 0
+    xxd_extern_definitions = custom_target('xxd_extern_definitions',
+        input : json_model_c_sources + brisque_model_c_sources,
+        output : 'xxd_extern_definitions.h',
+        command : [import('python').find_installation(), '-c',
+                   '''import pathlib, sys
+for path in sys.argv[1:]:
+    print(f'#include "{pathlib.Path(path).resolve().as_posix()}"')
+''',
+                   '@INPUT@'],
+        capture : true,
+    )
+    test_xxd_extern_types = executable('test_xxd_extern_types',
+        ['test_xxd_extern_types.c', xxd_extern_definitions],
+        include_directories : include_directories('../src'),
+        kwargs : test_link_kwargs,
+    )
+    test('test_xxd_extern_types', test_xxd_extern_types, suite : ['fast'])
+endif
+
+if hip_hsaco_sources.length() > 0
+    xxd_hsaco_extern_definitions = custom_target('xxd_hsaco_extern_definitions',
+        input : hip_hsaco_sources,
+        output : 'xxd_hsaco_extern_definitions.h',
+        command : [import('python').find_installation(), '-c',
+                   '''import pathlib, sys
+for path in sys.argv[1:]:
+    print(f'#include "{pathlib.Path(path).resolve().as_posix()}"')
+''',
+                   '@INPUT@'],
+        capture : true,
+    )
+    test_xxd_hsaco_extern_types = executable('test_xxd_hsaco_extern_types',
+        ['test_xxd_hsaco_extern_types.c', xxd_hsaco_extern_definitions],
+        include_directories : [libvmaf_inc, include_directories('../src'),
+                               include_directories('../src/feature'),
+                               include_directories('../src/cuda')],
+        dependencies : hip_deps,
+        c_args : ['-DHAVE_HIP=1', '-DHAVE_HIPCC'],
+        kwargs : test_link_kwargs,
+    )
+    test('test_xxd_hsaco_extern_types', test_xxd_hsaco_extern_types, suite : ['fast'])
+endif
 
 test_model = executable('test_model',
     ['test.c', 'test_model.c', '../src/dict.cpp', json_model_c_sources],
@@ -3611,41 +3685,30 @@ test('test_metal_iosurface_filter_contract',
     timeout : 30,
 )
 
-# ADR-1761: the FFmpeg libvmaf_sycl filter retries a failed VA import in a
-# bounded loop and then stops naming the frame, imports each input with its own
-# VA display, and copies every chroma row of an odd height. Device-free: reads
-# patch 0005; the device run is ffmpeg-patches/test/check-sycl-import-retry.sh.
-test('test_sycl_filter_import_contract',
+# ADR-1768: after a mid-run error the FFmpeg vmafx filter
+# logs the frame and the error once and prints no pooled score (ADR-1768).
+# Device-free: reads the filter source;
+# the device run is ffmpeg-patches/test/check-vmafx-no-score-after-error.sh.
+test('test_ffmpeg_vmafx_stop_contract',
     import('python').find_installation(),
-    args : files('test_sycl_filter_import_contract.py'),
+    args : files('test_ffmpeg_vmafx_stop_contract.py'),
     suite : ['fast'],
     timeout : 30,
 )
 
-# ADR-1768: after a mid-run error the FFmpeg libvmaf and libvmaf_cuda filters
-# log the frame and the error once and print no pooled score (patch 0021, a
-# deliberate divergence from upstream FFmpeg). Device-free: reads the series;
-# the device run is ffmpeg-patches/test/check-libvmaf-no-score-after-error.sh.
-test('test_ffmpeg_libvmaf_stop_contract',
+# Issue #2708: the vmafx filter offers every
+# SEI-unregistered side-data entry to vmafx_context_attach_sidedata(), newest
+# first, and stops at the first one accepted. Device-free: reads the filter source.
+test('test_ffmpeg_vmafx_pelorus_scan_contract',
     import('python').find_installation(),
-    args : files('test_ffmpeg_libvmaf_stop_contract.py'),
+    args : files('test_ffmpeg_vmafx_pelorus_scan_contract.py'),
     suite : ['fast'],
     timeout : 30,
 )
 
-# Issue #2708 / FFmpeg patch 0017: the libvmaf filter offers every
-# SEI-unregistered side-data entry to vmaf_set_perceptual_sidedata(), newest
-# first, and stops at the first one accepted. Device-free: reads the series.
-test('test_ffmpeg_libvmaf_pelorus_scan_contract',
-    import('python').find_installation(),
-    args : files('test_ffmpeg_libvmaf_pelorus_scan_contract.py'),
-    suite : ['fast'],
-    timeout : 30,
-)
-
-# ADR-2093 / FFmpeg patch 0022: the libvmaf filters declare the AVFrame colour to
-# libvmaf. Device-free: reads the series; the FFmpeg run is
-# ffmpeg-patches/test/check-libvmaf-input-colorimetry.sh.
+# ADR-2093 / FFmpeg patch 0003: the vmafx filter declares the AVFrame colour to
+# VMAFx. Device-free: reads the series; the FFmpeg run is
+# ffmpeg-patches/test/check-vmafx-input-colorimetry.sh.
 test('test_ffmpeg_libvmaf_input_colorimetry_contract',
     import('python').find_installation(),
     args : files('test_ffmpeg_libvmaf_input_colorimetry_contract.py'),
@@ -4219,6 +4282,23 @@ test_odd_depths_float_psnr_ciede = executable('test_odd_depths_float_psnr_ciede'
     kwargs : test_link_kwargs,
 )
 test('test_odd_depths_float_psnr_ciede', test_odd_depths_float_psnr_ciede, suite : ['fast'])
+
+# Issue #2476: float GPU twins bit-depth scaler test for 8..16 bits.
+test_odd_depths_float_gpu_scaler = executable('test_odd_depths_float_gpu_scaler',
+    ['test.c', 'test_odd_depths_float_gpu_scaler.c'],
+    include_directories : [libvmaf_inc, test_inc, include_directories('../src/')],
+    c_args : vmaf_cflags_common,
+    link_with : vmaf_test_link,
+    dependencies : [math_lib, pthread_dependency, gpu_all_deps],
+    kwargs : test_link_kwargs,
+)
+test('test_odd_depths_float_gpu_scaler', test_odd_depths_float_gpu_scaler, suite : ['fast'])
+test('test_odd_depths_float_gpu_scaler_contract',
+    import('python').find_installation(),
+    args : files('test_odd_depths_float_gpu_scaler_contract.py'),
+    suite : ['fast'],
+    timeout : 30,
+)
 
 # ADR-1499 — feature/float_psnr_rows.h, the float_psnr twins' form of the
 # CPU's sum of its rows past 2^53 units, fed with host-made segment sums and
@@ -7922,6 +8002,27 @@ test('test_sycl_motion_five_frame_window', test_sycl_motion_five_frame_window,
     is_parallel : false,
     timeout : 120)
 
+test_sycl_subsample_motion_vif = executable('test_sycl_subsample_motion_vif',
+    ['test.c', 'test_sycl_subsample_motion_vif.c'],
+    include_directories : [libvmaf_inc, test_inc, include_directories('../src/')],
+    link_with : vmaf_test_link,
+    dependencies: [pthread_dependency, sycl_dependency, math_lib],
+    c_args: ['-DHAVE_SYCL=1'],
+    kwargs : test_link_kwargs,
+)
+test('test_sycl_subsample_motion_vif', test_sycl_subsample_motion_vif,
+    suite : ['fast', 'gpu', 'sycl'],
+    is_parallel : false,
+    timeout : 120)
+# Same binary under forced graph dispatch: every SYCL run must also record
+# the combined graph, so replay runs on frames where all extractors are
+# active (#3362 review).
+test('test_sycl_subsample_motion_vif_graph', test_sycl_subsample_motion_vif,
+    suite : ['fast', 'gpu', 'sycl'],
+    env : ['VMAF_SYCL_DISPATCH=MOTION:graph,PSNR:graph', 'VMAFX_TEST_EXPECT_SYCL_GRAPH=1'],
+    is_parallel : false,
+    timeout : 120)
+
 # ADR-1395: SYCL kernels use no scratch memory (private arrays in memory,
 # register spills) on Intel GPUs, where the Linux xe driver returns wrong
 # values from them. Builds every registered kernel for the default GPU and
@@ -7983,7 +8084,7 @@ if host_machine.system() == 'linux' and get_option('default_library') != 'shared
             '-Wl,--wrap=vmaf_dictionary_free',
             '-Wl,--wrap=vmaf_sycl_shared_frame_init',
             '-Wl,--wrap=vmaf_sycl_shared_chroma_init',
-            '-Wl,--wrap=vmaf_sycl_graph_register',
+            '-Wl,--wrap=vmaf_sycl_graph_register_flags',
             '-Wl,--wrap=vmaf_sycl_graph_unregister',
         ],
         kwargs : test_link_kwargs,
@@ -9996,6 +10097,7 @@ test(
         vmaf,
         meson.project_source_root() / '..' / 'python' / 'test' / 'resource' / 'yuv',
         meson.project_source_root() / '..' / 'model',
+        'zimg=' + is_zimg_enabled.to_string(),
     ],
     suite : ['fast'],
     timeout : 300,

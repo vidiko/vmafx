@@ -120,13 +120,9 @@ class ReuseComplianceTests(unittest.TestCase):
                 {"christosb", "Lusoris"},
             ),
             # FFmpeg derivatives follow the exact source units they patch.
-            "ffmpeg-patches/0001-libvmaf-add-tiny-model-option.patch": (
+            "ffmpeg-patches/0001-pass-autotune-cli-glue.patch": (
                 {"LGPL-2.1-or-later"},
                 {"the FFmpeg developers", "Lusoris"},
-            ),
-            "ffmpeg-patches/0006-libvmaf-add-libvmaf-vulkan-filter.patch": (
-                {"LGPL-2.1-or-later"},
-                {"the FFmpeg developers", "Lawrence Curtis", "Lusoris"},
             ),
             # A vendored Helm dependency keeps its upstream chart's licence (ADR-1699).
             "deploy/helm/vmafx/charts/prometheus-pushgateway-3.9.0.tgz": (

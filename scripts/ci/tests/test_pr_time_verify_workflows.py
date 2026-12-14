@@ -36,6 +36,8 @@ ROOT = Path(__file__).resolve().parents[3]
 WORKFLOWS = ROOT / ".github" / "workflows"
 GIT = shutil.which("git") or "/usr/bin/git"
 BASH = shutil.which("bash") or "/bin/bash"
+GIT_TIMEOUT_S = 60
+SCRIPT_TIMEOUT_S = 60
 SHA_PIN = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
 
 
@@ -56,8 +58,15 @@ def validate_script(name: str) -> str:
 
 
 def _git(env: dict[str, str], cwd: Path, *args: str) -> str:
+    """Run a git command in the specified working directory and return stripped stdout."""
     return subprocess.run(  # noqa: S603 -- fixed git argv, no shell
-        [GIT, *args], cwd=cwd, env=env, check=True, capture_output=True, text=True
+        [GIT, *args],
+        cwd=cwd,
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=GIT_TIMEOUT_S,
     ).stdout.strip()
 
 
@@ -87,6 +96,7 @@ def run_validate(
             "PATH": os.environ["PATH"],
             "HOME": tmp,
             "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_AUTHOR_NAME": "t",
             "GIT_AUTHOR_EMAIL": "t@example.invalid",
             "GIT_COMMITTER_NAME": "t",
@@ -103,7 +113,7 @@ def run_validate(
             "GITHUB_SHA": sha,
             "GITHUB_OUTPUT": str(out),
             "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
-            "GITHUB_REPOSITORY": "VMAFx/vmafx",
+            "GITHUB_REPOSITORY": "vidiko/vmafx",
             "RUNNER_TEMP": str(tmp_path),
             "DEFAULT_BRANCH": "master",
             "GH_TOKEN": "unused",
@@ -125,6 +135,7 @@ def run_validate(
             capture_output=True,
             text=True,
             check=False,
+            timeout=SCRIPT_TIMEOUT_S,
         )
         lines = out.read_text(encoding="utf-8").splitlines()
         return done.returncode, dict(ln.split("=", 1) for ln in lines if "=" in ln), done.stderr
@@ -428,11 +439,11 @@ class ReleaseDryRun(unittest.TestCase):
         arms = re.findall(r"case \"\$path\" in\n(.*?)\n\s+esac", code, re.S)
         tokens = set()
         for arm in arms:
-            tokens.update(re.findall(r"[A-Za-z0-9_.][A-Za-z0-9_./-]*\*?", arm.replace("\\", " ")))
+            tokens.update(re.findall(r"[A-Za-z0-9_.*][A-Za-z0-9_./*-]*", arm.replace("\\", " ")))
         tokens = {t for t in tokens if "/" in t or t.endswith("*") or "." in t}
         self.assertGreater(len(tokens), 25, len(tokens))
         for token in sorted(tokens):
-            if token.endswith("*"):
+            if "*" in token:
                 self.assertTrue(list(ROOT.glob(token)), f"{token} matches nothing")
             else:
                 self.assertTrue((ROOT / token).exists(), f"{token} does not exist")

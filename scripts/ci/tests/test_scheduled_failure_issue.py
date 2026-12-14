@@ -13,6 +13,7 @@ import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scheduled-failure-issue.sh"
+SCRIPT_TIMEOUT_S = 60
 
 STUB = """#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "$STUB_LOG"
@@ -44,6 +45,7 @@ class ScheduledFailureIssueTest(unittest.TestCase):
         *args: str,
         env_override: dict[str, str] | None = None,
     ) -> subprocess.CompletedProcess[str]:
+        """Run the scheduled failure issue script against the stubbed gh environment."""
         env = {
             **os.environ,
             "SCHEDULED_FAILURE_GH": str(self.stub),
@@ -55,7 +57,7 @@ class ScheduledFailureIssueTest(unittest.TestCase):
         if env_override:
             env.update(env_override)
         default_args = (
-            "VMAFx/vmafx",
+            "vidiko/vmafx",
             "12345",
             "Upstream watcher failed on schedule",
             "See docs/development/upstream-watchers.md.",
@@ -66,6 +68,7 @@ class ScheduledFailureIssueTest(unittest.TestCase):
             text=True,
             capture_output=True,
             check=False,
+            timeout=SCRIPT_TIMEOUT_S,
         )
 
     def calls(self) -> list[str]:
@@ -112,7 +115,7 @@ class ScheduledFailureIssueTest(unittest.TestCase):
         result = self.run_script(
             "job-a",
             "",
-            "VMAFx/vmafx",
+            "vidiko/vmafx",
             "999",
             custom_title,
             "Remediation hint",
@@ -123,13 +126,14 @@ class ScheduledFailureIssueTest(unittest.TestCase):
         self.assertIn(custom_title, creates[0])
 
     def test_rejects_malformed_arguments(self) -> None:
+        """Malformed positional arguments to the script cause it to exit with code 2."""
         test_cases = (
             ("VMAFx", "123", "Title", "Hint"),
-            ("VMAFx/vmafx", "12x", "Title", "Hint"),
-            ("VMAFx/vmafx", "123", "", "Hint"),
-            ("VMAFx/vmafx", "123", "Title", ""),
-            ("VMAFx/vmafx", "123"),
-            ("VMAFx/vmafx",),
+            ("vidiko/vmafx", "12x", "Title", "Hint"),
+            ("vidiko/vmafx", "123", "", "Hint"),
+            ("vidiko/vmafx", "123", "Title", ""),
+            ("vidiko/vmafx", "123"),
+            ("vidiko/vmafx",),
             (),
         )
         for args in test_cases:
@@ -140,10 +144,12 @@ class ScheduledFailureIssueTest(unittest.TestCase):
                     text=True,
                     capture_output=True,
                     check=False,
+                    timeout=SCRIPT_TIMEOUT_S,
                 )
                 self.assertEqual(result.returncode, 2)
 
     def test_env_fallback_to_tidy_drift_gh(self) -> None:
+        """The script uses TIDY_DRIFT_GH when SCHEDULED_FAILURE_GH is empty."""
         # When SCHEDULED_FAILURE_GH is unset, TIDY_DRIFT_GH should be used
         env = {
             **os.environ,
@@ -157,7 +163,7 @@ class ScheduledFailureIssueTest(unittest.TestCase):
             [  # noqa: S607
                 "bash",
                 str(SCRIPT),
-                "VMAFx/vmafx",
+                "vidiko/vmafx",
                 "123",
                 "Title",
                 "Hint",
@@ -166,11 +172,13 @@ class ScheduledFailureIssueTest(unittest.TestCase):
             text=True,
             capture_output=True,
             check=False,
+            timeout=SCRIPT_TIMEOUT_S,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(any(c.startswith("issue create") for c in self.calls()))
 
     def test_a_failed_api_read_fails_closed(self) -> None:
+        """A failure during GitHub API reading causes the script to fail closed."""
         failing = Path(self.tmp.name) / "gh-fail"
         failing.write_text("#!/usr/bin/env bash\nexit 4\n", encoding="utf-8")
         failing.chmod(failing.stat().st_mode | stat.S_IXUSR)
@@ -178,7 +186,7 @@ class ScheduledFailureIssueTest(unittest.TestCase):
             [  # noqa: S607
                 "bash",
                 str(SCRIPT),
-                "VMAFx/vmafx",
+                "vidiko/vmafx",
                 "1",
                 "Title",
                 "Hint",
@@ -187,6 +195,7 @@ class ScheduledFailureIssueTest(unittest.TestCase):
             text=True,
             capture_output=True,
             check=False,
+            timeout=SCRIPT_TIMEOUT_S,
         )
         self.assertEqual(result.returncode, 1)
         self.assertIn("cannot read the jobs", result.stderr)

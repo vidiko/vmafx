@@ -66,9 +66,9 @@
 #
 # They must precede the FIRST FROM: an ARG declared after one is scoped to the
 # stage it follows, so `FROM ${ROCM_BUILDER}` above would expand to nothing.
-ARG DEV_BASE="ubuntu:26.04@sha256:c098726dd9b9733f3e885f8de0ef375206a311b0a317eadc40d347b1115fb944"
+ARG DEV_BASE="ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db"
 ARG NATIVE_RELEASE_BUILDER_BASE="quay.io/pypa/manylinux_2_28_x86_64@sha256:7e41b1c7fd64dfc69703a1124b43c404382973ee06ec5d764b85c34d2221fded"
-ARG DEV_GO_BASE="golang:1.27-trixie@sha256:604106102d33b1084e37ca08adf98ac0813624ae8595bd0d7f3965ecebded09c"
+ARG DEV_GO_BASE="golang:1.27-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c"
 ARG ROCM_BUILDER="rocm/dev-ubuntu-26.04:10.1.0-full@sha256:4f5ed1bf6532a4b9920400401b0ad0f706af356dae61e40afefbfd6c8073f0ce"
 
 FROM ${ROCM_BUILDER} AS rocm-src
@@ -132,7 +132,7 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 LABEL org.opencontainers.image.title="vmaf-dev-mcp-build-deps"
 LABEL org.opencontainers.image.description="Base build tools for VMAF fork dev-MCP container"
-LABEL org.opencontainers.image.source="https://github.com/VMAFx/vmafx"
+LABEL org.opencontainers.image.source="https://github.com/vidiko/vmafx"
 # No org.opencontainers.image.licenses here: this stage holds distribution
 # packages and SDK tools only, no VMAFx file. libvmaf-build, the published
 # target, states the licences of the VMAFx files it copies (ADR-1699).
@@ -150,7 +150,7 @@ RUN printf '%s\n' \
     'vmafx_dev_container=1' \
     'image_title=vmaf-dev-mcp' \
     'containerfile=dev/Containerfile' \
-    'source=https://github.com/VMAFx/vmafx' \
+    'source=https://github.com/vidiko/vmafx' \
     > /etc/vmafx-dev-container \
     && chmod 0644 /etc/vmafx-dev-container
 
@@ -165,7 +165,7 @@ ARG RR_APT_VERSION=5.9.0-5
 # hadolint ignore=DL3008,DL3009
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
-    apt-get update && apt-get install -y --no-install-recommends \
+    apt-get --error-on=any -o Acquire::Retries=30 update && apt-get install -y --no-install-recommends \
     # Toolchains
     ccache \
     gcc-13 \
@@ -275,7 +275,7 @@ RUN update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-13 100 \
 # ClangBuildAnalyzer (Unlicense, ADR-3336) build-time analysis
 ARG CLANGBUILDANALYZER_VERSION=1.6.0
 ARG CLANGBUILDANALYZER_SHA256=868a8d34ecb9b65da4e5874342062a12c081ce4385c7ddd6ce7d557a0c5c292d
-RUN curl -fsSL \
+RUN curl --retry 3 --retry-all-errors -fsSL \
         "https://github.com/aras-p/ClangBuildAnalyzer/archive/refs/tags/v${CLANGBUILDANALYZER_VERSION}.tar.gz" \
         -o /tmp/cba.tar.gz \
     && echo "${CLANGBUILDANALYZER_SHA256}  /tmp/cba.tar.gz" | sha256sum -c - \
@@ -313,7 +313,7 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 LABEL org.opencontainers.image.title="vmafx-release-build"
 LABEL org.opencontainers.image.description="manylinux glibc 2.28 compiler for the VMAFx native Linux bundles"
-LABEL org.opencontainers.image.source="https://github.com/VMAFx/vmafx"
+LABEL org.opencontainers.image.source="https://github.com/vidiko/vmafx"
 # No org.opencontainers.image.licenses: this stage holds build tools
 # packages only; the source it compiles is mounted at run time (ADR-1699).
 
@@ -324,7 +324,7 @@ RUN printf '%s\n' \
     'vmafx_dev_container=1' \
     'image_title=vmaf-dev-mcp' \
     'containerfile=dev/Containerfile' \
-    'source=https://github.com/VMAFx/vmafx' \
+    'source=https://github.com/vidiko/vmafx' \
     > /etc/vmafx-dev-container \
     && chmod 0644 /etc/vmafx-dev-container
 
@@ -352,9 +352,17 @@ RUN for attempt in 1 2 3; do \
 
 # AlmaLinux 8's assembler predates the AVX-512 sources. Build the maintained
 # assembler from the upstream release tarball, verified before extraction.
-RUN curl --fail --location --show-error \
-        --output /tmp/nasm.tar.xz \
-        "https://www.nasm.us/pub/nasm/releasebuilds/${NATIVE_NASM_VERSION}/nasm-${NATIVE_NASM_VERSION}.tar.xz" \
+# AlmaLinux 8 curl 7.61 lacks --retry-all-errors (7.71); loop retries unreachable host/network.
+RUN for attempt in 1 2 3; do \
+        curl --retry 3 --retry-connrefused --fail --location --show-error \
+            --output /tmp/nasm.tar.xz \
+            "https://www.nasm.us/pub/nasm/releasebuilds/${NATIVE_NASM_VERSION}/nasm-${NATIVE_NASM_VERSION}.tar.xz" \
+        && break || { \
+            if [ "$attempt" -eq 3 ]; then exit 1; fi; \
+            echo "nasm download attempt $attempt failed; retrying..." >&2; \
+            sleep 5; \
+        }; \
+    done \
     && echo "${NATIVE_NASM_SHA256}  /tmp/nasm.tar.xz" | sha256sum --check --strict \
     && mkdir /tmp/nasm-src \
     && tar -xJf /tmp/nasm.tar.xz -C /tmp/nasm-src --strip-components=1 \
@@ -415,16 +423,17 @@ ENV LD_LIBRARY_PATH=${CUDA_HOME}/lib64
 # does not publish year-quarter-versioned meta-packages (e.g.,
 # `intel-basekit-2025.3` does not exist in the apt repo); the versioning is
 # tracked internally by the component packages the meta-package pulls in.
-RUN curl -fsSL https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB \
-        | gpg --dearmor \
-        | tee /usr/share/keyrings/intel-sw-products.gpg > /dev/null \
+RUN key="$(mktemp)" \
+    && curl --retry 3 --retry-all-errors -fsSL -o "$key" https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB \
+    && gpg --dearmor < "$key" | tee /usr/share/keyrings/intel-sw-products.gpg > /dev/null \
+    && rm -f "$key" \
     && printf 'deb [signed-by=/usr/share/keyrings/intel-sw-products.gpg] https://apt.repos.intel.com/oneapi all main\n' \
         > /etc/apt/sources.list.d/intel-oneapi.list
 
 # hadolint ignore=DL3008,DL3009
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
-    apt-get update && apt-get install -y --no-install-recommends \
+    apt-get --error-on=any -o Acquire::Retries=30 update && apt-get install -y --no-install-recommends \
     intel-basekit
 
 # ---------- Intel GPU compute-runtime (Arc / Xe dispatch via Level Zero) ----
@@ -461,48 +470,45 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 # in-container fallback-to-CPU regression.
 #
 # clinfo is installed in the same layer as the NEO .debs to avoid a
-# separate apt-get update/install round (saves one image layer). ADR-0790.
+# separate apt list refresh/install pass (saves one image layer). ADR-0790.
 # The matched set of Intel NEO runtime, gmmlib, IGC and ocloc packages is
 # derived dynamically from the release pinned as INTEL_NEO_VERSION in
 # build-config.env (ADR-1145); CI build hosts install that release's ocloc
 # through scripts/ci/install-intel-ocloc.sh, so both compile with one IGC.
+# The Level Zero loader .debs (libze1, libze-dev) come from the same lock (ADR-3555).
 # The IGC debs install into /usr/local/lib without an ldconfig trigger, hence
 # the explicit ldconfig before anything loads them.
 COPY build-config.env /opt/vmafx/build-config.env
-COPY dev/scripts/fetch-intel-neo.py /tmp/fetch-intel-neo.py
+COPY dev/scripts/fetch-intel-neo.py dev/scripts/intel-neo-lock.json /tmp/
 # hadolint ignore=DL3003,DL3008,DL3009
 RUN --mount=type=secret,id=github_token,env=GITHUB_TOKEN,required=false \
     --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     . /opt/vmafx/build-config.env \
-    && apt-get update && apt-get install -y --no-install-recommends clinfo \
+    && apt-get --error-on=any -o Acquire::Retries=30 update && apt-get install -y --no-install-recommends clinfo \
     && mkdir -p /tmp/neo && cd /tmp/neo \
     && token_args=() \
     && if [[ -n "${GITHUB_TOKEN:-}" ]]; then token_args=(--github-token "${GITHUB_TOKEN}"); fi \
-    && python3 /tmp/fetch-intel-neo.py --neo-ver "${INTEL_NEO_VERSION}" "${token_args[@]}" \
-    && apt-get update \
+    && python3 /tmp/fetch-intel-neo.py --neo-ver "${INTEL_NEO_VERSION}" --level-zero-ver "${LEVEL_ZERO_VERSION}" --level-zero-dev "${token_args[@]}" \
+    && apt-get --error-on=any -o Acquire::Retries=30 update \
     && apt-get install -y --no-install-recommends ./*.deb \
     && ldconfig \
-    && cd / && rm -rf /tmp/neo /tmp/fetch-intel-neo.py
+    && cd / && rm -rf /tmp/neo /tmp/fetch-intel-neo.py /tmp/intel-neo-lock.json
 
-# Verify NEO compute-runtime packages were actually installed, and that ocloc
-# is the pinned release (icpx looks for exactly `ocloc` on PATH).
+# Verify NEO compute-runtime and Level Zero loader packages were actually
+# installed, and that ocloc and libze1/libze-dev match the pinned releases
+# (icpx looks for exactly `ocloc` on PATH).
 RUN . /opt/vmafx/build-config.env \
-    && for pkg in intel-opencl-icd libze-intel-gpu1 intel-ocloc; do \
+    && for pkg in intel-opencl-icd libze-intel-gpu1 intel-ocloc libze1 libze-dev; do \
         dpkg -l "${pkg}" 2>/dev/null | grep -q "^ii" \
-            || (echo "FATAL: ${pkg} was not installed" && exit 1); \
+            || { echo "FATAL: ${pkg} was not installed"; exit 1; }; \
+    done \
+    && for pkg in libze1 libze-dev; do \
+        ver="$(dpkg-query -W -f='${Version}' "${pkg}" 2>/dev/null)" \
+        && [[ -n "${LEVEL_ZERO_VERSION}" && "${ver}" == "${LEVEL_ZERO_VERSION}"* ]] \
+            || { echo "FATAL: ${pkg} version '${ver}' does not start with ${LEVEL_ZERO_VERSION}"; exit 1; }; \
     done \
     && test "$(ocloc query OCL_DRIVER_VERSION | tail -n 1)" = "${INTEL_NEO_VERSION}"
-
-# Level Zero loader (libze_loader) for SYCL
-RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
-    --mount=type=cache,target=/var/lib/apt,sharing=locked \
-    . /opt/vmafx/build-config.env \
-    && curl -fsSL "https://github.com/oneapi-src/level-zero/releases/download/v${LEVEL_ZERO_VERSION}/libze1_${LEVEL_ZERO_VERSION}%2Bu24.04_amd64.deb" -o /tmp/libze1.deb \
-    && curl -fsSL "https://github.com/oneapi-src/level-zero/releases/download/v${LEVEL_ZERO_VERSION}/libze-dev_${LEVEL_ZERO_VERSION}%2Bu24.04_amd64.deb" -o /tmp/libze-dev.deb \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends /tmp/libze1.deb /tmp/libze-dev.deb \
-    && find /tmp -maxdepth 1 -name 'libze*.deb' -delete
 
 # ---------- Rust toolchain (ADR-3318) ---------------------------------------
 # The version is build-config.env's RUST_VERSION, the one rust-toolchain.toml,
@@ -516,7 +522,7 @@ ARG RUSTUP_INIT_SHA256=dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35
 ENV RUSTUP_HOME=/opt/rust/rustup \
     CARGO_HOME=/opt/rust/cargo
 RUN . /opt/vmafx/build-config.env \
-    && curl -fsSL "https://static.rust-lang.org/rustup/archive/${RUSTUP_INIT_VERSION}/x86_64-unknown-linux-gnu/rustup-init" -o /tmp/rustup-init \
+    && curl --retry 3 --retry-all-errors -fsSL "https://static.rust-lang.org/rustup/archive/${RUSTUP_INIT_VERSION}/x86_64-unknown-linux-gnu/rustup-init" -o /tmp/rustup-init \
     && echo "${RUSTUP_INIT_SHA256}  /tmp/rustup-init" | sha256sum -c - \
     && chmod +x /tmp/rustup-init \
     && /tmp/rustup-init -y --no-modify-path --profile minimal \
@@ -624,7 +630,7 @@ COPY --from=rocm-src /opt/rocm /opt/rocm
 # hadolint ignore=DL3008,DL3009
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
-    apt-get update && apt-get install -y --no-install-recommends \
+    apt-get --error-on=any -o Acquire::Retries=30 update && apt-get install -y --no-install-recommends \
     libxml2-16 \
     && ln -sf /usr/lib/x86_64-linux-gnu/libxml2.so.16.1.2 \
               /usr/lib/x86_64-linux-gnu/libxml2.so.2
@@ -730,26 +736,16 @@ COPY --chown=vmaf:vmaf dev/            /build/vmaf/dev/
 COPY --chown=vmaf:vmaf scripts/        /build/vmaf/scripts/
 RUN chown vmaf:vmaf /build /build/vmaf
 
-# Install ONNX Runtime C++ shared library (provides pkg-config .pc file so
-# meson can find it for -Denable_dnn=enabled). ONNX Runtime is not in Ubuntu
-# apt; we pull the official Linux x86_64 tarball from GitHub releases.
-# This CPU archive supplies the native C/C++ API, not CUDA or ROCm execution
-# providers. Provider-enabled ORT distributions need their matching runtime
-# dependencies (ADR-0113). The Python runtime floor is owned independently
-# by ai/pyproject.toml.
+# Install the pinned CPU ONNX Runtime C++ library and pkg-config metadata
+# using the shared NuGet installer (ADR-3561). Provider-enabled distributions
+# need matching runtime dependencies (ADR-0113). The Python runtime floor is
+# owned independently by ai/pyproject.toml.
 ARG ORT_VERSION=1.30.0
 ARG ORT_SHA256=a5ed5a3cac51fbb2e90da632ae43d19212faaa20e76484e62bcb7c23ddb3b3fd
-RUN curl -fsSL \
-        "https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VERSION}/onnxruntime-linux-x64-${ORT_VERSION}.tgz" \
-        -o /tmp/ort.tgz \
-    && echo "${ORT_SHA256}  /tmp/ort.tgz" | sha256sum --check --strict - \
-    && tar -xzf /tmp/ort.tgz -C /tmp \
-    && cp -r /tmp/onnxruntime-linux-x64-${ORT_VERSION}/include/* /usr/local/include/ \
-    && cp -r /tmp/onnxruntime-linux-x64-${ORT_VERSION}/lib/* /usr/local/lib/ \
-    && rm -rf /tmp/ort.tgz /tmp/onnxruntime-linux-x64-${ORT_VERSION} \
-    && ldconfig \
-    && printf "prefix=/usr/local\nexec_prefix=\${prefix}\nlibdir=\${exec_prefix}/lib\nincludedir=\${prefix}/include\n\nName: libonnxruntime\nDescription: ONNX Runtime C++ API\nVersion: %s\nLibs: -L\${libdir} -lonnxruntime\nCflags: -I\${includedir}\n" "${ORT_VERSION}" \
-        > /usr/local/lib/pkgconfig/libonnxruntime.pc
+RUN python3 /build/vmaf/scripts/ci/ort_nuget_install.py --package cpu \
+        --version "${ORT_VERSION}" --prefix /usr/local \
+        --pkgconfig-dir /usr/local/lib/pkgconfig \
+    && ldconfig
 
 USER vmaf
 
@@ -786,11 +782,11 @@ USER root
 # (`nv-codec-headers` from code.ffmpeg.org, `nv-codec-headers-<tag>` from
 # GitHub), so make targets the extracted directory rather than a fixed name.
 ARG NV_CODEC_HEADERS_REF=n13.1.15.0
-RUN { curl -fsSL --retry 1 --retry-delay 2 --connect-timeout 10 --max-time 60 \
+RUN { curl -fsSL --retry 1 --retry-all-errors --retry-delay 2 --connect-timeout 10 --max-time 60 \
            "https://code.ffmpeg.org/FFmpeg/nv-codec-headers/archive/${NV_CODEC_HEADERS_REF}.tar.gz" \
            -o /tmp/nv-codec-headers.tgz \
          || { echo "nv-codec-headers: code.ffmpeg.org unreachable, falling back to the GitHub mirror" >&2; \
-              curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 20 --max-time 120 \
+              curl -fsSL --retry 3 --retry-all-errors --retry-delay 2 --connect-timeout 20 --max-time 120 \
                 "https://github.com/FFmpeg/nv-codec-headers/archive/refs/tags/${NV_CODEC_HEADERS_REF}.tar.gz" \
                 -o /tmp/nv-codec-headers.tgz; }; } \
     && tar xzf /tmp/nv-codec-headers.tgz -C /tmp \
@@ -928,9 +924,8 @@ RUN for B in cpu cuda sycl hip; do \
 # ---------------------------------------------------------------------------
 # Builds the same FFmpeg version the fork's `ffmpeg-patches/series.txt` is
 # pinned against. Applies every patch in series order, then configures with
-# every libvmaf-* hook our patches add (sycl / cuda / hip / metal-
-# build-only on Linux). Result: `ffmpeg -filters` lists `libvmaf`,
-# `libvmaf_sycl`, `vmaf_pre`, `libvmaf_tune` so the dev
+# `--enable-libvmafx`. Result: `ffmpeg -filters` lists `vmafx`,
+# `vmafx_pre`, `vmafx_tune` so the dev
 # MCP probe can shell out to a real FFmpeg toolchain end-to-end.
 USER root
 
@@ -965,21 +960,21 @@ USER root
 #     probe therefore fails with `ERROR: SvtAv1Enc >= 0.9.0 not found
 #     using pkg-config` even when the library is present on disk.
 #
-#   * libaom-dev (Ubuntu 24.04 → 3.8.2) is too old for the patched FFmpeg build:
-#     `libavcodec/libaomenc.c` uses `aom_roi_map_t` fields (`enabled`,
-#     `skip`, `ref_frame`, `delta_qp_enabled`) added in libaom 3.10+,
-#     so the in-image FFmpeg build fails with
-#     `'aom_roi_map_t' has no member named 'enabled'` etc. against
-#     Ubuntu's older struct layout.
+#   * libaom-dev: patch 0043's ROI helper in `libavcodec/libaomenc.c`
+#     sets `aom_roi_map_t` fields (`enabled`, `skip`, `ref_frame`,
+#     `delta_qp_enabled`) that first shipped in libaom 3.13.0, so a
+#     build against an older libaom fails with
+#     `'aom_roi_map_t' has no member named 'enabled'` etc. libaom is
+#     not enabled at all for now; see the libaom note below.
 #
-# Both libraries are built from source in dedicated layers below
-# (analogous to libvvenc and AMF), which install pinned upstream
-# releases under `/usr/local/` with the correct headers + .pc files.
+# SVT-AV1 is built from source in a dedicated layer below (analogous
+# to libvvenc and AMF), which installs a pinned upstream release under
+# `/usr/local/` with the correct headers + .pc file.
 #
 # hadolint ignore=DL3008,DL3009
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
-    apt-get update && apt-get install -y --no-install-recommends \
+    apt-get --error-on=any -o Acquire::Retries=30 update && apt-get install -y --no-install-recommends \
     libx264-dev libx265-dev libvpx-dev libdav1d-dev \
     libfdk-aac-dev libmp3lame-dev libopus-dev libvorbis-dev \
     libass-dev libfreetype-dev libfontconfig-dev libfribidi-dev \
@@ -988,29 +983,23 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 # NOTE: libaom (Alliance for Open Media reference AV1 encoder) is
 # intentionally NOT built or enabled.
 #
-# The fork's `ffmpeg-patches/0007-libvmaf-tune-qpfile-unified.patch`
+# The shared fix series patch `0043-libavcodec-unified-qpfile-across-libx264-libsvtav1-l.patch`
 # adds a `qpfile_aom_apply_roi` helper to `libavcodec/libaomenc.c`
 # that references `aom_roi_map_t` fields (`enabled`, `skip`,
-# `ref_frame`, `delta_qp_enabled`) that DO NOT EXIST in any released
-# libaom version including v3.11.0 (verified 2026-05-18 against
-# upstream `aom/aomcx.h:1609` — the public struct only has
-# `roi_map`, `rows`, `cols`, `delta_q`, `delta_lf`,
-# `static_threshold`). The patch was likely written against a
-# libaom development branch whose ROI API never shipped. Enabling
-# `--enable-libaom` therefore hard-errors at FFmpeg compile time
-# regardless of the libaom version installed.
+# `ref_frame`, `delta_qp_enabled`). These fields require libaom >= 3.13.0
+# (first release with those fields; v3.12.1 and older lack them).
+# The dev container base (Ubuntu 26.04) ships 3.13.1 (has the fields);
+# libaom remains omitted until a separate build change adds `libaom-dev`
+# and `--enable-libaom` and a patch-stack build proves it.
+# The node builder base (Debian 13) ships 3.12.1 (lacks the fields);
+# enabling there needs libaom >= 3.13.0.
 #
 # Disposition: SVT-AV1 (built above) is the production AV1 lane
 # anyway (Intel / Netflix maintain it as the fast software encoder);
 # libaom-av1 is the slow reference rarely used in production
 # pipelines. Dropping it from the in-image FFmpeg costs `libaom-av1`
 # in the compare-sweep matrix but keeps the fork's patch stack
-# rebase-stable. Re-enabling libaom requires first fixing
-# `ffmpeg-patches/0007-libvmaf-tune-qpfile-unified.patch` to either
-# (a) target a libaom version that actually ships the assumed ROI
-# fields, or (b) make the ROI bridge libaom-version-gated (mirror
-# the SVT-AV1 `>= 1.6.0` log-and-continue pattern already in the
-# patch). Tracked as a follow-up; out of ADR-0541's scope.
+# rebase-stable.
 
 # ---- SVT-AV1 (Scalable Video Tech for AV1) source build ---------------------
 # Built from upstream because Ubuntu's `libsvtav1-dev` package omits
@@ -1140,12 +1129,13 @@ RUN git config user.email "vmaf-dev-mcp@localhost" && git config user.name "vmaf
 #   Software AV1:
 #     --enable-libsvtav1   SVT-AV1 (Intel/Netflix, the production
 #                          software AV1 encoder).
-#     `--enable-libaom` is intentionally NOT passed — the fork's
-#     ffmpeg-patches/0007 carries a libaom-ROI helper that references
-#     `aom_roi_map_t` fields not present in any released libaom (the
-#     patch was written against an unreleased dev branch). Enabling
-#     libaom hard-errors at compile time. See the comment block on
-#     the libaom skip above for the follow-up plan.
+#     `--enable-libaom` is intentionally NOT passed — shared fix series
+#     patch 0043 needs libaom >= 3.13.0 for its ROI fields (v3.12.1 and older
+#     lack them). The dev container base ships 3.13.1 (has the fields), but
+#     libaom is omitted until a separate build change adds libaom-dev and
+#     `--enable-libaom` and a patch-stack build proves it. The node builder base
+#     (Debian 13) ships 3.12.1 (lacks the fields). SVT-AV1 covers the AV1
+#     production lane. See the comment block on the libaom skip above.
 #
 #   Software VVC (H.266):
 #     --enable-libvvenc    Fraunhofer reference VVC encoder
@@ -1195,8 +1185,8 @@ RUN git config user.email "vmaf-dev-mcp@localhost" && git config user.name "vmaf
 #                          from `OBJS-$(CONFIG_AMF_CAPTURE_FILTER)`
 #                          in `libavfilter/Makefile`.
 #
-# vmaf integration patches (unchanged):
-#     --enable-libvmaf{,-cuda,-sycl,-hip} — fork patches.
+# vmafx integration patches:
+#     --enable-libvmafx — fork patches.
 # PKG_CONFIG_PATH must explicitly include /usr/lib/x86_64-linux-gnu/pkgconfig
 # (the Ubuntu/Debian multiarch path) so FFmpeg's `check_pkg_config` probes
 # pick up the distro-installed `.pc` files — `SvtAv1Enc.pc` (from
@@ -1228,16 +1218,13 @@ RUN --mount=type=cache,target=/home/vmaf/.cache/ccache,sharing=locked,uid=2000,g
         --fatal-warnings \
         --prefix=/usr/local \
         --enable-gpl --enable-version3 --enable-nonfree \
-        --enable-libvmaf \
-        --enable-libvmaf-cuda \
-        --enable-libvmaf-sycl \
-        --enable-libvmaf-hip \
+        --enable-libvmafx \
         --enable-libx264 --enable-libx265 \
         --enable-libvpx --enable-libdav1d \
         --enable-libsvtav1 --enable-libvvenc \
         --enable-libfdk-aac --enable-libmp3lame --enable-libopus --enable-libvorbis \
         --enable-libass --enable-libfreetype --enable-libfontconfig --enable-libfribidi \
-        --enable-vaapi --enable-vdpau \
+        --enable-vaapi --enable-vdpau --enable-libdrm \
         --enable-nvenc --enable-cuda-nvcc \
         --enable-libvpl \
         --enable-amf \
@@ -1437,7 +1424,7 @@ ARG VMAFX_SOURCE_REF=unknown
 RUN printf '%s\n' \
     "source_rev=${VMAFX_SOURCE_REV}" \
     "source_ref=${VMAFX_SOURCE_REF}" \
-    'source_repo=https://github.com/VMAFx/vmafx' \
+    'source_repo=https://github.com/vidiko/vmafx' \
     > /etc/vmafx-dev-source \
     && chmod 0644 /etc/vmafx-dev-source
 # The Python harness must be importable, and the Netflix golden suite must

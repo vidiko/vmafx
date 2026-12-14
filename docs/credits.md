@@ -9,8 +9,8 @@ to thank, what a vendored file's terms are, or where a model's weights came
 from, start here.
 
 The licence texts of the code that ships are in
-[`LICENSES/`](https://github.com/VMAFx/vmafx/tree/master/LICENSES); the terms
-per file are in [`REUSE.toml`](https://github.com/VMAFx/vmafx/blob/master/REUSE.toml)
+[`LICENSES/`](https://github.com/vidiko/vmafx/tree/master/LICENSES); the terms
+per file are in [`REUSE.toml`](https://github.com/vidiko/vmafx/blob/master/REUSE.toml)
 and explained in [Licensing](licensing.md). VMAFx itself is a fork of
 [Netflix VMAF](https://github.com/Netflix/vmaf); the history is in
 [the references](reference/references.md).
@@ -18,7 +18,7 @@ and explained in [Licensing](licensing.md). VMAFx itself is a fork of
 ## At a glance
 
 <!-- credits:table summary -->
-229 entries. By kind: upstream 2, code 23, library 68, tool 45, action 33, image 7, font 2, model 7, dataset 11, paper 15, standard 8, text 8. By relation: shipped 45, vendored 21, adapted 23, inspired 13, used-by-CI 72, integrated 55.
+231 entries. By kind: upstream 2, code 25, library 68, tool 45, action 33, image 7, font 2, model 7, dataset 11, paper 15, standard 8, text 8. By relation: shipped 45, vendored 21, adapted 23, inspired 13, used-by-CI 74, integrated 55.
 
 30 entries have a licence this page could not verify upstream: [Bampis, Gupta, Soundararajan and Bovik, SpEED-QA (IEEE SPL 2017)](https://doi.org/10.1109/lsp.2017.2726542), [Contributor Covenant 2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct/), [Debian base image](https://hub.docker.com/_/debian), [Developer Certificate of Origin 1.1](https://developercertificate.org/), [Documenting Architecture Decisions (Michael Nygard)](https://www.cognitect.com/blog/2011/11/15/documenting-architecture-decisions), [Doxygen](https://github.com/doxygen/doxygen), [Go base image](https://hub.docker.com/_/golang), [Hadolint](https://github.com/hadolint/hadolint), [Intel oneAPI Base Toolkit](https://www.intel.com/content/www/us/en/developer/tools/oneapi/base-toolkit.html), [Intel oneAPI Base Toolkit image](https://hub.docker.com/r/intel/oneapi-basekit), [ITU-R BT.2022, general viewing conditions for subjective assessment](https://www.itu.int/rec/R-REC-BT.2022), [ITU-R BT.2100, image parameter values for HDR television](https://www.itu.int/rec/R-REC-BT.2100), [ITU-R BT.2124-0 (2019), potential visibility of colour differences in television](https://www.itu.int/rec/R-REC-BT.2124), [Li, Zhang, Ma and Ngan, Image quality assessment by separately evaluating detail losses and additive impairments (IEEE TMM 2011)](https://doi.org/10.1109/tmm.2011.2152382), [Mantiuk and Azimi, PU21 (QoMEX and PCS 2021)](https://ieeexplore.ieee.org/document/9477471/), [MATLAB reference implementations (iCID, SpEED, STMAD, matlabPyrTools, colorspace)](https://github.com/Netflix/vmaf), [matplotlib (Python)](https://github.com/matplotlib/matplotlib), [Mittal, Moorthy and Bovik, No-reference image quality assessment in the spatial domain (IEEE TIP 2012)](https://doi.org/10.1109/tip.2012.2214050), [Mittal, Soundararajan and Bovik, Making a completely blind image quality analyzer (IEEE SPL 2013)](https://doi.org/10.1109/lsp.2012.2227726), [NASA/JPL Power of 10 and the JPL C coding standard](https://spinroot.com/gerard/pdf/P10.pdf), [Python base image](https://hub.docker.com/_/python), [QEMU](https://github.com/qemu/qemu), [ROCm development image](https://hub.docker.com/r/rocm/dev-ubuntu-26.04), [SEI CERT C Coding Standard](https://wiki.sei.cmu.edu/confluence/display/c), [Sheikh and Bovik, Image information and visual quality (IEEE TIP 2006)](https://doi.org/10.1109/tip.2005.859378), [SMPTE ST 2084:2014, Perceptual Quantizer EOTF](https://doi.org/10.5594/SMPTE.ST2084.2014), [Swatinem/rust-cache](https://github.com/Swatinem/rust-cache), [Toward a better quality metric for the video community (Netflix, 2020)](https://netflixtechblog.com/toward-a-better-quality-metric-for-the-video-community-7ed94e752a30), [Toward a practical perceptual video quality metric (Netflix, 2016)](https://netflixtechblog.com/toward-a-practical-perceptual-video-quality-metric-653f208b9652), [Ubuntu base image](https://hub.docker.com/_/ubuntu).
 <!-- credits:end -->
@@ -55,22 +55,24 @@ header keep the upstream terms (ADR-1250); the paths column lists them.
 | [cJSON](https://github.com/DaveGamble/cJSON) | vendored | `MIT` | `core/src/mcp/3rdparty/cJSON/` | Vendored for the embedded MCP server. |
 | [Daala video input code](https://github.com/xiph/daala) | vendored | `BSD-2-Clause` | `core/tools/vidinput.c`, `core/tools/vidinput.h`, `core/tools/y4m_input.c` | Y4M and video readers of the CLI. |
 | [dav1d CPU detection and atomics shim](https://code.videolan.org/videolan/dav1d) | vendored | `BSD-2-Clause` | `core/src/compat/gcc/stdatomic.h`, `core/src/x86/cpu.c`, `core/src/x86/cpuid.asm`, `tools/rc1-tester/image/published-rc/scans/v1.0.0-rc.1/cpu.json`, and 7 more | VideoLAN and dav1d authors, Two Orioles, LLC. |
-| [Dmitry Popovich's SYCL build and container work](https://github.com/VMAFx/vmafx/pull/2216) | adapted | `EUPL-1.2` | `Containerfile.vmafx`, `docs/adr/3357-hybrid-gcc-cpu-icpx-sycl.md`, `docs/adr/3358-vmafx-sycl-ffmpeg-container.md` | Dmitry Popovich (@Tualua) designed the hybrid GCC and icpx build and the SYCL plus FFmpeg image in PR 2216; the project reworked them into PR 2883 and PR 2891. |
-| [FFmpeg](https://github.com/FFmpeg/FFmpeg) | integrated | `LGPL-2.1-or-later AND GPL-2.0-or-later` | `ffmpeg-patches/` | The patch series adds libvmaf filters. The shared fix series applied before it (VMAFx/ffmpeg-patches, fetched at build time) also touches GPL units. Upstream states most files LGPL v2.1 or later and some GPL. |
+| [Dmitry Popovich's SYCL build and container work](https://github.com/vidiko/vmafx/pull/2216) | adapted | `EUPL-1.2` | `Containerfile.vmafx`, `docs/adr/3357-hybrid-gcc-cpu-icpx-sycl.md`, `docs/adr/3358-vmafx-sycl-ffmpeg-container.md` | Dmitry Popovich (@Tualua) designed the hybrid GCC and icpx build and the SYCL plus FFmpeg image in PR 2216; the project reworked them into PR 2883 and PR 2891. |
+| [FFmpeg](https://github.com/FFmpeg/FFmpeg) | integrated | `LGPL-2.1-or-later AND GPL-2.0-or-later` | `ffmpeg-patches/**` | The patch series adds libvmaf filters. The shared fix series applied before it (vidiko/ffmpeg-patches, fetched at build time) also touches GPL units. Upstream states most files LGPL v2.1 or later and some GPL. |
 | [HACL*](https://github.com/hacl-star/hacl-star) | shipped | `MIT` | `tools/rc1-tester/image/licenses/hacl-star.txt` | Linked into the interpreter of the tester artifacts; the licence text is reproduced for their notices (ADR-1503). |
 | [interfig (from hindsight)](https://github.com/vectorize-io/hindsight) | vendored | `MIT` | `tools/figures/third_party/interfig/` | Figure engine vendored for interactive figures (ADR-0015). |
 | [IQA by Tom Distler](https://tdistler.com/) | vendored | `BSD-3-Clause` | `core/src/feature/arm64/convolve_neon.c`, `core/src/feature/arm64/convolve_neon.h`, `core/src/feature/arm64/ms_ssim_decimate_neon.c`, `core/src/feature/arm64/ms_ssim_decimate_neon.h`, and 62 more | Image-quality library behind the SSIM and MS-SSIM extractors; SIMD and GPU twins keep its header. |
 | [Kubernetes OpenAPI v3 specification](https://github.com/kubernetes/kubernetes) | vendored | `Apache-2.0` | `deploy/helm/vmafx/values.schema.json`, `deploy/helm/vmafx/THIRD-PARTY-NOTICES.txt`, `api/kubernetes/openapi-subset.json`, `scripts/codegen/k8s_openapi.py`, and 1 more | Type schemas of the Helm chart's values schema, from the release build-config.env pins (K8S_SCHEMA_VERSION); attributed in the chart's THIRD-PARTY-NOTICES.txt (ADR-2350 D13, ADR-2673). |
-| [libjxl SSIMULACRA 2 reference](https://github.com/libjxl/libjxl) | adapted | `BSD-3-Clause` | `core/src/feature/arm64/ssimulacra2_arm64_common.h`, `core/src/feature/arm64/ssimulacra2_host_neon.c`, `core/src/feature/arm64/ssimulacra2_host_neon.h`, `core/src/feature/arm64/ssimulacra2_neon.c`, and 29 more | The JPEG XL Project Authors tools/ssimulacra2.cc is the reference the SSIMULACRA 2 port follows. |
+| [libjxl SSIMULACRA 2 reference](https://github.com/libjxl/libjxl) | adapted | `BSD-3-Clause` | `core/src/feature/arm64/ssimulacra2_arm64_common.h`, `core/src/feature/arm64/ssimulacra2_host_neon.c`, `core/src/feature/arm64/ssimulacra2_host_neon.h`, `core/src/feature/arm64/ssimulacra2_neon.c`, and 31 more | The JPEG XL Project Authors tools/ssimulacra2.cc is the reference the SSIMULACRA 2 port follows. |
 | [libsvm](https://github.com/cjlin1/libsvm) | vendored | `BSD-3-Clause` | `core/src/svm.cpp`, `core/src/svm.h` | Chih-Chung Chang and Chih-Jen Lin; SVM model evaluation for VMAF models. |
 | [LIME local explainer](https://github.com/marcotcr/lime) | vendored | `BSD-2-Clause` | `compat/python-vmaf/core/local_explainer.py` | Marco Tulio Correia Ribeiro, 2016. |
+| [luoye-cpu's MinGW thread-model probe test](https://github.com/vidiko/vmafx/pull/3317) | used-by-CI | `EUPL-1.2` | `scripts/ci/tests/test-toolchain-probe-mingw.sh` | luoye-cpu wrote the planted-stub test for the toolchain probe's MinGW thread-model and runtime-DLL entry, in PR 3317. |
+| [luoye-cpu's near-duplicate spot-check tests](https://github.com/vidiko/vmafx/pull/3444) | used-by-CI | `EUPL-1.2` | `tools/vmaf-tune/tests/test_near_dup_verify.py` | luoye-cpu wrote the unit tests for the two-leg near-duplicate spot check and its fail-closed cases, in PR 3444. |
 | [MATLAB reference implementations (iCID, SpEED, STMAD, matlabPyrTools, colorspace)](https://github.com/Netflix/vmaf) | vendored | `unknown` | `compat/python-vmaf/matlab/` | Inherited from Netflix/vmaf; most files state no licence. iCID is supplementary material of Preiss, Fernandes and Urban (IEEE TIP 2014); the colorspace code is by Pascal Getreuer. |
 | [mkdirp.c by Stephen Mathieson](https://github.com/stephenmathieson/mkdirp.c) | adapted | `MIT` | `core/src/feature/mkdirp.cpp`, `core/src/feature/mkdirp.h` | C++ conversion of the original C implementation. |
-| [Netflix VMAF](https://github.com/Netflix/vmaf) | vendored | `BSD-2-Clause-Patent AND BSD-3-Clause-Clear` (the inherited Python harness files are tagged BSD-3-Clause-Clear) | `NOTICE`, `core/`, `compat/python-vmaf/`, `python/`, and 2 more | The project VMAFx is forked from. Inherited files keep Netflix terms (ADR-1250). |
+| [Netflix VMAF](https://github.com/Netflix/vmaf) | vendored | `BSD-2-Clause-Patent AND BSD-3-Clause-Clear` (the inherited Python harness files are tagged BSD-3-Clause-Clear) | `NOTICE`, `core/`, `compat/python-vmaf/`, `python/`, and 7 more | The project VMAFx is forked from. Inherited files keep Netflix terms (ADR-1250). |
 | [nv-codec-headers](https://git.ffmpeg.org/gitweb/ffmpeg/nv-codec-headers.git) | shipped | `MIT` | `tools/rc1-tester/image/licenses/nv-codec-headers.txt` | Notice reproduced for the CUDA images published before ADR-1513 (ADR-1578). |
 | [NVIDIA's CUDA backend in Netflix VMAF](https://github.com/Netflix/vmaf) | vendored | `BSD-2-Clause-Patent` | `core/src/cuda/common.c`, `core/src/cuda/common.h`, `core/src/cuda/cuda_helper.cuh`, `core/src/cuda/picture_cuda.c`, and 32 more | Files that carry NVIDIA Corporation copyright, from the CUDA backend NVIDIA contributed to Netflix/vmaf. |
 | [pdjson](https://github.com/skeeto/pdjson) | vendored | `Unlicense` | `core/src/pdjson.c`, `core/src/pdjson.h` | Streaming JSON parser for model files. |
-| [pelorus](https://github.com/VMAFx/pelorus) | vendored | `EUPL-1.2` | `core/include/libvmaf/pelorus/`, `core/src/interop/`, `core/test/test_pelorus_interop.c` | Interop ABI headers, parser and conformance fixture vendored from the VMAFx/pelorus repository. |
+| [pelorus](https://github.com/vidiko/pelorus) | vendored | `EUPL-1.2` | `core/include/libvmaf/pelorus/`, `core/src/interop/`, `core/test/test_pelorus_interop.c` | Interop ABI headers, parser and conformance fixture vendored from the vidiko/pelorus repository. |
 | [PU21 reference implementation (gfxdisp/pu21)](https://github.com/gfxdisp/pu21) | adapted | `BSD-3-Clause` | `docs/metrics/pu21.md` | Encoder coefficients, formula and range for the pu21 extractor. |
 | [scanf.py by Danny Yoo](https://github.com/Netflix/vmaf) | vendored | `BSD-2-Clause` | `compat/python-vmaf/tools/scanf.py` | Copied into Netflix/vmaf; the file header names the author and carries the SPDX tag. |
 | [STRRED MATLAB code (LIVE, University of Texas at Austin)](https://live.ece.utexas.edu/research/quality/) | vendored | `proprietary` (header: educational and research use without fee; not to be used as the basis of a commercial product without permission) | `compat/python-vmaf/matlab/strred/strred/` | Inherited from Netflix/vmaf. |
@@ -103,7 +105,7 @@ full notices ([Licensing](licensing.md)).
 | [dill (Python)](https://github.com/uqfoundation/dill) | integrated | `BSD-3-Clause` | `python/pyproject.toml` |  |
 | [fx (Go)](https://github.com/uber-go/fx) | shipped | `MIT` | `go.mod` | Go module go.uber.org/fx. |
 | [ginkgo (Go)](https://github.com/onsi/ginkgo) | shipped | `MIT` | `go.mod` | Go module github.com/onsi/ginkgo. |
-| [golusoris](https://github.com/golusoris/golusoris) | shipped | `EUPL-1.2` | `go.mod` | Go framework of the services. |
+| [golusoris](https://github.com/plurano/golusoris) | shipped | `EUPL-1.2` | `go.mod` | Go framework of the services. |
 | [gomega (Go)](https://github.com/onsi/gomega) | shipped | `MIT` | `go.mod` | Go module github.com/onsi/gomega. |
 | [goptuna (Go)](https://github.com/c-bata/goptuna) | shipped | `MIT` | `go.mod` | Go module github.com/c-bata/goptuna. |
 | [grafana-foundation-sdk (Go)](https://github.com/grafana/grafana-foundation-sdk) | shipped | `Apache-2.0` | `go.mod` | Go module github.com/grafana/grafana-foundation-sdk. |
@@ -307,7 +309,7 @@ the repository page that cites it.
 | [ONNX Runtime (C library)](https://github.com/microsoft/onnxruntime) | integrated | `MIT` | `docker/Dockerfile.production`, `docs/ai/inference.md` | Inference engine of the tiny-AI surface. |
 | [ossf/scorecard-action](https://github.com/ossf/scorecard-action) | used-by-CI | `Apache-2.0` | `.github/workflows/scorecard.yml`, `.github/workflows/security-scans.yml` |  |
 | [OSV-Scanner](https://github.com/google/osv-scanner) | used-by-CI | `Apache-2.0` | `.github/ci-impact.json`, `scripts/ci/tests/test_ci_impact.py` |  |
-| [praetor](https://github.com/cordanaLLM/praetor) | used-by-CI | `EUPL-1.2` | `.standards.yaml`, `.github/workflows/standards-gate.yml` | Standards engine, hooks and skills; installed by praetorctl adopt. |
+| [praetor](https://github.com/tekmora/praetor) | used-by-CI | `EUPL-1.2` | `.standards.yaml`, `.github/workflows/standards-gate.yml` | Standards engine, hooks and skills; installed by praetorctl adopt. |
 | [pre-commit](https://github.com/pre-commit/pre-commit) | used-by-CI | `MIT` | `.github/AGENTS.d/pelorus-mirror.md`, `.github/AGENTS.md`, `.github/ci-impact.json`, `.github/copilot-instructions.md`, and 4 more |  |
 | [pypa/gh-action-pypi-publish](https://github.com/pypa/gh-action-pypi-publish) | used-by-CI | `BSD-3-Clause` | `.github/workflows/supply-chain.yml` |  |
 | [pytest](https://github.com/pytest-dev/pytest) | used-by-CI | `MIT` | `.github/test-suites.json`, `.github/workflows/build.yml`, `.github/workflows/mini-retrain.yml`, `.github/workflows/tests-and-quality-gates.yml`, and 4 more |  |
@@ -348,14 +350,17 @@ the repository page that cites it.
 You added, copied or learned from something that is not VMAFx's own work. To
 credit it:
 
-1. Open [`docs/credits.yaml`](https://github.com/VMAFx/vmafx/blob/master/docs/credits.yaml)
+1. Open [`docs/credits.yaml`](https://github.com/vidiko/vmafx/blob/master/docs/credits.yaml)
    and add one entry. The fields are `id` (lower-case kebab), `name`, `url` (the
    upstream, `https`), `kind` (`upstream`, `code`, `library`, `tool`, `action`,
    `image`, `font`, `model`, `dataset`, `paper`, `standard` or `text`),
    `relation` (the table above), `license`, and optionally `license_note`,
    `paths` (repository paths or globs that use it), `evidence` (repository files
    that state the facts you wrote, required in spirit for models, datasets and
-   papers) and `note`.
+   papers) and `note`. A directory in `paths` covers every file below it,
+   except in an entry of kind `upstream`: there a file the gate flags is covered
+   only by its exact path or a glob, so the entry for the inherited tree cannot
+   hide a third-party file inside it.
 2. Copy the licence from the upstream. If it names none, write `none`; if you
    cannot tell, write `unknown`. Never guess.
 3. Run `make docs-fragments-write` to render the tables, then
@@ -366,14 +371,25 @@ credit it:
 
 - the tables differ from the list (page drift);
 - a vendored or inherited third-party path has no entry: any non-project
-  licence in `REUSE.toml`, any `third_party`, `3rdparty` or `vendor` directory,
-  notice and licence files, font files, and source files whose copyright header
+  licence in `REUSE.toml` (under `precedence = "closest"` the file's own SPDX
+  header decides, as `reuse` resolves it, and every `SPDX-License-Identifier`
+  line in that header counts), any file in a `third_party`,
+  `3rdparty` or `vendor` directory that no `REUSE.toml` `override` annotation
+  gives the project's licence, notice and licence files, font files, and source files whose copyright header
   names someone other than the project and its contributors;
 - a `LICENSES/*.txt` text is used by no entry and no project code;
 - a skill or agent file says it was derived from an upstream (`derived_from`, or
   "Adapted from [name](url)") and no entry has that URL, which is how files that
   `praetorctl adopt` installs are held to their credit;
 - an entry names a path or an evidence file that is not in the checkout.
+
+The check reads `REUSE.toml` as `reuse` 6.2.0 does. Only the last annotation
+whose path matches a file decides it, an annotation without
+`SPDX-License-Identifier` never gives the project's licence, and an annotation
+path matches a whole file path or its `*` and `**` glob, never a directory
+prefix; a `**` run also matches zero directories (`dir/**/x.c` covers
+`dir/x.c`). A backslash in an annotation path stops the check with an error.
+Write `dir/**` to annotate every file in a tree.
 
 Each check has a planted-defect test in
 `scripts/docs/tests/test_credits.py` that the gate must fail on. The decision is

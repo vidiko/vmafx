@@ -58,6 +58,7 @@
     ".clang-format",
     ".clang-tidy",
     ".codacy.yml",
+    ".coderabbit.yaml",
     ".codespellrc",
     ".cppcheck-suppressions.txt",
     ".dockerignore",
@@ -108,6 +109,7 @@
     "SECURITY.md",
     "SPONSORS.md",
     "SUPPORT.md",
+    "bandit.yml",
     "buf.gen.yaml",
     "buf.yaml",
     "clippy.toml",
@@ -213,7 +215,8 @@
         ".clang-format",
         ".iwyu.imp",
         ".release-please-manifest.json",
-        "release-please-config.json"
+        "release-please-config.json",
+        ".github/actions/netflix-fixtures/action.yml"
       ]
     },
     "python": {
@@ -236,7 +239,8 @@
         "pyproject.toml",
         "noxfile.py",
         "requirements/*",
-        "requirements/**"
+        "requirements/**",
+        ".github/actions/netflix-fixtures/action.yml"
       ]
     },
     "ai": {
@@ -293,13 +297,18 @@
         "core/src/feature/feature_extractor.cpp",
         "core/src/feature/tad_rust.c",
         "core/src/feature/integer_psnr.c",
-        "core/src/feature/psnr_score.h"
+        "core/src/feature/psnr_score.h",
+        "core/src/compat/libvmaf/*",
+        "core/src/compat/libvmaf/**",
+        ".github/actions/netflix-fixtures/action.yml"
       ]
     },
     "docs": {
       "patterns": [
         "docs/*",
         "docs/**",
+        "core/include/vmafx/*.h",
+        "scripts/ci/check_api_doc_coverage.py",
         "mkdocs.yml",
         "*.md",
         "**/*.md",
@@ -309,6 +318,7 @@
         "LICENSES/**",
         ".markdownlint.json",
         ".codacy.yml",
+        "bandit.yml",
         ".codespellrc"
       ]
     },
@@ -414,6 +424,7 @@
         "scripts/ci/install-rocm-from-image.sh",
         "build-config.env",
         "dev/scripts/fetch-intel-neo.py",
+        "dev/scripts/intel-neo-lock.json",
         "python/requirements-test-lock.txt",
         "REUSE.toml",
         "NOTICE",
@@ -454,6 +465,11 @@
         "tools/rc1-tester/image/sycl-rows.json",
         "tools/rc1-tester/image/prepare_build.py",
         "build-config.env",
+        "scripts/ci/load-build-config.sh",
+        "scripts/ci/ocloc_aot_targets.py",
+        "core/meson_options.txt",
+        "scripts/lib/safe_subprocess.py",
+        "core/src/sycl/check_aot_image.py",
         "core/src/sycl/scratch_ratchet.txt"
       ]
     },
@@ -467,7 +483,13 @@
         "core/*.h.in",
         "core/*meson.build",
         "core/meson_options.txt",
+        "core/src/sycl/check_aot_image.py",
         ".github/workflows/libvmaf-build-matrix.yml",
+        "build-config.env",
+        "scripts/ci/load-build-config.sh",
+        "scripts/ci/ocloc_aot_targets.py",
+        "scripts/lib/safe_subprocess.py",
+        "scripts/lib/test_safe_subprocess.py",
         "scripts/ci/werror-args.sh",
         "scripts/ci/check_msvc_library_names.py",
         "scripts/ci/run_meson_test.py",
@@ -493,7 +515,12 @@
         "requirements/locks/build.txt",
         "requirements/locks/pytest-timeout.txt",
         "requirements/locks/tox.txt",
-        "scripts/ci/prune-corrupt-fixtures.sh"
+        "scripts/__init__.py",
+        "scripts/ci/prune-corrupt-fixtures.sh",
+        "scripts/lib/__init__.py",
+        "scripts/lib/http_stand_in.py",
+        "scripts/lib/safe_subprocess.py",
+        "scripts/lib/vmaftest.py"
       ]
     },
     "tiny_ai": {
@@ -703,6 +730,7 @@
         "scripts/ci/vmafx_window_pooling.py",
         "scripts/ci/werror-args.sh",
         "scripts/test/fetch-test-yuvs.sh",
+        ".github/actions/netflix-fixtures/action.yml",
         "compat/python-vmaf/tools/retrying_download.py",
         "requirements/locks/build.txt",
         "build-config.env",
@@ -717,7 +745,25 @@
         "build-config.env",
         "scripts/ci/upstream-*.sh",
         "scripts/ci/upstream_consumer_scores.py",
-        ".github/workflows/ffmpeg-integration.yml"
+        ".github/workflows/ffmpeg-integration.yml",
+        ".github/actions/netflix-fixtures/action.yml"
+      ]
+    },
+    "ubuntu_dev_images": {
+      "own_paths_only": true,
+      "patterns": [
+        "docker/dev/ubuntu-26.04.Dockerfile",
+        "docker/dev/ubuntu-26.04-cuda.Dockerfile",
+        "docker/dev/ubuntu-26.04-sycl.Dockerfile",
+        "scripts/setup/ubuntu.sh",
+        "requirements/locks/build.txt",
+        "requirements/locks/dev-linters.txt",
+        "build-config.env",
+        ".dockerignore",
+        ".github/workflows/dev-container-build.yml",
+        "scripts/ci/install-cuda-toolkit.sh",
+        "scripts/ci/docker-hub-mirror.sh",
+        "scripts/ci/free-runner-disk.sh"
       ]
     }
   }

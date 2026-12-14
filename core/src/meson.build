@@ -70,9 +70,14 @@ _strict_fp_compiler_id = cc.get_id()
 vmaf_fp_model_args = []
 vmaf_strict_fp_args = ['-ffp-contract=off']
 vmaf_cuda_host_strict_fp_args = ['-Xcompiler=-ffp-contract=off']
-if host_machine.system() == 'windows'
+if build_machine.system() == 'windows'
     # nvcc's Windows host compiler is cl.exe even when another driver builds
     # libvmaf, so forward the native MSVC spelling rather than a Unix option.
+    # The frontend is picked by the BUILD machine (cf. the -ccbin selection
+    # below): on a Linux build machine cross-compiling for Windows the host
+    # frontend is the gcc family, and a `/fp:precise` -Xcompiler argument
+    # reaches gcc as an input file ("cannot specify '-o' with '-c' ... with
+    # multiple files"), so the Unix spelling must survive.
     vmaf_cuda_host_strict_fp_args = ['-Xcompiler=/fp:precise']
 endif
 if _strict_fp_compiler_id == 'intel-llvm'
@@ -1861,7 +1866,15 @@ if is_cuda_enabled
     # Absolute paths derived from meson.current_{source,build}_dir(), matching
     # what the SYCL block below already does.
     cuda_extra_includes = []
-    if host_machine.system() == 'windows'
+    if build_machine.system() == 'windows'
+        # Same build-machine rule as the -ccbin selection and the strict-fp
+        # spelling above: the shim is only needed when nvcc's host frontend is
+        # cl.exe, which has no <pthread.h>. On a Linux build machine the
+        # frontend is the gcc family; <pthread.h> then resolves to the real
+        # system header during device preprocessing, and cudafe strips the
+        # host declarations it guards, so the shim must stay off the -I path
+        # (its `#ifndef _WIN32` guard would fire: the build-host compiler does
+        # not define the target's _WIN32).
         cuda_extra_includes += ['-I', meson.current_source_dir() / 'compat' / 'win32']
     endif
     cuda_inc_flags = [
@@ -3077,7 +3090,7 @@ libvmafx_sources = [
     # ADR-1113: vendored Pelorus <-> vmafx interop ABI (pack/parse, deband +
     # denoise param contracts, x265 CSV QP-report reader, version/result-string
     # accessors). CPU-only, dependency-free, NO Vulkan. Verbatim mirror of
-    # VMAFx/pelorus@e2e4040311a443210927549c3a336f909c6473f3 (v0.3.0, ABI 1.3).
+    # vidiko/pelorus@e2e4040311a443210927549c3a336f909c6473f3 (v0.3.0, ABI 1.3).
     # DO NOT EDIT; re-sync via
     # scripts/sync-pelorus-interop.sh. See docs/api/pelorus-interop.md.
     src_dir + 'interop/pelorus_interop.c',
@@ -3250,6 +3263,20 @@ vmaf_msvc_static_names = cc.get_argument_syntax() == 'msvc' \
 vmaf_static_name_kwargs = vmaf_msvc_static_names ? \
     {'name_prefix' : '', 'name_suffix' : 'lib'} : {}
 
+libvmafx_deps = [
+  thread_lib,
+  math_lib,
+  dl_dependency,
+  stdatomic_dependency,
+  pthread_dependency,
+  cuda_dependency,
+  sycl_dependency,
+  dnn_deps,
+  hip_deps,
+  metal_deps,
+  rust_core_dep,
+  zimg_dependency,
+]
 libvmafx = library(
     'vmafx',
     [libvmafx_sources, rev_target, vmafx_build_commit_h, json_model_c_sources, dnn_sources,
@@ -3259,20 +3286,7 @@ libvmafx = library(
     cpp_args : vmaf_cppflags_common + dnn_defines,
     link_args : vmaf_link_args,
     link_depends : vmafx_link_depends,
-    dependencies : [
-      thread_lib,
-      math_lib,
-      dl_dependency,
-      stdatomic_dependency,
-      pthread_dependency,
-      cuda_dependency,
-      sycl_dependency,
-      dnn_deps,
-      hip_deps,
-      metal_deps,
-      rust_core_dep,
-      zimg_dependency,
-    ],
+    dependencies : libvmafx_deps,
     objects : [
         platform_specific_cpu_objects,
         libvmaf_feature_static_lib.extract_all_objects(recursive: true),
@@ -3363,9 +3377,32 @@ libvmaf = vmaf_default_library == 'static' ? libvmaf_static_lib : libvmaf_shared
 # which carries libvmafx.a.
 libvmaf_public_libs = vmaf_default_library == 'static' ? [libvmaf_static_lib] \
     : [libvmaf_shared_lib, libvmafx_shared_lib]
+# Issue #3777: a shared-only build has no libvmafx.a, but white-box tests and
+# fuzz harnesses call engine-internal symbols the shared libraries hide. Build
+# uninstalled static archives from the same objects. They are only built when a
+# target links vmaf_test_link: a shared build that includes the default test
+# targets builds the compat archive once, while a build with tests disabled
+# does not build it.
+libvmafx_test_static = disabler()
+libvmaf_test_static = disabler()
+if vmaf_default_library == 'shared'
+    libvmafx_test_static = static_library('vmafx_test',
+        objects : libvmafx.extract_all_objects(recursive : true),
+        dependencies : libvmafx_deps,
+        build_by_default : false,
+        install : false,
+    )
+    libvmaf_test_static = static_library('vmaf_test',
+        libvmaf_compat_sources,
+        kwargs : libvmaf_compat_kwargs + vmaf_static_name_kwargs,
+        link_with : libvmafx_test_static,
+        build_by_default : false,
+        install : false,
+    )
+endif
 # What a white-box test links: the static libraries when built (libvmafx.a
-# exports the engine's internal symbols), else the shared ones.
-vmaf_test_link = vmaf_default_library == 'shared' ? [libvmaf_shared_lib, libvmafx_shared_lib] \
+# exports the engine's internal symbols), else the internal archives above.
+vmaf_test_link = vmaf_default_library == 'shared' ? [libvmaf_test_static] \
     : [libvmaf_static_lib]
 
 # ADR-1360: fail the build, not the first cold start, when AOT goes inert.
@@ -3519,6 +3556,38 @@ pkg_mod.generate(libraries: vmaf_pc_libraries,
     requires: ['libvmafx'],
     kwargs: vmaf_pc_dir_kwargs,
 )
+
+cmake = find_program('cmake', required: get_option('cmake_package'))
+if get_option('cmake_package').enabled() and vmaf_default_library == 'static'
+    error('cmake_package requires a shared library (default_library is shared or both); for static linking use pkg-config')
+endif
+if cmake.found() and vmaf_default_library != 'static'
+    cmake_mod = import('cmake')
+    cmake_conf = configuration_data()
+    cmake_conf.set('includedir', get_option('includedir'))
+    cmake_conf.set('libdir', get_option('libdir'))
+    cmake_conf.set('bindir', get_option('bindir'))
+
+    cmake_install_dir = get_option('libdir') / 'cmake' / 'vmafx'
+    cmake_mod.configure_package_config_file(
+        name: 'vmafx',
+        input: files('../cmake/vmafxConfig.cmake.in'),
+        configuration: cmake_conf,
+        install_dir: cmake_install_dir,
+    )
+    cmake_mod.write_basic_package_version_file(
+        name: 'vmafx',
+        version: vmafx_soname_version,
+        compatibility: 'SameMajorVersion',
+        install_dir: cmake_install_dir,
+    )
+elif get_option('cmake_package').auto()
+    if vmaf_default_library == 'static'
+        message('default_library is static: skipping CMake package generation (use pkg-config for static linking)')
+    else
+        warning('cmake binary not found and cmake_package is auto: vmafxConfig.cmake will not be installed')
+    endif
+endif
 
 libvmafx_dep = declare_dependency(
     link_with: vmaf_default_library == 'static' ? libvmafx_static_lib : libvmafx_shared_lib,

@@ -52,6 +52,9 @@ on:
   pull_request:
     branches: [master]
     types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
+    types: [checks_requested]
+    branches: [master]
   push:
     branches: [master]
   workflow_dispatch:
@@ -167,14 +170,19 @@ jobs:
           SELECTED: ${{ needs.impact.outputs.selected }}
           SELECTED_SYCL: ${{ needs.impact.outputs.selected-sycl }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" != pull_request && \
-                "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == merge_group ]]; then
+            if [[ "$GITHUB_REF" != "refs/heads/gh-readonly-queue/$DEFAULT_BRANCH/"* ]]; then
+              echo "ERROR: run this workflow on $DEFAULT_BRANCH, not $GITHUB_REF" >&2
+              exit 1
+            fi
+          elif [[ "$GITHUB_EVENT_NAME" != pull_request && \
+                  "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
             echo "ERROR: run this workflow on $DEFAULT_BRANCH, not $GITHUB_REF" >&2
             exit 1
           fi
           git fetch --tags --force origin
           publish=false
-          if [[ "$GITHUB_EVENT_NAME" == push || "$GITHUB_EVENT_NAME" == pull_request ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == push || "$GITHUB_EVENT_NAME" == pull_request || "$GITHUB_EVENT_NAME" == merge_group ]]; then
             # A push to master or a pull request (its merge commit): build and
             # verify only.
             source_sha="$GITHUB_SHA"
@@ -242,7 +250,8 @@ jobs:
     name: Build and test the zip (Windows ${{ matrix.name }})
     needs: validate
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 150
+    # Bound max(5, 2 x p95) = 126 (p95 62.9 min, Windows x64-sycl leg), held at the 120-minute engine cap.
+    timeout-minutes: 120
     permissions:
       contents: read
     strategy:
@@ -262,17 +271,23 @@ jobs:
           git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
           git checkout FETCH_HEAD -- tools/rc1-tester scripts/ci docs/hardware-reports \
             requirements/locks/windows-tester-zip.txt
+          # Older source refs may lack the AOT pin and the modules the probe imports.
+          # The Windows build itself never runs the ELF checker that provides the parser.
+          if [[ '${{ matrix.gpu }}' == sycl ]]; then
+            git checkout FETCH_HEAD -- build-config.env scripts/lib/safe_subprocess.py \
+              core/src/sycl/check_aot_image.py
+          fi
       - name: Setup python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: '3.14.9'
+          python-version: '3.14.10'
       - name: Install meson and ninja
         run: python -m pip install --require-hashes -r requirements/locks/build.txt
       # zopfli writes the zip's Deflate streams (ADR-1594); build time only, it does not ship.
       - name: Install the zip's Deflate encoder
         run: python -m pip install --require-hashes -r requirements/locks/windows-tester-zip.txt
       - name: Setup MSVC dev environment
-        uses: TheMrMilchmann/setup-msvc-dev@368ef7d1ee4d1171b31d4a7f67f4d954f903f5a9  # v4.1.0
+        uses: TheMrMilchmann/setup-msvc-dev@b01428496a7be6ea8716337c299ffccc9fadc0c8  # v4.1.1
         with:
           arch: ${{ matrix.arch }}
       # The toolkit at build-config.env's CUDA_VERSION, as the MSVC+CUDA lanes
@@ -298,25 +313,24 @@ jobs:
           "INCLUDE=$dir\include;$env:INCLUDE" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "VMAFX_NV_CODEC_HEADERS=$dir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "nv-codec-headers $commit"
-      # A ccache.exe on PATH makes meson wrap the compiler at configure time
-      # (the same step as the MSVC lanes of libvmaf-build-matrix.yml).
+      - name: Load build config
+        if: matrix.gpu == 'sycl'
+        shell: bash
+        run: scripts/ci/load-build-config.sh >> "$GITHUB_ENV"
       - name: Install Intel oneAPI (pinned offline installer)
         if: matrix.gpu == 'sycl'
         shell: pwsh
         run: |
-          $pins = @{}
-          foreach ($name in 'ONEAPI_WINDOWS_VERSION', 'INTEL_BASEKIT_WINDOWS_URL', 'INTEL_BASEKIT_WINDOWS_SIZE', 'INTEL_BASEKIT_WINDOWS_SHA256') {
-            $line = Select-String -Path build-config.env -Pattern "^$name=`"([^`"]+)`"$" | Select-Object -First 1
-            if (-not $line) { throw "no $name in build-config.env" }
-            $pins[$name] = $line.Matches[0].Groups[1].Value
+          foreach ($name in 'ONEAPI_WINDOWS_VERSION', 'INTEL_BASEKIT_WINDOWS_URL', 'INTEL_BASEKIT_WINDOWS_SIZE', 'INTEL_BASEKIT_WINDOWS_SHA256', 'ONEAPI_WINDOWS_AOT_EXPECT_REFUSED') {
+            if (-not (Test-Path "Env:$name")) { throw "no $name in build-config.env" }
           }
           $exe = Join-Path $env:RUNNER_TEMP 'oneapi-basekit.exe'
-          curl.exe --fail --location --retry 5 --retry-delay 5 --output $exe --url $pins['INTEL_BASEKIT_WINDOWS_URL']
+          curl.exe --fail --location --retry 5 --retry-all-errors --retry-delay 5 --output $exe --url $env:INTEL_BASEKIT_WINDOWS_URL
           if ($LASTEXITCODE -ne 0) { throw "download failed ($LASTEXITCODE)" }
           $size = (Get-Item $exe).Length
-          if ($size -ne [int64]$pins['INTEL_BASEKIT_WINDOWS_SIZE']) { throw "installer is $size bytes, not $($pins['INTEL_BASEKIT_WINDOWS_SIZE'])" }
+          if ($size -ne [int64]$env:INTEL_BASEKIT_WINDOWS_SIZE) { throw "installer is $size bytes, not $env:INTEL_BASEKIT_WINDOWS_SIZE" }
           $hash = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLowerInvariant()
-          if ($hash -ne $pins['INTEL_BASEKIT_WINDOWS_SHA256']) { throw "installer SHA-256 $hash is not the pinned $($pins['INTEL_BASEKIT_WINDOWS_SHA256'])" }
+          if ($hash -ne $env:INTEL_BASEKIT_WINDOWS_SHA256) { throw "installer SHA-256 $hash is not the pinned $env:INTEL_BASEKIT_WINDOWS_SHA256" }
           $extracted = Join-Path $env:RUNNER_TEMP 'oneapi-extracted'
           $x = Start-Process -FilePath $exe -ArgumentList @('-s', '-x', '-f', $extracted) -Wait -PassThru -NoNewWindow
           if ($x.ExitCode -ne 0) { throw "extracting the oneAPI installer exited $($x.ExitCode)" }
@@ -335,13 +349,14 @@ jobs:
           $p = Start-Process -FilePath $boot -Wait -PassThru -NoNewWindow -ArgumentList @(
             '-s', '--action', 'install', "--components=$env:BASEKIT_WINDOWS_COMPONENTS", '--eula=accept',
             '-p=NEED_VS2017_INTEGRATION=0', '-p=NEED_VS2019_INTEGRATION=0', '-p=NEED_VS2022_INTEGRATION=0',
+            '-p=NEED_VS2026_INTEGRATION=0',
             "--log-dir=$env:RUNNER_TEMP")
           Remove-Item -Recurse -Force $extracted
           if ($p.ExitCode -ne 0) { throw "the oneAPI installer exited $($p.ExitCode)" }
           $setvars = 'C:\Program Files (x86)\Intel\oneAPI\setvars.bat'
           if (-not (Test-Path $setvars)) { throw "$setvars is missing after the install" }
-          "VMAFX_ONEAPI_VERSION=$($pins['ONEAPI_WINDOWS_VERSION'])" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "oneAPI $($pins['ONEAPI_WINDOWS_VERSION']) installed"
+          "VMAFX_ONEAPI_VERSION=$env:ONEAPI_WINDOWS_VERSION" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "oneAPI $env:ONEAPI_WINDOWS_VERSION installed"
       # The loader libvmaf links (find_library('ze_loader')) and the zip ships beside
       # every program, from LEVEL_ZERO_VERSION of build-config.env, MSVC's default
       # static runtime; the oneAPI installer carries no ze_loader.lib.
@@ -366,6 +381,8 @@ jobs:
           "VMAFX_LEVEL_ZERO_PREFIX=$prefix" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "LEVEL_ZERO_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "Level Zero loader $version"
+      # A ccache.exe on PATH makes meson wrap the compiler at configure time
+      # (the same step as the MSVC lanes of libvmaf-build-matrix.yml).
       - name: Disable ccache wrap
         shell: pwsh
         run: |
@@ -416,12 +433,20 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # The SYCL zip builds inside oneAPI's environment (icx-cl, ocloc for the AOT
       # targets, ONEAPI_ROOT), as the `Windows MSVC+SYCL` lane does.
+      - name: Probe Windows SYCL AOT targets
+        if: matrix.gpu == 'sycl'
+        shell: cmd
+        id: aot_targets
+        run: |
+          call "C:\Program Files (x86)\Intel\oneAPI\setvars.bat" || exit /b 1
+          python scripts\ci\ocloc_aot_targets.py ocloc --expect-refused "%ONEAPI_WINDOWS_AOT_EXPECT_REFUSED%" --github-output "%GITHUB_OUTPUT%" || exit /b 1
       - name: Build the SYCL zip
         if: matrix.gpu == 'sycl'
         shell: cmd
         env:
           VMAFX_ARCH: ${{ matrix.arch }}
           VMAFX_GPU: sycl
+          VMAFX_SYCL_AOT_TARGETS: ${{ steps.aot_targets.outputs.targets }}
           VMAFX_SOURCE_COMMIT: ${{ needs.validate.outputs.source-sha }}
           VMAFX_SOURCE_REF: ${{ needs.validate.outputs.describe }}
           VMAFX_RECIPE_COMMIT: ${{ github.sha }}
@@ -496,7 +521,7 @@ jobs:
           python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' ./*.zip unpacked
       - name: Install syft
         id: syft
-        uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c  # v0.24.3
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56  # v0.24.4
         with:
           syft-version: v1.51.1
       - name: SPDX SBOM of the zip (ADR-1503)
@@ -603,7 +628,7 @@ jobs:
   publish:
     name: Attest and publish the tester zips
     needs: [validate, build, verify]
-    if: needs.validate.outputs.publish == 'true'
+    if: github.event_name != 'merge_group' && needs.validate.outputs.publish == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     environment: tester-publish
@@ -684,9 +709,9 @@ jobs:
         with:
           subject-path: ${{ steps.assets.outputs.zip_x64_sycl }}
           sbom-path: ${{ steps.assets.outputs.sbom_x64_sycl }}
-      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6  # v4.1.2
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
-          cosign-release: "v3.1.4"
+          cosign-release: "v3.1.5"
       - name: Sign the zips (keyless OIDC via Sigstore)
         run: |
           for f in assets/*.zip; do
@@ -699,7 +724,7 @@ jobs:
       # secrets fail the step), as in macos-tester-bundle.yml (#1942).
       - name: Mint the release-bot installation token
         id: app-token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510  # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
         with:
           app-id: ${{ secrets.RELEASE_BOT_APP_ID }}
           private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}

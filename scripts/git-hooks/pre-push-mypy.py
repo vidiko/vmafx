@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright 2026 Lusoris
 # SPDX-License-Identifier: EUPL-1.2
-"""Type-check branch-owned ai/scripts Python files, and fail only on new findings.
+"""Type-check owned ai/, scripts/, bindings/python/vmafx/ Python; fail only on new findings.
 
 An old remote tip is not a PR base after a rebase: its diff includes unrelated
 changes already integrated on master. Preserve the touched-file scope in AGENTS.md.
@@ -22,10 +22,11 @@ Three properties this wrapper owes its callers, all learned from failures:
   pandas, and PyTorch is uneven, and how much of it a checkout sees depends on
   which packages happen to be installed. A blocking gate that reported every
   inherited finding would fail on files the branch never touched. The same
-  files are therefore checked at the selected merge base and only findings
-  absent there are reported. Line numbers are left out of the comparison,
-  because an edit above a finding shifts it without changing it. Required CI
-  invokes this same gate and propagates its result.
+  files are therefore checked at the selected merge base, and a finding is
+  reported only for the occurrences beyond its count there. Line numbers are
+  left out of the comparison, because an edit above a finding shifts it
+  without changing it. Required CI invokes this same gate and propagates its
+  result.
 * Installed third-party stubs are not a stable part of the repository's type
   contract. Their presence and supported Python syntax vary by checkout; for
   example, a newer NumPy stub can use syntax newer than this repository's
@@ -44,10 +45,12 @@ import shutil
 import sys
 import tempfile
 import tomllib
+from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from scripts.lib.push_head import outgoing_head
 from scripts.lib.safe_subprocess import CommandFailed
 from scripts.lib.safe_subprocess import run as run_command
 
@@ -61,6 +64,7 @@ BASELINE_DIR_PREFIX = "vmafx-mypy-baseline-"
 ISOLATION_ARGS = ("--no-site-packages", "--disable-error-code=import-not-found")
 CONFIG_FILES = ("pyproject.toml", "mypy.ini", ".mypy.ini", "setup.cfg")
 BASE_REF_ENV = "VMAFX_MYPY_BASE_REF"
+CHECKED_ROOTS = ("ai/", "scripts/", "bindings/python/vmafx/")
 
 
 def git(*args: str) -> str:
@@ -79,18 +83,18 @@ def git(*args: str) -> str:
     return result.stdout
 
 
-def fingerprints(output: str) -> set[str]:
-    """Findings without line numbers, so an edit above one does not rename it."""
-    found = set()
+def fingerprints(output: str) -> Counter[str]:
+    """Count findings without line numbers, so moving one does not rename it."""
+    found: Counter[str] = Counter()
     for line in output.splitlines():
         match = FINDING_RE.match(line.strip())
         if match:
             code = match.group("code") or "no-code"
-            found.add(f"{match.group('path')}: [{code}] {match.group('message')}")
+            found[f"{match.group('path')}: [{code}] {match.group('message')}"] += 1
     return found
 
 
-def checked_fingerprints(status: int, output: str, phase: str) -> set[str]:
+def checked_fingerprints(status: int, output: str, phase: str) -> Counter[str]:
     """Accept only mypy's success and ordinary-finding exit statuses."""
     found = fingerprints(output)
     if status not in (0, 1):
@@ -131,7 +135,7 @@ def run_mypy(executable: str, paths: list[str], cwd: Path) -> tuple[int, str]:
     return status, output
 
 
-def baseline_fingerprints(executable: str, paths: list[str], root: Path, base: str) -> set[str]:
+def baseline_fingerprints(executable: str, paths: list[str], root: Path, base: str) -> Counter[str]:
     """The same files as they are at the merge base, checked out on the side."""
     cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
     cache.mkdir(parents=True, exist_ok=True)
@@ -160,7 +164,7 @@ def baseline_fingerprints(executable: str, paths: list[str], root: Path, base: s
                 target.unlink()
         present = [path for path in paths if (worktree / path).is_file()]
         if not present:
-            return set()
+            return Counter()
         status, output = run_mypy(executable, present, worktree)
         return checked_fingerprints(status, output, "baseline")
     finally:
@@ -248,11 +252,11 @@ def selected_paths(base: str, head: str, root: Path | None = None) -> list[str]:
     if root is None:
         root = Path(git("rev-parse", "--show-toplevel").strip()).resolve()
     if mypy_config_changed(root, base, head):
-        tracked = git("-C", str(root), "ls-files", "-z", "--", "ai/", "scripts/")
+        tracked = git("-C", str(root), "ls-files", "-z", "--", *CHECKED_ROOTS)
         return sorted(
             path
             for path in tracked.split("\0")
-            if path.startswith(("ai/", "scripts/")) and path.endswith(".py")
+            if path.startswith(CHECKED_ROOTS) and path.endswith(".py")
         )
     changed = git(
         "-C",
@@ -264,13 +268,12 @@ def selected_paths(base: str, head: str, root: Path | None = None) -> list[str]:
         base,
         head,
         "--",
-        "ai/",
-        "scripts/",
+        *CHECKED_ROOTS,
     )
     return sorted(
         path
         for path in changed.split("\0")
-        if path.startswith(("ai/", "scripts/")) and path.endswith(".py")
+        if path.startswith(CHECKED_ROOTS) and path.endswith(".py")
     )
 
 
@@ -285,23 +288,17 @@ def verify_paths(selected: list[str], root: Path) -> None:
             raise RuntimeError(f"selected Python path is not a regular file: {filename}")
 
 
-def outgoing_head(head: str) -> None:
-    """The all-files first-push path exposes only LOCAL_BRANCH; normal runs TO_REF."""
-    outgoing = os.environ.get("PRE_COMMIT_TO_REF", os.environ.get("PRE_COMMIT_LOCAL_BRANCH"))
-    if outgoing is None:
-        return
-    target = git("rev-parse", "--verify", "--end-of-options", f"{outgoing}^{{commit}}").strip()
-    if target != head:
-        raise RuntimeError("outgoing ref differs from HEAD; check out the branch being pushed")
-
-
-def report(introduced: set[str], inherited: int) -> int:
+def report(introduced: Counter[str], inherited: Counter[str]) -> int:
     if not introduced:
-        print(f"mypy: no new findings ({inherited} inherited from the merge base, not reported)")
+        kept = sum(inherited.values())
+        print(f"mypy: no new findings ({kept} inherited from the merge base, not reported)")
         return 0
-    print(f"mypy: {len(introduced)} finding(s) this branch introduces:", file=sys.stderr)
+    print(f"mypy: {sum(introduced.values())} finding(s) this branch introduces:", file=sys.stderr)
     for finding in sorted(introduced):
-        print(f"  {finding}", file=sys.stderr)
+        count = introduced[finding]
+        shown = count > 1 or inherited[finding] > 0
+        suffix = f" ({count} more than the merge base)" if shown else ""
+        print(f"  {finding}{suffix}", file=sys.stderr)
     print(
         "\nFindings already present at the merge base are not listed. Fixing them is\n"
         "welcome, but this gate only asks that the branch add none.",
@@ -311,10 +308,11 @@ def report(introduced: set[str], inherited: int) -> int:
 
 
 def main() -> int:
+    """Check owned Python changes against the outgoing commit and inherited findings."""
     try:
         root = Path(git("rev-parse", "--show-toplevel").strip()).resolve()
         head = git("rev-parse", "--verify", "HEAD^{commit}").strip()
-        outgoing_head(head)
+        outgoing_head(head, root)
         base_ref = os.environ.get(BASE_REF_ENV, "origin/master").strip()
         if not base_ref:
             raise RuntimeError(f"{BASE_REF_ENV} must name a commit when set")
@@ -328,14 +326,17 @@ def main() -> int:
         if executable is None:
             raise RuntimeError("mypy is required; install the local type-checking toolchain")
         if not selected:
-            print("mypy: no ai/scripts Python files differ from the selected merge base")
+            print(
+                "mypy: no ai/, scripts/ or bindings/python/vmafx/ Python files differ"
+                " from the selected merge base"
+            )
             return 0
         status, output = run_mypy(executable, selected, root)
         current = checked_fingerprints(status, output, "head")
         if not current:
             return 0
         inherited = baseline_fingerprints(executable, selected, root, base)
-        return report(current - inherited, len(current & inherited))
+        return report(current - inherited, current & inherited)
     except (OSError, ValueError, RuntimeError, CommandFailed) as exc:
         print(f"mypy scope check failed: {exc}", file=sys.stderr)
         return 2

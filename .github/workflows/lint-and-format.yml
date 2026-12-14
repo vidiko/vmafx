@@ -8,6 +8,9 @@ on:
     branches: [master]
     # ADR-0331 (design notes)
     types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
+    types: [checks_requested]
+    branches: [master]
   workflow_dispatch:
 
 permissions:
@@ -53,7 +56,7 @@ jobs:
       - name: Check out exact Pelorus source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          repository: VMAFx/pelorus
+          repository: vidiko/pelorus
           ref: ${{ steps.pelorus-vendor.outputs.sha }}
           path: .ci/pelorus
           persist-credentials: false
@@ -61,18 +64,18 @@ jobs:
         run: scripts/sync-pelorus-interop.sh "${GITHUB_WORKSPACE}/.ci/pelorus"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: "3.14.9"
+          python-version: "3.14.10"
       - name: MSVC-hostile constructs in the changed files
         # ADR-2169, ADR-3279 (design notes)
         shell: bash
         env:
           EVENT: ${{ github.event_name }}
           PR_BASE: ${{ github.base_ref }}
-          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_BEFORE: ${{ github.event.before || github.event.merge_group.base_sha }}
         run: |
           case "${EVENT}" in
             pull_request) base="origin/${PR_BASE}" ;;
-            push) base="${PUSH_BEFORE}" ;;
+            push|merge_group) base="${PUSH_BEFORE}" ;;
             *) base="HEAD~1" ;;
           esac
           if ! git rev-parse --verify --quiet "${base}^{commit}" >/dev/null; then
@@ -114,7 +117,8 @@ jobs:
     # required-aggregator
     name: Tidy Changed
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    # ADR-3660: plus 14 min per raised APT step cap (1 raised, was 30).
+    timeout-minutes: 44
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -125,12 +129,12 @@ jobs:
         env:
           PR_BASE_REF: ${{ github.base_ref }}
           GH_EVENT_NAME: ${{ github.event_name }}
-          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          PUSH_BEFORE_SHA: ${{ github.event.before || github.event.merge_group.base_sha }}
         run: |
           if [ "$GH_EVENT_NAME" = "pull_request" ]; then
             files=$(git diff --name-only --diff-filter=d \
               "origin/${PR_BASE_REF}...HEAD" -- '*.c' '*.h' '*.cpp' '*.hpp')
-          elif [ "$GH_EVENT_NAME" = "push" ]; then
+          elif [ "$GH_EVENT_NAME" = "push" ] || [ "$GH_EVENT_NAME" = "merge_group" ]; then
             before="$PUSH_BEFORE_SHA"
             zero="0000000000000000000000000000000000000000"
             if [ -z "$before" ] || [ "$before" = "$zero" ]; then
@@ -165,15 +169,12 @@ jobs:
       - name: Install deps
         id: apt-install
         if: steps.cpp-changes.outputs.any == 'true'
-        timeout-minutes: 10
+        # ADR-3660: plus 14 min for the APT retry window (was 10).
+        timeout-minutes: 24
         run: |
-          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAPT::Keep-Downloaded-Packages "true";\n' \
-            | sudo tee /etc/apt/apt.conf.d/80ci-retries >/dev/null
-          # ADR-0692, ADR-1230 (design notes)
-          sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
           # ADR-0692 (design notes)
           sudo bash scripts/ci/install-llvm.sh 22
-          sudo apt-get update
+          bash scripts/ci/apt-install-cached.sh refresh
           mkdir -p "${RUNNER_TEMP}/apt-archives"
           if compgen -G "${RUNNER_TEMP}/apt-archives/*.deb" >/dev/null; then
             sudo cp -f "${RUNNER_TEMP}/apt-archives"/*.deb /var/cache/apt/archives/
@@ -219,7 +220,7 @@ jobs:
         env:
           PR_BASE_REF: ${{ github.base_ref }}
           GH_EVENT_NAME: ${{ github.event_name }}
-          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          PUSH_BEFORE_SHA: ${{ github.event.before || github.event.merge_group.base_sha }}
         run: |
           # ADR-0209, ADR-0239, ADR-1113, ADR-1283 (design notes)
           exclude_untidyable() {
@@ -259,7 +260,7 @@ jobs:
               -- '*.c' '*.h' '*.cpp' '*.hpp' \
               | exclude_untidyable \
               | tr '\n' ' ')
-          elif [ "$GH_EVENT_NAME" = "push" ]; then
+          elif [ "$GH_EVENT_NAME" = "push" ] || [ "$GH_EVENT_NAME" = "merge_group" ]; then
             before="$PUSH_BEFORE_SHA"
             zero="0000000000000000000000000000000000000000"
             if [ -z "$before" ] || [ "$before" = "$zero" ]; then
@@ -309,7 +310,8 @@ jobs:
     # required-aggregator
     name: Tidy Ratchet
     runs-on: ubuntu-26.04
-    timeout-minutes: 50
+    # ADR-3660: plus 14 min per raised APT step cap (1 raised, was 50).
+    timeout-minutes: 64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -342,14 +344,11 @@ jobs:
       - name: Install deps
         id: apt-install
         if: steps.impact.outputs.c_core == 'true'
-        timeout-minutes: 10
+        # ADR-3660: plus 14 min for the APT retry window (was 10).
+        timeout-minutes: 24
         run: |
-          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAPT::Keep-Downloaded-Packages "true";\n' \
-            | sudo tee /etc/apt/apt.conf.d/80ci-retries >/dev/null
-          # ADR-1230 (design notes)
-          sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
           sudo bash scripts/ci/install-llvm.sh 22 --source=apt.llvm.org
-          sudo apt-get update
+          bash scripts/ci/apt-install-cached.sh refresh
           mkdir -p "${RUNNER_TEMP}/apt-archives"
           if compgen -G "${RUNNER_TEMP}/apt-archives/*.deb" >/dev/null; then
             sudo cp -f "${RUNNER_TEMP}/apt-archives"/*.deb /var/cache/apt/archives/
@@ -507,14 +506,14 @@ jobs:
         if: steps.impact.outputs.gstreamer_element == 'true'
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: 3.14.9
+          python-version: 3.14.10
       - name: Install meson and ninja
         if: steps.impact.outputs.gstreamer_element == 'true'
         run: python -m pip install --require-hashes -r requirements/locks/build.txt
       - name: Install system dependencies
         if: steps.impact.outputs.gstreamer_element == 'true'
         run: |
-          sudo apt-get update
+          bash scripts/ci/apt-install-cached.sh refresh
           sudo -E apt-get -yq install --no-install-recommends \
             nasm xxd pkg-config libglib2.0-dev libzimg-dev locales \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
@@ -523,14 +522,22 @@ jobs:
             python3-gi gir1.2-gstreamer-1.0
           # The decimal-comma tests pass trivially when the locale is absent.
           sudo locale-gen de_DE.UTF-8
-          locale -a | grep -qix 'de_DE.utf8'
+          locales=$(locale -a)
+          grep -qix 'de_DE.utf8' <<<"$locales"
       - name: Fetch the test pairs
         if: steps.impact.outputs.gstreamer_element == 'true'
-        run: >-
-          bash scripts/test/fetch-test-yuvs.sh
-          src01_hrc00_576x324.yuv src01_hrc01_576x324.yuv
-          checkerboard_1920_1080_10_3_0_0.yuv checkerboard_1920_1080_10_3_1_0.yuv
-          checkerboard_1920_1080_10_3_10_0.yuv
+        uses: ./.github/actions/netflix-fixtures
+        with:
+          phase: get
+          names: >-
+            src01_hrc00_576x324.yuv src01_hrc01_576x324.yuv
+            checkerboard_1920_1080_10_3_0_0.yuv checkerboard_1920_1080_10_3_1_0.yuv
+            checkerboard_1920_1080_10_3_10_0.yuv
+      - name: Finish provisioning Netflix fixtures
+        if: steps.impact.outputs.gstreamer_element == 'true'
+        uses: ./.github/actions/netflix-fixtures
+        with:
+          phase: finish
       - name: Build libvmafx
         if: steps.impact.outputs.gstreamer_element == 'true'
         run: |
@@ -583,7 +590,8 @@ jobs:
     # required-aggregator
     name: Tidy SYCL
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    # ADR-3660: plus 14 min per raised APT step cap (1 raised, was 45).
+    timeout-minutes: 59
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -594,7 +602,7 @@ jobs:
         env:
           GH_EVENT_NAME: ${{ github.event_name }}
           GH_BASE_REF: ${{ github.base_ref }}
-          GH_EVENT_BEFORE: ${{ github.event.before }}
+          GH_EVENT_BEFORE: ${{ github.event.before || github.event.merge_group.base_sha }}
         run: |
           if [ "$GH_EVENT_NAME" = "pull_request" ]; then
             files=$(git diff --name-only --diff-filter=d \
@@ -606,7 +614,7 @@ jobs:
                  'core/test/test_integer_cambi_sycl.c' \
                  'core/src/sycl/*.c' 'core/test/test_vmafx_import_sycl*.c' \
               | tr '\n' ' ')
-          elif [ "$GH_EVENT_NAME" = "push" ]; then
+          elif [ "$GH_EVENT_NAME" = "push" ] || [ "$GH_EVENT_NAME" = "merge_group" ]; then
             before="$GH_EVENT_BEFORE"
             zero="0000000000000000000000000000000000000000"
             if [ -z "$before" ] || [ "$before" = "$zero" ]; then
@@ -658,19 +666,18 @@ jobs:
       - name: Install oneAPI DPC++ compiler + clang-tidy
         id: apt-install
         if: steps.detect.outputs.files != ''
-        timeout-minutes: 10
+        # ADR-3660: plus 14 min for the APT retry window (was 10).
+        timeout-minutes: 24
         run: |
-          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAPT::Keep-Downloaded-Packages "true";\n' \
-            | sudo tee /etc/apt/apt.conf.d/80ci-retries >/dev/null
-          wget -qO- \
-            https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB \
-            | sudo gpg --dearmor \
-                -o /usr/share/keyrings/oneapi-archive-keyring.gpg
+          wget --tries=3 --retry-connrefused --retry-on-host-error -qO "$RUNNER_TEMP/oneapi-key.asc" \
+            https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB
+          sudo gpg --dearmor -o /usr/share/keyrings/oneapi-archive-keyring.gpg "$RUNNER_TEMP/oneapi-key.asc"
+          rm -f "$RUNNER_TEMP/oneapi-key.asc"
           echo "deb [signed-by=/usr/share/keyrings/oneapi-archive-keyring.gpg] \
             https://apt.repos.intel.com/oneapi all main" \
             | sudo tee /etc/apt/sources.list.d/oneAPI.list
           sudo bash scripts/ci/install-llvm.sh 22
-          sudo apt-get update
+          bash scripts/ci/apt-install-cached.sh refresh
           mkdir -p "${RUNNER_TEMP}/apt-archives"
           if compgen -G "${RUNNER_TEMP}/apt-archives/*.deb" >/dev/null; then
             sudo cp -f "${RUNNER_TEMP}/apt-archives"/*.deb /var/cache/apt/archives/
@@ -744,8 +751,9 @@ jobs:
     # required-aggregator
     name: Cppcheck
     # ADR-0359, ADR-3286 (design notes)
-    runs-on: ${{ vars.ARC_RUNNERS_ENABLED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'arc-runners' || 'ubuntu-26.04' }}
-    timeout-minutes: 45
+    runs-on: ${{ vars.ARC_RUNNERS_ENABLED == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) && 'arc-runners' || 'ubuntu-26.04' }}
+    # ADR-3660: plus 14 min per raised APT step cap (1 raised, was 45).
+    timeout-minutes: 59
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -778,11 +786,10 @@ jobs:
       - name: Install
         id: apt-install
         if: steps.impact.outputs.c_core == 'true'
-        timeout-minutes: 5
+        # ADR-3660: plus 14 min for the APT retry window (was 5).
+        timeout-minutes: 19
         run: |
-          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAPT::Keep-Downloaded-Packages "true";\n' \
-            | sudo tee /etc/apt/apt.conf.d/80ci-retries >/dev/null
-          sudo apt-get update
+          bash scripts/ci/apt-install-cached.sh refresh
           mkdir -p "${RUNNER_TEMP}/apt-archives"
           if compgen -G "${RUNNER_TEMP}/apt-archives/*.deb" >/dev/null; then
             sudo cp -f "${RUNNER_TEMP}/apt-archives"/*.deb /var/cache/apt/archives/
@@ -862,12 +869,12 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: "3.14.9"
+          python-version: "3.14.10"
       - name: Install mypy checker
         run: pip install --require-hashes -r requirements/locks/mypy.txt
       - name: Run merge-base mypy gate
         env:
-          VMAFX_MYPY_BASE_REF: ${{ github.event_name == 'push' && github.event.before || 'origin/master' }}
+          VMAFX_MYPY_BASE_REF: ${{ github.event_name == 'push' && github.event.before || github.event.merge_group.base_sha || 'origin/master' }}
         run: python3 scripts/git-hooks/pre-push-mypy.py
 
   registry-validate:
@@ -890,7 +897,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: "3.14.9"
+          python-version: "3.14.10"
       - name: Install jsonschema
         run: pip install --require-hashes -r requirements/locks/jsonschema.txt
       - name: Validate model/tiny/registry.json
@@ -909,11 +916,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-          # ADR-2197 (design notes)
-          fetch-depth: ${{ github.event_name != 'push' && 1 || 0 }}
+          # ADR-2197, ADR-3627 (design notes)
+          fetch-depth: ${{ github.event_name != 'push' && github.event_name != 'merge_group' && 1 || 0 }}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: "3.14.9"
+          python-version: "3.14.10"
       - name: Install the documentation checks' imports
         # ADR-2485 (design notes)
         run: pip install --require-hashes -r requirements/locks/docs-check.txt
@@ -923,6 +930,12 @@ jobs:
         # ADR-2197, ADR-3295 (design notes)
         if: github.event_name == 'push'
         run: python3 scripts/ci/check_render_on_master.py
+      - name: Check the rendered changelog, ADR index and rebase notes (merge group)
+        # ADR-3627 (design notes)
+        if: github.event_name == 'merge_group'
+        env:
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: python3 scripts/ci/check_render_on_master.py --group-base "$MERGE_GROUP_BASE_SHA"
       - name: Install MkDocs Material
         run: |
           pip install --require-hashes -r requirements/locks/package-build.txt
@@ -1033,7 +1046,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: "3.14.9"
+          python-version: "3.14.10"
       # ADR-1568, ADR-1699 (design notes)
       - name: Check the root licence files and package licence fields
         shell: bash
@@ -1082,7 +1095,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       # yamllint disable-line rule:line-length
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e  # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -1102,7 +1115,7 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         env:
-          BASE_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          BASE_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before || github.event.merge_group.base_sha }}
         run: |
           if [[ -z "${BASE_REF}" || "${BASE_REF}" =~ ^0+$ ]]; then
             BASE_REF="refs/remotes/origin/master"
@@ -1132,7 +1145,7 @@ jobs:
           fi
           url="https://github.com/stoplightio/spectral/releases/download/v${version}/spectral-linux-x64"
           mkdir -p "${RUNNER_TEMP}/spectral"
-          curl -fsSL --retry 3 --max-time 300 -o "${RUNNER_TEMP}/spectral/spectral" "${url}"
+          curl -fsSL --retry 3 --retry-all-errors --max-time 300 -o "${RUNNER_TEMP}/spectral/spectral" "${url}"
           echo "${sha}  ${RUNNER_TEMP}/spectral/spectral" | sha256sum -c -
           chmod +x "${RUNNER_TEMP}/spectral/spectral"
           echo "${RUNNER_TEMP}/spectral" >> "${GITHUB_PATH}"
@@ -1183,13 +1196,13 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
         with:
-          node-version: "24.22.1"
+          node-version: "26.13.1"
       - name: Detect changed markdown files
         id: detect
         env:
           PR_BASE_REF: ${{ github.base_ref }}
           GH_EVENT_NAME: ${{ github.event_name }}
-          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          PUSH_BEFORE_SHA: ${{ github.event.before || github.event.merge_group.base_sha }}
         run: |
           set -o pipefail
           keep() { grep "$@" || { rc=$?; [ "$rc" -eq 1 ] || return "$rc"; }; }
@@ -1199,7 +1212,7 @@ jobs:
               | keep -E '^(docs/|changelog\.d/|README\.md|CLAUDE\.md|AGENTS\.md)' \
               | keep -vE '^(subprojects/|core/test/data/|python/test/resource/|compat/python-vmaf/resource/|compat/python-vmaf/matlab/|model/|testdata/)' \
               | keep -vE '^(docs/adr/README\.md|CHANGELOG\.md|docs/adr/_index_fragments/|changelog\.d/|docs/rebase-notes\.d/)')
-          elif [ "$GH_EVENT_NAME" = "push" ]; then
+          elif [ "$GH_EVENT_NAME" = "push" ] || [ "$GH_EVENT_NAME" = "merge_group" ]; then
             before="$PUSH_BEFORE_SHA"
             zero="0000000000000000000000000000000000000000"
             if [ -z "$before" ] || [ "$before" = "$zero" ]; then
@@ -1271,7 +1284,7 @@ jobs:
           mkdir -p "${RUNNER_TEMP}/trivy-bin"
           tarball="trivy_${version}_Linux-64bit.tar.gz"
           url="https://github.com/aquasecurity/trivy/releases/download/v${version}/${tarball}"
-          curl -fsSL --retry 3 --max-time 300 -o "${RUNNER_TEMP}/${tarball}" "${url}"
+          curl -fsSL --retry 3 --retry-all-errors --max-time 300 -o "${RUNNER_TEMP}/${tarball}" "${url}"
           echo "${expected_sha}  ${RUNNER_TEMP}/${tarball}" | sha256sum -c -
           tar -xzf "${RUNNER_TEMP}/${tarball}" -C "${RUNNER_TEMP}/trivy-bin" trivy
           echo "${RUNNER_TEMP}/trivy-bin" >> "${GITHUB_PATH}"

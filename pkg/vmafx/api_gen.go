@@ -37,10 +37,11 @@ func init() {
 	C.vmafx_go_pin_c_locale()
 }
 
-// ABI version of the VMAFx definition this binding was generated from.
-const ABIVersionMajor uint32 = 0
-const ABIVersionMinor uint32 = 1
-const ABIVersionPatch uint32 = 14
+// BindingABIVersion returns the ABI version of the VMAFx definition this binding
+// was generated from; ABIVersion returns the ABI version of the loaded library.
+func BindingABIVersion() (major, minor, patch uint32) {
+	return 0, 1, 14
+}
 
 // VmafxLogLevel values.
 const LogLevelNone uint32 = 0
@@ -1777,7 +1778,7 @@ func (c *Context) Annotation(index uint32) (Annotation, error) {
 	return annotationFromC(out), nil
 }
 
-// SetEncodeRecord: Record the digest of the encode record of the distorted input (VMAFx/pelorus#81): `sha256:` and 64 lower-case hex digits, copied; NULL or empty clears it. VMAFX_E_INVALID names any other form. Added in ABI 0.1.5.
+// SetEncodeRecord: Record the digest of the encode record of the distorted input (vidiko/pelorus#81): `sha256:` and 64 lower-case hex digits, copied; NULL or empty clears it. VMAFX_E_INVALID names any other form. Added in ABI 0.1.5.
 func (c *Context) SetEncodeRecord(record string) error {
 	cRecord := C.CString(record)
 	defer freeCString(cRecord)

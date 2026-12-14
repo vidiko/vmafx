@@ -20,6 +20,7 @@ from scripts.lib.safe_subprocess import run as run_command
 
 SCRIPT = Path(__file__).with_name("pre-push-mypy.py").resolve()
 HELPER = SCRIPT.parents[1] / "lib/safe_subprocess.py"
+PUSH_HEAD = SCRIPT.parents[1] / "lib/push_head.py"
 CONFIG = SCRIPT.parents[2] / ".pre-commit-config.yaml"
 ROOT = SCRIPT.parents[2]
 GIT = shutil.which("git") or "/usr/bin/git"
@@ -259,13 +260,36 @@ class MypyScope(unittest.TestCase):
         self.assertEqual(self.run_hook("ai/owned.py").returncode, 0)
         self.assertEqual(json.loads(self.receipt.read_text()), ["ai/owned.py", "scripts/owned.py"])
 
+    def test_bindings_python_file_is_type_checked(self) -> None:
+        self.write("bindings/python/vmafx/clean.py", "val: int = 1\n")
+        self.commit("add clean bindings file")
+        self.assert_checked(["bindings/python/vmafx/clean.py"], 0)
+
+    def test_bindings_python_file_with_type_error_is_reported(self) -> None:
+        self.write("bindings/python/vmafx/error.py", 'val: int = "bad"  # BAD\n')
+        self.commit("add bindings file with error")
+        result = self.run_hook()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("bindings/python/vmafx/error.py", result.stderr)
+        self.assertEqual(json.loads(self.receipt.read_text()), ["bindings/python/vmafx/error.py"])
+
+    def test_bindings_non_py_file_is_ignored(self) -> None:
+        self.write("bindings/python/vmafx/py.typed", "")
+        self.write("bindings/python/vmafx/note.txt", "doc")
+        self.commit("add non-python bindings files")
+        result = self.run_hook()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(self.receipt.exists())
+
     def test_rebase_rechecks_unchanged_owned_file_through_real_pre_commit(self) -> None:
+        """Preserve owned-file coverage when rebasing changes only its dependency."""
         self.write("scripts/owned.py", "from api import value\nowned: int = value()  # BAD\n")
         # Use the shipped hook configuration so missing always_run or restored
         # filename intersection is caught by the framework, not just unit calls.
         hook = hook_config("mypy-local")
         self.write("scripts/git-hooks/pre-push-mypy.py", SCRIPT.read_text())
         self.write("scripts/lib/safe_subprocess.py", HELPER.read_text())
+        self.write("scripts/lib/push_head.py", PUSH_HEAD.read_text())
         self.write(
             ".pre-commit-config.yaml",
             "repos:\n  - repo: local\n    hooks:\n      - id: mypy-local\n" + hook,
@@ -286,6 +310,7 @@ class MypyScope(unittest.TestCase):
             json.loads(self.receipt.read_text()),
             [
                 "scripts/git-hooks/pre-push-mypy.py",
+                "scripts/lib/push_head.py",
                 "scripts/lib/safe_subprocess.py",
                 "scripts/owned.py",
             ],
@@ -386,7 +411,7 @@ class MypyScope(unittest.TestCase):
     def test_no_owned_files_is_truthful_noop(self) -> None:
         result = self.run_hook()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("no ai/scripts Python files", result.stdout)
+        self.assertIn("no ai/, scripts/ or bindings/python/vmafx/ Python files", result.stdout)
         self.assertFalse(self.receipt.exists())
 
     def test_explicit_ci_base_preserves_push_delta_inheritance(self) -> None:
@@ -431,6 +456,63 @@ class MypyScope(unittest.TestCase):
         result = self.run_hook()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("1 inherited", result.stdout)
+
+    def test_duplicate_of_inherited_finding_is_reported(self) -> None:
+        self.write("scripts/debt.py", 'unchanged: int = "debt"  # BAD\nother: int = 2  # BAD\n')
+        self.commit("duplicate inherited finding")
+        result = self.run_hook()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(
+            result.stderr,
+            "mypy: 1 finding(s) this branch introduces:\n"
+            "  scripts/debt.py: [assignment] planted finding (1 more than the merge base)\n"
+            "\nFindings already present at the merge base are not listed. Fixing them is\n"
+            "welcome, but this gate only asks that the branch add none.\n",
+        )
+
+    def test_new_finding_once_has_no_count(self) -> None:
+        self.write("scripts/owned.py", "planted: int = 1  # BAD\n")
+        self.commit("add one new finding in a new file")
+        result = self.run_hook()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("  scripts/owned.py: [assignment] planted finding\n", result.stderr)
+        self.assertNotIn("more than the merge base", result.stderr)
+
+    def test_duplicate_finding_moved_without_count_change_is_inherited(self) -> None:
+        self.write("scripts/debt.py", "first: int = 1  # BAD\nsecond: int = 2  # BAD\n")
+        self.commit("base with duplicate findings")
+        self.git("update-ref", "refs/remotes/origin/master", "HEAD")
+        self.write(
+            "scripts/debt.py", "first: int = 1  # BAD\nadded: int = 1\nsecond: int = 2  # BAD\n"
+        )
+        self.commit("move duplicate finding")
+        result = self.run_hook()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("2 inherited from the merge base, not reported", result.stdout)
+
+    def test_removing_inherited_duplicate_is_allowed(self) -> None:
+        self.write("scripts/debt.py", "first: int = 1  # BAD\nsecond: int = 2  # BAD\n")
+        self.commit("base with duplicate findings")
+        self.git("update-ref", "refs/remotes/origin/master", "HEAD")
+        self.write("scripts/debt.py", "first: int = 1  # BAD\n")
+        self.commit("remove duplicate finding")
+        result = self.run_hook()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("1 inherited from the merge base, not reported", result.stdout)
+
+    def test_multiple_introduced_duplicates_report_count(self) -> None:
+        self.write(
+            "scripts/debt.py",
+            'unchanged: int = "debt"  # BAD\nsecond: int = 2  # BAD\nthird: int = 3  # BAD\n',
+        )
+        self.commit("add two duplicate findings")
+        result = self.run_hook()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("2 finding(s) this branch introduces:", result.stderr)
+        self.assertIn(
+            "  scripts/debt.py: [assignment] planted finding (2 more than the merge base)\n",
+            result.stderr,
+        )
 
     def test_introduced_finding_fails_and_is_named(self) -> None:
         self.write("scripts/owned.py", "planted: int = 1  # BAD\n")
@@ -561,7 +643,9 @@ class MypyScope(unittest.TestCase):
         self.commit("change black config only")
         result = self.run_hook()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("no ai/scripts Python files differ", result.stdout)
+        self.assertIn(
+            "no ai/, scripts/ or bindings/python/vmafx/ Python files differ", result.stdout
+        )
         self.assertFalse(self.receipt.exists())
 
     def test_mypy_config_fails_closed_on_invalid_toml(self) -> None:

@@ -1,10 +1,10 @@
 site_name: "VMAFx"
 site_url: https://vmafx.dev/
 site_description: Perceptual video quality assessment with GPU/SIMD acceleration.
-repo_url: https://github.com/VMAFx/vmafx
-repo_name: VMAFx/vmafx
+repo_url: https://github.com/vidiko/vmafx
+repo_name: vidiko/vmafx
 edit_uri: edit/master/docs/
-copyright: 'Fork-authored files EUPL-1.2, files inherited from Netflix BSD-2-Clause-Patent: each file''s SPDX header decides (ADR-1250). <a href="https://vmafx.dev/licensing/">Licensing</a> · <a href="https://github.com/VMAFx/vmafx/blob/master/LICENSE">LICENSE</a> (EUPL-1.2) · <a href="https://github.com/VMAFx/vmafx/blob/master/NOTICE">NOTICE</a> · <a href="https://github.com/VMAFx/vmafx/tree/master/LICENSES">LICENSES/</a>'
+copyright: 'Fork-authored files EUPL-1.2, files inherited from Netflix BSD-2-Clause-Patent: each file''s SPDX header decides (ADR-1250). <a href="https://vmafx.dev/licensing/">Licensing</a> · <a href="https://github.com/vidiko/vmafx/blob/master/LICENSE">LICENSE</a> (EUPL-1.2) · <a href="https://github.com/vidiko/vmafx/blob/master/NOTICE">NOTICE</a> · <a href="https://github.com/vidiko/vmafx/tree/master/LICENSES">LICENSES/</a>'
 
 docs_dir: docs
 site_dir: build-docs/site
@@ -177,7 +177,7 @@ extra_javascript:
 extra:
   social:
     - icon: fontawesome/brands/github
-      link: https://github.com/VMAFx/vmafx
+      link: https://github.com/vidiko/vmafx
 
 nav:
   - Home: index.md
@@ -235,6 +235,7 @@ nav:
       - Input pixel formats: usage/pixel-formats.md
       - Encoder registry: usage/encoder-registry.md
       - Python library: usage/python.md
+      - Python package (vmafx): usage/python-package.md
       - Go module and versions: usage/go.md
       - MATLAB: usage/matlab.md
       - vmafx CLI: usage/vmafx-cli.md
@@ -484,6 +485,7 @@ nav:
       - gRPC score streaming: architecture/grpc-streaming.md
       - MCP direct libvmaf path (CGO): architecture/mcp-cgo-direct-migration.md
       - VmafPicture v2 migration: architecture/vmaf-picture-v2-migration.md
+      - Encode packages and torcul: architecture/torcul-capability-map.md
   - Development:
       - Engineering principles: principles.md
       - Build flags: development/build-flags.md
@@ -511,6 +513,7 @@ nav:
       - "Accumulator bounds: SYCL and Metal": development/accumulator-bounds-sycl-metal.md
       - RC3 home GPU retest: development/rc3-home-gpu-retest.md
       - Fuzzing: development/fuzzing.md
+      - Planted-case checks: development/plant-check.md
       - IDE setup: development/ide-setup.md
       - oneAPI install: development/oneapi-install.md
       - SYCL toolchains: development/sycl-toolchains.md
@@ -525,6 +528,7 @@ nav:
       - Known upstream bugs: development/known-upstream-bugs.md
       - Upstream parity guard: development/upstream-parity.md
       - Upstream parity allowlist: development/upstream-parity-allowlist.md
+      - Upstream PR sweep: development/upstream-pr-sweep.md
       - Licence provenance check: development/licence-provenance-check.md
       - OSSF Scorecard: development/ossf-scorecard.md
       - Best Practices assessment: development/best-practices-assessment.md
@@ -543,6 +547,7 @@ nav:
       - PR body validator: development/pr-body-validator.md
       - mkdocs strict pre-push hook: development/pre-push-mkdocs-strict.md
       - Documentation site design: development/docs-site-design.md
+      - README status badges: development/readme-badges.md
       - Dev MCP container: development/dev-mcp.md
       - Kubernetes deployment: development/k8s-deployment.md
       - Operator: development/operator.md

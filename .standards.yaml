@@ -1,7 +1,7 @@
 ---
 version: 1
 repository:
-  owner: vmafx
+  owner: vidiko
   name: vmafx
   forge: github
   default_branch: master
@@ -94,6 +94,12 @@ exceptions:
     entered: "2026-11-02"
     reason: "Category A, interval to the stated expiry. SLSA Build Level 2 measured against the Level 3 the native-gpu-systems profile and security:high facet declare: the publish job signs provenance over image digests that build jobs uploaded, not inside a reusable workflow that builds and attests. Level 3 needs that restructuring (T-SLSA-RELEASE-PROVENANCE-LEVEL-2-2026-10-07)."
     expires: "2027-01-04"
+  - rule: job-timeout
+    path: ".github/workflows/required-aggregator.yml"
+    category: "D"
+    entered: "2026-11-06"
+    reason: "Category D, 120-day interval. The aggregator job only polls the checks API until every sibling workflow is terminal; its script deadline is 240 minutes and timeout-minutes 250 lets the job finish after it. That is above the engine bound max(30, 4 x slowest) = 194 and the 120-minute static cap, but 30- and 90-minute deadlines failed every open pull request during runner-queue starvation on 2026-05-09 and 2026-08-30, and the aggregator is a required check, so a short bound blocks merges. The wait costs a runner slot, not compute. Rectify by moving the wait to an event-driven check (no polling job) or by a measured queue-depth bound."
+    expires: "2027-03-06"
   - rule: clang-tidy-coverage
     path: ".config/hiss/testdata/HISS-01/c/gap/direct-recursion.c"
     category: "D"
@@ -176,31 +182,31 @@ exceptions:
     path: "core/src/interop/pelorus_deband_params.c"
     category: "A"
     entered: "2026-11-02"
-    reason: "Category A, interval to the stated expiry. Pelorus interop mirror (pelorus-164-interop-mirror). Byte-identical mirror of VMAFx/pelorus (ADR-1113; listed in scripts/ci/pelorus-mirror-paths.txt, which tidy-ratchet.py refuses as a translation unit): tidied in pelorus CI (libpelorus build, test, format, tidy) at the pinned SHA; a fix lands upstream and is re-vendored by scripts/sync-pelorus-interop.sh."
+    reason: "Category A, interval to the stated expiry. Pelorus interop mirror (pelorus-164-interop-mirror). Byte-identical mirror of vidiko/pelorus (ADR-1113; listed in scripts/ci/pelorus-mirror-paths.txt, which tidy-ratchet.py refuses as a translation unit): tidied in pelorus CI (libpelorus build, test, format, tidy) at the pinned SHA; a fix lands upstream and is re-vendored by scripts/sync-pelorus-interop.sh."
     expires: "2027-01-04"
   - rule: clang-tidy-coverage
     path: "core/src/interop/pelorus_denoise_params.c"
     category: "A"
     entered: "2026-11-02"
-    reason: "Category A, interval to the stated expiry. Pelorus interop mirror (pelorus-164-interop-mirror). Byte-identical mirror of VMAFx/pelorus (ADR-1113; listed in scripts/ci/pelorus-mirror-paths.txt, which tidy-ratchet.py refuses as a translation unit): tidied in pelorus CI (libpelorus build, test, format, tidy) at the pinned SHA; a fix lands upstream and is re-vendored by scripts/sync-pelorus-interop.sh."
+    reason: "Category A, interval to the stated expiry. Pelorus interop mirror (pelorus-164-interop-mirror). Byte-identical mirror of vidiko/pelorus (ADR-1113; listed in scripts/ci/pelorus-mirror-paths.txt, which tidy-ratchet.py refuses as a translation unit): tidied in pelorus CI (libpelorus build, test, format, tidy) at the pinned SHA; a fix lands upstream and is re-vendored by scripts/sync-pelorus-interop.sh."
     expires: "2027-01-04"
   - rule: clang-tidy-coverage
     path: "core/src/interop/pelorus_interop.c"
     category: "A"
     entered: "2026-11-02"
-    reason: "Category A, interval to the stated expiry. Pelorus interop mirror (pelorus-164-interop-mirror). Byte-identical mirror of VMAFx/pelorus (ADR-1113; listed in scripts/ci/pelorus-mirror-paths.txt, which tidy-ratchet.py refuses as a translation unit): tidied in pelorus CI (libpelorus build, test, format, tidy) at the pinned SHA; a fix lands upstream and is re-vendored by scripts/sync-pelorus-interop.sh."
+    reason: "Category A, interval to the stated expiry. Pelorus interop mirror (pelorus-164-interop-mirror). Byte-identical mirror of vidiko/pelorus (ADR-1113; listed in scripts/ci/pelorus-mirror-paths.txt, which tidy-ratchet.py refuses as a translation unit): tidied in pelorus CI (libpelorus build, test, format, tidy) at the pinned SHA; a fix lands upstream and is re-vendored by scripts/sync-pelorus-interop.sh."
     expires: "2027-01-04"
   - rule: clang-tidy-coverage
     path: "core/src/interop/pelorus_qp_report_csv.c"
     category: "A"
     entered: "2026-11-02"
-    reason: "Category A, interval to the stated expiry. Pelorus interop mirror (pelorus-164-interop-mirror). Byte-identical mirror of VMAFx/pelorus (ADR-1113; listed in scripts/ci/pelorus-mirror-paths.txt, which tidy-ratchet.py refuses as a translation unit): tidied in pelorus CI (libpelorus build, test, format, tidy) at the pinned SHA; a fix lands upstream and is re-vendored by scripts/sync-pelorus-interop.sh."
+    reason: "Category A, interval to the stated expiry. Pelorus interop mirror (pelorus-164-interop-mirror). Byte-identical mirror of vidiko/pelorus (ADR-1113; listed in scripts/ci/pelorus-mirror-paths.txt, which tidy-ratchet.py refuses as a translation unit): tidied in pelorus CI (libpelorus build, test, format, tidy) at the pinned SHA; a fix lands upstream and is re-vendored by scripts/sync-pelorus-interop.sh."
     expires: "2027-01-04"
   - rule: clang-tidy-coverage
     path: "core/src/interop/pelorus_version.c"
     category: "A"
     entered: "2026-11-02"
-    reason: "Category A, interval to the stated expiry. Pelorus interop mirror (pelorus-164-interop-mirror). Byte-identical mirror of VMAFx/pelorus (ADR-1113; listed in scripts/ci/pelorus-mirror-paths.txt, which tidy-ratchet.py refuses as a translation unit): tidied in pelorus CI (libpelorus build, test, format, tidy) at the pinned SHA; a fix lands upstream and is re-vendored by scripts/sync-pelorus-interop.sh."
+    reason: "Category A, interval to the stated expiry. Pelorus interop mirror (pelorus-164-interop-mirror). Byte-identical mirror of vidiko/pelorus (ADR-1113; listed in scripts/ci/pelorus-mirror-paths.txt, which tidy-ratchet.py refuses as a translation unit): tidied in pelorus CI (libpelorus build, test, format, tidy) at the pinned SHA; a fix lands upstream and is re-vendored by scripts/sync-pelorus-interop.sh."
     expires: "2027-01-04"
   - rule: clang-tidy-coverage
     path: "core/test/test_colorspace.c"
@@ -218,13 +224,25 @@ exceptions:
     path: "core/test/test_pelorus_interop.c"
     category: "A"
     entered: "2026-11-02"
-    reason: "Category A, interval to the stated expiry. Pelorus interop mirror (pelorus-164-interop-mirror). Byte-identical mirror of VMAFx/pelorus (ADR-1113; listed in scripts/ci/pelorus-mirror-paths.txt, which tidy-ratchet.py refuses as a translation unit): tidied in pelorus CI (libpelorus build, test, format, tidy) at the pinned SHA; a fix lands upstream and is re-vendored by scripts/sync-pelorus-interop.sh."
+    reason: "Category A, interval to the stated expiry. Pelorus interop mirror (pelorus-164-interop-mirror). Byte-identical mirror of vidiko/pelorus (ADR-1113; listed in scripts/ci/pelorus-mirror-paths.txt, which tidy-ratchet.py refuses as a translation unit): tidied in pelorus CI (libpelorus build, test, format, tidy) at the pinned SHA; a fix lands upstream and is re-vendored by scripts/sync-pelorus-interop.sh."
     expires: "2027-01-04"
   - rule: clang-tidy-coverage
     path: "core/test/test_sycl_cuda_serial_upload_lifetime.c"
     category: "A"
     entered: "2026-11-02"
     reason: "Category A, interval to the stated expiry. Built only when -Denable_cuda=true and -Denable_sycl=true together (the regression is the SYCL upload wait on CUDA's serial host-picture path); builds compile it with both backends (.github/workflows/libvmaf-build-matrix.yml:259, tests-and-quality-gates.yml:1400) but no tidy lane (Makefile TIDY_RATCHET_SETUP_cuda / _sycl) enables both; fix = a cuda+sycl tidy lane. Re-reviewed 2026-10-15."
+    expires: "2027-01-04"
+  - rule: clang-tidy-coverage
+    path: "core/test/test_xxd_extern_types.c"
+    category: "A"
+    entered: "2026-11-14"
+    reason: "Category A, interval to the stated expiry. New unit test that compiles the xxd-generated model definitions against their hand-written extern declarations (core/test/meson.build target xxd_extern_definitions); the lanes' measured_sources change only when a tidy baseline is re-measured, and that re-measure adds this file."
+    expires: "2027-01-04"
+  - rule: clang-tidy-coverage
+    path: "core/test/test_xxd_hsaco_extern_types.c"
+    category: "A"
+    entered: "2026-11-14"
+    reason: "Category A, interval to the stated expiry. New unit test that compiles the xxd-generated HIP HSACO definitions against their hand-written extern declarations (core/test/meson.build target xxd_hsaco_extern_definitions); the lanes' measured_sources change only when a tidy baseline is re-measured, and that re-measure adds this file."
     expires: "2027-01-04"
   - rule: clang-tidy-coverage
     path: "core/tools/compat/win32/getopt.c"

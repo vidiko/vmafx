@@ -132,6 +132,8 @@ EXPECTED_RUNNER_PATHS = {
     Path("scripts/test/sycl-dev-container.sh"): ("/work/scripts/ci/run_meson_test.py",),
     Path("scripts/sync-pelorus-interop.sh"): ("scripts/ci/run_meson_test.py",),
     Path("scripts/test/run-all-tests.sh"): ("scripts/ci/run_meson_test.py",),
+    # The upstream pull request sweep tests upstream trees with this checkout's runner.
+    Path("scripts/dev/upstream_pr_sweep.py"): ("run_meson_test.py",),
 }
 
 RUNNER_SCRIPT_BASENAME = "run_meson_test.py"
@@ -600,8 +602,9 @@ def _minimal_probe_env(tmppath: Path, probe_marker: str) -> dict[str, str]:
     env.update(
         HOME=str(probe_home),
         # Python derives its per-user site directory from HOME unless PYTHONUSERBASE
-        # pins it, so the synthetic HOME alone hides a Meson installed with
-        # `pip install --user` (scripts/setup/ubuntu.sh) from its own interpreter.
+        # pins it, so the synthetic HOME alone hides a caller Meson installed with
+        # `pip install --user` from its own interpreter (scripts/setup/ubuntu.sh
+        # installs into a tools venv instead; ADR-3545).
         # Pin the base this interpreter resolved; it is a path, not a copied value.
         PYTHONUSERBASE=site.getuserbase(),
         TMPDIR=str(probe_tmp),
@@ -778,6 +781,34 @@ class MesonSecretEnvSanitizationContractTest(unittest.TestCase):
         )
         sanitize_process_environment(environment)
         self.assertEqual(set(environment), {"PATH"})
+
+    def test_runner_deletes_unlisted_credential_names_without_reading_values(self) -> None:
+        unlisted = (
+            "MY_ODD_PAT",
+            "PAT",
+            "CLAUDE_CODE_MESSAGING_TOKEN",
+            "LITELLM_API_KEY",
+            "OPENAI_APIKEY",
+            "AWS_SECRET_ACCESS_KEY",
+            "DB_PASSWORD",
+            "registry_credential",
+            "DOCKER_AUTH_CONFIG",
+            "npm_config__auth",
+            "AUTH",
+        )
+        kept = (
+            "PATH",
+            "PATHEXT",
+            "HOME",
+            "PKG_CONFIG_PATH",
+            "MESON_TESTTHREADS",
+            "GIT_AUTHOR_NAME",
+            "OAUTHLIB_INSECURE_TRANSPORT",
+            "TOKENIZERS_PARALLELISM",
+        )
+        environment = _NoValueReadsEnvironment(dict.fromkeys(unlisted + kept, "unreadable"))
+        sanitize_process_environment(environment)
+        self.assertEqual(set(environment), set(kept))
 
     def test_supported_entrypoints_use_repository_runner(self) -> None:
         self.assertEqual(_entrypoint_contract_errors(_read_entrypoint_sources()), [])

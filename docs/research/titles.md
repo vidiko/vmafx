@@ -10,7 +10,7 @@ hide:
 <!-- markdownlint-disable MD013 MD024 MD025 MD038 -->
 # Research digest titles
 
-Every research digest, one heading each (809), so the site search finds a digest by its title; digest bodies are not in the search index ([ADR-1512](../adr/1512-docs-search-user-pages-only.md)).
+Every research digest, one heading each (823), so the site search finds a digest by its title; digest bodies are not in the search index ([ADR-1512](../adr/1512-docs-search-user-pages-only.md)).
 
 ## Research-0001: Cache shape for `bisect-model-quality` nightly
 
@@ -2692,6 +2692,10 @@ Every research digest, one heading each (809), so the site search finds a digest
 
 [2170-windows-strict-fp-spelling-2026-10-07](2170-windows-strict-fp-spelling-2026-10-07.md)
 
+## Research-2318: Python package bindings design and usage documentation
+
+[2318-vmafx-python-package](2318-vmafx-python-package.md)
+
 ## Research-2351: components of the cloud-native platform, their versions, licences and limits
 
 [2351-cloud-native-platform-components](2351-cloud-native-platform-components.md)
@@ -2707,6 +2711,10 @@ Every research digest, one heading each (809), so the site search finds a digest
 ## Research-2480: Stale-lock recovery for the ADR number allocator
 
 [2480-adr-allocator-stale-lock](2480-adr-allocator-stale-lock.md)
+
+## Research-3266: Upstream PR sweep tool and hook repository-location isolation
+
+[3266-upstream-pr-sweep-tool](3266-upstream-pr-sweep-tool.md)
 
 ## Research-3357: GCC (C) + icpx (C++ / SYCL) container toolchain
 
@@ -2727,6 +2735,54 @@ Every research digest, one heading each (809), so the site search finds a digest
 ## Research-3397: MinGW GCC LTO DLL import-library thunks and per-function verification
 
 [3397-mingw-gcc-lto-import-thunks](3397-mingw-gcc-lto-import-thunks.md)
+
+## Research-3402: Semgrep parse limits in the GPU test sources
+
+[3402-semgrep-gpu-test-parse](3402-semgrep-gpu-test-parse.md)
+
+## Research-3403: Shared FFmpeg fix series forge API download fallback
+
+[3403-ffmpeg-series-forge-api-fallback](3403-ffmpeg-series-forge-api-fallback.md)
+
+## Research-3519: README status badges rendered in one style onto a `badges` branch
+
+[3519-readme-badges-rendered-branch](3519-readme-badges-rendered-branch.md)
+
+## Research-3530: Bandit configuration and Codacy pattern selection
+
+[3530-bandit-codacy-pattern-list](3530-bandit-codacy-pattern-list.md)
+
+## Research-3531: DCO attribution scan
+
+[3531-dco-attribution-scan](3531-dco-attribution-scan.md)
+
+## Research-3536: Platform launch paths that require full CI
+
+[3536-ci-tier-full-paths](3536-ci-tier-full-paths.md)
+
+## Research-3539: Producer pinning and upload-job wait for external checks in Required Checks Aggregator
+
+[3539-aggregator-app-checks-outside-run-window](3539-aggregator-app-checks-outside-run-window.md)
+
+## Research-3540: Human-vision mechanisms for extending VMAFx quality assessment
+
+[3540-hvs-biomimetic-survey](3540-hvs-biomimetic-survey.md)
+
+## Research-3567: Windows MSVC+SYCL leg on oneAPI 2026.2.0.661
+
+[3567-windows-sycl-oneapi-2026-2](3567-windows-sycl-oneapi-2026-2.md)
+
+## Research-3755: affected-tests failure details (2026-12-06)
+
+[3755-affected-test-failure-details](3755-affected-test-failure-details.md)
+
+## Research-3777: Shared-only white-box link
+
+[3777-shared-whitebox-link](3777-shared-whitebox-link.md)
+
+## Research-3786: Contract parser scope
+
+[3786-contract-parser-scope](3786-contract-parser-scope.md)
 
 ## ADR-0108 Six-Deliverables Compliance Audit — 2026-05-29
 

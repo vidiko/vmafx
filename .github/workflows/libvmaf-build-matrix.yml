@@ -9,6 +9,9 @@ on:
     # ADR-0331 (design notes)
     types: [opened, synchronize, reopened, ready_for_review]
     # ADR-0341, ADR-1140, ADR-2169, ADR-3293 (design notes)
+  merge_group:
+    types: [checks_requested]
+    branches: [master]
   workflow_dispatch:
 
 permissions:
@@ -311,10 +314,14 @@ jobs:
             ccache-v2-${{ matrix.os }}-
 
       - name: Setup python
-        if: steps.impact.outputs.c_core == 'true'
+        if: steps.impact.outputs.c_core == 'true' || matrix.os == 'macos-latest'
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: 3.14.9
+          python-version: 3.14.10
+
+      - name: Test macOS executable link ACLs
+        if: matrix.os == 'macos-latest'
+        run: python -m unittest -v scripts.lib.test_safe_subprocess.DarwinAclLinkTests
 
       - name: Install meson and ninja
         if: steps.impact.outputs.c_core == 'true'
@@ -323,7 +330,7 @@ jobs:
       - name: Install dependencies (ubuntu)
         if: ${{ (startsWith(matrix.os, 'ubuntu') && !matrix.sycl && !matrix.cuda && !matrix.hip) && steps.impact.outputs.c_core == 'true' }}
         run: |
-          sudo apt-get update
+          bash scripts/ci/apt-install-cached.sh refresh
           sudo -E apt-get -yq install ccache ninja-build nasm libomp-dev pkg-config
           # ADR-0692 (design notes)
           case "$CC" in
@@ -366,33 +373,11 @@ jobs:
         if: ${{ (matrix.dnn && startsWith(matrix.os, 'ubuntu')) && steps.impact.outputs.c_core == 'true' }}
         env:
           ORT_VERSION: "1.22.0"
-          ORT_SHA256: "8344d55f93d5bc5021ce342db50f62079daf39aaafb5d311a451846228be49b3"
         run: |
           set -euo pipefail
-          ort_name="onnxruntime-linux-x64-${ORT_VERSION}.tgz"
-          ort_archive="${RUNNER_TEMP}/${ort_name}"
-          ort_url="https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VERSION}/${ort_name}"
-          curl -fSL --retry 5 --retry-delay 5 --retry-all-errors --remove-on-error \
-            --output "${ort_archive}" \
-            "${ort_url}"
-          printf '%s  %s\n' "${ORT_SHA256}" "${ort_archive}" \
-            | sha256sum --check --strict
-          sudo tar -xzf "${ort_archive}" -C /opt/
-          sudo ln -sfn "/opt/onnxruntime-linux-x64-${ORT_VERSION}" /opt/onnxruntime
-          sudo install -d /usr/local/lib/pkgconfig
-          cat <<EOF | sudo tee /usr/local/lib/pkgconfig/libonnxruntime.pc >/dev/null
-          prefix=/opt/onnxruntime
-          exec_prefix=\${prefix}
-          libdir=\${exec_prefix}/lib
-          includedir=\${prefix}/include
-
-          Name: libonnxruntime
-          Description: ONNX Runtime C API
-          Version: ${ORT_VERSION}
-          Libs: -L\${libdir} -lonnxruntime
-          Cflags: -I\${includedir}
-          EOF
-          sudo sed -i 's/^          //' /usr/local/lib/pkgconfig/libonnxruntime.pc
+          sudo install -d -o "$(id -u)" /opt/onnxruntime /usr/local/lib/pkgconfig
+          python3 scripts/ci/ort_nuget_install.py --version "${ORT_VERSION}" \
+            --prefix /opt/onnxruntime
           echo "/opt/onnxruntime/lib" | sudo tee /etc/ld.so.conf.d/onnxruntime.conf
           sudo ldconfig
 
@@ -410,15 +395,17 @@ jobs:
           CXX: g++
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          sudo apt-get update
+          bash scripts/ci/apt-install-cached.sh refresh
           sudo -E apt-get -yq install ccache ninja-build nasm gcc g++ gpg-agent pkg-config libzimg-dev
           # ADR-1360 (design notes)
           bash scripts/ci/install-intel-ocloc.sh
-          wget -qO- https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB \
-            | sudo gpg --dearmor -o /usr/share/keyrings/oneapi-archive-keyring.gpg
+          wget --tries=3 --retry-connrefused --retry-on-host-error -qO "$RUNNER_TEMP/oneapi-key.asc" \
+            https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB
+          sudo gpg --dearmor -o /usr/share/keyrings/oneapi-archive-keyring.gpg "$RUNNER_TEMP/oneapi-key.asc"
+          rm -f "$RUNNER_TEMP/oneapi-key.asc"
           echo "deb [signed-by=/usr/share/keyrings/oneapi-archive-keyring.gpg] https://apt.repos.intel.com/oneapi all main" \
             | sudo tee /etc/apt/sources.list.d/oneAPI.list
-          sudo apt-get update
+          bash scripts/ci/apt-install-cached.sh refresh
           set -a; . ./build-config.env; set +a
           sudo -E apt-get -yq install "${ONEAPI_APT_PACKAGE}" cmake
           # ADR-1231 (design notes)
@@ -448,14 +435,14 @@ jobs:
       - name: Install base deps for CUDA-only builds
         if: ${{ (matrix.cuda && !matrix.sycl) && steps.impact.outputs.c_core == 'true' }}
         run: |
-          sudo apt-get update
+          bash scripts/ci/apt-install-cached.sh refresh
           sudo -E apt-get -yq install ccache ninja-build nasm gcc g++ pkg-config libzimg-dev
 
       # ADR-1225 (design notes)
       - name: Install ROCm / HIP toolchain
         if: ${{ (matrix.hip) && steps.impact.outputs.c_core == 'true' }}
         run: |
-          sudo apt-get update
+          bash scripts/ci/apt-install-cached.sh refresh
           sudo -E apt-get -yq install --no-install-recommends \
             ccache ninja-build nasm libomp-dev pkg-config gcc g++ jq libzimg-dev
           # ADR-1231 (design notes)
@@ -543,10 +530,11 @@ jobs:
           cat "$PWD/install/lib/pkgconfig/libvmaf.pc" || cat "$PWD/install/lib/x86_64-linux-gnu/pkgconfig/libvmaf.pc"
           echo ""
           echo "=== pkg-config --static --libs libvmaf ==="
-          pkg-config --static --libs libvmaf
-          pkg-config --static --libs libvmaf | grep -q '\-lpthread\|\-pthread'
-          pkg-config --static --libs libvmaf | grep -q '\-lm'
-          pkg-config --static --libs libvmaf | grep -q '\-lstdc++\|\-lc++'
+          static_libs=$(pkg-config --static --libs libvmaf)
+          echo "$static_libs"
+          grep -q '\-lpthread\|\-pthread' <<<"$static_libs"
+          grep -q '\-lm' <<<"$static_libs"
+          grep -q '\-lstdc++\|\-lc++' <<<"$static_libs"
           echo "=== static link smoke ==="
           cat > /tmp/pc_static_smoke.c <<'SMOKE'
           #include <libvmaf/libvmaf.h>
@@ -563,6 +551,13 @@ jobs:
              -o /tmp/pc_static_smoke
           echo "static link OK"
 
+      - name: Restore Netflix vmaf_resource fixtures
+        if: ${{ ((startsWith(matrix.os, 'ubuntu') && !matrix.sycl && !matrix.cuda && !matrix.hip) || matrix.os == 'macos-latest') && steps.impact.outputs.c_core == 'true' }}
+        uses: ./.github/actions/netflix-fixtures
+        with:
+          phase: get
+          resource: 'true'
+
       - name: Run meson dnn suite (DNN leg)
         if: ${{ (matrix.dnn) && steps.impact.outputs.c_core == 'true' }}
         run: >-
@@ -573,24 +568,6 @@ jobs:
       - name: Prefetch Go modules for the suite
         if: ${{ (!matrix.sycl && !matrix.cuda && !matrix.hip) && steps.impact.outputs.c_core == 'true' }}
         run: sudo "$(command -v python3)" scripts/ci/prefetch_go_modules.py
-
-      # The src01 8-bit pair is one input of the bit-exact tests' all-or-none
-      # set (core/test/vmafx_fixture_util.h), so the whole set comes with it.
-      - name: Fetch gate test YUV fixtures (Metal leg)
-        if: ${{ (contains(matrix.meson_extra, 'enable_metal=enabled')) && steps.impact.outputs.c_core == 'true' }}
-        run: >-
-          bash scripts/test/fetch-test-yuvs.sh
-          src01_hrc00_576x324.yuv
-          src01_hrc01_576x324.yuv
-          checkerboard_1920_1080_10_3_0_0.yuv
-          checkerboard_1920_1080_10_3_1_0.yuv
-          checkerboard_1920_1080_10_3_10_0.yuv
-          sparks_ref_480x270.yuv42010le.yuv
-          sparks_dis_480x270.yuv42010le.yuv
-          ref_dock-na-HDR_res2160_rate5p0_maxRate100000_bufSize200000_fps59p940_576x324_1frame.yuv
-          dis_dock-na-HDR_res1440_rate15p0_maxRate10000_bufSize20000_fps59p940_576x324_1frame.yuv
-          src01_hrc00_576x324.yuv422p10le.yuv
-          src01_hrc01_576x324.yuv422p10le.yuv
 
       - name: Run tests
         if: ${{ (!matrix.sycl && !matrix.cuda && !matrix.hip) && steps.impact.outputs.c_core == 'true' }}
@@ -607,21 +584,6 @@ jobs:
           connect-timeout-seconds: 1800
 
       # ADR-0726 (design notes)
-
-      - name: Restore Netflix vmaf_resource fixtures
-        id: fixtures
-        if: ${{ ((startsWith(matrix.os, 'ubuntu') && !matrix.sycl && !matrix.cuda && !matrix.hip) || matrix.os == 'macos-latest') && steps.impact.outputs.c_core == 'true' }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: python/test/resource
-          key: vmaf-fixtures-resource-v1-${{ hashFiles('python/test/*_test.py', 'python/test/resource/test_*.py') }}
-          restore-keys: |
-            vmaf-fixtures-resource-v1-
-            vmaf-fixtures-resource-
-
-      - name: Drop unusable restored fixtures
-        if: ${{ ((startsWith(matrix.os, 'ubuntu') && !matrix.sycl && !matrix.cuda && !matrix.hip) || matrix.os == 'macos-latest') && steps.impact.outputs.c_core == 'true' }}
-        run: bash scripts/ci/prune-corrupt-fixtures.sh --restore-tracked python/test/resource
 
       # The motion PQ pin rows read this bundle; a failed download fails the leg.
       - name: Fetch the PQ fixture
@@ -672,11 +634,11 @@ jobs:
           phase: finish
 
       - name: Save Netflix vmaf_resource fixtures
-        if: ${{ success() && (((startsWith(matrix.os, 'ubuntu') && !matrix.sycl && !matrix.cuda && !matrix.hip) || matrix.os == 'macos-latest') && steps.impact.outputs.c_core == 'true') && steps.fixtures.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        if: ${{ success() && (((startsWith(matrix.os, 'ubuntu') && !matrix.sycl && !matrix.cuda && !matrix.hip) || matrix.os == 'macos-latest') && steps.impact.outputs.c_core == 'true') }}
+        uses: ./.github/actions/netflix-fixtures
         with:
-          path: python/test/resource
-          key: vmaf-fixtures-resource-v1-${{ hashFiles('python/test/*_test.py', 'python/test/resource/test_*.py') }}
+          phase: finish
+          resource: 'true'
 
       # ADR-1495 (design notes)
       - name: Check the host math library (icx)
@@ -718,13 +680,90 @@ jobs:
           name: ${{ matrix.name }}-vmaf
           path: ./install/bin/vmaf
 
+  # Issue #3777: the fuzz matrix builds with the project default (both), so a
+  # shared-only build could hide white-box link failures. This job runs on the
+  # same pull-request path as the build legs and only links the affected
+  # harnesses; it does not run a fuzzer.
+  # required-aggregator
+  shared-link:
+    needs: tier
+    if: needs.tier.outputs.light == 'true'
+    name: Shared-only white-box link
+    runs-on: ubuntu-26.04
+    # ADR-3660: plus 14 min per raised APT step cap (1 raised, was 35).
+    timeout-minutes: 49
+    env:
+      # -Dfuzz=true refuses a non-Clang compiler.
+      CC: clang-22
+      CXX: clang++-22
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Plan CI impact (ADR-1140)
+        id: impact
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python3 scripts/ci/plan-ci-impact.py --event "$EVENT_NAME" \
+            --base "$BASE_SHA" --head "$HEAD_SHA" --github-output "$GITHUB_OUTPUT"
+
+      - name: Not impacted — shared-only link skipped by plan
+        if: steps.impact.outputs.c_core != 'true'
+        env:
+          MODE: ${{ steps.impact.outputs.mode }}
+          REASON: ${{ steps.impact.outputs.reason }}
+        run: echo "::notice::c_core not impacted (mode=$MODE reason=$REASON) — shared-only link satisfied without running (ADR-1140)"
+
+      - name: Install build dependencies
+        if: steps.impact.outputs.c_core == 'true'
+        # ADR-3660: plus 14 min for the APT retry window (was 15).
+        timeout-minutes: 29
+        run: |
+          bash scripts/ci/apt-install-cached.sh refresh
+          sudo bash scripts/ci/install-llvm.sh 22
+          grep -v '^#' .github/apt/fuzz.txt | xargs sudo apt-get install -y --no-install-recommends
+          sudo pip3 install --break-system-packages --ignore-installed --require-hashes \
+            -r requirements/locks/build.txt
+
+      - name: Configure (clang + libFuzzer, shared-only)
+        if: steps.impact.outputs.c_core == 'true'
+        run: |
+          # shellcheck disable=SC2046  # the helper prints one option per line, split on purpose
+          meson setup build-shared core \
+              --buildtype=debug \
+              -Ddefault_library=shared \
+              -Db_sanitize=address \
+              -Db_lundef=false \
+              -Db_lto=false \
+              -Dfuzz=true \
+              -Denable_cuda=false \
+              -Denable_sycl=false \
+              -Dwerror=true \
+              $(scripts/ci/werror-args.sh true)
+
+      - name: Link white-box harnesses
+        if: steps.impact.outputs.c_core == 'true'
+        run: |
+          ninja -C build-shared \
+            test/fuzz/fuzz_json_model \
+            test/fuzz/fuzz_dnn_sidecar \
+            test/dnn/test_dnn_session_api \
+            test/dnn/test_ep_fp16 \
+            test/dnn/test_ort_internals
+
   # ADR-0115, ADR-0116, ADR-1387 (design notes)
   windows:
     needs: tier
     if: needs.tier.outputs.full == 'true'
     name: ${{ matrix.name }}
     runs-on: windows-2025
-    timeout-minutes: 45
+    # Measured p95 44.6m, max 44.8m (n=22, 2026-11-06); 90 min covers 2 x p95 (89.2m) and step caps plus rest (15 + 1.25x 44.8m = 71m).
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -756,7 +795,7 @@ jobs:
             ${{ runner.os }}-${{ matrix.msystem }}-0-
             ${{ runner.os }}-${{ matrix.msystem }}-
 
-      - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e  # v2.33.0
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c  # v2.34.0
         with:
           msystem: ${{ matrix.msystem }}
           # python-setuptools: the codegen suite (test_vmafx_api_generator) imports
@@ -921,7 +960,11 @@ jobs:
         if: steps.leg.outputs.run == 'true'
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: '3.14.9'
+          python-version: '3.14.10'
+
+      - name: Test Windows job-object process containment
+        if: steps.leg.outputs.run == 'true'
+        run: python -m unittest -v scripts.lib.test_safe_subprocess.ProcessTreeContainmentTests scripts.lib.test_safe_subprocess.WindowsJobObjectTests scripts.lib.test_safe_subprocess.WindowsSpawnContainmentTests scripts.lib.test_safe_subprocess.WindowsTreeTerminationTests scripts.lib.test_safe_subprocess.WindowsProcessProbeTests
 
       - name: Install meson and ninja
         if: steps.leg.outputs.run == 'true'
@@ -930,7 +973,7 @@ jobs:
       # ADR-0635 (design notes)
       - name: Setup MSVC dev environment
         if: steps.leg.outputs.run == 'true'
-        uses: TheMrMilchmann/setup-msvc-dev@368ef7d1ee4d1171b31d4a7f67f4d954f903f5a9  # v4.1.0
+        uses: TheMrMilchmann/setup-msvc-dev@b01428496a7be6ea8716337c299ffccc9fadc0c8  # v4.1.1
         with:
           arch: x64
 
@@ -940,18 +983,30 @@ jobs:
         shell: pwsh
         run: pwsh -File scripts/ci/install-cuda-toolkit.ps1
 
+      # ADR-3568 (design notes)
+      - name: Load build config
+        if: steps.leg.outputs.run == 'true' && matrix.backend == 'sycl'
+        shell: bash
+        run: scripts/ci/load-build-config.sh >> "$GITHUB_ENV"
+
       - name: Install Intel oneAPI (windows)
         if: steps.leg.outputs.run == 'true' && matrix.backend == 'sycl'
+        id: windows_oneapi
         shell: cmd
         env:
-          WINDOWS_BASEKIT_URL: https://registrationcenter-download.intel.com/akdlm/IRC_NAS/1f18901e-877d-469d-a41a-a10f11b39336/intel-oneapi-base-toolkit-2025.3.0.372_offline.exe
           WINDOWS_DPCPP_COMPONENTS: intel.oneapi.win.cpp-dpcpp-common
         run: |
-          curl.exe --output %TEMP%\webimage.exe --url %WINDOWS_BASEKIT_URL% --retry 5 --retry-delay 5
+          curl.exe --fail --output %TEMP%\webimage.exe --url %INTEL_BASEKIT_WINDOWS_URL% --retry 5 --retry-all-errors --retry-delay 5
+          if errorlevel 1 exit /b 1
+          powershell.exe -NoProfile -Command "$ErrorActionPreference='Stop'; if ((Get-Item (Join-Path $env:TEMP 'webimage.exe')).Length -ne [int64]$env:INTEL_BASEKIT_WINDOWS_SIZE) { exit 1 }"
+          if errorlevel 1 exit /b 1
+          powershell.exe -NoProfile -Command "$ErrorActionPreference='Stop'; if ((Get-FileHash -Algorithm SHA256 (Join-Path $env:TEMP 'webimage.exe')).Hash -ne $env:INTEL_BASEKIT_WINDOWS_SHA256) { exit 1 }"
+          if errorlevel 1 exit /b 1
           start /b /wait %TEMP%\webimage.exe -s -x -f webimage_extracted --log extract.log
           del %TEMP%\webimage.exe
-          webimage_extracted\bootstrapper.exe -s --action install --components=%WINDOWS_DPCPP_COMPONENTS% --eula=accept -p=NEED_VS2017_INTEGRATION=0 -p=NEED_VS2019_INTEGRATION=0 -p=NEED_VS2022_INTEGRATION=0 --log-dir=.
+          webimage_extracted\bootstrapper.exe -s --action install --components=%WINDOWS_DPCPP_COMPONENTS% --eula=accept -p=NEED_VS2017_INTEGRATION=0 -p=NEED_VS2019_INTEGRATION=0 -p=NEED_VS2022_INTEGRATION=0 -p=NEED_VS2026_INTEGRATION=0 --log-dir=.
           set installer_exit_code=%ERRORLEVEL%
+          echo expected_refused=%ONEAPI_WINDOWS_AOT_EXPECT_REFUSED%>>"%GITHUB_OUTPUT%"
           rd /s/q "webimage_extracted"
           exit /b %installer_exit_code%
 
@@ -962,7 +1017,7 @@ jobs:
           headers="$(cygpath -u "$RUNNER_TEMP")/nv-codec-headers"
           bash scripts/ci/fetch-nv-codec-headers.sh "$headers"
           mkdir -p nvcodec-prefix/include
-          cp -r "$headers/include/ffnvcodec" nvcodec-prefix/include/
+          cp -R "$headers/include/ffnvcodec" nvcodec-prefix/include/
           echo "INCLUDE=$(cygpath -w "$PWD/nvcodec-prefix/include");${INCLUDE-}" >> "$GITHUB_ENV"
 
       - name: Disable ccache wrap (windows)
@@ -1015,6 +1070,16 @@ jobs:
           echo INCLUDE=%CD%\level-zero-prefix\include;%INCLUDE%>>%GITHUB_ENV%
           echo LIB=%CD%\level-zero-prefix\lib;%LIB%>>%GITHUB_ENV%
 
+      - name: Probe Windows SYCL AOT targets
+        id: aot_targets
+        if: steps.leg.outputs.run == 'true' && matrix.backend == 'sycl'
+        shell: cmd
+        env:
+          WINDOWS_AOT_EXPECT_REFUSED: ${{ steps.windows_oneapi.outputs.expected_refused }}
+        run: |
+          call "C:\Program Files (x86)\Intel\oneAPI\setvars.bat"
+          python scripts\ci\ocloc_aot_targets.py ocloc --expect-refused "%WINDOWS_AOT_EXPECT_REFUSED%" --github-output "%GITHUB_OUTPUT%"
+
       - name: Configure libvmaf (SYCL)
         if: steps.leg.outputs.run == 'true' && matrix.backend == 'sycl'
         shell: cmd
@@ -1026,6 +1091,7 @@ jobs:
             --prefix %CD%\install ^
             -Denable_float=true ^
             -Dcpp_std=c++latest ^
+            -Dsycl_icpx_aot_targets=${{ steps.aot_targets.outputs.targets }} ^
             ${{ matrix.meson_extra }} ${{ steps.werror.outputs.args }}
 
       - name: Build libvmaf (CUDA)
@@ -1102,13 +1168,13 @@ jobs:
       - name: Setup python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: '3.14.9'
+          python-version: '3.14.10'
 
       - name: Install meson and ninja
         run: python -m pip install --require-hashes -r requirements/locks/build.txt
 
       - name: Setup MSVC dev environment (ARM64 native)
-        uses: TheMrMilchmann/setup-msvc-dev@368ef7d1ee4d1171b31d4a7f67f4d954f903f5a9  # v4.1.0
+        uses: TheMrMilchmann/setup-msvc-dev@b01428496a7be6ea8716337c299ffccc9fadc0c8  # v4.1.1
         with:
           arch: arm64
 
@@ -1174,11 +1240,33 @@ jobs:
         shell: cmd
         run: python scripts\ci\prefetch_go_modules.py
 
+      # Issue 3481: the first GNU gcc/cc run on this runner takes 9-13 s and the
+      # next under 1 s; warm the compilers the RGB math contract test resolves so
+      # first-run cost stays outside its 28 s cap.
+      - name: Warm up test compilers
+        shell: cmd
+        run: python core\test\test_vmafx_rgb_math_contract.py --warm-up
+
       - name: Run fast unit suite
         shell: cmd
         run: >-
           python scripts\ci\run_meson_test.py --
           -C core\build --suite fast --print-errorlogs
+
+      - name: Upload meson testlog
+        if: ${{ (!cancelled()) && env.GITEA_ACTIONS != 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: windows-arm64-msvc-testlog
+          path: core\build\meson-logs\testlog.txt
+          if-no-files-found: warn
+      - name: Upload meson testlog (Gitea)
+        if: ${{ (!cancelled()) && env.GITEA_ACTIONS == 'true' }}
+        uses: actions/upload-artifact@c6a366c94c3e0affe28c06c8df20a878f24da3cf  # v3.2.2
+        with:
+          name: windows-arm64-msvc-testlog
+          path: core\build\meson-logs\testlog.txt
+          if-no-files-found: warn
 
       - name: Upload vmaf.exe artifact
         if: ${{ env.GITEA_ACTIONS != 'true' }}

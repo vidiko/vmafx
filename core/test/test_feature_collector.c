@@ -684,6 +684,33 @@ static char *test_feature_collector_init_append_get_and_destroy(void)
     return NULL;
 }
 
+/* A zero clock() at the first append must not let a later append restart the timers. */
+static char *test_feature_collector_timer_begin_stamped_once(void)
+{
+    VmafFeatureCollector *feature_collector = NULL;
+    int err = vmaf_feature_collector_init(&feature_collector);
+    mu_assert("problem during vmaf_feature_collector_init", !err);
+    err = vmaf_feature_collector_append(feature_collector, "feature0", 60., 0);
+    mu_assert("problem during vmaf_feature_collector_append", !err);
+    /* Windows clock() counts milliseconds from CRT start, so a first stamp can read 0. */
+    feature_collector->timer.begin = 0;
+    feature_collector->wall_timer.begin.tv_sec = 0;
+    feature_collector->wall_timer.begin.tv_nsec = 0;
+    /* Wait until clock() has moved off 0, so that a second stamp would show. */
+    for (unsigned i = 0; clock() == 0 && i < 100000000u; i++)
+        continue;
+    mu_assert("clock() did not advance", clock() != 0);
+    err = vmaf_feature_collector_append(feature_collector, "feature0", 60., 1);
+    mu_assert("problem during vmaf_feature_collector_append", !err);
+    mu_assert("timer.begin was stamped again by a later append",
+              feature_collector->timer.begin == 0);
+    mu_assert("wall_timer.begin was stamped again by a later append",
+              feature_collector->wall_timer.begin.tv_sec == 0 &&
+                  feature_collector->wall_timer.begin.tv_nsec == 0);
+    vmaf_feature_collector_destroy(feature_collector);
+    return NULL;
+}
+
 /* ---- The provided-feature walk of vmaf_engine_feature_producer() ---------- */
 
 #define FEX_NAME_LEN 16u
@@ -758,26 +785,43 @@ static char *run_model_option_capability_tests(void)
     return NULL;
 }
 
+static const MuTest leading_tests[] = {
+    MU_TEST(test_vmaf_close_retains_context_for_retry),
+    MU_TEST(test_vmaf_close_retains_worker_private_context),
+};
+
+#ifdef HAVE_CUDA
+static const MuTest cuda_tests[] = {
+    MU_TEST(test_vmaf_close_commit_retry_is_idempotent),
+    MU_TEST(test_cuda_state_import_rejects_duplicate_owners),
+};
+#endif
+
+static const MuTest trailing_tests[] = {
+    MU_TEST(test_feature_vector_init_append_and_destroy),
+    MU_TEST(test_feature_vector_append_rejects_huge_index),
+    MU_TEST(test_feature_collector_init_append_get_and_destroy),
+    MU_TEST(test_feature_collector_timer_begin_stamped_once),
+    MU_TEST(test_aggregate_vector_init_append_and_destroy),
+    MU_TEST(test_model_mount),
+    MU_TEST(test_model_unmount),
+    MU_TEST(test_model_mount_with_use_features),
+    MU_TEST(test_provided_feature_walk_stops_at_its_bound),
+    MU_TEST(test_provided_feature_walk_reads_a_terminated_list),
+};
+
+/* Run feature collector tests and return the first failure message, or NULL on success. */
 char *run_tests(void)
 {
-    static const MuTest tests[] = {
-        MU_TEST(test_vmaf_close_retains_context_for_retry),
-        MU_TEST(test_vmaf_close_retains_worker_private_context),
+    mu_message_t err = mu_run_table(leading_tests, MU_TABLE_LEN(leading_tests));
+    if (err)
+        return err;
 #ifdef HAVE_CUDA
-        MU_TEST(test_vmaf_close_commit_retry_is_idempotent),
-        MU_TEST(test_cuda_state_import_rejects_duplicate_owners),
+    err = mu_run_table(cuda_tests, MU_TABLE_LEN(cuda_tests));
+    if (err)
+        return err;
 #endif
-        MU_TEST(test_feature_vector_init_append_and_destroy),
-        MU_TEST(test_feature_vector_append_rejects_huge_index),
-        MU_TEST(test_feature_collector_init_append_get_and_destroy),
-        MU_TEST(test_aggregate_vector_init_append_and_destroy),
-        MU_TEST(test_model_mount),
-        MU_TEST(test_model_unmount),
-        MU_TEST(test_model_mount_with_use_features),
-        MU_TEST(test_provided_feature_walk_stops_at_its_bound),
-        MU_TEST(test_provided_feature_walk_reads_a_terminated_list),
-    };
-    mu_message_t err = mu_run_table(tests, MU_TABLE_LEN(tests));
+    err = mu_run_table(trailing_tests, MU_TABLE_LEN(trailing_tests));
     if (err)
         return err;
     return run_model_option_capability_tests();

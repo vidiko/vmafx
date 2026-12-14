@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [master]
     types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
+    types: [checks_requested]
+    branches: [master]
   schedule:
     - cron: "43 5 * * *"
   workflow_dispatch:
@@ -68,7 +71,7 @@ jobs:
       # cosign installed, FFMPEG_FIX_SERIES_VERIFY=cosign fails closed.
       - name: Install cosign
         if: steps.impact.outputs.mode == 'full' || steps.impact.outputs.c_core == 'true' || steps.impact.outputs.actions == 'true'
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6  # v4.1.2
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
 
       - name: Check configured FFmpeg release
         id: replay
@@ -76,6 +79,7 @@ jobs:
         shell: bash
         env:
           FFMPEG_FIX_SERIES_VERIFY: cosign
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           output_dir="$RUNNER_TEMP/ffmpeg-patch-check"
@@ -139,16 +143,24 @@ jobs:
         if: steps.impact.outputs.mode == 'full' || steps.impact.outputs.c_core == 'true' || steps.impact.outputs.actions == 'true'
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: 3.14.9
+          python-version: 3.14.10
       - name: Install build tools
         if: steps.impact.outputs.mode == 'full' || steps.impact.outputs.c_core == 'true' || steps.impact.outputs.actions == 'true'
         run: |
           python -m pip install --require-hashes -r requirements/locks/build.txt
-          sudo apt-get update
+          bash scripts/ci/apt-install-cached.sh refresh
           sudo -E apt-get -yq install ninja-build gcc nasm pkg-config libzimg-dev
       - name: Fetch the Netflix 576x324 pair
         if: steps.impact.outputs.mode == 'full' || steps.impact.outputs.c_core == 'true' || steps.impact.outputs.actions == 'true'
-        run: bash scripts/test/fetch-test-yuvs.sh src01_hrc00_576x324.yuv src01_hrc01_576x324.yuv
+        uses: ./.github/actions/netflix-fixtures
+        with:
+          phase: get
+          names: src01_hrc00_576x324.yuv src01_hrc01_576x324.yuv
+      - name: Finish provisioning Netflix fixtures
+        if: steps.impact.outputs.mode == 'full' || steps.impact.outputs.c_core == 'true' || steps.impact.outputs.actions == 'true'
+        uses: ./.github/actions/netflix-fixtures
+        with:
+          phase: finish
       - name: Build libvmafx and the vmaf CLI
         if: steps.impact.outputs.mode == 'full' || steps.impact.outputs.c_core == 'true' || steps.impact.outputs.actions == 'true'
         run: |
@@ -160,36 +172,56 @@ jobs:
           ninja -C core/build
       - name: Install cosign
         if: steps.impact.outputs.mode == 'full' || steps.impact.outputs.c_core == 'true' || steps.impact.outputs.actions == 'true'
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6  # v4.1.2
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
       - name: Build FFmpeg with the vmafx filter
         if: steps.impact.outputs.mode == 'full' || steps.impact.outputs.c_core == 'true' || steps.impact.outputs.actions == 'true'
         shell: bash
         env:
           FFMPEG_FIX_SERIES_VERIFY: cosign
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           tree="$RUNNER_TEMP/ffmpeg"
           python3 scripts/ci/ffmpeg_patch_stack.py --check --keep-tree "$tree"
           export PKG_CONFIG_PATH="$GITHUB_WORKSPACE/core/build/meson-uninstalled"
           cd "$tree"
-          # vmaf_pre is disabled by name: its configure check needs libvmaf.
-          ./configure --enable-version3 --enable-libvmafx --disable-filter=vmaf_pre \
-            --disable-doc --disable-indevs --disable-outdevs
+          # The series' own C code is compiled by gcc only here, so this job
+          # carries the warning gate the other FFmpeg builds carry (issue 2477).
+          ./configure --fatal-warnings --enable-version3 --enable-libvmafx \
+            --disable-doc --disable-indevs --enable-indev=lavfi --disable-outdevs
           grep -qE '^#define CONFIG_VMAFX_FILTER 1$' config_components.h
-          make -j "$(getconf _NPROCESSORS_ONLN)" ffmpeg
+          make -j "$(getconf _NPROCESSORS_ONLN)" ffmpeg 2>&1 | tee "$RUNNER_TEMP/ffmpeg-build.log"
+          # grep exit 1 means no warning; any other failure (exit 2, unreadable
+          # log) fails this assignment and so the step under set -e.
+          warnings="$(grep -Ei '(^|[[:space:]])warning([[:space:]#:])' "$RUNNER_TEMP/ffmpeg-build.log" || [[ $? -eq 1 ]])"
+          if [[ -n "$warnings" ]]; then
+            printf '%s\n' "$warnings" >&2
+            echo "FATAL: FFmpeg emitted compiler warnings" >&2
+            exit 1
+          fi
       - name: Check the vmafx filter against the CLI
         if: steps.impact.outputs.mode == 'full' || steps.impact.outputs.c_core == 'true' || steps.impact.outputs.actions == 'true'
         shell: bash
         run: |
           set -euo pipefail
           # A skip (77) is a failure here: every fixture of the golden pair is fetched above.
-          for check in parity windows contract provenance; do
+          for check in filters parity windows contract provenance; do
             echo "::group::vmafx_filter_check.py $check"
             python3 ffmpeg-patches/test/vmafx_filter_check.py "$check" \
               --ffmpeg "$RUNNER_TEMP/ffmpeg/ffmpeg" --vmaf core/build/tools/vmaf \
               --libdir core/build/src --pairs golden
             echo "::endgroup::"
           done
+      - name: Check input colorimetry propagation
+        if: steps.impact.outputs.mode == 'full' || steps.impact.outputs.c_core == 'true' || steps.impact.outputs.actions == 'true'
+        shell: bash
+        env:
+          FFMPEG: ${{ runner.temp }}/ffmpeg/ffmpeg
+          VMAF_CLI: core/build/tools/vmaf
+        run: |
+          set -euo pipefail
+          export LD_LIBRARY_PATH="$GITHUB_WORKSPACE/core/build/src:${LD_LIBRARY_PATH:-}"
+          bash ffmpeg-patches/test/check-vmafx-input-colorimetry.sh
 
   refresh:
     if: github.event_name == 'schedule'
@@ -208,13 +240,14 @@ jobs:
         run: make ffmpeg-input-contract
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6  # v4.1.2
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
 
       - name: Refresh to the latest stable release
         id: refresh
         shell: bash
         env:
           FFMPEG_FIX_SERIES_VERIFY: cosign
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           output_dir="$RUNNER_TEMP/ffmpeg-patch-refresh"

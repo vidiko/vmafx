@@ -25,10 +25,10 @@
 # See docs/usage/tester-image.md and docs/development/tester-image.md.
 
 # Base images come from build-config.env (single source, ADR-1129).
-ARG RELEASE_BUILDER_BASE="debian:13-slim@sha256:62bd423aeee912639ca8ee681c2b762cb3e25137e0a92b20be455898a9f034ad"
-ARG RELEASE_PYTHON_BASE="python:3.14-slim@sha256:a2b82f3c48559aa0a8446d9af49826b6e2b2016f4cd2afabfe6013ec53729170"
-ARG ONEAPI_BUILDER="debian:13-slim@sha256:62bd423aeee912639ca8ee681c2b762cb3e25137e0a92b20be455898a9f034ad"
-ARG ONEAPI_RUNTIME="debian:13-slim@sha256:62bd423aeee912639ca8ee681c2b762cb3e25137e0a92b20be455898a9f034ad"
+ARG RELEASE_BUILDER_BASE="debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0"
+ARG RELEASE_PYTHON_BASE="python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604"
+ARG ONEAPI_BUILDER="debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0"
+ARG ONEAPI_RUNTIME="debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0"
 ARG ROCM_BUILDER="rocm/dev-ubuntu-26.04:10.1.0-full@sha256:4f5ed1bf6532a4b9920400401b0ad0f706af356dae61e40afefbfd6c8073f0ce"
 
 # ---------------------------------------------------------------------------
@@ -38,12 +38,12 @@ FROM ${RELEASE_BUILDER_BASE} AS fixtures
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ARG VMAF_RESOURCE_COMMIT=c0ab6adbd7e41bb354f14686ed08500530622bc3
 # hadolint ignore=DL3008
-RUN apt-get update \
+RUN apt-get --error-on=any -o Acquire::Retries=30 update \
     && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
 COPY tools/rc1-tester/image/fixtures.sha256 /fixtures.sha256
 WORKDIR /out
-RUN awk '{print $2}' /fixtures.sha256 | xargs -P4 -I{} curl -fsSL --retry 3 --create-dirs \
+RUN awk '{print $2}' /fixtures.sha256 | xargs -P4 -I{} curl -fsSL --retry 3 --retry-all-errors --create-dirs \
         -o {} "https://raw.githubusercontent.com/Netflix/vmaf_resource/${VMAF_RESOURCE_COMMIT}/python/test/resource/{}" \
     && sha256sum --check --strict /fixtures.sha256 \
     && chmod -R a+rX /out
@@ -53,7 +53,7 @@ RUN awk '{print $2}' /fixtures.sha256 | xargs -P4 -I{} curl -fsSL --retry 3 --cr
 # ---------------------------------------------------------------------------
 FROM ${RELEASE_PYTHON_BASE} AS python-venv
 # hadolint ignore=DL3008
-RUN apt-get update \
+RUN apt-get --error-on=any -o Acquire::Retries=30 update \
     && apt-get install -y --no-install-recommends gcc g++ libc6-dev libzimg2 \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /
@@ -84,7 +84,7 @@ RUN python -m venv /venv \
 FROM ${RELEASE_BUILDER_BASE} AS vmaf-build
 ARG VMAF_BUILD_JOBS=4
 # hadolint ignore=DL3008
-RUN apt-get update \
+RUN apt-get --error-on=any -o Acquire::Retries=30 update \
     && apt-get install -y --no-install-recommends \
         gcc g++ meson ninja-build nasm pkg-config xxd python3 libzimg-dev \
     && rm -rf /var/lib/apt/lists/*
@@ -190,7 +190,7 @@ COPY --from=refs-gen /opt/vmafx/reference/x86_64-scalar.json /
 FROM scratch AS xref
 
 # ===========================================================================
-# Intel GPU variant: ghcr.io/vmafx/vmafx:<describe>-tester-sycl (linux/amd64).
+# Intel GPU variant: ghcr.io/vidiko/vmafx:<describe>-tester-sycl (linux/amd64).
 #   docker build -f docker/Dockerfile.tester --target final-sycl .
 # The stages above are shared; `final` at the end stays the default target.
 # ===========================================================================
@@ -207,14 +207,14 @@ ARG DEBIAN_FRONTEND=noninteractive
 ARG VMAF_BUILD_JOBS=4
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # hadolint ignore=DL3008
-RUN apt-get update \
+RUN apt-get --error-on=any -o Acquire::Retries=30 update \
     && apt-get install -y --no-install-recommends \
         ca-certificates curl gcc g++ gpg meson nasm ninja-build pkg-config python3 xxd zstd \
         libzimg-dev \
     && rm -rf /var/lib/apt/lists/*
 COPY build-config.env /tmp/vmafx/build-config.env
 COPY scripts/ci/install-intel-oneapi.sh scripts/ci/install-intel-ocloc.sh /tmp/vmafx/scripts/ci/
-COPY dev/scripts/fetch-intel-neo.py /tmp/vmafx/dev/scripts/fetch-intel-neo.py
+COPY dev/scripts/fetch-intel-neo.py dev/scripts/intel-neo-lock.json /tmp/vmafx/dev/scripts/
 # hadolint ignore=DL3008
 RUN --mount=type=secret,id=github_token,env=GITHUB_TOKEN,required=false \
     bash /tmp/vmafx/scripts/ci/install-intel-oneapi.sh --mode=builder /tmp/vmafx \
@@ -307,13 +307,13 @@ ARG DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 COPY build-config.env /tmp/vmafx/build-config.env
 COPY scripts/ci/install-intel-ocloc.sh /tmp/vmafx/scripts/ci/install-intel-ocloc.sh
-COPY dev/scripts/fetch-intel-neo.py /tmp/vmafx/dev/scripts/fetch-intel-neo.py
+COPY dev/scripts/fetch-intel-neo.py dev/scripts/intel-neo-lock.json /tmp/vmafx/dev/scripts/
 # The installer runs in /tmp/vmafx (its `ocloc query` writes a file into the
 # working directory); the byte code Debian's Python compiles at install time is
 # a cache the report never writes again (PYTHONDONTWRITEBYTECODE).
 # hadolint ignore=DL3003,DL3008
 RUN --mount=type=secret,id=github_token,env=GITHUB_TOKEN,required=false \
-    apt-get update \
+    apt-get --error-on=any -o Acquire::Retries=30 update \
     && apt-get install -y --no-install-recommends ca-certificates python3 \
     && cd /tmp/vmafx \
     && bash scripts/ci/install-intel-ocloc.sh --components runtime /tmp/vmafx \
@@ -402,7 +402,7 @@ RUN --mount=type=bind,from=sycl-assembled,target=/rootfs \
 
 # ---------------------------------------------------------------------------
 # sycl-source-export: the corresponding source of the Intel GPU image's
-# copyleft parts, published as ghcr.io/vmafx/vmafx:<tag>-sycl-source
+# copyleft parts, published as ghcr.io/vidiko/vmafx:<tag>-sycl-source
 # (ADR-1503 rule 5)
 # ---------------------------------------------------------------------------
 FROM ${RELEASE_PYTHON_BASE} AS sycl-source-fetch
@@ -411,7 +411,7 @@ FROM ${RELEASE_PYTHON_BASE} AS sycl-source-fetch
 RUN --mount=type=bind,from=sycl-assembled,target=/rootfs \
     --mount=type=bind,source=tools/rc1-tester/image,target=/repo/tools/rc1-tester/image \
     sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources \
-    && apt-get update \
+    && apt-get --error-on=any -o Acquire::Retries=30 update \
     && python3 /repo/tools/rc1-tester/image/licensing.py sources --artifact sycl-image \
         --root /rootfs --repo /repo --out /sources.list \
     && python3 /repo/tools/rc1-tester/image/licensing.py fetch-sources --list /sources.list \
@@ -427,7 +427,7 @@ FROM sycl-assembled AS final-sycl
 ARG VMAFX_SOURCE_COMMIT=unknown
 LABEL org.opencontainers.image.title="vmafx-tester-sycl" \
       org.opencontainers.image.description="VMAFx Intel GPU tester image: SYCL build, SYCL device tests, parity gate, one JSON report. Licences: /opt/vmafx/licenses/THIRD_PARTY_NOTICES.txt" \
-      org.opencontainers.image.source="https://github.com/VMAFx/vmafx" \
+      org.opencontainers.image.source="https://github.com/vidiko/vmafx" \
       org.opencontainers.image.vendor="Lusoris" \
       org.opencontainers.image.revision="${VMAFX_SOURCE_COMMIT}"
 COPY --from=sycl-licence-check /out/licence-check.json /opt/vmafx/licence-check.json
@@ -435,7 +435,7 @@ USER 10001:10001
 ENTRYPOINT ["/usr/bin/python3", "/opt/vmafx/tester/vmaf-tester-report"]
 
 # ===========================================================================
-# NVIDIA GPU variant: ghcr.io/vmafx/vmafx:<describe>-tester-cuda (linux/amd64).
+# NVIDIA GPU variant: ghcr.io/vidiko/vmafx:<describe>-tester-cuda (linux/amd64).
 #   docker build -f docker/Dockerfile.tester --target final-cuda .
 # The image ships no NVIDIA file: libvmaf loads the host driver's libcuda.so.1
 # at run time (nv-codec-headers' loader), which the NVIDIA Container Toolkit
@@ -455,7 +455,7 @@ ARG VMAF_BUILD_JOBS=4
 ARG NV_CODEC_HEADERS_COMMIT=0a6fba9a2820628b8103464f4c8753ee05838baa
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # hadolint ignore=DL3008
-RUN apt-get update \
+RUN apt-get --error-on=any -o Acquire::Retries=30 update \
     && apt-get install -y --no-install-recommends \
         ca-certificates curl gcc g++ git make meson nasm ninja-build pkg-config python3 xxd \
         libzimg-dev \
@@ -571,7 +571,7 @@ FROM ${RELEASE_BUILDER_BASE} AS cuda-runtime
 ARG DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # hadolint ignore=DL3008
-RUN apt-get update \
+RUN apt-get --error-on=any -o Acquire::Retries=30 update \
     && apt-get install -y --no-install-recommends python3 \
     && apt-get clean \
     && find /usr/lib/python3* /usr/share/python3 -name __pycache__ -prune -exec rm -r {} + \
@@ -650,7 +650,7 @@ RUN --mount=type=bind,from=cuda-assembled,target=/rootfs \
 # ---------------------------------------------------------------------------
 # cuda-source-export: the corresponding source of the NVIDIA GPU image's
 # copyleft parts (its Debian packages), published as
-# ghcr.io/vmafx/vmafx:<tag>-cuda-source (ADR-1503 rule 5)
+# ghcr.io/vidiko/vmafx:<tag>-cuda-source (ADR-1503 rule 5)
 # ---------------------------------------------------------------------------
 FROM ${RELEASE_PYTHON_BASE} AS cuda-source-fetch
 # Only /sources leaves this stage, so its package lists need no cleanup.
@@ -658,7 +658,7 @@ FROM ${RELEASE_PYTHON_BASE} AS cuda-source-fetch
 RUN --mount=type=bind,from=cuda-assembled,target=/rootfs \
     --mount=type=bind,source=tools/rc1-tester/image,target=/repo/tools/rc1-tester/image \
     sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources \
-    && apt-get update \
+    && apt-get --error-on=any -o Acquire::Retries=30 update \
     && python3 /repo/tools/rc1-tester/image/licensing.py sources --artifact cuda-image \
         --root /rootfs --repo /repo --out /sources.list \
     && python3 /repo/tools/rc1-tester/image/licensing.py fetch-sources --list /sources.list \
@@ -674,7 +674,7 @@ FROM cuda-assembled AS final-cuda
 ARG VMAFX_SOURCE_COMMIT=unknown
 LABEL org.opencontainers.image.title="vmafx-tester-cuda" \
       org.opencontainers.image.description="VMAFx NVIDIA GPU tester image: CUDA build, CUDA device tests, parity gate, one JSON report. Licences: /opt/vmafx/licenses/THIRD_PARTY_NOTICES.txt" \
-      org.opencontainers.image.source="https://github.com/VMAFx/vmafx" \
+      org.opencontainers.image.source="https://github.com/vidiko/vmafx" \
       org.opencontainers.image.vendor="Lusoris" \
       org.opencontainers.image.revision="${VMAFX_SOURCE_COMMIT}"
 COPY --from=cuda-licence-check /out/licence-check.json /opt/vmafx/licence-check.json
@@ -682,7 +682,7 @@ USER 10001:10001
 ENTRYPOINT ["/usr/bin/python3", "/opt/vmafx/tester/vmaf-tester-report"]
 
 # ===========================================================================
-# AMD GPU variant: ghcr.io/vmafx/vmafx:<describe>-tester-hip (linux/amd64).
+# AMD GPU variant: ghcr.io/vidiko/vmafx:<describe>-tester-hip (linux/amd64).
 #   docker build -f docker/Dockerfile.tester --target final-hip .
 # The HIP runtime comes from the pinned ROCm 10.1.0 image (ROCM_BUILDER of
 # build-config.env); the image ships only the files libvmaf loads, unmodified,
@@ -702,7 +702,7 @@ ARG VMAF_BUILD_JOBS=4
 ARG ROCM_BUILDER
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # hadolint ignore=DL3008
-RUN apt-get update \
+RUN apt-get --error-on=any -o Acquire::Retries=30 update \
     && apt-get install -y --no-install-recommends \
         ca-certificates curl gcc g++ jq meson nasm ninja-build pkg-config python3 xxd zstd \
         libzimg-dev \
@@ -799,7 +799,7 @@ FROM ${RELEASE_BUILDER_BASE} AS hip-runtime
 ARG DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # hadolint ignore=DL3008
-RUN apt-get update \
+RUN apt-get --error-on=any -o Acquire::Retries=30 update \
     && apt-get install -y --no-install-recommends python3 \
     && apt-get clean \
     && find /usr/lib/python3* /usr/share/python3 -name __pycache__ -prune -exec rm -r {} + \
@@ -875,7 +875,7 @@ RUN --mount=type=bind,from=hip-assembled,target=/rootfs \
 # hip-source-export: the corresponding source of the AMD GPU image's copyleft
 # parts (its Debian packages, and the upstream archives and the TheRock tree of
 # the LGPL libraries the ROCm runtime bundles), published as
-# ghcr.io/vmafx/vmafx:<tag>-hip-source (ADR-1503 rule 5)
+# ghcr.io/vidiko/vmafx:<tag>-hip-source (ADR-1503 rule 5)
 # ---------------------------------------------------------------------------
 FROM ${RELEASE_PYTHON_BASE} AS hip-source-fetch
 # Only /sources leaves this stage, so its package lists need no cleanup. git
@@ -884,7 +884,7 @@ FROM ${RELEASE_PYTHON_BASE} AS hip-source-fetch
 RUN --mount=type=bind,from=hip-assembled,target=/rootfs \
     --mount=type=bind,source=tools/rc1-tester/image,target=/repo/tools/rc1-tester/image \
     sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources \
-    && apt-get update \
+    && apt-get --error-on=any -o Acquire::Retries=30 update \
     && apt-get install -y --no-install-recommends git \
     && python3 /repo/tools/rc1-tester/image/licensing.py sources --artifact hip-image \
         --root /rootfs --repo /repo --out /sources.list \
@@ -901,7 +901,7 @@ FROM hip-assembled AS final-hip
 ARG VMAFX_SOURCE_COMMIT=unknown
 LABEL org.opencontainers.image.title="vmafx-tester-hip" \
       org.opencontainers.image.description="VMAFx AMD GPU tester image: HIP build, HIP device tests, parity gate, one JSON report. Licences: /opt/vmafx/licenses/THIRD_PARTY_NOTICES.txt" \
-      org.opencontainers.image.source="https://github.com/VMAFx/vmafx" \
+      org.opencontainers.image.source="https://github.com/vidiko/vmafx" \
       org.opencontainers.image.vendor="Lusoris" \
       org.opencontainers.image.revision="${VMAFX_SOURCE_COMMIT}"
 COPY --from=hip-licence-check /out/licence-check.json /opt/vmafx/licence-check.json
@@ -936,7 +936,7 @@ RUN --mount=type=bind,from=assembled,target=/rootfs \
 
 # ---------------------------------------------------------------------------
 # source-export: the corresponding source of the image's copyleft parts,
-# published as ghcr.io/vmafx/vmafx:<tag>-source (ADR-1503 rule 5)
+# published as ghcr.io/vidiko/vmafx:<tag>-source (ADR-1503 rule 5)
 # ---------------------------------------------------------------------------
 FROM ${RELEASE_PYTHON_BASE} AS source-fetch
 # Only /sources leaves this stage, so its package lists need no cleanup.
@@ -944,7 +944,7 @@ FROM ${RELEASE_PYTHON_BASE} AS source-fetch
 RUN --mount=type=bind,from=assembled,target=/rootfs \
     --mount=type=bind,source=tools/rc1-tester/image,target=/repo/tools/rc1-tester/image \
     sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources \
-    && apt-get update \
+    && apt-get --error-on=any -o Acquire::Retries=30 update \
     && python3 /repo/tools/rc1-tester/image/licensing.py sources --artifact image --root /rootfs \
         --repo /repo --out /sources.list \
     && python3 /repo/tools/rc1-tester/image/licensing.py fetch-sources --list /sources.list \
@@ -960,7 +960,7 @@ FROM assembled AS final
 ARG VMAFX_SOURCE_COMMIT=unknown
 LABEL org.opencontainers.image.title="vmafx-tester" \
       org.opencontainers.image.description="VMAFx tester image: CPU build, SIMD unit tests, Netflix golden gate, one JSON report. Licences: /opt/vmafx/licenses/THIRD_PARTY_NOTICES.txt" \
-      org.opencontainers.image.source="https://github.com/VMAFx/vmafx" \
+      org.opencontainers.image.source="https://github.com/vidiko/vmafx" \
       org.opencontainers.image.licenses="EUPL-1.2 AND BSD-2-Clause-Patent AND BSD-3-Clause AND BSD-3-Clause-Clear AND BSD-2-Clause AND ISC AND MIT AND Unlicense AND LicenseRef-LIVE-BRISQUE AND WTFPL" \
       org.opencontainers.image.vendor="Lusoris" \
       org.opencontainers.image.revision="${VMAFX_SOURCE_COMMIT}"

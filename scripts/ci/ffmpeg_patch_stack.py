@@ -25,12 +25,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from scripts.lib.safe_subprocess import CommandTimedOut
 from scripts.lib.safe_subprocess import run as run_command
+from scripts.lib.scratch_program import path_absent, remove_tree
 
 STABLE_TAG = re.compile(r"n(\d+)\.(\d+)(?:\.(\d+))?\Z")
 PATCH_NAME = re.compile(r"\d{4}-[A-Za-z0-9_.-]+\.patch\Z")
 COMMIT = re.compile(r"[0-9a-f]{40}\Z")
 CACHE_LOCK_SECONDS = 600
 CACHE_FETCH_SECONDS = 180
+REPLAY_MAINTENANCE = (
+    "gc.auto=0",
+    "gc.autoDetach=false",
+    "maintenance.auto=false",
+    "maintenance.autoDetach=false",
+)
 MIRRORS = ("Dockerfile", "Dockerfile.ffmpeg", "dev/Containerfile", "docker/Dockerfile.node")
 # The shared FFmpeg fix series every build applies before ffmpeg-patches/
 # (ADR-3143): three pins in build-config.env, one script that fetches,
@@ -41,7 +48,34 @@ SHARED_SERIES_KEYS = (
     "FFMPEG_FIX_SERIES_SHA256",
 )
 SHARED_SERIES_SCRIPT = Path(__file__).with_name("ffmpeg-shared-series.sh")
-SHARED_SERIES_SECONDS = 600
+SHARED_SERIES_MAX_DOWNLOADS = 3
+SHARED_SERIES_DEFAULT_TIMEOUT_SECONDS = 600
+# Mirrors DOWNLOAD_SECONDS default in ffmpeg-shared-series.sh.
+SHARED_SERIES_DEFAULT_DOWNLOAD_SECONDS = 120
+
+
+def shared_series_timeout_seconds(env: dict[str, str] | None = None) -> int:
+    """Derive the execution timeout for ffmpeg-shared-series.sh from FFMPEG_FIX_SERIES_DOWNLOAD_SECONDS.
+
+    Returns max(600, N * 2 * S + 120) where N = SHARED_SERIES_MAX_DOWNLOADS and
+    S = int(val) when FFMPEG_FIX_SERIES_DOWNLOAD_SECONDS matches ^[1-9][0-9]{0,5}$,
+    or S = SHARED_SERIES_DEFAULT_DOWNLOAD_SECONDS when unset or empty (840 s),
+    or 600 if invalid (the script then exits 2).
+    """
+    source = os.environ if env is None else env
+    val = source.get("FFMPEG_FIX_SERIES_DOWNLOAD_SECONDS", "")
+    if not val:
+        s = SHARED_SERIES_DEFAULT_DOWNLOAD_SECONDS
+    elif re.match(r"^[1-9][0-9]{0,5}$", val):
+        s = int(val)
+    else:
+        return SHARED_SERIES_DEFAULT_TIMEOUT_SECONDS
+    return max(
+        SHARED_SERIES_DEFAULT_TIMEOUT_SECONDS,
+        SHARED_SERIES_MAX_DOWNLOADS * 2 * s + 120,
+    )
+
+
 # Files the series carries whose source of truth is ffmpeg-patches/src/ (RC4
 # WP9): FFmpeg path -> file under ffmpeg-patches/src/. The one patch that adds
 # or changes the path gets the source's bytes at replay; --check then sees a
@@ -50,8 +84,12 @@ SOURCES = {
     "libavfilter/vf_vmafx.c": "vf_vmafx.c",
     "libavfilter/vf_vmafx_options.h": "vf_vmafx_options.h",
     "libavfilter/vf_vmafx_pre.c": "vf_vmafx_pre.c",
-    "fftools/ffmpeg_dec_hwaccel.c": "ffmpeg_dec_hwaccel.c",
 }
+
+
+def read_repo_text_bytes(path: Path) -> bytes:
+    """Read a repository text file with CRLF normalised to LF."""
+    return path.read_bytes().replace(b"\r\n", b"\n")
 
 
 def stable_version(tag: str) -> tuple[int, int, int]:
@@ -162,6 +200,9 @@ class Replay:
             "-c",
             "user.email=patch-refresh@localhost",
         ]
+        # Detached Git maintenance can race checkout cleanup and cause ENOTEMPTY.
+        for setting in REPLAY_MAINTENANCE:
+            self.prefix.extend(("-c", setting))
 
     def git(self, *args: str) -> str:
         return self.run_git(["-C", str(self.checkout)], *args)
@@ -209,13 +250,17 @@ class Replay:
         bash = shutil.which("bash")
         if bash is None:
             raise RuntimeError("bash is required to apply the shared FFmpeg fix series")
+        # The shell helper launches its own Git, outside the command prefix.
+        for setting in REPLAY_MAINTENANCE:
+            key, value = setting.split("=", 1)
+            self.git("config", "--local", "--replace-all", key, value)
         result = run_command(
             [bash, str(SHARED_SERIES_SCRIPT), "apply", "--method", "am", str(self.checkout)],
             allowed_executables=(bash,),
             env={**self.environment, "BUILD_CONFIG": str(repo / "build-config.env")},
             text=True,
             capture_output=True,
-            timeout_seconds=SHARED_SERIES_SECONDS,
+            timeout_seconds=shared_series_timeout_seconds(self.environment),
             max_output_bytes=16 * 1_048_576,
         )
         with (self.output / "replay.log").open("a") as log:
@@ -304,7 +349,11 @@ class SourceCache:
             return False
 
     def reset(self) -> None:
-        shutil.rmtree(self.repo, ignore_errors=True)
+        try:
+            remove_tree(self.repo)
+        except FileNotFoundError as error:
+            if error.filename not in (self.repo, str(self.repo)) or not path_absent(self.repo):
+                raise
         self.repo.parent.mkdir(parents=True, exist_ok=True)
         self.replay.run_git(
             ["-C", str(self.repo.parent)], "init", "--quiet", "--bare", "source.git"
@@ -388,7 +437,7 @@ def sync_sources(repo: Path, replay: Replay, name: str, owners: dict[str, str]) 
         if path in owners:
             raise ValueError(f"{path}: changed by {owners[path]} and {name}; one patch owns it")
         owners[path] = name
-        content = (repo / "ffmpeg-patches" / "src" / source).read_bytes()
+        content = read_repo_text_bytes(repo / "ffmpeg-patches" / "src" / source)
         target = replay.checkout / path
         if target.read_bytes() != content:
             target.write_bytes(content)
@@ -410,10 +459,14 @@ def mirrors(repo: Path, remote: str, tag: str) -> dict[Path, bytes]:
     changed = {}
     for name in MIRRORS:
         path = repo / name
-        original = path.read_text()
+        original = read_repo_text_bytes(path).decode("utf-8")
         updated = original
         for key, value in {"FFMPEG_TAG": tag, "FFMPEG_REMOTE": remote}.items():
-            updated, count = re.subn(rf"(?m)^ARG {key}=\S+$", f"ARG {key}={value}", updated)
+
+            def literal_arg(_match: re.Match[str], line: str = f"ARG {key}={value}") -> str:
+                return line
+
+            updated, count = re.subn(rf"(?m)^ARG {key}=\S+$", literal_arg, updated)
             if count != 1:
                 raise ValueError(f"expected one {key} mirror in {name}, found {count}")
         changed[path] = updated.encode()
@@ -463,7 +516,7 @@ def readme_claim(repo: Path, receipt: Receipt) -> dict[Path, bytes]:
             f"> `{receipt['patched_tree']}`\n"
         )
     claim = claim_body.replace("\n", "\r\n") if ending == "\r\n" else claim_body
-    updated, count = README_CLAIM_PATTERN.subn(claim, original)
+    updated, count = README_CLAIM_PATTERN.subn(lambda _match: claim, original)
     if count != 1:
         raise ValueError(f"expected one replay claim in ffmpeg-patches/README.md, found {count}")
     return {path: updated.encode("utf-8")}
@@ -630,6 +683,17 @@ def _stage_file(path: Path, content: bytes, role: str) -> Path:
     return temporary
 
 
+def _rollback_files(written: list[Path], backups: dict[Path, Path]) -> list[str]:
+    """Restore replaced files in reverse order and collect failed restores."""
+    failures = []
+    for path in reversed(written):
+        try:
+            backups[path].replace(path)
+        except OSError:
+            failures.append(f"{path} <- {backups[path]}")
+    return failures
+
+
 def replace_files(updates: dict[Path, bytes], repo: Path) -> None:
     """Prepare every file first; record journal, perform renames, delete journal."""
     before = {path: path.read_bytes() for path in updates}
@@ -663,12 +727,7 @@ def replace_files(updates: dict[Path, bytes], repo: Path) -> None:
         # Roll back even when Ctrl-C interrupts a multi-file replacement.
         # Keep originals if recovery itself is interrupted a second time.
         preserve_backups = True
-        failures = []
-        for path in reversed(written):
-            try:
-                backups[path].replace(path)
-            except OSError:
-                failures.append(f"{path} <- {backups[path]}")
+        failures = _rollback_files(written, backups)
         if failures:
             raise RuntimeError(
                 "refresh rollback failed; original backups retained: " + "; ".join(failures)
@@ -701,6 +760,7 @@ class Receipt(TypedDict, total=False):
     changed: list[str]
     status: str
     error: str
+    cleanup_error: str
 
 
 def select_target_tag(replay: Replay, remote: str, current_tag: str, latest: bool) -> str:
@@ -738,8 +798,8 @@ def format_patch_updates(
 
 def pinned_config(text: str, tag: str, commit: str) -> str:
     """Move the tag and the commit it names together."""
-    text = re.sub(r"(?m)^FFMPEG_TAG=.*$", f'FFMPEG_TAG="{tag}"', text)
-    return re.sub(r"(?m)^FFMPEG_COMMIT=.*$", f'FFMPEG_COMMIT="{commit}"', text)
+    text = re.sub(r"(?m)^FFMPEG_TAG=.*$", lambda _match: f'FFMPEG_TAG="{tag}"', text)
+    return re.sub(r"(?m)^FFMPEG_COMMIT=.*$", lambda _match: f'FFMPEG_COMMIT="{commit}"', text)
 
 
 def apply_stack(
@@ -788,7 +848,9 @@ def keep_patched_tree(checkout: Path, destination: Path) -> None:
 def settle_updates(repo: Path, updates: dict[Path, bytes], refresh: bool, receipt: Receipt) -> None:
     """Write the rendered patch and configuration mirrors, or fail on drift in check mode."""
     changed = [
-        str(path.relative_to(repo)) for path, data in updates.items() if path.read_bytes() != data
+        str(path.relative_to(repo))
+        for path, data in updates.items()
+        if read_repo_text_bytes(path) != data.replace(b"\r\n", b"\n")
     ]
     receipt.update({"changed": changed, "status": "refreshed" if refresh else "checked"})
     if refresh:
@@ -808,6 +870,37 @@ def configured_series(repo: Path, receipt: Receipt) -> tuple[str, str, str, list
     return remote, current_tag, pinned, names
 
 
+@contextmanager
+def replay_checkout(receipt: Receipt) -> Iterator[Path]:
+    """Clean the checkout while preserving any replay exception already in flight."""
+    temporary = tempfile.TemporaryDirectory(prefix="vmafx-ffmpeg-")
+    try:
+        yield Path(temporary.name)
+    except BaseException as error:
+        try:
+            temporary.cleanup()
+        except Exception as cleanup_error:
+            receipt["cleanup_error"] = str(cleanup_error)
+            error.add_note(f"Checkout cleanup failed: {cleanup_error}")
+        raise
+    else:
+        temporary.cleanup()
+
+
+def write_receipt(output: Path, receipt: Receipt) -> None:
+    """Write the machine-readable result alongside the replay log."""
+    (output / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
+
+
+def record_failure(output: Path, receipt: Receipt, error: BaseException) -> None:
+    """Record the primary error even if writing its receipt also fails."""
+    receipt.update({"status": "failed", "error": str(error)})
+    try:
+        write_receipt(output, receipt)
+    except OSError as receipt_error:
+        error.add_note(f"Could not write failure receipt: {receipt_error}")
+
+
 def maintain(
     repo: Path,
     output: Path,
@@ -816,14 +909,15 @@ def maintain(
     cache_dir: Path | None = None,
     keep_tree: Path | None = None,
 ) -> Receipt:
+    """Replay the stack, apply requested updates and retain diagnostics."""
     receipt: Receipt = {}
     output.mkdir(parents=True, exist_ok=True)
     (output / "replay.log").write_text("")
     try:
         with maintain_lock(repo, refresh):
             remote, current_tag, pinned, names = configured_series(repo, receipt)
-            with tempfile.TemporaryDirectory(prefix="vmafx-ffmpeg-") as temporary:
-                replay = Replay(Path(temporary), output)
+            with replay_checkout(receipt) as checkout:
+                replay = Replay(checkout, output)
                 replay.git("init", "--quiet")
                 target_tag = select_target_tag(replay, remote, current_tag, latest)
                 cache = SourceCache(replay, cache_dir or cache_root(), remote)
@@ -855,18 +949,22 @@ def maintain(
                     raise ValueError(unpinned_release(shared, target_tag, current_tag, output))
                 updates.update(mirrors(repo, remote, target_tag))
                 config = repo / "build-config.env"
-                updates[config] = pinned_config(config.read_text(), target_tag, target).encode()
+                config_text = read_repo_text_bytes(config).decode("utf-8")
+                updates[config] = pinned_config(config_text, target_tag, target).encode("utf-8")
                 updates.update(readme_claim(repo, receipt))
-                settle_updates(repo, updates, refresh, receipt)
-    except (KeyError, ValueError, RuntimeError, OSError, CommandTimedOut) as error:
-        receipt.update({"status": "failed", "error": str(error)})
+                if not refresh:
+                    settle_updates(repo, updates, False, receipt)
+            if refresh:
+                settle_updates(repo, updates, True, receipt)
+    except BaseException as error:
+        record_failure(output, receipt, error)
         raise
-    finally:
-        (output / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
+    write_receipt(output, receipt)
     return receipt
 
 
-def main() -> int:
+def parse_args() -> argparse.Namespace:
+    """Parse the command line and validate the refresh mode."""
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
@@ -900,8 +998,14 @@ def main() -> int:
     args = parser.parse_args()
     if args.latest and not args.refresh:
         parser.error("--latest requires --refresh")
+    return args
+
+
+def main() -> int:
+    """Run the requested check or refresh and report its outcome."""
+    args = parse_args()
     repo = Path(__file__).resolve().parents[2]
-    output = args.output_dir or Path(tempfile.mkdtemp(prefix="vmafx-ffmpeg-report-"))
+    output: Path = args.output_dir or Path(tempfile.mkdtemp(prefix="vmafx-ffmpeg-report-"))
     try:
         result = maintain(
             repo,
@@ -911,8 +1015,19 @@ def main() -> int:
             args.cache_dir,
             args.keep_tree.resolve() if args.keep_tree else None,
         )
+        if args.output_dir is None:
+            try:
+                shutil.rmtree(output)
+            except OSError as error:
+                record_failure(output, result, error)
+                raise
     except (KeyError, ValueError, RuntimeError, OSError, CommandTimedOut) as error:
-        print(f"FFmpeg patch stack FAILED: {error}\nDiagnostics: {output}")
+        messages = [
+            f"FFmpeg patch stack FAILED: {error}",
+            *getattr(error, "__notes__", ()),
+            f"Diagnostics: {output}",
+        ]
+        print("\n".join(messages))
         return 1
     print(
         f"FFmpeg {result['tag']} ({result['upstream_commit']}): {result['patch_count']} patches "
@@ -923,8 +1038,6 @@ def main() -> int:
     )
     if args.output_dir:
         print(f"Diagnostics: {output}")
-    else:
-        shutil.rmtree(output)
     return 0
 
 

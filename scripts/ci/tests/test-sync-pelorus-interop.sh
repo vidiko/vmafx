@@ -13,6 +13,15 @@ done < <(compgen -A variable GIT_)
 unset fixture_git_variable
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 
+# HISS-21: on Windows Git Bash, the local pre-commit hook runs without clang-format
+# and without a pelorus checkout; the Linux Pre-Commit job in lint-and-format.yml runs it.
+case "$(uname -s 2>/dev/null || echo unknown)" in
+  MINGW* | MSYS* | CYGWIN* | Windows* | *_NT*)
+    echo "test-sync-pelorus-interop: skipped on Windows (clang-format not found in the hook environment, no pelorus checkout); the Linux Pre-Commit job in lint-and-format.yml runs it" >&2
+    exit 0
+    ;;
+esac
+
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
@@ -132,7 +141,7 @@ update_output="$(
 if [[ "${update_rc}" -ne 0 ]]; then
   printf 'FAIL: synthetic re-pin update failed\n%s\n' "${update_output}" >&2
   fail=$((fail + 1))
-elif ! grep -Fq "VMAFx/pelorus@${fixture_pin}" \
+elif ! grep -Fq "vidiko/pelorus@${fixture_pin}" \
   "${mirror}/core/test/test_pelorus_interop.c"; then
   printf 'FAIL: synthetic re-pin left the fixture source banner stale\n%s\n' \
     "${update_output}" >&2
@@ -315,7 +324,7 @@ expect_clean "licence cases restored"
 workflow="${repo_root}/.github/workflows/lint-and-format.yml"
 for required in \
   'name: Resolve exact Pelorus vendor pin' \
-  'repository: VMAFx/pelorus' \
+  'repository: vidiko/pelorus' \
   "ref: \${{ steps.pelorus-vendor.outputs.sha }}" \
   "run: scripts/sync-pelorus-interop.sh \"\${GITHUB_WORKSPACE}/.ci/pelorus\"" \
   'python3 scripts/ci/pelorus_mirror.py filter'; do

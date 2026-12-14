@@ -5,11 +5,22 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
-import shutil
+import re
 import subprocess
 import sys
 from collections.abc import MutableMapping, Sequence
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from scripts.lib.safe_subprocess import (
+    TERMINATION_GRACE_SECONDS,
+    CommandValidationError,
+    resolve_executable,
+    terminate_windows_process_tree,
+)
 
 CREDENTIAL_ENV_VARS = (
     "GITHUB_PERSONAL_ACCESS_TOKEN",
@@ -25,13 +36,28 @@ CREDENTIAL_ENV_VARS = (
     "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
     "ACTIONS_RUNTIME_TOKEN",
 )
+SUBPROCESS_TIMEOUT_S = 3600
+
+# ADR-1333 amendment (2026-11-05): a fixed list misses credentials exported under
+# other names (a messaging token, a gateway key, a personal ``*_PAT``), and Meson
+# then writes them to testlog.txt and testlog.json. Names matching this pattern are
+# removed as well. Only names are matched; values are never read.
+CREDENTIAL_NAME_PATTERN = re.compile(
+    r"TOKEN(?!IZER)|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|ACCESS_KEY|PRIVATE_KEY"
+    r"|(?:^|_)PAT$|(?:^|_)AUTH(?:_|$)",
+    re.IGNORECASE,
+)
+
+
+def is_credential_name(name: str) -> bool:
+    """Return whether ``name`` is a listed or pattern-matched credential key."""
+    return name in CREDENTIAL_ENV_VARS or CREDENTIAL_NAME_PATTERN.search(name) is not None
 
 
 def sanitize_process_environment(environment: MutableMapping[str, str]) -> None:
-    """Delete forbidden keys without inspecting or retaining their values."""
-    for name in CREDENTIAL_ENV_VARS:
-        if name in environment:
-            del environment[name]
+    """Delete credential keys without inspecting or retaining their values."""
+    for name in [key for key in environment if is_credential_name(key)]:
+        del environment[name]
 
 
 def _command(argv: Sequence[str]) -> list[str]:
@@ -78,15 +104,29 @@ def _run_and_wait(command: list[str]) -> int:
     ends this process at once with status 0, so every caller saw success while
     ``meson test`` was still running, and CI moved on after the first tests
     (ADR-1364). The child inherits this process's already-sanitized
-    environment block; no mapping is passed or copied.
+    environment block; no mapping is passed or copied. On timeout the runner
+    ends Meson's whole process tree, not only Meson.
     """
-    executable = shutil.which(command[0])
-    if executable is None:
+    try:
+        executable = resolve_executable(command[0])
+    except CommandValidationError:
         print("run_meson_test.py: Meson executable not found", file=sys.stderr)
         return 127
-    # No timeout here: `meson test` enforces its own per-test timeouts.
-    completed = subprocess.run([executable, *command[1:]], check=False)  # noqa: S603
-    return completed.returncode
+    with subprocess.Popen(  # noqa: S603 -- resolved path, no shell  # nosec B603
+        [executable, *command[1:]]
+    ) as process:
+        try:
+            return process.wait(timeout=SUBPROCESS_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            terminate_windows_process_tree(process.pid)
+            process.kill()
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                process.wait(timeout=TERMINATION_GRACE_SECONDS)
+            print(
+                f"run_meson_test.py: Meson timed out after {SUBPROCESS_TIMEOUT_S}s",
+                file=sys.stderr,
+            )
+            return 124
 
 
 if __name__ == "__main__":

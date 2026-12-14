@@ -22,6 +22,8 @@ deprecated in favour of their VMAFx successors: the warnings are opt-in in
 | [Embedded MCP server](mcp.md) | `libvmaf_mcp.h` |
 | [Rust installation and versions](rust.md) | Native library discovery, docs.rs mode and crate version policy |
 | [Rust close and retry](rust-context-close.md) | Retry-safe ownership in the Rust wrappers |
+| [Python package](../usage/python-package.md) | Python ctypes binding (`vmafx`) for `libvmafx.so.1` |
+| [Language bindings](vmafx/bindings.md) | VMAFx C API bindings for Python, Rust, and Go |
 | [Perceptual weighting](perceptual-weight.md) | `perceptual_weight.h` |
 
 ## Minimal program
@@ -330,7 +332,7 @@ model reader helpers) are UTF-8 strings on every platform.
 
 The vendored Pelorus entry point `pel_x265_csv_parse()` is a temporary
 exception: its pinned upstream source still uses the Windows narrow CRT. It
-is tracked in `docs/state.md` and must be fixed in `VMAFx/pelorus` before
+is tracked in `docs/state.md` and must be fixed in `vidiko/pelorus` before
 re-vendoring under the ADR-1113 mirror invariant. Background:
 [ADR-1182](../adr/1182-windows-utf8-path-contract.md).
 

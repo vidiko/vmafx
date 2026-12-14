@@ -227,11 +227,22 @@ commit must have a `Copyright` line in its first 40 lines.
 ### What the hook checks
 
 Pure presence. Template correctness — which of ADR-0105's three
-templates (Netflix-only, Lusoris+Claude-only, dual notice) is the
+templates (Netflix-only, Lusoris-only (ADR-0861), dual notice) is the
 right fit for a given file — remains a reviewer judgement. The year
 range and the fork-authored-vs-upstream-modified split cannot be
 derived from a diff alone, so the hook checks the cheapest
 mechanically-decidable property.
+
+The `check-agent-copyright-rule` pre-commit hook separately checks that rule
+text follows [ADR-0861](../adr/0861-vmafx-copyright-policy-drop-anthropic.md).
+Run `python3 scripts/ci/check_agent_copyright_rule.py` to scan Git-tracked
+`AGENTS.md`, `AGENTS.d/*.md`, `CONTRIBUTING.md` and `docs/development/*.md`.
+It reports retired dual-party wording as `path:line: text` and exits 1;
+Git or read errors exit 2; clean rules exit 0 with a file count. Historical
+ADRs and legacy-acceptance wording remain valid. The paired
+`test-check-agent-copyright-rule` hook exercises positive, planted negative
+and boundary cases; run it with
+`python3 scripts/ci/tests/test_check_agent_copyright_rule.py`.
 
 ### Exclusions
 
@@ -272,9 +283,8 @@ runs in two passes:
      `vmaf_picture_alloc`, …)
    - `Vmaf<TitleCase>` — public C types (`VmafModelConfig`,
      `VmafLogLevel`, `VmafPicture`, …)
-   - `libvmaf_<ident>` — pkg-config feature names (`libvmaf_sycl`,
-     `libvmaf_cuda`, …)
-   - `--enable-libvmaf-*` — FFmpeg configure flags
+   - `libvmaf_<ident>` — pkg-config feature names or headers
+   - `--enable-libvmafx` — FFmpeg configure flag
 2. **Build the diff set.** From the PR's diff against
    `core/include/libvmaf/*.h` and `core/meson_options.txt`,
    extract the same identifier shapes from `+`/`-` lines (single-line
@@ -363,6 +373,7 @@ CI round-trip:
 | `test-dev-mcp-entrypoint-probe` | pre-commit, pre-push | `bash scripts/ci/tests/test-dev-mcp-entrypoint-probe.sh` — the dev container entrypoint's GPU probe runs a program name as argv, never `eval`. Hermetic, no Docker needed. |
 | `ffmpeg-patches-apply-check` | pre-commit, pre-push | Replays every patch in `ffmpeg-patches/series.txt` cumulatively against the configured FFmpeg release and refreshes the stack; backed by `scripts/ci/ffmpeg_patch_stack.py --refresh` ([FFmpeg patch automation](ffmpeg-patch-automation.md)). |
 | `ffmpeg-patches-surface-check` | CI and local | Hard rule 11: a public-surface change without a matching patch update fails ([ADR-0409](../adr/0409-ffmpeg-patches-surface-gate.md)). Run locally with `BASE_SHA=... HEAD_SHA=... PR_BODY=... bash scripts/ci/ffmpeg-patches-surface-check.sh`. |
+| `ffmpeg-patches-surface-docs` | pre-commit, pre-push | `bash scripts/ci/ffmpeg-patches-surface-check.sh --surface-only`: the tree checks of the gate above alone. A patch, fork build config, patch test or doc page outside the migration guide and the dated records the check skips (ADRs, research digests, rebase notes, changelogs, the state ledger, backlog audits, SYCL history) that names a retired filter or option fails ([ADR-2166](../adr/2166-ffmpeg-series-drops-vulkan-shims.md)). This mode reads no PR body and no diff, so it needs neither `origin/master` nor an opt-out line; the public-surface diff check stays in CI. |
 
 Install the hooks once on a fresh clone. The target installs the regular
 git-hook dispatchers (`scripts/githooks/install.py`,

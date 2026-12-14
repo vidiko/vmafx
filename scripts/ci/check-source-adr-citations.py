@@ -17,14 +17,31 @@ was reallocated, and a fixture number cited outside its recorded paths.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
+import ntpath
+import os
 import re
 import shutil
-import subprocess
 import sys
+import tempfile
 from collections import Counter, defaultdict
-from pathlib import Path, PurePosixPath
-from typing import Any, Iterable
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Any, Iterable, Literal, overload
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from scripts.lib.git_diagnostic import git_diagnostic  # noqa: E402
+from scripts.lib.safe_subprocess import (  # noqa: E402
+    BinaryCommandResult,
+    CommandOutputLimitExceeded,
+    CommandResult,
+    CommandTimedOut,
+    CommandValidationError,
+    TextCommandResult,
+)
+from scripts.lib.safe_subprocess import run as run_command  # noqa: E402
 
 TOKEN_BYTES = re.compile(rb"\bADR-([0-9]{4})\b")
 NUMBER = re.compile(r"[0-9]{4}")
@@ -82,39 +99,129 @@ MIN_ADR_FILENAME_LENGTH = len("0000-a.md")
 MIN_RETIREMENT_REASON_LENGTH = 20
 MIN_FIXTURE_REASON_LENGTH = 12
 GIT = shutil.which("git") or "/usr/bin/git"
+GIT_TIMEOUT_S = 60
+# The largest capture is `git ls-files -z` (0.54 MB on 2026-12-04); same bound as the drift check.
+GIT_MAX_OUTPUT_BYTES = 32 * 1_048_576
 
 
 class GateError(RuntimeError):
     """A deterministic repository or registry contract failure."""
 
 
+@overload
+def git_result(root: Path, args: list[str], *, text: Literal[True] = True) -> TextCommandResult: ...
+
+
+@overload
+def git_result(root: Path, args: list[str], *, text: Literal[False]) -> BinaryCommandResult: ...
+
+
+def git_result(root: Path, args: list[str], *, text: bool = True) -> CommandResult:
+    """Run Git with the alias guard, dropping trace variables and disabling Trace2 targets."""
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_TRACE")}
+    env.update(GIT_TRACE2="0", GIT_TRACE2_EVENT="0", GIT_TRACE2_PERF="0")
+    operation = f"git {' '.join(args)}"
+    try:
+        return run_command(
+            [GIT, "-c", "alias.ls-files=", *args],
+            allowed_executables=(GIT,),
+            cwd=root,
+            env=env,
+            capture_output=True,
+            text=text,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout_seconds=GIT_TIMEOUT_S,
+            max_output_bytes=GIT_MAX_OUTPUT_BYTES,
+        )
+    except CommandTimedOut as exc:
+        raise GateError(
+            f"{operation} timed out after {exc.timeout_seconds:g}s: {git_diagnostic(exc.stderr)}"
+        ) from exc
+    except CommandOutputLimitExceeded as exc:
+        raise GateError(
+            f"{operation} exceeded {exc.max_output_bytes} captured bytes: {git_diagnostic(exc.stderr)}"
+        ) from exc
+    except (CommandValidationError, OSError, UnicodeError) as exc:
+        raise GateError(f"{operation} failed: {exc}") from exc
+
+
+def git_failure(args: list[str], proc: CommandResult) -> GateError:
+    """Describe a failed Git operation using its captured diagnostic."""
+    detail = git_diagnostic(proc.stderr if proc.stderr.strip() else proc.stdout)
+    return GateError(f"git {' '.join(args)} failed (exit {proc.returncode}): {detail}")
+
+
 def run_git(root: Path, args: list[str]) -> str:
-    """Run Git without consulting caller aliases; any failure is fatal."""
-    proc = subprocess.run(  # noqa: S603 -- fixed Git binary; validated internal argv only
-        [GIT, "-c", "alias.ls-files=", *args],
-        cwd=root,
-        check=False,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
+    """Return Git output or raise on a nonzero exit status."""
+    proc = git_result(root, args)
     if proc.returncode != 0:
-        detail = proc.stderr.strip() or proc.stdout.strip() or "no diagnostic"
-        raise GateError(f"git {' '.join(args)} failed: {detail}")
+        raise git_failure(args, proc)
     return proc.stdout
 
 
+def is_ambiguous_on_windows(value: str, posix_path: PurePosixPath) -> bool:
+    """Whether Windows can interpret the tracked name as a different path or device."""
+    windows_path = PureWindowsPath(value)
+    return (
+        windows_path.parts != posix_path.parts
+        or windows_path.anchor != ""
+        or ntpath.isreserved(value)
+    )
+
+
+def refuse_ascii_case_aliases(paths: Iterable[str]) -> None:
+    """Refuse two tracked names that differ only in ASCII letter case."""
+    seen: dict[bytes, str] = {}
+    for value in paths:
+        # bytes.lower() changes only A-Z, where every case-insensitive filesystem agrees.
+        first = seen.setdefault(value.encode("utf-8").lower(), value)
+        if first != value:
+            raise GateError(
+                "git ls-files -z returned tracked paths that differ only in ASCII letter "
+                "case, which a case-insensitive checkout stores as one file: "
+                f"{first.encode('utf-8')!r} and {value.encode('utf-8')!r}"
+            )
+
+
 def tracked_paths(root: Path) -> list[str]:
-    """Return normalized tracked paths from Git, rejecting unsafe names."""
-    raw = run_git(root, ["ls-files", "-z"])
+    """Return normalized UTF-8 tracked paths from Git, rejecting unsafe names."""
+    args = ["ls-files", "-z"]
+    proc = git_result(root, args, text=False)
+    if proc.returncode != 0:
+        raise git_failure(args, proc)
     paths: list[str] = []
-    for value in raw.split("\0"):
-        if not value:
+    for raw_path in proc.stdout.split(b"\0"):
+        if not raw_path:
             continue
+        try:
+            value = raw_path.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise GateError(
+                f"git ls-files -z returned a tracked path that is not valid UTF-8: {raw_path!r}"
+            ) from exc
         path = PurePosixPath(value)
         if path.is_absolute() or ".." in path.parts:
             raise GateError(f"git returned unsafe tracked path: {value!r}")
+        if is_ambiguous_on_windows(value, path):
+            raise GateError(
+                "git ls-files -z returned a tracked path that Windows would read as "
+                f"a different path: {raw_path!r}"
+            )
+        encoding_error: UnicodeEncodeError | None = None
+        try:
+            matches_filesystem = os.fsencode(value) == raw_path
+        except UnicodeEncodeError as exc:
+            matches_filesystem = False
+            encoding_error = exc
+        if not matches_filesystem:
+            raise GateError(
+                "git ls-files -z returned a tracked path that does not round-trip through "
+                f"the filesystem encoding ({sys.getfilesystemencoding()}): {raw_path!r}"
+            ) from encoding_error
         paths.append(path.as_posix())
+    refuse_ascii_case_aliases(paths)
     return sorted(paths)
 
 
@@ -133,9 +240,32 @@ def is_source_path(relative: str) -> bool:
     )
 
 
+def read_tracked_source(path: Path, relative: str, owners: dict[tuple[int, int], str]) -> bytes:
+    """Read one tracked file and refuse a second tracked name for the same file."""
+    try:
+        with path.open("rb") as handle:
+            info = os.fstat(handle.fileno())
+            data = handle.read()
+    except OSError as exc:
+        raise GateError(f"cannot open, stat or read tracked path {relative!r}: {exc}") from exc
+    if info.st_ino == 0:
+        raise GateError(
+            f"cannot tell tracked path {relative!r} apart from other files: "
+            "the filesystem reports file ID 0"
+        )
+    first = owners.setdefault((info.st_dev, info.st_ino), relative)
+    if first != relative:
+        raise GateError(
+            f"tracked paths {first!r} and {relative!r} are one file in this checkout "
+            "(same device and file ID), so their citations would be counted twice"
+        )
+    return data
+
+
 def discover_sites(root: Path, paths: Iterable[str]) -> tuple[dict[str, dict[str, int]], int]:
     """Collect every citation count by number and source path."""
     sites: dict[str, dict[str, int]] = defaultdict(dict)
+    owners: dict[tuple[int, int], str] = {}
     scanned = 0
     for relative in paths:
         if not is_source_path(relative):
@@ -145,7 +275,10 @@ def discover_sites(root: Path, paths: Iterable[str]) -> tuple[dict[str, dict[str
         # The inherited MATLAB corpus contains Windows-1252 comments. ADR
         # tokens are ASCII, so byte scanning covers it without decoding
         # unrelated prose or silently dropping invalid bytes.
-        counts = Counter(value.decode("ascii") for value in TOKEN_BYTES.findall(path.read_bytes()))
+        counts = Counter(
+            value.decode("ascii")
+            for value in TOKEN_BYTES.findall(read_tracked_source(path, relative, owners))
+        )
         for number, count in sorted(counts.items()):
             sites[number][relative] = count
     return {
@@ -170,10 +303,11 @@ def adr_corpus(root: Path) -> dict[str, str]:
     return {number: names[0] for number, names in sorted(by_number.items())}
 
 
-def load_registry(path: Path) -> dict[str, Any]:
+def load_registry(path: Path) -> tuple[dict[str, Any], bytes]:
     """Load the checked registry with a precise diagnostic."""
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
+        raw_bytes = path.read_bytes()
+        value = json.loads(raw_bytes.decode("utf-8"))
     except FileNotFoundError as exc:
         raise GateError(f"registry does not exist: {path}") from exc
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -195,7 +329,7 @@ def load_registry(path: Path) -> dict[str, Any]:
     for section in ("retired", "fixtures"):
         if not isinstance(value[section], dict):
             raise GateError(f"registry {section!r} must be an object")
-    return value
+    return value, raw_bytes
 
 
 def validate_number(number: str, section: str) -> None:
@@ -248,13 +382,55 @@ def validate_retirement_evidence(value: Any, label: str, tracked: set[str]) -> l
     return value
 
 
+def retirement_commit_present(root: Path, lookup: list[str]) -> bool:
+    """Return whether the lookup found the commit; raise on anything but a clean miss."""
+    result = git_result(root, lookup)
+    if result.returncode == 0 and result.stdout and not result.stderr:
+        return True
+    if result.returncode != 1 or result.stdout or result.stderr:
+        raise git_failure(lookup, result)
+    return False
+
+
+def require_retirement_commit(root: Path, commit: str, label: str) -> None:
+    """Distinguish a missing retirement commit from a failed Git lookup."""
+    citation = f"{label} cites commit {commit}"
+    lookup = [
+        "-c",
+        "core.warnAmbiguousRefs=false",
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        f"{commit}^{{commit}}",
+    ]
+    try:
+        if retirement_commit_present(root, lookup):
+            return
+        shallow = run_git(root, ["rev-parse", "--is-shallow-repository"]).strip()
+        # A fetch can add the commit between the first lookup and the shallow read.
+        if retirement_commit_present(root, lookup):
+            return
+    except GateError as exc:
+        raise GateError(f"{citation}, but the lookup failed: {exc}") from exc
+    if shallow == "true":
+        raise GateError(
+            f"{citation}, which this shallow clone does not hold "
+            "(git rev-parse --is-shallow-repository: true); fetch the full "
+            "history (git fetch --unshallow) and run the check again"
+        )
+    if shallow == "false":
+        raise GateError(f"{citation}, which the full history does not hold")
+    raise GateError(f"{citation}, but git rev-parse --is-shallow-repository printed {shallow!r}")
+
+
 def validate_retirement_commits(root: Path, value: Any, label: str) -> list[str]:
+    """Validate the list and require every retirement commit to be readable."""
     if not isinstance(value, list) or not value:
         raise GateError(f"{label}.git_commits must be a non-empty list")
     for commit in value:
         if not isinstance(commit, str) or not COMMIT.fullmatch(commit):
             raise GateError(f"{label} has invalid full commit id {commit!r}")
-        run_git(root, ["cat-file", "-e", f"{commit}^{{commit}}"])
+        require_retirement_commit(root, commit, label)
     return value
 
 
@@ -387,11 +563,40 @@ def compare_sites(
     return errors
 
 
-def check(root: Path, registry_path: Path) -> int:
+def atomic_write_json(
+    path: Path, value: dict[str, Any], *, expected_bytes: bytes | None = None
+) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(value, indent=2, sort_keys=True, ensure_ascii=True) + "\n"
+    temporary: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            newline="\n",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            delete=False,
+        ) as handle:
+            temporary = Path(handle.name)
+            handle.write(payload)
+        if expected_bytes is not None and (
+            not path.is_file() or path.read_bytes() != expected_bytes
+        ):
+            raise GateError(f"registry was modified concurrently: {path}")
+        temporary.replace(path)
+    except BaseException:
+        if temporary is not None:
+            with contextlib.suppress(OSError):
+                temporary.unlink(missing_ok=True)
+        raise
+
+
+def check(root: Path, registry_path: Path, *, write: bool = False) -> int:
     tracked_list = tracked_paths(root)
     tracked = set(tracked_list)
     corpus = adr_corpus(root)
-    registry = load_registry(registry_path)
+    registry, original_bytes = load_registry(registry_path)
     retired = validate_retired(root, registry["retired"], corpus, tracked)
     fixtures = validate_fixtures(registry["fixtures"], tracked)
 
@@ -412,6 +617,11 @@ def check(root: Path, registry_path: Path) -> int:
             "\n".join(errors) + "\nretired and fixture records are hand-governed: correct them"
         )
 
+    if write:
+        atomic_write_json(registry_path, registry, expected_bytes=original_bytes)
+        print(f"check-source-adr-citations: wrote {registry_path}")
+        return 0
+
     occurrences = sum(sum(entry["sites"].values()) for entry in live.values())
     occurrences += sum(sum(entry["sites"].values()) for entry in retired.values())
     print(
@@ -426,6 +636,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--registry", type=Path, default=DEFAULT_REGISTRY)
+    parser.add_argument(
+        "--write", action="store_true", help="rewrite registry with canonical formatting"
+    )
     return parser.parse_args(argv)
 
 
@@ -434,7 +647,7 @@ def main(argv: list[str] | None = None) -> int:
     root = args.root.resolve()
     registry_path = args.registry if args.registry.is_absolute() else root / args.registry
     try:
-        return check(root, registry_path)
+        return check(root, registry_path, write=bool(args.write))
     except GateError as exc:
         print(f"check-source-adr-citations: ERROR: {exc}", file=sys.stderr)
         return 1

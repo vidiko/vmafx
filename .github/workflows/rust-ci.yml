@@ -5,6 +5,9 @@ on:
     branches: ["master"]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
+    types: [checks_requested]
+    branches: ["master"]
   workflow_dispatch:
 
 concurrency:
@@ -30,6 +33,8 @@ jobs:
     if: needs.tier.outputs.light == 'true'
     name: Plan Rust impact
     runs-on: ubuntu-26.04
+    # 5-minute floor: hosted runner setup and checkout jitter; bound is max(5, 2 x p95).
+    timeout-minutes: 5
     outputs:
       selected: ${{ steps.impact.outputs.rust }}
     steps:
@@ -59,7 +64,8 @@ jobs:
     name: vmafx-sys CI work
     runs-on: ubuntu-26.04
     # Measured max 15.1m (2026-10-23); step caps sum 31 (5+16+5+5), limit 36 covers sum plus 1.25x rest.
-    timeout-minutes: 36
+    # ADR-3660: plus 14 min per raised APT step cap (1 raised, was 36).
+    timeout-minutes: 50
     env:
       # ADR-2828: a rustc warning fails every cargo step of the job (build, test,
       # example, the offline build and Meson's cargo call), not only clippy.
@@ -85,17 +91,10 @@ jobs:
       - name: Install build dependencies
         id: apt-install
         # Measured max 12.7m (2026-10-23); 16 min is at least 1.25x the slowest healthy run.
-        timeout-minutes: 16
+        # ADR-3660: plus 14 min for the APT retry window (was 16).
+        timeout-minutes: 30
         run: |
-          # Drop the hosted runner's pre-provisioned Microsoft/Azure apt
-          # sources before updating; they intermittently 403 and fail
-          # `apt-get update` with exit 100. See T-CI-APT-MS-REPO-FLAKE.
-          # rm -f succeeds when a pattern matches nothing.
-          sudo rm -f /etc/apt/sources.list.d/*microsoft* \
-                     /etc/apt/sources.list.d/*azure*
-          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAPT::Keep-Downloaded-Packages "true";\n' \
-            | sudo tee /etc/apt/apt.conf.d/80ci-retries >/dev/null
-          sudo apt-get update
+          bash scripts/ci/apt-install-cached.sh refresh
           mkdir -p "${RUNNER_TEMP}/apt-archives"
           if compgen -G "${RUNNER_TEMP}/apt-archives/*.deb" >/dev/null; then
             sudo cp -f "${RUNNER_TEMP}/apt-archives"/*.deb /var/cache/apt/archives/
@@ -150,7 +149,7 @@ jobs:
           sudo ldconfig
 
       - name: Set up the pinned Rust toolchain
-        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec  # stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca  # stable
         with:
           # Pinned by commit SHA, so the action cannot infer the toolchain from
           # its git ref — `toolchain` must be given explicitly or setup fails
@@ -193,6 +192,15 @@ jobs:
         env:
           DOCS_RS: '1'
         run: cargo publish --dry-run --locked -p vmafx-sys -p vmafx -j4
+
+      - name: Fetch the Netflix and checkerboard fixtures
+        uses: ./.github/actions/netflix-fixtures
+        with:
+          phase: get
+      - name: Finish provisioning Netflix fixtures
+        uses: ./.github/actions/netflix-fixtures
+        with:
+          phase: finish
 
       - name: Cargo test (unit + integration, every workspace crate)
         # --workspace: vmafx (the safe binding) and vmafx-tad carry tests too;
@@ -243,8 +251,29 @@ jobs:
           # suite a second time and ran the job into its 30-minute timeout.
           ninja -C build-rust tools/vmaf
 
-      - name: Fetch the Netflix and checkerboard fixtures
-        run: bash scripts/test/fetch-test-yuvs.sh
+      - name: Rust Netflix bit-exactness contract test (#2434)
+        # Verify bit-exact scoring parity between the Rust safe binding and the
+        # C API contract binary against the installed libvmafx (/usr/local) and
+        # canonical Netflix reference fixtures.
+        # HISS-21 skip: macOS and Windows have no Rust build job in this workflow
+        # and no provisioned native library/contract binary. Alternate evidence:
+        # this required Linux job compares C and Rust f64 bits and frame counts;
+        # netflix_bitexact also tests malformed input, frame reads and plane bounds.
+        # Native parity on macOS/Windows remains unverified until jobs provision it.
+        env:
+          LIBVMAF_PREFIX: /usr/local
+          LD_LIBRARY_PATH: /usr/local/lib
+          PKG_CONFIG_PATH: /usr/local/lib/pkgconfig
+          VMAFX_REPO: ${{ github.workspace }}
+          VMAFX_CONTRACT_CAPI: ${{ runner.temp }}/vmafx_score_contract
+          VMAFX_YUV_DIR: ${{ github.workspace }}/python/test/resource/yuv
+          VMAFX_REQUIRE_NETFLIX_PAIR: "1"
+        run: |
+          # shellcheck disable=SC2046  # pkg-config output must word-split into separate cc arguments
+          cc -std=c11 -Wall -Wextra -Werror -Icore/test -DVMAF_PUBLIC_NAMES \
+            core/test/vmafx_score_contract.c \
+            $(pkg-config --cflags --libs libvmafx) -lm -o "$VMAFX_CONTRACT_CAPI"
+          cargo test -p vmafx --test netflix_bitexact -- --nocapture
 
       - name: Rust suite and Rust twin harness (ADR-1713)
         # Every registered Rust twin against its C extractor in the same
@@ -275,7 +304,7 @@ jobs:
           persist-credentials: false
 
       - name: Run cargo-deny
-        uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
+        uses: EmbarkStudios/cargo-deny-action@81891abc19297b21343b15ef67dc61e4aea74fda # v2.1.4
         with:
           command: check
           # Match the project root's deny.toml location.
@@ -287,6 +316,8 @@ jobs:
     # required-aggregator
     name: vmafx-sys CI
     runs-on: ubuntu-26.04
+    # 5-minute floor: hosted runner setup and checkout jitter; bound is max(5, 2 x p95).
+    timeout-minutes: 5
     steps:
       - name: Require selected vmafx-sys work
         env:
@@ -309,6 +340,8 @@ jobs:
     # required-aggregator
     name: cargo-deny
     runs-on: ubuntu-26.04
+    # 5-minute floor: hosted runner setup and checkout jitter; bound is max(5, 2 x p95).
+    timeout-minutes: 5
     steps:
       - name: Require selected cargo-deny work
         env:

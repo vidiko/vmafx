@@ -30,30 +30,37 @@ does not change the status unless ``--strict`` is given.
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
+import math
 import os
 import re
 import shutil
+import signal
 import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
-from collections.abc import Iterable, Sequence
+from collections import Counter
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import IO
+from typing import IO, overload
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from scripts.ci import suite_registry as registry_lib
+from scripts.lib.push_head import outgoing_head
 from scripts.lib.safe_subprocess import CommandTimedOut, TextCommandResult
 from scripts.lib.safe_subprocess import run as run_command
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CACHE = Path.home() / ".cache" / "vmafx-suite-venvs"
 DEFAULT_TIME_CAP_SECONDS = 900.0
+MAX_LOAD_FACTOR = 4.0
 DEFAULT_INSTALL_CAP_SECONDS = 1800.0
 GIT_TIMEOUT_SECONDS = 60.0
+HEAD_BLOB_HEADER_FIELDS = 3
 MAX_OUTPUT_BYTES = 256 * 1_048_576
 LOCK_POLL_SECONDS = 2.0
 READY_MARKER = ".vmafx-ready"
@@ -63,6 +70,10 @@ VENV_FORMAT = "2-compile-bytecode"
 # inputs CI provides (fail_on_skip in the registry).
 MISSING_DEPENDENCY_SKIP = r"could not import|No module named|[Nn]ot installed"
 LISTED_FAILURES = 10
+MAX_FAILURE_MESSAGE_CHARS = 400
+MAX_FAILURE_TRACEBACK_LINES = 20
+MAX_FAILURE_TRACEBACK_CHARS = 2000
+THREAD_TIMEOUT_LINE = re.compile(r"^\++ Timeout \++\r?$", re.MULTILINE)
 
 
 class RunnerError(Exception):
@@ -86,7 +97,18 @@ def _env_without_git() -> dict[str, str]:
     return {k: v for k, v in os.environ.items() if not k.startswith("GIT_") and k not in drop}
 
 
-def _git(root: Path, *args: str) -> str:
+@overload
+def _git(root: Path, *args: str, input_data: bytes) -> bytes:
+    """Return raw Git output for a binary batch request."""
+
+
+@overload
+def _git(root: Path, *args: str, input_data: None = None) -> str:
+    """Return decoded Git output for ordinary queries."""
+
+
+def _git(root: Path, *args: str, input_data: bytes | None = None) -> str | bytes:
+    """Run bounded Git queries with isolated repository variables and optional binary input."""
     git = shutil.which("git")
     if git is None:
         raise RunnerError("git is not on PATH")
@@ -95,12 +117,17 @@ def _git(root: Path, *args: str) -> str:
         allowed_executables=(git,),
         env=_env_without_git(),
         capture_output=True,
-        text=True,
+        input_data=input_data,
+        text=input_data is None,
         check=False,
         timeout_seconds=GIT_TIMEOUT_SECONDS,
+        max_output_bytes=MAX_OUTPUT_BYTES,
     )
     if result.returncode != 0:
-        raise RunnerError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
+        stderr = result.stderr
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode("utf-8", errors="replace")
+        raise RunnerError(f"git {' '.join(args)} failed: {stderr.strip()}")
     return result.stdout
 
 
@@ -146,6 +173,101 @@ def affected_suites(
         if hits:
             result[suite.name] = hits
     return result
+
+
+def _import_names(text: str) -> set[str]:
+    """Python stems actually named by imports, excluding aliases and ordinary prose."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return set()
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            names.update(alias.name.rsplit(".", 1)[-1] for alias in node.names)
+        if isinstance(node, ast.ImportFrom) and node.module:
+            names.add(node.module.rsplit(".", 1)[-1])
+        literal = _dynamic_import(node)
+        if literal is not None:
+            names.add(literal.rsplit(".", 1)[-1])
+    return names
+
+
+def _dynamic_import(node: ast.AST) -> str | None:
+    """Recognize literal module names passed to the supported dynamic import APIs."""
+    if not isinstance(node, ast.Call) or not node.args:
+        return None
+    function = node.func
+    name = function.id if isinstance(function, ast.Name) else ""
+    if isinstance(function, ast.Attribute) and isinstance(function.value, ast.Name):
+        if function.value.id == "importlib":
+            name = function.attr
+    first = node.args[0]
+    if name in ("import_module", "__import__") and isinstance(first, ast.Constant):
+        return first.value if isinstance(first.value, str) else None
+    return None
+
+
+def _module_paths(path: str) -> list[str]:
+    """Include package initializers and the verified legacy vmaf import aliases."""
+    module = path.removesuffix(".py").removesuffix("/__init__")
+    modules = [module.replace("/", ".")]
+    # python/vmaf/__init__.py loads compat/vmaf, a symlink to compat/python-vmaf.
+    for prefix in ("compat/python-vmaf", "python/vmaf"):
+        if module == prefix or module.startswith(prefix + "/"):
+            modules.append(("vmaf" + module[len(prefix) :]).replace("/", "."))
+    return modules
+
+
+def _reference_pattern(
+    path: str, basenames: Counter[str], packages: Counter[str]
+) -> re.Pattern[str]:
+    """Match complete file and module tokens without ambiguous short package names."""
+    # A path or unique basename may follow "/" (f"{ROOT}/scripts/x.sh", "./x.sh") and
+    # end a sentence ("x.sh."); a longer name ("xx.sh", "x.sh.bak", "x.sh-old") is not it.
+    # Selecting one test too many costs time; missing one lets a red test through.
+    paths = [path]
+    if basenames[Path(path).name] == 1:
+        paths.append(Path(path).name)
+    path_form = r"(?<![\w.-])(?:" + "|".join(map(re.escape, paths)) + r")(?![\w/-])(?!\.\w)"
+    if not path.endswith(".py"):
+        return re.compile(path_form)
+    modules = _module_paths(path)
+    if Path(path).name == "__init__.py" and packages[Path(path).parent.name] != 1:
+        modules = [module for module in modules if "." in module or module != modules[0]]
+    module_forms = [r"(?<![\w./-])" + re.escape(module) + r"(?![\w/-])" for module in modules]
+    return re.compile("|".join([path_form, *module_forms]))
+
+
+def focused_selection(
+    changed: Sequence[str], tracked: Sequence[str], test_texts: Mapping[str, str]
+) -> tuple[list[str], list[str]]:
+    """Pure selection: narrowed tests and changed paths no candidate test names.
+
+    Only complete path/module tokens, globally unique basenames, and unique
+    Python stems in imports count. Changed candidate tests select themselves.
+    """
+    basenames = Counter(Path(path).name for path in tracked)
+    stems = Counter(Path(path).stem for path in tracked if path.endswith(".py"))
+    packages = Counter(Path(path).parent.name for path in tracked if path.endswith("/__init__.py"))
+    imports = {test: _import_names(text) for test, text in test_texts.items()}
+    selected: set[str] = set()
+    unnamed: list[str] = []
+    for path in changed:
+        pattern = _reference_pattern(path, basenames, packages)
+        initializer = Path(path).name == "__init__.py"
+        stem = Path(path).parent.name if initializer else Path(path).stem
+        counts = packages if initializer else stems
+        importable = path.endswith(".py") and counts[stem] == 1
+        matches = {
+            test
+            for test, text in test_texts.items()
+            if test == path or pattern.search(text) or (importable and stem in imports[test])
+        }
+        selected.update(matches)
+        if not matches:
+            unnamed.append(path)
+    return sorted(selected), unnamed
 
 
 def venv_key(root: Path, owner: registry_lib.Suite) -> str:
@@ -305,12 +427,20 @@ def find_vmaf_bin(root: Path, explicit: str | None) -> str | None:
     return None
 
 
+@dataclass(frozen=True)
+class JunitFailure:
+    """Failure and error payloads pytest recorded for one failed test."""
+
+    parts: tuple[tuple[str, str, str], ...]
+
+
 @dataclass
 class JunitSummary:
     passed: int = 0
     failed: int = 0
     skipped: int = 0
     failures: list[str] = field(default_factory=list)
+    failure_details: list[JunitFailure] = field(default_factory=list)
     skips: list[tuple[str, str]] = field(default_factory=list)
 
 
@@ -324,9 +454,26 @@ def parse_junit(path: Path) -> JunitSummary:
     for case in cases:
         name = f"{case.get('classname', '')}::{case.get('name', '')}"
         skip = case.find("skipped")
-        if case.find("failure") is not None or case.find("error") is not None:
-            summary.failed += 1
-            summary.failures.append(name)
+        failure = case.find("failure")
+        error = case.find("error")
+        if failure is not None or error is not None:
+            parts = tuple(
+                (kind, node.get("message") or "", node.text or "")
+                for kind, node in (("failure", failure), ("error", error))
+                if node is not None
+            )
+            if summary.failures and summary.failures[-1] == name:
+                # pytest writes a second testcase for a teardown error after
+                # the call failure; keep both payloads under one failed test.
+                index = len(summary.failures) - 1
+                if index < len(summary.failure_details):
+                    previous = summary.failure_details[index]
+                    summary.failure_details[index] = JunitFailure(previous.parts + parts)
+            else:
+                summary.failed += 1
+                summary.failures.append(name)
+                if len(summary.failures) <= LISTED_FAILURES:
+                    summary.failure_details.append(JunitFailure(parts))
         elif skip is not None and skip.get("type") != "pytest.xfail":
             summary.skipped += 1
             summary.skips.append((name, (skip.get("message") or "") + " " + (skip.text or "")))
@@ -353,16 +500,148 @@ def _rewritten(suite: registry_lib.Suite, path: str) -> str:
     return path
 
 
+def scaled_time_cap(base: float, load1: float, load5: float, cpus: int) -> float:
+    """Scale time for contention: a background load of one per CPU halves CPU share."""
+    return base * min(MAX_LOAD_FACTOR, 1 + max(load1, load5) / max(cpus, 1))
+
+
+def read_host_load() -> tuple[float, float, int] | None:
+    """Read host load and available CPUs, or report unavailable load."""
+    try:
+        load1, load5, _ = os.getloadavg()
+    except (AttributeError, OSError):
+        return None
+    process_count = getattr(os, "process_cpu_count", os.cpu_count)()
+    return load1, load5, process_count or os.cpu_count() or 1
+
+
+def _has_sigalrm() -> bool:
+    return hasattr(signal, "SIGALRM")
+
+
+def _timeout_args(
+    suite: registry_lib.Suite, timeout: float | None, env: dict[str, str]
+) -> list[str]:
+    if timeout is None:
+        return []
+    args: list[str] = []
+    if env.get("PYTEST_DISABLE_PLUGIN_AUTOLOAD"):
+        args += ["-p", "pytest_timeout"]
+    method = suite.pytest_timeout_method
+    if method == "signal" and not _has_sigalrm():
+        print(
+            f"{suite.name}: per-test timeout method thread (signal.SIGALRM unavailable)",
+            flush=True,
+        )
+        method = "thread"
+    args += [f"--timeout={timeout:g}", f"--timeout-method={method}"]
+    return args
+
+
 def _pytest_argv(
-    python: str, suite: registry_lib.Suite, junit: Path, files: Sequence[str]
+    python: str,
+    suite: registry_lib.Suite,
+    junit: Path,
+    files: Sequence[str],
+    timeout: float | None,
+    env: dict[str, str],
 ) -> list[str]:
     argv = [python, "-m", "pytest", "-p", "no:cacheprovider", "-rs", "-q", f"--junitxml={junit}"]
-    if suite.pytest_timeout is not None:
-        argv += [
-            f"--timeout={suite.pytest_timeout}",
-            f"--timeout-method={suite.pytest_timeout_method}",
-        ]
+    argv += _timeout_args(suite, timeout, env)
     return _via_env([*argv, *(_rewritten(suite, f) for f in files)])
+
+
+def _cap_description(suite: str, base: float) -> tuple[float, str]:
+    host = read_host_load()
+    if host is None:
+        return base, f"{suite}: time cap {base:g} s (base {base:g} s x 1; load unavailable)"
+    load1, load5, cpus = host
+    cap = scaled_time_cap(base, load1, load5, cpus)
+    return cap, (
+        f"{suite}: time cap {cap:.0f} s (base {base:g} s x {cap / base:.2f}; "
+        f"load {max(load1, load5):.1f} on {cpus} CPUs)"
+    )
+
+
+def _suite_timeout(
+    root: Path, suite: registry_lib.Suite, python: str, env: dict[str, str], per_test_timeout: float
+) -> float | None:
+    """Return the per-test timeout seconds, or None when pytest-timeout is missing.
+
+    The import probe matches the gate for emitting timeout CLI options: options are
+    built only after a successful import, and with plugin autoload disabled a
+    non-empty ``PYTEST_DISABLE_PLUGIN_AUTOLOAD`` forces ``-p pytest_timeout`` ahead of
+    ``--timeout``.
+    """
+    try:
+        installed = _run(_via_env([python, "-c", "import pytest_timeout"]), root, 60, env)
+    except CommandTimedOut:
+        raise RunnerError(f"{suite.name}: pytest-timeout import check timed out") from None
+    if installed.returncode != 0:
+        print(
+            f"{suite.name}: runs without a per-test timeout "
+            "because pytest-timeout is not installed there",
+            flush=True,
+        )
+        return None
+    return suite.pytest_timeout if suite.pytest_timeout is not None else per_test_timeout
+
+
+def _suite_cap(suite_name: str, cap: float, timeout: float | None) -> tuple[float, str]:
+    if timeout is None:
+        return (
+            cap,
+            f"{suite_name}: time cap {cap:g} s (base, not load-scaled: no per-test timeout)",
+        )
+    return _cap_description(suite_name, cap)
+
+
+def _format_failure_detail(detail: JunitFailure) -> list[str]:
+    """A bounded message and traceback tail for every payload of one failed test."""
+    lines: list[str] = []
+    cap = max(1, MAX_FAILURE_TRACEBACK_CHARS // max(1, len(detail.parts)))
+    for kind, raw_message, raw_traceback in detail.parts:
+        message = " ".join(raw_message.split())
+        if len(message) > MAX_FAILURE_MESSAGE_CHARS:
+            message = message[:MAX_FAILURE_MESSAGE_CHARS] + "..."
+        if message:
+            lines.append(f"  {kind} message: {message}")
+        traceback = raw_traceback.rstrip()
+        if traceback:
+            tail = traceback.splitlines()[-MAX_FAILURE_TRACEBACK_LINES:]
+            text = "\n".join(tail)
+            if len(text) > cap:
+                text = "..." + text[-cap:]
+            lines.append(f"  {kind} traceback (last {MAX_FAILURE_TRACEBACK_LINES} lines):")
+            lines.extend(f"    {line}" for line in text.splitlines())
+    return lines
+
+
+def _failure_details(
+    summary: JunitSummary,
+    violations: Sequence[str],
+    proc: TextCommandResult,
+    timeout: float | None,
+) -> list[str]:
+    details: list[str] = []
+    for index, name in enumerate(summary.failures[:LISTED_FAILURES]):
+        details.append(f"FAILED {name}")
+        detail = summary.failure_details[index] if index < len(summary.failure_details) else None
+        if detail is not None:
+            details.extend(_format_failure_detail(detail))
+    details += violations[:LISTED_FAILURES]
+    if summary.failed and timeout is not None and "Timeout (>" in proc.stdout:
+        details.append(f"per-test timeout ({timeout:g} s) exceeded")
+    if proc.returncode != 0 and not (summary.failed or violations):
+        details.append(f"pytest exit {proc.returncode}:\n{proc.stdout[-3000:]}")
+    return details
+
+
+def _missing_results_details(proc: TextCommandResult, timeout: float | None) -> list[str]:
+    details = [f"pytest wrote no results (exit {proc.returncode}):", proc.stdout[-3000:]]
+    if timeout is not None and THREAD_TIMEOUT_LINE.search(proc.stdout):
+        return [f"per-test timeout ({timeout:g} s) exceeded", *details]
+    return details
 
 
 def run_pytest(
@@ -372,32 +651,35 @@ def run_pytest(
     files: Sequence[str],
     cap: float,
     env: dict[str, str],
+    per_test_timeout: float,
 ) -> tuple[SuiteResult, list[str]]:
-    """One pytest run over the suite's Python files, bounded by ``cap`` seconds."""
+    """Run pytest under a load-scaled wall cap and an available per-test timeout."""
     result = SuiteResult(name=suite.name, status="passed")
     if not files:
         return result, []
     junit = Path(tempfile.gettempdir()) / f"vmafx-affected-{suite.name}-{os.getpid()}.xml"
     junit.unlink(missing_ok=True)
-    details: list[str] = []
+    timeout = _suite_timeout(root, suite, python, env, per_test_timeout)
+    effective_cap, description = _suite_cap(suite.name, cap, timeout)
+    print(description, flush=True)
     try:
-        proc = _run(_pytest_argv(python, suite, junit, files), root, cap, env)
+        proc = _run(
+            _pytest_argv(python, suite, junit, files, timeout, env), root, effective_cap, env
+        )
     except CommandTimedOut:
         result.status = "failed"
-        return result, [f"pytest exceeded the {cap:g}s time cap"]
+        return result, [f"pytest exceeded {description}"]
     if not junit.exists():
         result.status = "failed"
-        return result, [f"pytest wrote no results (exit {proc.returncode}):", proc.stdout[-3000:]]
+        return result, _missing_results_details(proc, timeout)
     summary = parse_junit(junit)
     junit.unlink(missing_ok=True)
     result.passed, result.failed, result.skipped = summary.passed, summary.failed, summary.skipped
     violations = skip_violations(suite, summary.skips)
+    details: list[str] = []
     if summary.failed or violations or proc.returncode != 0:
         result.status = "failed"
-        details += [f"FAILED {name}" for name in summary.failures[:LISTED_FAILURES]]
-        details += violations[:LISTED_FAILURES]
-        if not (summary.failed or violations):
-            details.append(f"pytest exit {proc.returncode}:\n{proc.stdout[-3000:]}")
+        details = _failure_details(summary, violations, proc, timeout)
     return result, details
 
 
@@ -413,8 +695,126 @@ def run_shell_files(root: Path, files: Sequence[str]) -> tuple[int, list[str]]:
 
 
 def suite_test_files(root: Path, registry: registry_lib.Registry, name: str) -> list[str]:
+    """List the suite's tracked test files that exist in the checkout."""
     files = registry_lib.suite_files(registry, registry_lib.tracked_files(root), name)
     return [f for f in files if (root / f).is_file()]
+
+
+def alternate_coverage(suites: Iterable[registry_lib.Suite]) -> str:
+    """Name the pull request jobs already declared as each suite's full coverage."""
+    checks = sorted({check for suite in suites for check in suite.checks})
+    return "alternate coverage: pull request CI jobs: " + ", ".join(checks)
+
+
+def _selection_tracked(root: Path, base: str | None) -> list[str]:
+    """Preserve deleted files' identities and ambiguities from the comparison base."""
+    tracked = set(registry_lib.tracked_files(root))
+    if base is not None:
+        tracked.update(_git(root, "ls-tree", "-r", "--name-only", "-z", base).split("\0"))
+    return sorted(tracked - {""})
+
+
+def _head_test_texts(root: Path, paths: Sequence[str]) -> dict[str, str]:
+    """Read candidate HEAD blobs in one batch, omitting paths absent from HEAD.
+
+    Requests and headers are newline-framed because ``cat-file -Z`` needs Git 2.42;
+    a path containing a newline cannot be framed and is refused.
+    """
+    if not paths:
+        return {}
+    unframed = [path for path in paths if "\n" in path]
+    if unframed:
+        raise RunnerError(f"test path contains a newline: {unframed[0]!r}")
+    requests = b"".join(b"HEAD:" + os.fsencode(path) + b"\n" for path in paths)
+    output = _git(root, "cat-file", "--batch", input_data=requests)
+    texts: dict[str, str] = {}
+    offset = 0
+    for path in paths:
+        header_end = output.find(b"\n", offset)
+        if header_end < 0:
+            raise RunnerError(f"incomplete HEAD blob header: {path}")
+        header = output[offset:header_end]
+        offset = header_end + 1
+        if header == b"HEAD:" + os.fsencode(path) + b" missing":
+            continue
+        fields = header.split()
+        if (
+            len(fields) != HEAD_BLOB_HEADER_FIELDS
+            or fields[1] != b"blob"
+            or not fields[2].isdigit()
+        ):
+            raise RunnerError(f"invalid HEAD blob header: {path}")
+        end = offset + int(fields[2])
+        if output[end : end + 1] != b"\n":
+            raise RunnerError(f"incomplete HEAD blob content: {path}")
+        texts[path] = output[offset:end].decode("utf-8", errors="replace")
+        offset = end + 1
+    if offset != len(output):
+        raise RunnerError("unexpected trailing HEAD blob output")
+    return texts
+
+
+def _focused_suite_files(
+    root: Path,
+    registry: registry_lib.Registry,
+    affected: dict[str, list[str]],
+    changed: Sequence[str],
+    base: str | None = None,
+) -> tuple[dict[str, list[str]], list[str]]:
+    """Discover tests for triggered and unmapped changes; explain every uncovered path."""
+    tracked = _selection_tracked(root, base)
+    suite_files = {
+        suite.name: registry_lib.suite_files(registry, tracked, suite.name)
+        for suite in registry.suites
+    }
+    texts = _head_test_texts(
+        root, sorted({path for files in suite_files.values() for path in files})
+    )
+    triggered = {path for hits in affected.values() for path in hits}
+    untriggered = sorted(set(changed) - triggered)
+    selected: dict[str, list[str]] = {}
+    named: set[str] = set()
+    tests: set[str] = set()
+    for suite in registry.suites:
+        candidates = sorted(triggered) if suite.name in affected else []
+        if suite.not_local is None:
+            candidates += untriggered
+        if not candidates:
+            continue
+        files = suite_files[suite.name]
+        tests.update(files)
+        matches, unnamed = focused_selection(
+            candidates, tracked, {path: texts[path] for path in files if path in texts}
+        )
+        named.update(set(candidates) - set(unnamed))
+        if suite.name in affected or matches:
+            selected[suite.name] = matches
+            print(f"{suite.name}: selected {len(matches)} test file(s)", flush=True)
+    unmatched = sorted(set(changed) - named - tests)
+    for path in unmatched:
+        covering = [suite for suite in registry.suites if path in affected.get(suite.name, [])]
+        if not covering:
+            covering = [suite for suite in registry.suites if suite.not_local is None]
+        print(
+            f"NOT RUN {path}: no test names this file; {alternate_coverage(covering)}", flush=True
+        )
+    return selected, unmatched
+
+
+def verify_clean_paths(root: Path, paths: Iterable[str]) -> None:
+    """Refuse to execute selected checkout content that differs from the pushed HEAD."""
+    paths = sorted(set(paths))
+    if not paths:
+        return
+    dirty: set[str] = set()
+    for flags in ((), ("--cached",)):
+        dirty.update(
+            _git(root, "diff", "--name-only", "-z", *flags, "HEAD", "--", *paths).split("\0")
+        )
+    dirty.update(_git(root, "ls-files", "--others", "-z", "--", *paths).split("\0"))
+    dirty.discard("")
+    if dirty:
+        raise RunnerError("working tree/index differs from HEAD: " + ", ".join(sorted(dirty)))
 
 
 def run_suite(
@@ -422,12 +822,24 @@ def run_suite(
     registry: registry_lib.Registry,
     suite: registry_lib.Suite,
     options: argparse.Namespace,
+    files: Sequence[str] | None = None,
 ) -> SuiteResult:
     """Build or reuse the venv, then run the suite's Python and shell tests."""
+    if files is not None and not files:
+        return SuiteResult(
+            suite.name,
+            "not-run",
+            notes=["no test names a changed file", alternate_coverage([suite])],
+        )
     if suite.not_local is not None:
-        return SuiteResult(suite.name, "not-run", notes=[suite.not_local])
+        return SuiteResult(
+            suite.name,
+            "not-run",
+            notes=[f"cannot run on a workstation: {suite.not_local}", alternate_coverage([suite])],
+        )
     owner = venv_owner(registry, suite)
-    files = suite_test_files(root, registry, suite.name)
+    if files is None:
+        files = suite_test_files(root, registry, suite.name)
     env = _env_without_git()
     binary = find_vmaf_bin(root, options.vmaf_bin)
     if binary:
@@ -452,6 +864,8 @@ def run_suite(
             )
     result.seconds = time.monotonic() - started
     result.venv = venv_note
+    if result.status == "failed":
+        details.insert(0, "test files: " + ", ".join(files))
     result.notes = details
     return result
 
@@ -464,9 +878,12 @@ def _run_in(
     options: argparse.Namespace,
     env: dict[str, str],
 ) -> tuple[SuiteResult, list[str]]:
+    """Run one suite's Python and shell test files in a resolved interpreter and merge results."""
     py_files = [f for f in files if f.endswith(".py")]
     sh_files = [f for f in files if f.endswith(".sh")]
-    result, details = run_pytest(root, suite, python, py_files, options.time_cap, env)
+    result, details = run_pytest(
+        root, suite, python, py_files, options.time_cap, env, options.per_test_timeout
+    )
     shell_passed, shell_failures = run_shell_files(root, sh_files)
     result.passed += shell_passed
     result.failed += len(shell_failures)
@@ -476,8 +893,9 @@ def _run_in(
 
 
 def format_result(result: SuiteResult) -> str:
+    """Distinguish completed tests from recorded local coverage gaps."""
     if result.status == "not-run":
-        return f"{result.name}: NOT RUN (cannot run on a workstation: {result.notes[0]})"
+        return f"{result.name}: NOT RUN ({result.notes[0]})"
     verdict = "passed" if result.status == "passed" else "FAILED"
     return (
         f"{result.name}: {verdict}: {result.passed} passed, {result.failed} failed, "
@@ -485,15 +903,29 @@ def format_result(result: SuiteResult) -> str:
     )
 
 
+def _positive_finite(value: float) -> bool:
+    return math.isfinite(value) and value > 0
+
+
 def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
+    """Require one unambiguous source of changed paths for selection."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, default=REPO_ROOT, help="repository root")
     parser.add_argument("--base", help="base commit of the change")
     parser.add_argument("--head", help="head commit of the change")
+    parser.add_argument(
+        "--merge-base", metavar="REF", help="diff merge-base of REF and HEAD to HEAD"
+    )
     parser.add_argument("--files", help="changed files, comma or space separated ('-': stdin)")
+    parser.add_argument(
+        "--focused", action="store_true", help="run only tests naming changed files"
+    )
     parser.add_argument("--list", action="store_true", help="print the affected suites only")
     parser.add_argument("--strict", action="store_true", help="a suite that cannot run fails")
     parser.add_argument("--time-cap", type=float, default=DEFAULT_TIME_CAP_SECONDS)
+    parser.add_argument(
+        "--per-test-timeout", type=float, default=registry_lib.PER_TEST_TIMEOUT_SECONDS
+    )
     parser.add_argument("--install-cap", type=float, default=DEFAULT_INSTALL_CAP_SECONDS)
     parser.add_argument(
         "--venv-root", default=os.environ.get("VMAFX_SUITE_VENVS", str(DEFAULT_CACHE))
@@ -505,34 +937,81 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         help="run in this interpreter instead of a cached venv (diagnostics)",
     )
     args = parser.parse_args(argv)
-    if (args.base is None) != (args.head is None) or (args.base is None) == (args.files is None):
-        parser.error("give --base with --head, or --files")
+    modes = sum(value is not None for value in (args.base, args.files, args.merge_base))
+    if modes != 1 or (args.base is None) != (args.head is None):
+        parser.error("give --base with --head, --files, or --merge-base (mutually exclusive)")
+    if not all(
+        _positive_finite(cap) for cap in (args.time_cap, args.per_test_timeout, args.install_cap)
+    ):
+        parser.error("time caps must be positive")
     return args
 
 
-def collect_changed(options: argparse.Namespace) -> list[str]:
+def collect_changed(options: argparse.Namespace) -> tuple[list[str], str | None]:
+    """Resolve the change range together with the tree used for deleted-file identities."""
     if options.files is not None:
         text = sys.stdin.read() if options.files == "-" else options.files
-        return parse_file_list(text)
-    return changed_files(options.root, options.base, options.head)
+        return parse_file_list(text), None
+    if options.merge_base is not None:
+        head = _git(options.root, "rev-parse", "--verify", "HEAD^{commit}").strip()
+        outgoing_head(head, options.root)
+        base = _git(options.root, "merge-base", options.merge_base, "HEAD").strip()
+        return changed_files(options.root, base, head), base
+    if options.focused:
+        _require_head_is_checkout(options.root, options.head)
+    return changed_files(options.root, options.base, options.head), options.base
+
+
+def _require_head_is_checkout(root: Path, head: str) -> None:
+    """Focused mode reads candidate tests from HEAD, so the range must end there."""
+    checkout = _git(root, "rev-parse", "--verify", "HEAD^{commit}").strip()
+    requested = _git(
+        root, "rev-parse", "--verify", "--end-of-options", f"{head}^{{commit}}"
+    ).strip()
+    if requested != checkout:
+        raise RunnerError(
+            f"--focused reads tests from HEAD {checkout}; --head {head} resolves to "
+            f"{requested}; check out the head commit or drop --focused"
+        )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Select affected tests, validate checkout identity and report execution outcomes."""
     options = parse_args(argv)
     try:
+        if not options.list:
+            verify_clean_paths(options.root, [registry_lib.MANIFEST.as_posix()])
         registry = registry_lib.load_registry(options.root)
-        affected = affected_suites(registry, collect_changed(options))
-        if options.list or not affected:
+        changed, base = collect_changed(options)
+        affected = affected_suites(registry, changed)
+        selected: dict[str, list[str]] = {}
+        unmatched: list[str] = []
+        if options.focused:
+            selected, unmatched = _focused_suite_files(
+                options.root, registry, affected, changed, base
+            )
+        elif options.list or not affected:
             return _report_list(registry, affected)
+        if options.list:
+            for name, files in selected.items():
+                print(f"{name}: " + ", ".join(files))
+            return 0
+        selected_files = {path for paths in selected.values() for path in paths}
+        if not options.focused:
+            selected_files = {
+                path for name in affected for path in suite_test_files(options.root, registry, name)
+            }
+        verify_clean_paths(options.root, [*changed, *selected_files])
         results = [
-            run_suite(options.root, registry, s, options)
+            run_suite(options.root, registry, s, options, selected.get(s.name))
             for s in registry.suites
-            if s.name in affected
+            if s.name in (selected if options.focused else affected)
         ]
-    except (RunnerError, registry_lib.RegistryError) as exc:
+    except (RunnerError, registry_lib.RegistryError, RuntimeError, OSError) as exc:
         print(f"run-affected-suites: error: {exc}", file=sys.stderr)
         return 2
-    return _report_results(results, options.strict)
+    status = _report_results(results, options.strict)
+    return 1 if options.strict and unmatched else status
 
 
 def _report_list(registry: registry_lib.Registry, affected: dict[str, list[str]]) -> int:
@@ -548,11 +1027,14 @@ def _report_list(registry: registry_lib.Registry, affected: dict[str, list[str]]
 
 
 def _report_results(results: Sequence[SuiteResult], strict: bool) -> int:
+    """Keep recorded skips visible and fail them only under the strict policy."""
     failed = False
     for result in results:
         print(format_result(result), flush=True)
         for note in result.notes if result.status == "failed" else []:
             print(f"    {note}", file=sys.stderr)
+        for note in result.notes[1:] if result.status == "not-run" else []:
+            print(f"    {note}", flush=True)
         failed |= result.status == "failed" or (strict and result.status == "not-run")
     return 1 if failed else 0
 

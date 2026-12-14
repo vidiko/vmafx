@@ -487,7 +487,17 @@ frames before the current one (`prev_ref`, `prev_prev_ref`):
 
 All three extractors:
 
-- Accept YUV 4:2:0 / 4:2:2 / 4:4:4, 8 / 10 / 12 / 16 bpc.
+- Accept YUV 4:2:0 / 4:2:2 / 4:4:4 (`core/src/feature/integer_motion.c`,
+  `core/src/feature/integer_motion_v2.c`, `core/src/feature/float_motion.c`).
+  On the CPU, all three extractors score every bit depth from 8 to 16 bpc
+  (`core/src/feature/feature_extractor.cpp`). For GPU backends, 8 to 16 bpc is
+  supported by the `float_motion` twins (`float_motion_cuda`,
+  `float_motion_sycl`, and `float_motion_hip`, listed in `kMeasured` of
+  `core/src/feature/feature_extractor.cpp`). The integer motion GPU twins
+  (`motion` and `motion_v2` on CUDA, SYCL, HIP, and Metal) and
+  `float_motion_metal` support 8, 10, 12, and 16 bpc only, refusing 9, 11, 13,
+  14, and 15 bits with `-EINVAL` (`refuse_unscaled_bpc()` in
+  `core/src/feature/feature_extractor.cpp`).
 - Operate on the Y (luma) plane only by default. Chroma is only included when
   `motion_add_uv=true` is set on `float_motion`, and only for formats other
   than YUV 4:0:0.
@@ -543,7 +553,7 @@ minimum 3x3; refusing to avoid out-of-bounds mirror reads
 ## Rust implementation
 
 The integer `motion` extractor has a Rust twin, `motion_rust`
-([`core/src/rust/feature/motion`](https://github.com/VMAFx/vmafx/tree/master/core/src/rust/feature/motion)),
+([`core/src/rust/feature/motion`](https://github.com/vidiko/vmafx/tree/master/core/src/rust/feature/motion)),
 a port of `integer_motion.c` that returns the C extractor's scores bit for bit:
 `VMAF_integer_feature_motion_sad_score`, `motion2` and `motion3` (and `motion`
 with `debug`), with every option of the table, including

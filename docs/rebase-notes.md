@@ -8,6 +8,216 @@ search:
 # Rebase notes
 
 <!-- rebase-notes:fragments:begin (rendered from docs/rebase-notes.d/; do not edit) -->
+## Shared-only white-box archives (#3777) (2026-12-07)
+
+`r241/3777-shared-archive`, no ADR (build fix). Fork-only: in a
+`-Ddefault_library=shared` build `core/src/meson.build` must keep
+`libvmafx_test.a` and `libvmaf_test.a` as uninstalled, non-default static
+archives and `vmaf_test_link` must point at them. Reverting either line makes
+`fuzz_json_model` and the DNN white-box tests link only the shared libraries
+again. The `Shared-only white-box link` job in
+`.github/workflows/libvmaf-build-matrix.yml` guards the configure-and-link path
+on pull requests.
+
+## Contract parser scope (#3786) (2026-12-07)
+
+`r242/3786-contract-parsers`, no ADR (test-only hardening). The header contract
+must keep reading only `install_headers()` string literals plus a
+`platform_specific_headers` variable actually passed to that call; a header in
+a sources/tests list or a Meson string that looks like a call is not installed.
+The CLI contract must keep ignoring comments and splicing both split and inline
+`case ARG_X: handle_x(o); break;` arms, and must raise on a switch line it cannot
+classify. Reverting either parser to a whole-file regex makes the planted tests
+in `core/test/test_public_header_install_contract.py` and
+`core/test/test_cli_dispatch_contract.py` fail.
+
+## Scorecard gate trusts v5.7.0 (2026-11-25)
+
+- `scripts/ci/scorecard_gate.py`: `VERSION`, `TOOL_COMMIT` and
+  `ACTION_COMMIT` name Scorecard v5.7.0 and `ossf/scorecard-action` v2.6.0.
+  Fork-only, nothing upstream to merge.
+- **On sync or a later bump**: Renovate opens the `ossf/scorecard-action` bump
+  in its own reviewed pull request (`OpenSSF Scorecard action (gate identity)`
+  in `renovate.json`), which is where `VERSION`, `TOOL_COMMIT` and
+  `ACTION_COMMIT` move together with `scorecard.yml` and `security-scans.yml`;
+  `test_every_scan_uses_the_action_the_gate_reviewed` fails otherwise. Compare
+  `docs/checks/internal/checks.yaml` of both tool commits before keeping
+  `WEIGHTS`.
+
+## Check the render in the merge group (2026-11-23)
+
+- Keep full history for the Docs job on `push` and `merge_group`. The
+  merge-group step passes the event base SHA through `env` to
+  `scripts/ci/check_render_on_master.py --group-base`.
+- Check the last render commit on its own tree so fragment landings after
+  it can still owe a render. The opener repairs an inexact last render
+  immediately. See [ADR-3627](adr/3627-render-check-in-the-merge-group.md).
+- Tests: `scripts/ci/tests/test_check_render_on_master.py`.
+
+## Fatbin compression entry flags (2026-11-20)
+
+- `core/src/check_device_compression.py` reads fatbin entry flags and excludes
+  compressed payloads from raw-code scans. Preserve this check when updating
+  the CUDA build integration.
+
+## Affected test timeouts (2026-11-20)
+
+- `scripts/ci/run_affected_suites.py`: default per-test timeout 300 s and wall
+  cap multiplier `min(4, 1 + max(load1, load5) / CPUs)`; suite overrides win,
+  and suites without a per-test timeout retain the unscaled base cap.
+- `scripts/ci/tests/test_run_affected_suites.py`: timeout and load controls.
+- `docs/development/test-suites.md`: runner timeout behavior.
+- `changelog.d/fixed/affected-tests-load-scaled-cap.md`: release note.
+
+## ROCm image layer pull tokens (2026-11-20)
+
+`scripts/ci/install-rocm-from-image.sh` fetches a registry pull token before
+the manifest and again before each layer attempt. On sync, retain the token
+refresh inside the retry loop and its shared `fetch_token` implementation.
+`scripts/ci/tests/test_install_rocm_from_image.py` checks token exhaustion,
+token endpoint failure and retries with a fresh token.
+
+## Windows SYCL pin (2026-11-19)
+
+Keep the Windows SYCL oneAPI 2026.2.0.661 installer pin and the AOT probe
+before configuration, including the declared refused set. Verify the installer
+size and SHA-256 before extraction; preserve the workflow contract test in
+`scripts/ci/test_windows_sycl_toolset_contract.py`.
+
+## Tester Image as an own-input lane and CPython 3.14.10 licence record (2026-11-16)
+
+- `.github/workflows/docker-publish-tester.yml`: `impact` and the `Tester Image`
+  gate run on `needs.tier.outputs.light == 'true'`, routed by selector
+  `tester_image` on both tiers (ADR-3554). Fork-only workflow, no upstream
+  counterpart. **On sync**: keep both `outputs.light` conditions, which
+  `scripts/ci/tests/test_ci_routing_contract.py` and
+  `scripts/ci/tests/test_required_release_legs.py` guard.
+- `.github/ci-tier.json` (`own_input_lanes`),
+  `.github/workflows/required-aggregator.yml` (`delayedMissing` waiting on
+  active `delayedStrictDependencies` for `notOwed` own-input lanes) and
+  `tools/rc1-tester/image/licensing.json` (`cpython_license_rst["3.14.10"]`)
+  are fork-only files.
+
+## SYCL graph registration has one entry point (2026-11-14)
+
+`fix/issue-3365-sycl-register`. `vmaf_sycl_graph_register_flags()` is the
+only combined-graph registration function; do not reintroduce the flagless
+forwarding shim during an upstream sync. `core/test/test_sycl_init_unwind.cpp`
+wraps only `_flags`, and `core/src/sycl/AGENTS.md` keeps the combined-queue
+allocation before the extractor-table increment. Live comments in
+`core/src/feature/sycl/` name the flags entry point; accepted ADRs and the
+changelog archive keep the historical name.
+
+## Built-in model lengths are `unsigned int` (2026-11-13)
+
+- `core/src/model.c` declares every `src_*_json_len` as
+  `extern unsigned int`, the exact type `xxd -i` emits (no added `const`;
+  C11 6.2.7p2), and types `VmafBuiltInModel.data_len` as
+  `const unsigned int *` so reads stay read-only. Issue #3440 tracks the
+  other xxd declarations that still differ from the generated types.
+  The two buffer readers take the length as `(int)*data_len`, the same cast
+  `core/src/vmafx/model.c` already uses.
+- **On sync**: Netflix's `libvmaf/src/model.c` still declares these as
+  `extern const int`. Keep the fork's `unsigned int` when a port adds a model
+  or conflicts in this block; a new `extern const int ..._json_len` in the
+  table trips `-Wpointer-sign` under `-Dwerror=true`, and on MSVC 19.52 it
+  is warning C4744 under `/LTCG`.
+
+## Merge-base Bandit gate and outgoing scanner snapshots (2026-11-11)
+
+ADR-3530. No rebase impact: the scanner scripts, hook configuration, dependency locks and agent notes are fork-local tooling; no Netflix source, public ABI or golden assertion changes. Preserve the shared revision selection in `scripts/lib/new_scanner_findings.py`, the Bandit configuration in `bandit.yml`, and the paired tests when syncing tooling. Regenerate `scripts/ci/AGENTS-gates.md` from `scripts/ci/AGENTS.d/bandit-new.md`; ADR indexes remain render-only outputs.
+
+## CI downloads retry connection failures and write to a file first (2026-11-10)
+
+- Netflix-derived `Dockerfile`: keep wget connection and host-resolution retry flags when updating the optional oneAPI key setup from upstream.
+- Preserve the temporary-file key download, successful-fetch-before-gpg ordering and cleanup; an inner retry into a pipe can duplicate partial bytes.
+- `scripts/ci/tests/test_fetch_connect_retry.py::FetchConnectRetryTests::test_tracked_fetches_retry_connect_failures` guards the live download inventory, retry flags and file-first body contract.
+
+## GPU test sources parse under Semgrep (2026-11-08)
+
+no rebase impact: the change touches fork-added GPU test sources,
+`core/test/test_sycl_sub_group_size_contract.py` and the fork-only
+`core/src/feature/sycl/sycl_compat.h`; no file shared with Netflix/vmaf
+changes. Keep the parser-readable spellings listed in
+`docs/research/3402-semgrep-gpu-test-parse.md` when editing these
+files, or the float-identity rule stops reading them.
+
+## nvcc host-compiler flags keyed on the build machine (2026-11-05)
+
+- `core/src/meson.build`: the CUDA host-compiler strict-FP spelling and the
+  win32 pthread shim include path now test `build_machine.system()`, as the
+  `-ccbin` selection does since #3293. Fork-only: upstream's nvcc section has
+  no host-compiler discovery, so keep both gates on an upstream sync.
+  `core/test/test_strict_fp_compiler_args.py` substitutes the build and
+  host machines into the fixture INDEPENDENTLY and adds a build=linux /
+  host=windows cross row that asserts the Unix spelling, plus a static check
+  that pins both machine gates: a later rebase that reverts either hunk to
+  `host_machine.system()` fails its own test instead of silently reddening the
+  CUDA lanes.
+
+## FFmpeg qpfile and loopback patches move to the shared series (issue #2435)
+
+- `ffmpeg-patches/0001-codec-qpfile-unified.patch`, `0006-fftools-loopback-decoder-hwaccel.patch` and `ffmpeg-patches/src/ffmpeg_dec_hwaccel.c` are deleted; the shared fix series carries them as `0043` and `0044`. The remaining four patches are renamed `0001`-`0004` (`pass-autotune-cli-glue`, `add-vmafx-profile-cli-glue`, `add-vmafx-filter`, `add-vmafx-pre-filter`), and `series.txt`, `REUSE.toml` and the tidy lane lists follow.
+- On a conflict with a branch that still edits the old `0002`-`0005` names, move its change to the new name, never restore the old file. A change to `libavfilter/vf_vmafx.c`, `vf_vmafx_options.h` or `vf_vmafx_pre.c` goes into the matching file under `ffmpeg-patches/src/` instead: replay and `--refresh` take those files from there (`SOURCES` in `scripts/ci/ffmpeg_patch_stack.py`), so an edit made only in the patch is lost. A branch that edits the dropped `0001` or `0006` belongs in `VMAFx/ffmpeg-patches` instead. Then run `python3 scripts/ci/ffmpeg_patch_stack.py --refresh`, then `--check`.
+- `build-config.env`: `FFMPEG_FIX_SERIES_TAG` and `FFMPEG_FIX_SERIES_SHA256` move to `VMAFx/ffmpeg-patches` `v0.7.0` (commit `c84de852da`), the first release that carries `0043` and `0044`. The release's `base.env` still names FFmpeg `n9.0.2` / `946fcce0`, so `FFMPEG_TAG` and `FFMPEG_COMMIT` stay. On a conflict take the newer series pin of the two, never `v0.6.0` with the patches dropped, then run `python3 scripts/ci/ffmpeg_patch_stack.py --refresh`, then `--check`.
+
+## FFmpeg shared fix series v0.6.0 (2026-11-06)
+
+- `build-config.env`: `FFMPEG_FIX_SERIES_TAG` and `FFMPEG_FIX_SERIES_SHA256` move to `VMAFx/ffmpeg-patches` `v0.6.0` (commit `8f88544085`). The release's `base.env` still names FFmpeg `n9.0.2` / `946fcce0`, so `FFMPEG_TAG` and `FFMPEG_COMMIT` stay. On a conflict take the newer series pin of the two and run `python3 scripts/ci/ffmpeg_patch_stack.py --refresh`, then `--check`.
+- The series adds `0040`-`0042` (`vf_libvmaf.c`: more planar formats, all planes of CUDA frames, CUDA context pop on a failed plane copy) and replaces `0037` (`aom_film_grain`). The six VMAFx patches replay on it unchanged; only `ffmpeg-patches/README.md` records the new series and source revision.
+
+## FFmpeg patch series rebuilt from 0001 on the vmafx filters (2026-11-01)
+
+`feat/2435-patch-series`, [ADR-2166](../adr/2166-ffmpeg-series-drops-vulkan-shims.md).
+The series is six patches: `0001` qpfile, `0002` autotune CLI glue, `0003`
+profile CLI glue, `0004` the `vmafx` filter (`ffmpeg-patches/src/vf_vmafx.c`),
+`0005` the `vmafx_pre` filter and `0006` the fork-only loopback-decoder
+hwaccel. No patch adds a filter or option with `vmaf` in its name. **On
+refresh**: keep `0001` and `0006`, regenerate `0004` and `0005` from
+`ffmpeg-patches/src/`, and keep the per-patch numbers that
+`docs/development/rebase-sensitive-invariants.md` cites in step.
+`scripts/ci/ffmpeg-patches-surface-check.sh` refuses a `vmaf`-named filter or
+option; `core/test/test_ffmpeg_vmafx_*_contract.py` guard the filter's
+contracts without a device.
+
+## Upstream PR sweep tool and hook GIT_DIR isolation (#3266) (2026-11-03)
+
+- `scripts/dev/upstream_pr_sweep.py`, `scripts/dev/tests/test_upstream_pr_sweep.py`,
+  `scripts/dev/tests/test_upstream_pr_sweep_hardening.py`, and
+  `scripts/dev/tests/upstream_pr_sweep_fixture.py`
+  are fork-only developer tooling; no upstream Netflix/vmaf file is touched.
+- `scripts/git-hooks/framework-hooks.sh` unsets repository-locating `GIT_*`
+  variables (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY`,
+  `GIT_ALTERNATE_OBJECT_DIRECTORIES`) while keeping `GIT_INDEX_FILE` for `run`
+  and preserving `env -u GIT_INDEX_FILE -u GIT_DIR -u GIT_WORK_TREE -u GIT_OBJECT_DIRECTORY`
+  around `install-hooks`. Fork-only; no rebase impact on upstream syncs.
+
+## Metal init unwinds without goto (2026-10-29)
+
+`refactor/metal-single-label-unwind`. The seven `core/src/feature/metal/*.mm`
+init functions return through a `static int unwind_<init>(State *s, int err)`
+helper on every failure; the helper runs the null-safe releases in reverse
+order. A rebase or upstream sync keeps zero `goto` in these files: the praetor
+engine's HISS-01 scan reports any cleanup `goto` because `.standards.yaml`
+declares no `c_goto_cleanup` exception. `ssimulacra2_metal.mm` keeps the
+`ss2m_yuv_coeffs`, `ss2m_combine_scale` and `ss2m_downsample_in_place` helpers
+that hold `ss2m_picture_to_linear_rgb` and `submit_fex_metal` under 60 lines.
+Each helper releases the kernel lifecycle and the Metal context only inside
+`if (s->ctx != nullptr)` and returns the init error it was given; keep that
+guard when resolving a conflict in a helper.
+`core/test/test_metal_unwind_contract.py` (meson suite `fast`) fails on an
+unguarded release or a lost init error. No score, C API or build change.
+
+## Meson testlog credential patterns (2026-11-05)
+
+- `scripts/ci/run_meson_test.py`: `CREDENTIAL_NAME_PATTERN` and
+  `is_credential_name()` widen the ADR-1333 scrub to credential-shaped
+  names (ADR-3400). Fork-only file; nothing upstream to merge.
+- `scripts/ci/check_testlog_credentials.py` (new) and the
+  `testlog-credential-scan` hook in `.pre-commit-config.yaml`.
+  **On sync**: none of these files exist upstream; keep the hook when
+  resolving `.pre-commit-config.yaml` conflicts.
+
 ## Saliency ROI channels follow measured encoder options (2026-10-28)
 
 - `pkg/saliency` and `tools/vmaf-tune/src/vmaftune/saliency.py` send libsvtav1 an x264-style 16x16 macroblock qpfile with suffix `.svtav1-qpfile.txt` through patch 0007's top-level `-qpfile` option. The bridge reduces it to 64x64 superblocks with at most eight segments (ADR-3386).
@@ -194,6 +404,9 @@ Invariants a rebase keeps:
 - The job stays required and keeps all four checks; a renamed subcommand of
   `vmafx_filter_check.py` changes the loop in the same PR.
 - Exit 77 (missing fixture) fails the job; the fetch step brings the pair.
+- The build step keeps `--fatal-warnings` and the build-log warning check,
+  because this is the only gcc build of the series' own C code. The check
+  passes only on grep exit 1 (no match); a grep error fails the step.
 - `scripts/ci/test_ffmpeg_patch_workflow_contract.py`
   (`test_vmafx_filter_job_*`) guards the job, with planted gaps.
 
@@ -1456,6 +1669,10 @@ rebase or sync keeps `PRAETOR_REF` at `9bf502ec6ce5...` in `.github/workflows/st
 and keeps the seven governance jobs of `lefthook.yml`, `scripts/git-hooks/hiss-audit.sh` and
 `scripts/githooks/state-sync.sh` on `sh .config/lefthook/engine.sh <arguments>`: a side of a
 conflict that calls `praetorctl` or `standardsctl` directly brings back the engine from `PATH`.
+The `Makefile` governance targets (`verify-all`, `compile-context`, `audit`, `hiss-coverage`,
+`dedupe-check`) likewise keep `-include .config/praetor/engine.mk` and `$(PRAETORCTL)`: a side of a
+conflict that calls `standardsctl` there brings back the `PATH` engine, and
+`scripts/ci/tests/test_make_governance_engine_pin.py` fails on it (issue 3468).
 `.config/lefthook/engine.sh` and `.config/praetor/engine.mk` are praetor's text. `praetorctl adopt`
 refreshes each only while it is unedited, so never edit or format them: take them from one side of a
 conflict, or regenerate them with `adopt --lock-source-root=<praetor clone at the pin>` in a

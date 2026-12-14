@@ -9,6 +9,16 @@ precedence = "closest"
 SPDX-FileCopyrightText = "2026 Lusoris"
 SPDX-License-Identifier = "EUPL-1.2"
 
+# The planted-stub test script is contributor-authored (PR #3317): the
+# fork-local EUPL-1.2 default applies, credited to its author. The probe
+# itself descends from #3298 and keeps its original notice, so it stays
+# under the project-wide annotation above.
+[[annotations]]
+path = ["scripts/ci/tests/test-toolchain-probe-mingw.sh"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 luoye-cpu"
+SPDX-License-Identifier = "EUPL-1.2"
+
 # These six files descend from Netflix/vmaf root files.  ADR-1250 requires
 # inherited work, and every fork contribution to it, to remain on the terms it
 # already carried rather than being swept into the fork-local EUPL default.
@@ -35,42 +45,19 @@ SPDX-FileCopyrightText = "2020 Netflix, Inc."
 SPDX-License-Identifier = "BSD-2-Clause-Patent"
 
 # FFmpeg patch files are derivative source contributions.  They touch
-# LGPL-2.1-or-later translation units; 0006 also carries Lawrence Curtis's
-# no-CLA contribution.  The diagnostics patch that spanned LGPL and GPL units
-# (0019) is now part of the shared fix series, which is not in this tree
+# LGPL-2.1-or-later translation units.  The qpfile and loopback hwaccel
+# patches and the diagnostics patch that spanned LGPL and GPL units (0019)
+# are now part of the shared fix series, which is not in this tree
 # (ADR-3143).
 [[annotations]]
 path = [
-    "ffmpeg-patches/0001-libvmaf-add-tiny-model-option.patch",
-    "ffmpeg-patches/0002-add-vmaf_pre-filter.patch",
-    "ffmpeg-patches/0003-libvmaf-wire-sycl-backend-selector.patch",
-    "ffmpeg-patches/0004-libvmaf-wire-vulkan-backend-selector.patch",
-    "ffmpeg-patches/0005-libvmaf-add-libvmaf-sycl-filter.patch",
-    "ffmpeg-patches/0007-libvmaf-tune-qpfile-unified.patch",
-    "ffmpeg-patches/0008-add-libvmaf_tune-filter.patch",
-    "ffmpeg-patches/0009-pass-autotune-cli-glue.patch",
-    "ffmpeg-patches/0010-libvmaf-wire-cuda-backend-selector.patch",
-    "ffmpeg-patches/0011-libvmaf-wire-hip-backend-selector.patch",
-    "ffmpeg-patches/0012-libvmaf-wire-metal-backend-selector.patch",
-    "ffmpeg-patches/0013-libvmaf-add-libvmaf-metal-filter.patch",
-    "ffmpeg-patches/0014-libvmaf-expose-cpumask-and-gpumask-on-all-vmaf-filte.patch",
-    "ffmpeg-patches/0015-vmaf-tune-profile-cli-glue.patch",
-    "ffmpeg-patches/0016-libvmaf-wire-score-fmt-on-all-vmaf-filters.patch",
-    "ffmpeg-patches/0017-libvmaf-read-pelorus-sidedata.patch",
-    "ffmpeg-patches/0018-libvmaf-map-percentile-pool-methods.patch",
+    "ffmpeg-patches/0001-pass-autotune-cli-glue.patch",
+    "ffmpeg-patches/0002-add-vmafx-profile-cli-glue.patch",
+    "ffmpeg-patches/0003-add-vmafx-filter.patch",
+    "ffmpeg-patches/0004-add-vmafx-pre-filter.patch",
 ]
 precedence = "override"
 SPDX-FileCopyrightText = ["2000-2026 the FFmpeg developers", "2026 Lusoris"]
-SPDX-License-Identifier = "LGPL-2.1-or-later"
-
-[[annotations]]
-path = ["ffmpeg-patches/0006-libvmaf-add-libvmaf-vulkan-filter.patch"]
-precedence = "override"
-SPDX-FileCopyrightText = [
-    "2000-2026 the FFmpeg developers",
-    "2026 Lawrence Curtis",
-    "2026 Lusoris",
-]
 SPDX-License-Identifier = "LGPL-2.1-or-later"
 
 # The repository has no CLA or DCO.  These files were created or touched by
@@ -306,6 +293,15 @@ path = ["core/src/feature/iqa/**"]
 precedence = "closest"
 SPDX-FileCopyrightText = "2011, Tom Distler (http://tdistler.com)"
 SPDX-License-Identifier = "BSD-3-Clause"
+
+[[annotations]]
+path = [
+    "core/src/feature/iqa/AGENTS.md",
+    "core/src/feature/third_party/xiph/AGENTS.md",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Lusoris"
+SPDX-License-Identifier = "EUPL-1.2"
 
 [[annotations]]
 path = ["core/src/x86/cpuid.asm"]

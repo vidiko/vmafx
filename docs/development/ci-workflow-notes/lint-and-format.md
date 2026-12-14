@@ -1,8 +1,8 @@
 # Design notes: lint-and-format.yml
 
 These notes were moved out of `.github/workflows/lint-and-format.yml` so the
-workflow stays under the 64 KiB input bound of the praetor engine. They are the
-workflow's original comments, grouped by job, unchanged.
+workflow stays under the 64 KiB input bound of the praetor engine. They are
+grouped by job.
 
 ## general
 
@@ -34,7 +34,8 @@ Tooling Tests runs those tests on every pull request and push; a test
 runs once in CI (ADR-1568). The hooks stay active at commit time.
 HISS-18: a pull request is checked on the files it changes
 (`--from-ref <base sha> --to-ref HEAD`); master pushes, release tags,
-schedule and dispatch keep `--all-files`. scripts/ci/precommit_scope.py
+schedule and dispatch keep `--all-files`, as does a pull request that changes
+.pre-commit-config.yaml or a local hook's entry script. scripts/ci/precommit_scope.py
 decides and prints the reason; test_precommit_scope.py proves it.
 The independent FFmpeg Patch Stack job owns network replay and
 ADR-1140 routing; a full run here would replay on docs-only PRs.
@@ -64,15 +65,17 @@ into the apt step's timeout. Keyed on runner OS, arch, job, and the
 hash of the job's apt package list under .github/apt/tidy-changed.txt.
 llvm.sh steps measured max 5.7m over the jobs that run it (2026-10-23; a
 Tidy Ratchet run passed 5.2m); 10 min is at least 1.25x the slowest.
-gcc from ubuntu-toolchain-r/test for the same reason clang comes
-from apt.llvm.org and meson from PyPI: the ubuntu-24.04 image's
-newest gcc is 14, and the tree targets C23 / C++26 (ADR-0692).
-Leaving gcc at the distro version while pulling the other two
-forward was an oversight, not a decision -- and it is not free.
-gcc supplies the system headers clang-tidy parses, so the ratchet's
-warning counts depend on it; pinning it a major behind every
-developer's box makes a ratchet delta unreproducible locally, which
-is exactly how ADR-1230 came about.
+gcc-15 and g++-15 come from the Ubuntu 26.04 archive. Both tidy
+baselines record gcc-15 (Ubuntu 15.2.0-16ubuntu1) 15.2.0, so the
+existing apt package lists supply the measured compiler without
+registering a PPA or calling the Launchpad API (ADR-3533).
+The fail-closed CI contract bans source-registration text case-insensitively
+in every tracked `.yml`, `.yaml`, `.sh` and `.bash` file, plus every basename
+starting with `Dockerfile` or `Containerfile`, throughout the repository.
+Comments, output strings, heredocs and variables count; each
+matching line reports its path, line number and matched text. Local hook
+triggers cover the same source paths (ADR-3533). A compiler newer than the
+archive requires a pinned source, never a live API lookup.
 clang-tidy from apt.llvm.org: the ubuntu-24.04 image tops out at
 clang 18, whose libstdc++ has no std::expected, so it cannot even
 parse core/src/dict.cpp since ADR-0692 moved the tree to C++26.
@@ -376,10 +379,12 @@ ubuntu-26.04 it crosses 10 minutes, so the job was cancelled at the
 ceiling mid-build and the aggregator read that as a failure. The
 build itself passes with zero warnings; locally it takes about
 3m20s. Sibling jobs in this file already sit at 25 and 30 minutes.
-The master push checks the render, whose order is read from
-history (ADR-2197); a pull request does not. Not
-`push && 0 || 1`: 0 is falsy in an expression, so that form
-always gave 1 and the render check found a shallow history.
+The master push and merge group need full history for the render check
+(ADR-2197, ADR-3627). Merge groups also need the event base SHA to limit
+the search for a render commit. The base must be a full commit ID that
+is an ancestor of the group head, otherwise the check fails. The
+fetch-depth expression puts the 0 in the fallback branch because 0 is
+falsy in GitHub Actions expressions.
 make docs-fragments-check validates docs/hardware-reports against
 their schema (jsonschema, check-hardware-reports.py) and reads
 docs/credits.yaml (PyYAML, scripts/docs/credits_lib.py, ADR-2485).
@@ -389,6 +394,8 @@ master tip may wait for it. The check passes a current render,
 warns while one is owed for less than 24 hours, and is red for an
 older owed render or a last render that is not the render of its
 fragments.
+The merge-group step checks the last render commit in the group on that
+commit's own tree. It skips groups without a render commit.
 make docs-fragments-check above runs without vl-convert-python and
 compares the chart SVGs with their recorded hashes; this step
 renders them again with the hash-locked renderer (ADR-1508).

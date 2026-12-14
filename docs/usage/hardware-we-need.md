@@ -12,7 +12,7 @@ the project a report it cannot produce itself, and you can be credited for it.
 2. Follow that package's section of the [tester guide](tester-image.md). You build
    nothing and install no toolchain; you run one container image (or, on a Mac or a
    Windows PC, one archive) and it prints a JSON report.
-3. Open a [hardware report issue](https://github.com/VMAFx/vmafx/issues/new?template=hardware_report.yml)
+3. Open a [hardware report issue](https://github.com/vidiko/vmafx/issues/new?template=hardware_report.yml)
    and attach the report. A report with verdict `fail` is welcome: it is a finding.
 
 If your machine is not in the table, run the [container image](tester-image.md#b-container-image)
@@ -34,14 +34,14 @@ machine still repeats the measurement on different silicon and is welcome.
 | Arm with SVE2 (AWS Graviton 4, Azure Cobalt 100, Google Axion) | [container image](tester-image.md#b-container-image) | [`T-ARM-SIMD-GATES-SVE2-VECTOR-LENGTH-UNVERIFIED-2026-10-02`](../state.md) | no report yet |
 | Intel with AVX-512 (Xeon Skylake-SP to Sapphire Rapids and later, Core 11th generation) | [container image](tester-image.md#b-container-image) | [`T-CPU-AVX512-ZEN5-ONLY-UNVERIFIED-2026-10-02`](../state.md) | no report yet |
 | AMD with AVX-512 (Zen 4 and Zen 5: Ryzen 7000 and 9000, EPYC 9004 and 9005) | [container image](tester-image.md#b-container-image) | [`T-CPU-AVX512-ZEN5-ONLY-UNVERIFIED-2026-10-02`](../state.md) | covered by Ryzen 9 9950X3D (Zen 5) |
-| x86 with AVX2 and no AVX-512 (Intel Core 12th to 14th generation, AMD Zen 2 and Zen 3) | [container image](tester-image.md#b-container-image) | [`T-CPU-AVX2-FMA-NOT-GATED-2026-10-02`](../state.md) | 4 reported, worst pass |
-| Windows on x64 (Intel and AMD processors; AVX-512 where the processor has it) | [Windows zip](tester-image.md#f-native-windows-zip-x64-or-arm64) | [`T-TESTER-WINDOWS-NATIVE-EVIDENCE-2026-10-04`](../state.md) | 1 reported, worst pass |
+| x86 with AVX2 and no AVX-512 (Intel Core 12th to 14th generation, AMD Zen 2 and Zen 3) | [container image](tester-image.md#b-container-image) | [`T-CPU-AVX2-FMA-NOT-GATED-2026-10-02`](../state.md) | 5 reported, worst pass |
+| Windows on x64 (Intel and AMD processors; AVX-512 where the processor has it) | [Windows zip](tester-image.md#f-native-windows-zip-x64-or-arm64) | [`T-TESTER-WINDOWS-NATIVE-EVIDENCE-2026-10-04`](../state.md) | 2 reported, worst pass |
 | Windows on Arm (Snapdragon X and other Arm laptops) | [Windows zip](tester-image.md#f-native-windows-zip-x64-or-arm64) | [`T-TESTER-WINDOWS-NATIVE-EVIDENCE-2026-10-04`](../state.md) | no report yet |
 | NVIDIA Ampere (A100, GeForce RTX 30 series, RTX A-series) | [NVIDIA GPU image](tester-image.md#d-nvidia-gpu-image-linux-or-windows-with-wsl2) | [`T-CUDA-TWINS-OTHER-ARCHITECTURES-2026-10-03`](../state.md) | 1 reported, worst pass |
 | NVIDIA Hopper (H100, H200) | [NVIDIA GPU image](tester-image.md#d-nvidia-gpu-image-linux-or-windows-with-wsl2) | [`T-CUDA-TWINS-OTHER-ARCHITECTURES-2026-10-03`](../state.md) | no report yet |
-| NVIDIA Blackwell (B200, GeForce RTX 50 series, Jetson Thor, DGX Spark) | [NVIDIA GPU image](tester-image.md#d-nvidia-gpu-image-linux-or-windows-with-wsl2) | [`T-CUDA-TWINS-OTHER-ARCHITECTURES-2026-10-03`](../state.md) | no report yet |
-| NVIDIA Ada (GeForce RTX 40 series) | [NVIDIA GPU image](tester-image.md#d-nvidia-gpu-image-linux-or-windows-with-wsl2) | [`T-CUDA-TWINS-OTHER-ARCHITECTURES-2026-10-03`](../state.md) | covered by RTX 4090 |
-| NVIDIA GPU under native Windows (GeForce RTX 30 series or newer, RTX professional cards) | [Windows CUDA zip](tester-image.md#with-an-nvidia-gpu-the-cuda-zip) | [`T-CUDA-WINDOWS-BUILD-NEVER-RUN-ON-A-GPU-2026-10-04`](../state.md) | no report yet |
+| NVIDIA Blackwell (B200, GeForce RTX 50 series, Jetson Thor, DGX Spark) | [NVIDIA GPU image](tester-image.md#d-nvidia-gpu-image-linux-or-windows-with-wsl2) | [`T-CUDA-TWINS-OTHER-ARCHITECTURES-2026-10-03`](../state.md) | 1 reported, worst fail |
+| NVIDIA Ada (GeForce RTX 40 series) | [NVIDIA GPU image](tester-image.md#d-nvidia-gpu-image-linux-or-windows-with-wsl2) | [`T-CUDA-TWINS-OTHER-ARCHITECTURES-2026-10-03`](../state.md) | covered by RTX 4090; 1 reported, worst fail |
+| NVIDIA GPU under native Windows (GeForce RTX 30 series or newer, RTX professional cards) | [Windows CUDA zip](tester-image.md#with-an-nvidia-gpu-the-cuda-zip) | [`T-CUDA-WINDOWS-BUILD-NEVER-RUN-ON-A-GPU-2026-10-04`](../state.md) | 2 reported, worst fail |
 | AMD CDNA (Instinct MI100, MI200, MI300, MI350) | [AMD GPU image](tester-image.md#e-amd-gpu-image-linux) | [`T-HIP-TWINS-OTHER-TARGETS-2026-10-03`](../state.md) | no report yet |
 | AMD RDNA3 and RDNA3.5 (Radeon RX 7000, Radeon 780M, 860M, 890M, 8060S) | [AMD GPU image](tester-image.md#e-amd-gpu-image-linux) | [`T-HIP-TWINS-OTHER-TARGETS-2026-10-03`](../state.md) | no report yet |
 | AMD RDNA4 (Radeon RX 9060 and RX 9070, AI PRO R9700) | [AMD GPU image](tester-image.md#e-amd-gpu-image-linux) | [`T-HIP-TWINS-OTHER-TARGETS-2026-10-03`](../state.md) | no report yet |
@@ -59,8 +59,10 @@ machine still repeats the measurement on different silicon and is welcome.
 The table is generated, not hand-kept. `scripts/docs/generate-hardware-reports.py`
 reads every report under [hardware reports](../hardware-reports/index.md), decides for
 each report which rows it counts for (the processor's dispatch flags for a CPU row, the
-GPU family the report measured for a GPU row), and prints the number of reports and the
-worst verdict. The verdict is the one of the checks the row is about, not the report's
+GPU family the report measured for a GPU row), and prints the number of reports for a CPU
+row, the number of matching GPU device entries across the reports for a GPU row, and the
+worst verdict. The GPU count is not a count of distinct physical devices.
+The verdict is the one of the checks the row is about, not the report's
 overall verdict: a CPU row reads the dispatch and reference equivalence checks, the unit
 tests, the golden check and whether the package's files match its build (the native
 macOS row adds the Metal equivalence and the Metal gate, since it closes the Metal rows),

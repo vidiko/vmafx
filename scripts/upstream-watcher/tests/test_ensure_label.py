@@ -13,6 +13,7 @@ import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "ensure_label.sh"
+SCRIPT_TIMEOUT_S = 60
 
 STUB = """#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "$STUB_LOG"
@@ -53,6 +54,7 @@ class EnsureLabelTest(unittest.TestCase):
         hidden_reads: int = 0,
         listed: str = "upstream-blocked",
     ) -> subprocess.CompletedProcess[str]:
+        """Execute the ensure-label script with the configured test stub environment."""
         env = {
             **os.environ,
             "UPSTREAM_WATCHER_GH": str(self.stub),
@@ -69,6 +71,7 @@ class EnsureLabelTest(unittest.TestCase):
             text=True,
             capture_output=True,
             check=False,
+            timeout=SCRIPT_TIMEOUT_S,
         )
 
     def calls(self) -> list[str]:
@@ -76,7 +79,7 @@ class EnsureLabelTest(unittest.TestCase):
 
     def test_creates_label_with_force_and_exits_zero(self) -> None:
         result = self.run_script(
-            "VMAFx/vmafx",
+            "vidiko/vmafx",
             "upstream-blocked",
             "e99695",
             "Waiting on an upstream change",
@@ -86,14 +89,14 @@ class EnsureLabelTest(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertIn("label list", calls[1])
         self.assertIn("label create upstream-blocked", calls[0])
-        self.assertIn("--repo VMAFx/vmafx", calls[0])
+        self.assertIn("--repo vidiko/vmafx", calls[0])
         self.assertIn("--color e99695", calls[0])
         self.assertIn("--description Waiting on an upstream change", calls[0])
         self.assertIn("--force", calls[0])
 
     def test_fails_closed_when_gh_label_create_fails(self) -> None:
         result = self.run_script(
-            "VMAFx/vmafx",
+            "vidiko/vmafx",
             "upstream-blocked",
             "e99695",
             "Waiting on an upstream change",
@@ -105,7 +108,7 @@ class EnsureLabelTest(unittest.TestCase):
 
     def test_waits_until_a_new_label_is_listed(self) -> None:
         result = self.run_script(
-            "VMAFx/vmafx",
+            "vidiko/vmafx",
             "upstream-blocked",
             "e99695",
             "Waiting on an upstream change",
@@ -116,7 +119,7 @@ class EnsureLabelTest(unittest.TestCase):
 
     def test_fails_naming_a_label_that_is_never_listed(self) -> None:
         result = self.run_script(
-            "VMAFx/vmafx",
+            "vidiko/vmafx",
             "upstream-blocked",
             "e99695",
             "Waiting on an upstream change",
@@ -130,9 +133,9 @@ class EnsureLabelTest(unittest.TestCase):
     def test_rejects_missing_or_malformed_arguments(self) -> None:
         test_cases = (
             (),
-            ("VMAFx/vmafx",),
-            ("VMAFx/vmafx", "upstream-blocked"),
-            ("VMAFx/vmafx", "upstream-blocked", "e99695"),
+            ("vidiko/vmafx",),
+            ("vidiko/vmafx", "upstream-blocked"),
+            ("vidiko/vmafx", "upstream-blocked", "e99695"),
             ("invalid-repo", "upstream-blocked", "e99695", "desc"),
             ("", "upstream-blocked", "e99695", "desc"),
         )

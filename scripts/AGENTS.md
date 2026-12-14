@@ -48,10 +48,10 @@ no upstream-Netflix equivalent.
   scripts affected: `scripts/ci/check-adr-numbering.sh`,
   `scripts/ci/check-dispatch-registry.sh`, `scripts/adr/next-free.sh`.
   See ADR-0899.
-- **All wholly-new fork shell scripts ship dual Lusoris/Claude
-  (Anthropic) copyright header**. Two upstream-mirror scripts
-  (`run_unittests.sh`, parts of `setup/`) preserve original
-  headers — do not retro-fit dual notice on those.
+- **Wholly-new fork shell scripts carry `Copyright 2026 Lusoris`
+  and an SPDX line** per [ADR-0861](../docs/adr/0861-vmafx-copyright-policy-drop-anthropic.md)
+  (supersedes ADR-0025 line format). Upstream-mirror scripts
+  (`run_unittests.sh`, parts of `setup/`) keep original headers — no retro-fit.
 - **Python helpers under `dev/` import from `ai/`** for shared
   schema helpers (`SweepRow`, knob analysis); keep import side
   free of side-effects (no eager model loads at module import).
@@ -197,7 +197,11 @@ a budget = new ADR superseding that part of ADR-1454.
 source. `docs/agents_migration_check.py` = one-off proof for a migration PR
 (old file vs pages: units, headings, tokens); `agents_index.py` imports nothing
 from it, it imports `map_links` / `render` from the generator. Both tested in
-`docs/tests/test_agents_index.py` (hook `test-agents-index`). Guide:
+`docs/tests/test_agents_index.py` (hook `test-agents-index`).
+`docs/agents_cochange_check.py` (hook `check-agents-cochange`, tested in
+`docs/tests/test_agents_cochange_check.py` via `test-agents-cochange`) reuses
+`split_front_matter` / `parse_front_matter` and flags changed tests naming
+co-changed explicit `paths:` entries missing that test. Guide:
 [agents index](../docs/development/agents-index.md).
 
 ### `gen_smoke_onnx.py` and `gen_*_onnx.py` are deterministic
@@ -452,7 +456,8 @@ expired or idle items fail. Add an entry, never an ignore. Tests:
 - [ADR-2485](../docs/adr/2485-vmafx-credits-page.md) —
   credits list, generated page and gate.
 - [ADR-0025](../docs/adr/0025-copyright-handling-dual-notice.md) —
-  dual-copyright policy.
+  copyright policy; [ADR-0861](../docs/adr/0861-vmafx-copyright-policy-drop-anthropic.md)
+  = current line format.
 - [ADR-0218](../docs/adr/0218-mobilesal-saliency-extractor.md) —
   MobileSal placeholder.
 - [ADR-0221](../docs/adr/0221-changelog-adr-fragment-pattern.md) —
@@ -470,3 +475,6 @@ expired or idle items fail. Add an entry, never an ignore. Tests:
   (ADR-0752); intentional perf changes must regenerate baseline
   in same PR. Schema_version drift in baseline file requires
   updating `_index_runs()` in `check-regression.py` in lockstep.
+  [ADR-3611](../docs/adr/3611-measurement-non-success-states.md):
+  cell not compared = named state (missing/failed/skipped/incomparable),
+  exit 3; `--advisory` masks exit 1 only.

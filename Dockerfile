@@ -6,7 +6,7 @@
 # every container base in this repository. These defaults are mirrors kept in
 # sync by scripts/ci/check-base-image-single-source.sh; edit the config, not
 # these lines, then run that script with --write.
-ARG CUDA_BUILDER="ubuntu:26.04@sha256:c098726dd9b9733f3e885f8de0ef375206a311b0a317eadc40d347b1115fb944"
+ARG CUDA_BUILDER="ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db"
 
 FROM ${CUDA_BUILDER}
 
@@ -52,7 +52,7 @@ ENV LD_LIBRARY_PATH=${CUDA_HOME}/lib64
 # ---------- system dependencies ----------
 # DL3008: we install tracked security-updated versions from the Ubuntu
 # 26.04 archive; pinning every patch version would break on every
-# upstream security update. apt-get update + install happens in one
+# upstream security update. Refreshing apt lists + install happens in one
 # layer so the cache stays consistent (DL3009).
 # BuildKit cache mounts (`type=cache,target=/var/cache/apt` + `/var/lib/apt`)
 # preserve the apt package + index caches across builds so subsequent rebuilds
@@ -62,7 +62,7 @@ ENV LD_LIBRARY_PATH=${CUDA_HOME}/lib64
 # hadolint ignore=DL3008,DL3009
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
-    apt-get update && apt-get install -y --no-install-recommends \
+    apt-get --error-on=any -o Acquire::Retries=30 update && apt-get install -y --no-install-recommends \
     build-essential \
     ccache \
     ninja-build \
@@ -86,12 +86,14 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     if [ "$ENABLE_SYCL" = "true" ]; then \
-        apt-get update && apt-get install -y --no-install-recommends gnupg2 ca-certificates && \
-        wget -qO- https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB \
-            | gpg --dearmor -o /usr/share/keyrings/oneapi-archive-keyring.gpg && \
+        apt-get --error-on=any -o Acquire::Retries=30 update && apt-get install -y --no-install-recommends gnupg2 ca-certificates && \
+        key="$(mktemp)" && \
+        wget --tries=3 --retry-connrefused --retry-on-host-error -qO "$key" https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB && \
+        gpg --dearmor -o /usr/share/keyrings/oneapi-archive-keyring.gpg "$key" && \
+        rm -f "$key" && \
         echo "deb [signed-by=/usr/share/keyrings/oneapi-archive-keyring.gpg] https://apt.repos.intel.com/oneapi all main" \
             > /etc/apt/sources.list.d/oneapi.list && \
-        apt-get update && apt-get install -y --no-install-recommends \
+        apt-get --error-on=any -o Acquire::Retries=30 update && apt-get install -y --no-install-recommends \
             intel-oneapi-compiler-dpcpp-cpp-2025.3 \
             intel-oneapi-runtime-libs-2025.3 \
             libva-dev \
@@ -101,7 +103,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 
 # ---------- nv-codec-headers ----------
 WORKDIR /tmp/nv-codec
-RUN wget -q "https://github.com/FFmpeg/nv-codec-headers/archive/${NV_CODEC_TAG}.zip" && \
+RUN wget --tries=3 --retry-connrefused --retry-on-host-error -q "https://github.com/FFmpeg/nv-codec-headers/archive/${NV_CODEC_TAG}.zip" && \
     unzip -q "${NV_CODEC_TAG}.zip"
 WORKDIR /tmp/nv-codec/nv-codec-headers-${NV_CODEC_TAG}
 RUN make && make install
@@ -129,7 +131,7 @@ RUN --mount=type=cache,target=/root/.cache/ccache,sharing=locked \
 RUN echo /usr/local/lib/x86_64-linux-gnu > /etc/ld.so.conf.d/vmaf-local.conf && ldconfig
 
 # ---------- build FFmpeg ----------
-RUN wget -q "${FFMPEG_REMOTE%.git}/archive/${FFMPEG_TAG}.zip" && \
+RUN wget --tries=3 --retry-connrefused --retry-on-host-error -q "${FFMPEG_REMOTE%.git}/archive/${FFMPEG_TAG}.zip" && \
     unzip -q "${FFMPEG_TAG}.zip" && rm "${FFMPEG_TAG}.zip"
 
 COPY ffmpeg-patches /tmp/ffmpeg-patches
@@ -138,8 +140,8 @@ WORKDIR /vmaf/FFmpeg-${FFMPEG_TAG}
 # tarball pinned in build-config.env; the release archive is not a checkout.
 RUN FFMPEG_FIX_SERIES_CACHE=none \
     bash /vmaf/scripts/ci/ffmpeg-shared-series.sh apply --method apply .
-# Apply the patch series in series.txt order. Patch 0003 depends on
-# fields added by 0001, so applying out of order breaks the build.
+# Apply the patch series in series.txt order; later patches build on
+# earlier ones, so applying out of order breaks the build.
 RUN set -e; \
     while IFS= read -r line; do \
         case "$line" in ''|\#*) continue ;; esac; \
@@ -150,13 +152,10 @@ RUN set -e; \
         fi; \
     done < /tmp/ffmpeg-patches/series.txt
 
-# libvmaf-sycl is auto-detected by FFmpeg's check_pkg_config (added by
-# patch 0003); there is no `--enable-libvmaf-sycl` flag to pass. SYCL
-# support follows libvmaf's pkg-config (set by `-Denable_sycl=true` at
-# libvmaf build time).
+# --enable-libvmafx builds the vmafx and vmafx_tune filters on libvmafx.
 # `--enable-libnpp` is omitted: FFmpeg n9.0.2 removed libnpp and retains the
 # option only as a warning-producing compatibility no-op. The npp_* filter set
-# is unrelated to VMAF; cuvid + nvdec + nvenc + libvmaf-cuda are the surfaces
+# is unrelated to VMAF; cuvid + nvdec + nvenc + vmafx are the surfaces
 # this image uses. Re-add the option only if a future FFmpeg release restores
 # a real libnpp probe and the matching CUDA contract is validated.
 RUN --mount=type=cache,target=/root/.cache/ccache,sharing=locked \
@@ -169,7 +168,7 @@ RUN --mount=type=cache,target=/root/.cache/ccache,sharing=locked \
         --enable-cuvid \
         --enable-cuda \
         --enable-cuda-nvcc \
-        --enable-libvmaf \
+        --enable-libvmafx \
         --enable-ffnvcodec \
         --disable-stripping \
         --cc='ccache gcc' \

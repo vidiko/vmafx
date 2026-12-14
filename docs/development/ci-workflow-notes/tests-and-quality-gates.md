@@ -32,6 +32,21 @@ truth for VMAF correctness. They MUST pass on every PR. No skips, no excuses.
 
 ## netflix-golden
 
+The build step compiles every object, then links only `tools/vmaf` and any test
+binaries when no matching Builds matrix row is active. On `ubuntu-26.04`, the
+`Ubuntu gcc` and `Ubuntu clang` full-tier rows match this job's Meson options;
+when `c_core` is true and the PR is in full tier, their `ninja install` covers
+the omitted test links. Option comparison in `scripts/ci/heavy_link_targets.py`
+merges project `default_options` from `core/meson.build` with
+`core/meson_options.txt`. Unknown Meson setup flags or unparseable setup lines
+make a row unequal rather than ignored. Each heavy build step also stops with
+exit 2 if `link-targets.txt` yields an empty target list before `ninja` runs.
+[ADR-3625](../../adr/3625-heavy-job-link-profile.md) records the link profile
+decision. The step emits a `::notice::` line from `heavy_link_targets.py` with
+object, link, and twin counts. Local replay:
+`python3 scripts/ci/heavy_link_targets.py --job netflix-golden --build-dir
+core/build --tier-full false --c-core true`.
+
 ```text
 Measured max 42.4m (2026-10-23); step caps sum 80 (5+28+5+22+20), limit 85 covers sum plus 1.25x rest.
 Restore-only; the save below runs only after a successful install.
@@ -210,6 +225,14 @@ ubuntu runner doesn't have onnxruntime available via pkg-config.
 
 ## dnn
 
+The build step compiles every object, then links `tools/vmaf` plus the `dnn` test
+suite's dependencies when the `Ubuntu gcc+DNN` or `Ubuntu clang+DNN` light-tier
+matrix rows are active under `c_core`. Other test executables stay on the
+matrix rows. The `::notice::` summary records how many tests were linked here
+versus left to the matrix. Local replay:
+`python3 scripts/ci/heavy_link_targets.py --job dnn --build-dir core/build
+--tier-full false --c-core true`.
+
 ```text
 The limit is the apt step's 20-minute cap plus 1.25 times the longest
 healthy run of the other steps: 27.4 min over 38 successful jobs
@@ -233,13 +256,10 @@ timeout leaves the archive directory empty, and an empty entry under
 this immutable key would be restored as a hit on every later run
 (an empty 200-byte entry was saved this way on 2026-10-22). Runs even
 when a later step fails, so the next run skips the download.
-Pinned to 1.22.0. MS stopped publishing Linux tgz artifacts
-for patch releases (1.22.1, 1.22.2 are NuGet-only on the
-releases page), so v1.22.0 is the last 1.22 line with a
-functioning onnxruntime-linux-x64-${VERSION}.tgz. Bumping to
-1.23.x or 1.24.x is a separate decision since the dnn loader
-is version-sensitive.
-Install a pkg-config file since the tarball ships none.
+The CPU job installs ONNX Runtime 1.22.0 from the NuGet package using
+scripts/ci/ort_nuget_install.py. The helper verifies the pinned package
+size and SHA-256 before extracting headers, libraries and licence notices.
+It writes the pkg-config file needed by the DNN build; see ADR-3561.
 Both the venv and pip's staging area live under RUNNER_TEMP, not
 /tmp. On the ubuntu-26.04 image /tmp is a RAM-backed tmpfs with a
 per-user quota (systemd v258 enables one on a tmpfs /tmp), and
@@ -282,10 +302,10 @@ irrelevant: the job always runs.
 ```text
 Measured max 23.2m (2026-10-23); 35 min is at least 1.25x the slowest healthy run.
 Full history: check-source-adr-citations.py verifies the commits
-that its retired-ADR records name (`git cat-file -e`), and
-test_repository_registry_is_current runs it on this tree. A
-shallow clone fails that test and skips the silent-revert history
-test.
+that its retired-ADR records name (`git rev-parse --verify --quiet`), and
+test_repository_registry_is_current runs it on this tree. The registry test
+fails if a cited commit is absent. A shallow clone skips the silent-revert
+history test.
 Restore-only; the save below runs only after a successful install.
 Caches downloaded .deb archives so a slow package mirror does not eat
 into the apt step's timeout. Keyed on runner OS, arch, job, and the
@@ -345,6 +365,14 @@ this job's inputs, not optional; so are ffmpeg and its libx265.
 ```
 
 ## mcp-smoke
+
+The build step compiles every object, then links `tools/vmaf`, every
+`src/libvmaf.so*` and `src/libvmafx.so*` shared library used by the pack step,
+and every `build_by_default` test binary (no matching Builds matrix row). Named
+MCP tests still run via `run_meson_test.py` and only rebuild their dependencies.
+The `::notice::` line reports `twin=none`. Local replay:
+`python3 scripts/ci/heavy_link_targets.py --job mcp-smoke --build-dir
+core/build-mcp --tier-full false --c-core false`.
 
 ```text
 The limit is the apt step's 20-minute cap plus 1.25 times the longest
@@ -449,31 +477,20 @@ timeout leaves the archive directory empty, and an empty entry under
 this immutable key would be restored as a hit on every later run
 (an empty 200-byte entry was saved this way on 2026-10-22). Runs even
 when a later step fails, so the next run skips the download.
-Cache the ORT GPU .tgz so we don't re-download ~150 MB from
-github.com/microsoft/onnxruntime/releases on every Coverage Gate
-run. Key is purely the ORT version pinned in the env block of the
-next step — the artifact bytes are immutable per release. See
-Research-0089 (PR #525) §2 for the wall-clock evidence (Coverage
-Gate p50 = 13.32 min, the ORT download contributes ~30–60 s of
-that on a cold runner).
-Measured max 1.3m (2026-10-23); 10 min cap covers tarball download and setup at 1.25x.
-The GPU .tgz bundles CPU + CUDA + TensorRT execution providers in
-one package. We install it (instead of the smaller CPU-only build)
-so the coverage gate can also exercise the CUDA EP-attach success
-arms in ort_backend.c — which on a CPU-only ORT remained
-unreachable per ADR-0112. CUDA EP attach only requires the CUDA
-*runtime* library to load (no actual GPU driver), which is why
-libcudart12 is installed above. CreateSession then fails because
-there's no real GPU on a hosted runner; vmaf_ort_open's two-stage
-fallback (ADR-0113) catches that and retries with CPU-only
-session_options, so existing tests stay green while the EP-attach
-success arm and the new fallback path both execute.
-CUDA 12.x runtime — user-space libs only, no driver. Lets ORT
-dlopen libonnxruntime_providers_cuda.so → libcudart.so.12.
-libcudart12 is cached in the apt step; fall back to nvidia-cuda-toolkit
-only if libcudart12 was not installed.
-Reuse cached tarball if present (cache hit), otherwise fetch
-and populate the cache for the next run.
+Cache the verified ORT GPU NuGet package (`microsoft.ml.onnxruntime.gpu.linux`)
+under `${RUNNER_TEMP}/ort-cache` so Coverage Gate runs do not re-download
+~227 MB on every run. `scripts/ci/ort_nuget_install.py --cache-dir` reuses a
+cached file only after verifying its pinned byte size and SHA-256 from
+`scripts/ci/ort-nuget-pins.json`; a mismatching cached file is deleted and
+fetched again once (ADR-3561).
+Measured max 1.3m (2026-10-23); 10 min cap covers package download and
+setup at 1.25x.
+The GPU NuGet package supplies headers and execution providers for the DNN
+build. The gate measures the build and CPU fallback path; it does not assert
+that the CUDA provider attaches on the driverless runner. libcudart12 is
+cached in the apt step, with nvidia-cuda-toolkit as a fallback.
+A refetch after an invalid cache hit repairs the current run only. Evict the
+entry with `gh cache delete <key>`; changing the pin catalog rotates the key.
 Build inside core/ so python/vmaf/__init__.py finds the CLI at
 core/build-coverage/tools/vmaf (it hardcodes that relative path).
 The suite's Go-running tests find their modules in the cache: the

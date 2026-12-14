@@ -11,8 +11,8 @@ the hash lock, which also carries `reuse` for the `reuse-lint` check:
 python3 -m pip install --require-hashes -r requirements/locks/pre-commit.txt
 ```
 
-Lefthook owns three hooks next to these dispatchers; install it first, as
-described in [Lefthook and the governance hooks](#lefthook-and-the-governance-hooks).
+Lefthook owns four hooks next to the `pre-rebase` dispatcher; install it first,
+as described in [Lefthook and the governance hooks](#lefthook-and-the-governance-hooks).
 
 The installer writes regular dispatcher files to Git's effective hooks
 directory, including a configured `core.hooksPath`. Each invocation finds
@@ -21,14 +21,17 @@ therefore cannot break hooks in the surviving checkout.
 
 ## Lefthook and the governance hooks
 
-[`lefthook.yml`](../../lefthook.yml) owns `pre-commit`, `pre-push` and
-`post-commit` ([ADR-1249](../adr/1249-praetor-governance-adoption.md)). Its
-`pre-commit` and `pre-push` jobs run the pre-commit framework stage through
-`scripts/git-hooks/framework-hooks.sh`, next to the praetor governance checks
+[`lefthook.yml`](../../lefthook.yml) owns `pre-commit`, `commit-msg`,
+`post-commit` and `pre-push` ([ADR-1249](../adr/1249-praetor-governance-adoption.md)
+and its [`commit-msg` status update](../adr/1249-praetor-governance-adoption.md#status-update-2026-11-25-lefthook-owns-commit-msg)).
+Its `pre-commit`, `commit-msg` and `pre-push` jobs run the corresponding
+pre-commit framework stage through `scripts/git-hooks/framework-hooks.sh`, next
+to the praetor governance checks on `pre-commit` and `pre-push`
 (`compile-context --verify`, `audit`, `hiss coverage --verify`, `dedupe scan`).
-`post-commit` synchronises private state. The dispatchers keep `commit-msg`
-(Conventional Commits) and `pre-rebase` (worktree drift guard). Install
-lefthook first, then the dispatchers:
+`post-commit` synchronises private state. `make install-hooks` installs the
+`pre-rebase` dispatcher (worktree drift guard) and leaves lefthook's shims in
+place, installing `pre-commit`, `commit-msg` and `pre-push` dispatchers only
+where lefthook does not own them. Install lefthook first, then the dispatchers:
 
 ```bash
 lefthook install
@@ -39,6 +42,15 @@ make install-hooks   # reports "left lefthook's .../pre-commit in place"
 ([ADR-2012](../adr/2012-lefthook-windows-host.md)). In the opposite
 order it stops at the first hook it did not write, for example Git LFS's
 `pre-push`.
+
+After pulling a change to `lefthook.yml`, run `lefthook install` once.
+Lefthook writes one Git hook shim for each stage it manages (`pre-commit`,
+`commit-msg`, `post-commit` and `pre-push`), and every shim sources the `rc:`
+file that `lefthook.yml` names before lefthook starts. Until the shims match
+the new configuration, a new stage may not run, and a stage may start without
+the hook arguments that the `rc:` file exports.
+`scripts/githooks/tests/test_hook_guide.py` fails when `lefthook.yml` declares
+a Git hook stage that this paragraph does not name.
 
 The governance hooks run `praetorctl` at the engine commit pinned as
 `PRAETOR_REF` in `.github/workflows/standards-gate.yml`, and they find it
@@ -77,7 +89,10 @@ Two lefthook behaviours affect every checkout that shares the Git directory:
 Keep every `run:` value in `lefthook.yml` on one line and free of double quotes.
 On Windows lefthook passes it to `sh -c` without escaping, so a double quote
 ends the script early; put logic in a script under `scripts/git-hooks/`
-instead. The same test rejects both.
+instead. Lefthook also substitutes custom `{1}` placeholders into `sh -c`
+without shell-escaping Git's hook arguments, so `commit-msg` omits `{1}` and
+`framework-hooks.sh` resolves the message file from Git itself. The same test
+enforces both rules.
 
 ## Windows hosts
 
@@ -106,17 +121,20 @@ The hooks run in Git for Windows' Bash. Set up a checkout once:
    virtualenv first on `PATH` for the checks, so `reuse` resolves without
    activating it. The lock installs `reuse` with `charset-normalizer`, because
    reuse cannot use `python-magic` on Windows.
-3. Put lefthook v2 on `PATH`
-   (`go install github.com/evilmartians/lefthook/v2@v2.1.14`). The governance
+3. Put lefthook v2 on `PATH`, at the release `LEFTHOOK_VERSION` in
+   `build-config.env` names for CI
+   (`go install github.com/evilmartians/lefthook/v2@<that version>`). The governance
    hooks call the launcher with `sh` and install the pinned engine with Go,
    so both must be on `PATH`. For `make verify-all`, put the pinned
    `praetorctl` first on `PATH`, as above.
 4. Install from a shell with the virtualenv active
    (`source .venv/Scripts/activate`): `lefthook install`, then
    `bash scripts/githooks/install.sh` (the command behind `make install-hooks`).
-   The `commit-msg` dispatcher looks `pre-commit` up on `PATH` when it runs, so
-   commit from a shell with the virtualenv active, or install the same lock into
-   the Python on `PATH`. Lefthook's jobs find `.venv` themselves.
+   Lefthook's `pre-commit`, `commit-msg` and `pre-push` jobs run through
+   `framework-hooks.sh` and find `.venv` themselves. The installer keeps a
+   Lefthook shim at `.git/hooks/commit-msg`. If Lefthook does not own that hook,
+   the installer places the dispatcher there, which finds `pre-commit` on `PATH`.
+   An unrecognized custom hook blocks installation.
 5. For pushes, install the push-stage tools into the same virtualenv:
    `requirements/locks/mypy.txt` (with `--require-hashes`) and
    `docs/requirements.txt` for the MkDocs strict build. `govulncheck` on
@@ -132,16 +150,132 @@ change; see `T-HOOKS-WINDOWS-POSIX-FIXTURES-2026-09-30` in
 
 ## Installed checks
 
-| Git event | Framework mode, the default | Native mode |
-| --- | --- | --- |
-| `pre-commit` | Configured formatters and checks | Three native formatters |
-| `commit-msg` | Configured Conventional Commits validation | Same framework check |
-| `pre-push` | All configured push checks | Same framework checks |
-| `pre-rebase` | Agent worktree drift guard | Same guard |
+| Git event | Lefthook (`lefthook.yml`) | Dispatcher (`Framework` mode, default) | Dispatcher (`Native` mode) |
+| --- | --- | --- | --- |
+| `pre-commit` | `framework-hooks.sh pre-commit` plus governance checks | Configured formatters and checks | Three native formatters |
+| `commit-msg` | `framework-hooks.sh commit-msg` (Conventional Commits and DCO sign-off) | Conventional Commits validation, DCO sign-off and four checks of the message file | Same framework checks |
+| `pre-push` | `framework-hooks.sh pre-push {1} {2}` plus governance checks | All configured push checks | Same framework checks |
+| `pre-rebase` | Not declared (`make install-hooks` owns it) | Agent worktree drift guard | Same guard |
 
-The dispatcher forwards Git's arguments and pushed-ref input to
-`pre-commit hook-impl`. The framework selects checks and changed files
-from `.pre-commit-config.yaml`. Push checks include assertion density,
+`framework-hooks.sh` (`pre-push`) and the ADR-1241 dispatcher forward Git's
+arguments and pushed-ref input to `pre-commit hook-impl`. The framework selects
+checks and changed files from `.pre-commit-config.yaml`.
+
+At `commit-msg`, `lefthook.yml` passes no `{1}` placeholder to
+`framework-hooks.sh`: lefthook substitutes Git hook arguments raw into its
+`sh -c` command string without shell-escaping custom templates, so an
+apostrophe in a repository or linked-worktree path would break quoting or
+expand shell syntax. Instead, `lefthook.yml` sets
+`rc: .config/lefthook/hook-args.rc`, which every lefthook hook shim sources
+before starting lefthook to export Git's first hook argument as
+`VMAFX_GIT_HOOK_ARG1`. Called without a file argument, the bridge validates
+`VMAFX_GIT_HOOK_ARG1` (`COMMIT_EDITMSG` or `MERGE_MSG` in the current
+worktree's Git directory, as for a direct caller passing one file argument) and
+forwards it to `pre-commit hook-impl`.
+
+Without `VMAFX_GIT_HOOK_ARG1`, the bridge reads the file from the lefthook
+process that started it. A direct `lefthook run commit-msg --no-tty FILE`, as
+a landing tool's message judge or an operator's check runs it in a clone, has
+no hook shim. On Linux the bridge walks up to four parent processes (lefthook
+and the `sh -c` it runs `run:` with) and reads lefthook's arguments from
+`/proc/<pid>/cmdline`. Those arguments are NUL-separated data, never shell
+source. It accepts only the `lefthook run` flags of v2.1.14 and v2.2.2 and
+exactly one file after `commit-msg`, and resolves a relative file against
+lefthook's working directory. Any file name works, but the file must be a
+regular file and not a symlink. Every refusal exits `2` with
+`commit-msg needs the message file` and the reason. Elsewhere (macOS, Git for
+Windows) the direct run stops with that error; pass the file to the bridge
+instead (`bash scripts/git-hooks/framework-hooks.sh commit-msg FILE` names
+`COMMIT_EDITMSG` or `MERGE_MSG` in the Git directory). The same path keeps a
+shim installed before `rc:` working on Linux. On other platforms that shim
+stops with the error until `lefthook install` or the next hook invocation
+resyncs it. `scripts/githooks/tests/test_install.py`
+(`direct_commit_msg_run` tests) covers the direct run, including a planted
+non-conventional message that must fail.
+
+A checkout that installed only some Lefthook hooks (for
+example `lefthook install pre-commit`) has no `.git/hooks/commit-msg` shim, so
+Git never calls the bridge and the bridge cannot report it. Run
+`lefthook install` (or `lefthook install commit-msg`) once after pulling this
+change. `.gitattributes` keeps `hook-args.rc` LF on every platform because
+`/bin/sh` reads a carriage return into the exported value, and the bridge
+refuses a symlinked message file.
+`scripts/githooks/tests/test_commit_msg_hook.py` drives the real `pre-commit`
+framework through `framework-hooks.sh commit-msg` with a planted stand-in hook,
+offline, refusing a non-conventional subject and passing a conventional one.
+
+The Lefthook job allows 300 seconds for the framework, including its first-run
+environment installation. Lefthook fails the job when that time expires.
+
+At `commit-msg`, `.pre-commit-config.yaml` runs `conventional-pre-commit`
+`v4.5.0` with `--strict` and the repository's fourteen allowed types (`feat`,
+`fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`, `chore`, `revert`,
+`port`, `sycl`, `cuda`, `simd`). A refused message exits `1` and prints
+`[Bad commit message] >> <message>`,
+`Your commit message does not follow Conventional Commits formatting`,
+`https://www.conventionalcommits.org/` and
+`Use the --verbose arg for more information`
+(`conventional_pre_commit/output.py:32-48`). Without `--strict`,
+`conventional_pre_commit/hook.py:63-67` accepts autosquash commits
+(`amend!`, `fixup!`, `squash!` followed by a space in
+`conventional_pre_commit/format.py:10-16,60-69`) and merge commits
+(`re.match(r"^merge\b", commit_msg.lower())` in
+`conventional_pre_commit/format.py:71-82`). With `--strict`
+(`conventional_pre_commit/hook.py:30-33,63-70`), both exemptions are skipped
+and every message must satisfy `ConventionalCommit.is_valid()`
+(`conventional_pre_commit/format.py:217-238`): a declared `<type>` with
+optional `(<scope>)`, `!:` or `:`, a space and non-empty subject, and a blank
+line before any body (`conventional_pre_commit/format.py:146-172,204-215`).
+`--strict` therefore refuses `fixup!` / `squash!` / `amend!` commits,
+undeclared types such as `style:`, subjects without `<type>: <description>`,
+multi-line messages missing the blank separator line, and Git's default
+`Merge branch ...` (along with `Merge pull request ...`,
+`Merge remote-tracking branch ...` and `Merge tag ...`,
+`conventional_pre_commit/format.py:74-82`).
+
+Six hooks run at `commit-msg`. Pre-commit uses a hook's `stages` from
+`.pre-commit-config.yaml` first, then its manifest `stages`, then the project's
+`default_stages: [pre-commit, pre-push, manual]`. Without `default_stages`,
+hooks with no configured or manifest stages run at every stage. Besides
+`conventional-pre-commit`, the stage runs `check-merge-conflict`,
+`mixed-line-ending`, `detect-private-key` and `check-old-org-refs` on the
+message file, and `dco-sign-off-commit-msg` checks the message for a
+`Signed-off-by` line ([DCO sign-off](dco.md)). `check-merge-conflict`
+reports markers only during a merge or rebase. For a CRLF message passed
+with `git commit -F`, Git's default cleanup
+and `--cleanup=whitespace` strip trailing whitespace, including CR, before
+the hook reads the message. If cleanup preserves CR, for example with
+`--cleanup=verbatim` or `commit.cleanup = verbatim`, `mixed-line-ending` with
+`--fix=lf` rewrites the file Git passed to the hook and fails that invocation.
+Git aborts the commit. Retrying with `-F` reads the unchanged source file and
+fails again under the same cleanup setting. Convert the source file to LF
+first, for example with `sed -i 's/\r$//' <file>`.
+`scripts/githooks/tests/test_commit_msg_stage.py` pins the inventory and keeps
+`check-adr-status-drift` and `check-source-adr-citations` off `commit-msg`.
+
+Neither history check runs at `commit-msg`, so a squash judge in a depth-1
+clone needs no unshallow fetch. Pass the message file after `--`. The file
+must exist and hold the message to check. A fresh clone has no
+`COMMIT_EDITMSG`, so write one first, for example from the last commit:
+
+```bash
+msg_file="$(git rev-parse --git-path COMMIT_EDITMSG)"
+git log -1 --format=%B >"$msg_file"
+git hook run commit-msg -- "$msg_file"
+```
+
+Both checks run at the `default_stages` (`pre-commit`, `pre-push`, `manual`) and
+when called directly. There, the drift check refuses every shallow clone
+before reading any commits, names the clone and advises running
+`git fetch --unshallow` before retrying. The citation check accepts a
+cited commit that is present in either kind of clone. If a commit cited by
+a retired ADR is absent, the check reads whether the clone is shallow and
+looks the commit up once more, so a fetch that lands in between does not
+fail the check. If the commit is still absent, the check fails and names
+the ADR and the commit. It adds `git fetch --unshallow` advice only for a
+shallow clone. Git refuses `--unshallow` in a complete repository.
+
+Push checks include assertion density,
 twin drift, mypy, bounded-process regressions, FFmpeg patch replay, PR
 deliverables, and MkDocs strict validation. The PR-body check may skip a first
 push or draft PR. It also skips the PRs whose deliverables CI's checklist
@@ -169,10 +303,18 @@ npm's checkout writes the hook repository's tree into the worktree's index.
 The commit then fails or records the wrong tree. The pre-commit project does
 not plan a fix ([pre-commit/pre-commit#3609](https://github.com/pre-commit/pre-commit/issues/3609)).
 
-The `framework-hooks` entries of `lefthook.yml` (`pre-commit` and `pre-push`)
-therefore run `pre-commit install-hooks` with `GIT_INDEX_FILE`, `GIT_DIR`,
-`GIT_WORK_TREE` and `GIT_OBJECT_DIRECTORY` unset before `run` / `hook-impl`,
-which keeps the commit's own environment because it needs the index. A failed
+The `framework-hooks` entries of `lefthook.yml` (`pre-commit`, `commit-msg`
+and `pre-push`) therefore run `pre-commit install-hooks` with `GIT_INDEX_FILE`,
+`GIT_DIR`, `GIT_WORK_TREE` and `GIT_OBJECT_DIRECTORY` unset before
+`run` / `hook-impl`. Those stages then run without `GIT_DIR`, `GIT_WORK_TREE`,
+`GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY` and `GIT_ALTERNATE_OBJECT_DIRECTORIES`. They keep
+`GIT_INDEX_FILE`, which a partial commit (`git commit <path>`) needs in the
+`pre-commit` stage to list its staged files, and `GIT_CONFIG_PARAMETERS`, which
+carries the operator's own `git -c` settings. Git exports `GIT_DIR` to every hook, and a hook entry that starts
+`git init` or `git config` in a scratch directory with it set writes into this
+repository instead: a test fixture set `core.bare=true` in a main checkout that
+way. `LefthookBridgeTests.test_framework_runs_without_the_hook_repository_location`
+in `scripts/githooks/tests/test_install.py` pins it. A failed
 install blocks the commit or push. With a warm cache the extra call takes
 well under a second. `python3 scripts/githooks/tests/test_install_hooks_env.py`
 reproduces the defect in a throwaway linked worktree with a node hook, and
@@ -261,8 +403,8 @@ therefore not reported.
 Two consequences worth knowing:
 
 - A file that already fails still fails for its own reasons, and you may edit
-  it. Adding a *different* finding to it is reported; the ones that were
-  already there are not.
+  it. A finding it did not have is reported, and so is one more copy of a
+  finding it already had; the copies that were already there are not.
 - A non-zero exit with nothing to attribute to a file is treated as mypy
   breaking, and blocks the push.
 
@@ -329,7 +471,7 @@ is not skipped by path: it is named in the **declared exception list**,
 ```toml
 [[exception]]
 path = "core/src/interop/pelorus_version.c"   # one tracked file, never a pattern
-reason = "Read-only mirror of VMAFx/pelorus (ADR-1113); ..."
+reason = "Read-only mirror of vidiko/pelorus (ADR-1113); ..."
 expires = 2026-12-31
 ```
 
@@ -595,7 +737,7 @@ one tracked file per entry with a reason and an expiry. Today that is one
 file, praetor's Python launcher `.config/lefthook/python.sh`. `praetorctl adopt`
 refreshes it at a pin move only while it is praetor's own text, so a
 formatter must not rewrite it
-([cordanaLLM/praetor#1441](https://github.com/cordanaLLM/praetor/issues/1441)).
+([tekmora/praetor#1441](https://github.com/tekmora/praetor/issues/1441)).
 The hook launcher `.config/lefthook/engine.sh` is shfmt-clean since engine
 train `32a35c8fb947` and is formatted like every other file.
 
@@ -615,6 +757,7 @@ bash scripts/ci/tests/test-native-pre-commit.sh
 
 ```bash
 python3 scripts/githooks/tests/test_install.py
+python3 scripts/githooks/tests/test_commit_msg_hook.py
 python3 scripts/git-hooks/test-pre-push-mypy.py
 python3 -m unittest scripts.lib.test_safe_subprocess \
   scripts.ci.tests.test_agent_eligibility_precheck
@@ -675,7 +818,8 @@ other than the caller's (a scratch repository, a clone into a temporary director
 - Shell: `source` `scripts/lib/clean-git-env.sh` after `set -euo pipefail`. It drops every `GIT_*`
   variable, ignores global and system configuration and sets `GIT_AUTHOR_*` /
   `GIT_COMMITTER_*`. Python and Node fixtures build the same environment (no `GIT_*`
-  from the caller, `GIT_CONFIG_GLOBAL=/dev/null`).
+  from the caller, `GIT_CONFIG_GLOBAL=/dev/null`, plus
+  `GIT_CONFIG_SYSTEM=/dev/null` or `GIT_CONFIG_NOSYSTEM=1`).
 - A script that is not a fixture but clones or initialises a repository elsewhere
   sources `scripts/lib/drop-git-env.sh`: it unsets every `GIT_*` variable and changes
   nothing else, so the user's proxy and credential configuration still apply.
@@ -692,14 +836,53 @@ other than the caller's (a scratch repository, a clone into a temporary director
     file: one of the two shell helpers, or an environment built without keys that
     start with `GIT_`. This is the check for a pytest-only test and for a script that
     is not a test. A file isolated in a way the check cannot see is named in
-    `ISOLATION_EXCEPTIONS` with its reason; the list expires.
+    `ISOLATION_EXCEPTIONS` with its reason (excusing only the `GIT_*` drop
+    marker, never Python fixture configuration barriers); the list expires.
+    The code scan also recognizes helper names with an underscore before `git`,
+    including `self._git("init")`, `self.run_git("init", "-q")` and
+    `run_git(["clone", url])`. Read-only calls such as `self._git("status")`
+    and unrelated names such as `digit("init")` do not trigger the rule:
+    `git` must start at a word boundary or immediately follow an underscore.
+    Python files are parsed with `ast.parse()`: markers must be executable
+    calls (`startswith` on a `GIT_` prefix or `clean_git_environment` /
+    `git_environment`), and every comprehension or `filter(...)` call over
+    `os.environ`, `os.environ.copy()` or `dict(os.environ)` (plus `.items()` /
+    `.keys()`) must use a single generator and single `if` clause (or
+    single-argument `lambda`) with only `not name.startswith("GIT_")` or a
+    tuple starting with `GIT_`. Callback predicates, extra generators or
+    clauses, and non-literal prefixes fail closed with the path, line and
+    source segment, even when another filter in the file is correct. Selection
+    of planted `GIT_CONFIG_KEY_*` values remains valid.
+    Python fixture files must explicitly assign the global and system
+    configuration keys above via executable AST forms (`dict` literals,
+    `dict(...)` / `.update(...)` positional mapping or keyword arguments, or
+    subscript assignments), and `**os.environ` (or a copy) unpacked after a
+    barrier key in the same mapping display or call (including positional
+    mapping arguments) is refused: existing test-script names, files beneath
+    `tests/`, and Python basenames containing `fixture` are covered. Comments,
+    docstrings, string literals and `setdefault` do not count. Product files
+    remain outside this configuration check. Shell, Node and Go retain regex
+    marker checks; separate-statement Python imperative mutation (including
+    after copying `os.environ`) and Node/Go filter re-admission stay documented
+    known gaps with `Known gap:` replay tests.
   - **Sentinel run.** Every scratch-repository test script that runs on its own is
     executed under a sentinel `GIT_DIR` and fails when the sentinel's config, index,
     refs or objects change. Planted scripts that write an identity, `core.bare` or
-    `uploadpack.*`, or that clone, prove the sentinel sees each of them.
+    `uploadpack.*`, or that clone, prove the sentinel sees each of them. A nonzero
+    exit also fails unless `SENTINEL_EXPECTED_FAILURES` declares the script with a
+    reason and its exact failing tests. For an unexpected nonzero exit, the report
+    lists up to ten failing test names from unittest. A declared script that exits zero, crashes
+    before unittest runs, or fails different tests is reported. The commit hook runs
+    in a pre-commit Python environment pinned to the tooling-tests lock versions of
+    flawfinder, identify, PyYAML, pre-commit and pytest-timeout, plus every package
+    the lock installs for them, so the scripts it runs find their imports; a test
+    derives that set from the lock's `# via` lines and keeps the pins in step.
 
   The whole gate takes about four minutes. The hook `git-fixture-isolation-static`
-  runs the two static rules alone, in under a second, on every changed script.
+  runs the identity and isolation checks alone on every changed script. The
+  existing isolation test also replays the Python filter and configuration
+  checks, including a temporary fixture copy that fails after re-admission
+  is planted and passes after restoration ([ADR-3535](../adr/3535-fixture-git-config-isolation.md)).
 
   The sentinel run is four tests (`test_sentinel_shard_*`), because the tooling
   suite stops any single test after 300 s and a hosted runner needed more than
@@ -711,3 +894,79 @@ other than the caller's (a scratch repository, a clone into a temporary director
 
 Only temporary caller paths are injected. The local pre-commit/pre-push hook
 runs when its inputs change. Required `Pre-Commit` CI also runs the regression.
+
+## Old organisation references
+
+`check-old-org-refs` rejects obsolete GitHub and GHCR organisation references
+after the moves to vidiko, plurano and tekmora. It checks scheme-less and
+URL-encoded links, owner settings, and image names in workflow YAML. Published
+Go module and import paths remain valid. Run the full tracked-file check with
+`python3 -B scripts/ci/check-old-org-refs.py`. The scanner reports tracked text
+above its 8 MiB read limit.
+
+The permanent path allow-list preserves committed historical records: numbered
+ADRs and their numbered index fragments, research and its digest baseline,
+rebase notes, release candidate records, changelog fragments, the changelog and
+its archives. Permanent line exceptions keep the release candidate examples,
+signing provenance, licence records, source offers and dated state ledger rows
+that name pre-move images. Inline exceptions use the marker defined as
+`INLINE_MARKER` in `scripts/ci/check-old-org-refs.py`. The scanner honours
+that marker only in the paths listed by `MARKER_RULE` in the same module,
+still through 2026-12-22, and refuses it anywhere else.
+
+Four MEL category C exceptions were entered on 2026-11-20 and renewed on
+2026-12-01 and 2026-12-12; they expire on 2026-12-22. Revisit them when the
+vidiko image tags publish, the next ffmpeg-patches series is signed under the
+vidiko identity and Praetor renders the renamed references; before 2026-12-22
+each is re-filed with its own category and trigger. After expiry their
+references are reported with the reason:
+
+- Vendored Pelorus files and its interoperability guide: update banners when Pelorus is re-vendored from vidiko/pelorus.
+- `FFMPEG_FIX_SERIES_REPO` in `build-config.env`: the signed ffmpeg-patches v0.7.0 workflow identity changes with the next series release.
+- `lua/standards.lua` and the two `tools/markdownlint` package files: Praetor renders them and must rename them.
+- `ghcr.io/` image references in Kubernetes manifests, chart configuration and
+  the workflows, docs and tests that use them: switch in the follow-up PR when
+  vidiko image tags exist.
+
+The tester guide's pre-move signing identity uses a MEL category D exception
+from 2026-11-20 through 2027-03-20.
+
+Set `OLD_ORG_REFS_TODAY` to an ISO date to inspect expiry behavior.
+
+## Topic-page co-changed test check
+
+`check-agents-cochange` (`scripts/docs/agents_cochange_check.py`) runs at
+`pre-commit` and `pre-push` whenever an `AGENTS.d/*.md` page or a test file
+matching `test_*.py`, `test-*.sh` or `*_test.go` is selected. For every
+non-underscore `AGENTS.d/<slug>.md` topic page, it checks whether any changed
+test file not covered by the page's `paths:` (exact entry or `fnmatch` glob)
+names an explicit `paths:` entry of that page that is also in the change. A
+missing entry exits `1`, naming the test, the governed path and the page, and
+prints the `python3 scripts/docs/agents_index.py --write <directory>` command
+that refreshes the generated index
+([Agents index and topic pages](agents-index.md#co-changed-test-check)).
+
+When `PRE_COMMIT_FROM_REF` and `PRE_COMMIT_TO_REF` are exported (`--from-ref` /
+`--to-ref` pull-request runs and `pre-push`), the script reads
+`git diff --name-only --diff-filter=ACMR FROM...TO` and inspects blobs at
+`PRE_COMMIT_TO_REF`; otherwise it inspects staged `ACMR` paths from
+`git diff --cached`. During a merge it keeps only the staged paths that also
+differ from every `MERGE_HEAD` commit (the resolution set `pre-commit` selects).
+A ref range keeps only the paths that also differ from the default branch
+(`origin/HEAD`, else `origin/master`), so a pushed `master` merge does not count
+what `master` brought.
+On an empty change set (such as `pre-commit run
+--all-files` on `master` pushes and merge groups), it prints a one-line note
+that pull-request runs cover co-changed tests and exits `0`. Git failures,
+malformed front matter, and inputs exceeding `MAX_PAGES`, `MAX_PAGE_ENTRIES`,
+`MAX_CHANGED_FILES` or `MAX_FILE_BYTES` fail closed on `stderr` with exit `2`.
+
+`test-agents-cochange` (`scripts/docs/tests/test_agents_cochange_check.py`)
+runs at `pre-commit` and `pre-push` when the script, `agents_index.py`, its
+tests or `.pre-commit-config.yaml` change, covering positive, negative and
+boundary cases in isolated temporary Git repositories. Run the check directly
+with:
+
+```bash
+python3 scripts/docs/agents_cochange_check.py
+```

@@ -17,6 +17,11 @@ model byte for byte (`xxd -i` in core/src/meson.build) and vmafx_model_hash()
 is the SHA-256 of the bytes as loaded (docs/api/vmafx/index.md), so a CRLF checkout gave every
 Windows build and every model file loaded there another hash
 (T-WINDOWS-CRLF-MODEL-HASH-2026-10-08).
+
+Files sourced by a POSIX shell without a `*.sh` extension are the third group:
+every lefthook hook shim sources `.config/lefthook/hook-args.rc` with `/bin/sh`,
+where a trailing carriage return breaks `export` and leaves `\r` on the
+forwarded message path.
 """
 
 from __future__ import annotations
@@ -39,9 +44,10 @@ GIT = shutil.which("git") or "/usr/bin/git"
 TIMEOUT_SECONDS = 120.0
 WINDOWS_CHECKOUT = ("-c", "core.autocrlf=false", "-c", "core.eol=crlf")
 MODEL_DIR = "model/"
+SHELL_SOURCED = (".config/lefthook/hook-args.rc",)
 
 # What the pinned engine reads as raw bytes, by its source
-# (cordanaLLM/praetor at the standards-gate.yml PRAETOR_REF):
+# (tekmora/praetor at the standards-gate.yml PRAETOR_REF):
 # internal/config/lockdigest.go hashes .config/archetypes; the effective policy
 # digest reads .standards.yaml and .standards.lock; internal/agentcontext/render.go
 # lists the compiled targets and their persona directories,
@@ -178,6 +184,17 @@ class ModelFilesCheckOutLf(unittest.TestCase):
     def test_windows_checkout_keeps_the_committed_bytes(self) -> None:
         converted = converted_on_windows(model_files())
         self.assertEqual(converted, [], "a Windows checkout rewrites these models; add eol=lf")
+
+
+class ShellSourcedFilesCheckOutLf(unittest.TestCase):
+    def test_every_shell_sourced_file_is_tracked(self) -> None:
+        tracked = set(git_text("ls-files", "-z").stdout.split("\0"))
+        for path in SHELL_SOURCED:
+            self.assertIn(path, tracked, f"{path} is not tracked; update SHELL_SOURCED")
+
+    def test_windows_checkout_keeps_the_committed_bytes(self) -> None:
+        converted = converted_on_windows(list(SHELL_SOURCED))
+        self.assertEqual(converted, [], "a Windows checkout rewrites these files; add eol=lf")
 
 
 if __name__ == "__main__":

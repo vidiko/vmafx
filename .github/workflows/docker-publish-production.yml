@@ -5,11 +5,11 @@
 #   - workflow_dispatch at an existing published tag for recovery
 #
 # Produces:
-#   ghcr.io/vmafx/vmafx:<tag>           (cpu, amd64+arm64)
-#   ghcr.io/vmafx/vmafx:latest          (same)
-#   ghcr.io/vmafx/vmafx:<tag>-cuda13    (amd64 only — CUDA not portable to arm64)
-#   ghcr.io/vmafx/vmafx:<tag>-rocm10     (amd64 only)
-#   ghcr.io/vmafx/vmafx:<tag>-oneapi2026 (amd64 only; also tagged <tag>-oneapi2025,
+#   ghcr.io/vidiko/vmafx:<tag>           (cpu, amd64+arm64)
+#   ghcr.io/vidiko/vmafx:latest          (same)
+#   ghcr.io/vidiko/vmafx:<tag>-cuda13    (amd64 only — CUDA not portable to arm64)
+#   ghcr.io/vidiko/vmafx:<tag>-rocm10     (amd64 only)
+#   ghcr.io/vidiko/vmafx:<tag>-oneapi2026 (amd64 only; also tagged <tag>-oneapi2025,
 #                                         the pre-2026 name kept by ADR-1368)
 #
 
@@ -46,7 +46,7 @@ concurrency:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_NAME: vmafx/vmafx
+  IMAGE_NAME: ${{ github.repository_owner }}/vmafx
   # Validation below proves this tag, GITHUB_REF, GITHUB_SHA, and the published
   # GitHub release all identify the same immutable source commit.
   PUBLISH_TAG: ${{ github.event.release.tag_name || github.event.inputs.tag }}
@@ -215,7 +215,7 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
 
       - name: Log in to GHCR
-        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6  # v4.7.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -252,9 +252,9 @@ jobs:
             VMAFX_IMAGE_TAG=${{ env.PUBLISH_TAG }}
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6  # v4.1.2
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
-          cosign-release: "v3.1.4"
+          cosign-release: "v3.1.5"
 
       - name: Sign image (keyless OIDC via Sigstore)
         run: |
@@ -269,7 +269,7 @@ jobs:
           push-to-registry: true
 
       - name: Install syft (SBOM generator)
-        uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c  # v0.24.3
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56  # v0.24.4
 
       - name: Generate SBOM (CycloneDX JSON)
         run: |
@@ -332,22 +332,22 @@ jobs:
 
     steps:
       - name: Log in to GHCR
-        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6  # v4.7.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6  # v4.1.2
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
-          cosign-release: "v3.1.4"
+          cosign-release: "v3.1.5"
 
       - name: Verify signature before pull
         run: |
           cosign verify \
             --certificate-identity \
-              "https://github.com/VMAFx/vmafx/.github/workflows/docker-publish-production.yml@${GITHUB_REF}" \
+              "https://github.com/vidiko/vmafx/.github/workflows/docker-publish-production.yml@${GITHUB_REF}" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ needs.build-cpu.outputs.digest }}"
 
@@ -419,7 +419,7 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
 
       - name: Log in to GHCR
-        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6  # v4.7.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -454,9 +454,9 @@ jobs:
             VMAFX_IMAGE_TAG=${{ env.PUBLISH_TAG }}-cuda13
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6  # v4.1.2
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
-          cosign-release: "v3.1.4"
+          cosign-release: "v3.1.5"
 
       - name: Sign image (keyless OIDC)
         run: |
@@ -501,7 +501,7 @@ jobs:
           df -h /
 
       - name: Install syft (SBOM generator)
-        uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c  # v0.24.3
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56  # v0.24.4
 
       - name: Generate SBOM + attest
         run: |
@@ -571,7 +571,7 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
 
       - name: Log in to GHCR
-        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6  # v4.7.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -606,9 +606,9 @@ jobs:
             VMAFX_IMAGE_TAG=${{ env.PUBLISH_TAG }}-rocm10
 
       - name: Install cosign + sign
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6  # v4.1.2
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
-          cosign-release: "v3.1.4"
+          cosign-release: "v3.1.5"
 
       - name: Sign image
         run: |
@@ -653,7 +653,7 @@ jobs:
           df -h /
 
       - name: Install syft (SBOM generator)
-        uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c  # v0.24.3
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56  # v0.24.4
 
       - name: Generate SBOM + attest
         run: |
@@ -725,7 +725,7 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
 
       - name: Log in to GHCR
-        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6  # v4.7.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -765,9 +765,9 @@ jobs:
             github_token=${{ secrets.GITHUB_TOKEN }}
 
       - name: Install cosign + sign
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6  # v4.1.2
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
-          cosign-release: "v3.1.4"
+          cosign-release: "v3.1.5"
 
       - name: Sign image
         run: |
@@ -812,7 +812,7 @@ jobs:
           df -h /
 
       - name: Install syft (SBOM generator)
-        uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c  # v0.24.3
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56  # v0.24.4
 
       - name: Generate SBOM + attest
         run: |
@@ -857,16 +857,16 @@ jobs:
 
     steps:
       - name: Log in to GHCR
-        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6  # v4.7.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6  # v4.1.2
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
-          cosign-release: "v3.1.4"
+          cosign-release: "v3.1.5"
 
       - name: Verify signatures before pull
         run: |
@@ -876,7 +876,7 @@ jobs:
             "${{ needs.build-oneapi2026.outputs.digest }}"; do
             cosign verify \
               --certificate-identity \
-                "https://github.com/VMAFx/vmafx/.github/workflows/docker-publish-production.yml@${GITHUB_REF}" \
+                "https://github.com/vidiko/vmafx/.github/workflows/docker-publish-production.yml@${GITHUB_REF}" \
               --certificate-oidc-issuer https://token.actions.githubusercontent.com \
               "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${digest}"
           done
@@ -969,7 +969,7 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
 
       - name: Log in to GHCR
-        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6  # v4.7.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -1004,9 +1004,9 @@ jobs:
             VMAFX_IMAGE_TAG=${{ env.PUBLISH_TAG }}-server
 
       - name: Install cosign + sign
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6  # v4.1.2
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
-          cosign-release: "v3.1.4"
+          cosign-release: "v3.1.5"
 
       - name: Sign image
         run: |
@@ -1021,7 +1021,7 @@ jobs:
           push-to-registry: true
 
       - name: Install syft (SBOM generator)
-        uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c  # v0.24.3
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56  # v0.24.4
 
       - name: Generate SBOM + attest
         run: |
@@ -1078,22 +1078,22 @@ jobs:
 
     steps:
       - name: Log in to GHCR
-        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6  # v4.7.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6  # v4.1.2
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
-          cosign-release: "v3.1.4"
+          cosign-release: "v3.1.5"
 
       - name: Verify signature before pull
         run: |
           cosign verify \
             --certificate-identity \
-              "https://github.com/VMAFx/vmafx/.github/workflows/docker-publish-production.yml@${GITHUB_REF}" \
+              "https://github.com/vidiko/vmafx/.github/workflows/docker-publish-production.yml@${GITHUB_REF}" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ needs.build-server.outputs.digest }}"
 

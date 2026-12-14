@@ -5,6 +5,9 @@ on:
   pull_request:
     branches: [master]
     types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
+    types: [checks_requested]
+    branches: [master]
   workflow_dispatch:
 
 permissions:
@@ -28,6 +31,8 @@ jobs:
     if: needs.tier.outputs.full == 'true'
     name: Plan Docker image impact
     runs-on: ubuntu-26.04
+    # 5-minute floor: hosted runner setup and checkout jitter; bound is max(5, 2 x p95).
+    timeout-minutes: 5
     outputs:
       selected: ${{ steps.impact.outputs.docker_image }}
     steps:
@@ -149,6 +154,8 @@ jobs:
     # required-aggregator
     name: Docker Image Build
     runs-on: ubuntu-26.04
+    # 5-minute floor: hosted runner setup and checkout jitter; bound is max(5, 2 x p95).
+    timeout-minutes: 5
     steps:
       - name: Require selected Docker image work
         env:
