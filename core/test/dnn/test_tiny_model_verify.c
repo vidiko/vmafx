@@ -1193,9 +1193,15 @@ static char *stage_private_child_dir(const char *parent, char *child, size_t chi
         (mode_t)S_IRWXU | (mode_t)S_IRGRP | (mode_t)S_IXGRP | (mode_t)S_IROTH | (mode_t)S_IXOTH;
     if (mode_fn(parent, mode_0755) != 0)
         return "set parent 0755";
+    /* Measure before writing: a short buffer is refused, never truncated. The length
+     * check is one the compiler folds, so a small constant cap leaves no truncating
+     * write behind for -Wformat-truncation (gcc 15, -O3, no LTO). The measure stops
+     * at the cap: a parent without a terminator inside it is refused as too long. */
+    if (strnlen(parent, child_cap) + sizeof("/private") > child_cap)
+        return "child path fits";
     const int cn = snprintf(child, child_cap, "%s/private", parent);
     if (cn <= 0 || (size_t)cn >= child_cap)
-        return "child path fits";
+        return "child path written";
     if (mkdir(child, S_IRWXU) != 0)
         return "create child directory";
     *made_child = 1;
@@ -1222,6 +1228,48 @@ static char *check_private_under_0755_with_mode(char *parent, char *child, size_
     return msg;
 }
 
+/* The child path buffer at its boundary: the path plus its terminator exactly is
+ * accepted, and one byte less is refused before anything is written to it. */
+static char *check_child_path_boundary(char *parent, char *child)
+{
+    const size_t exact = strnlen(parent, TEST_BUFFER_256) + sizeof("/private");
+    int short_made = 0;
+    child[0] = '\0';
+    const char *short_msg =
+        stage_private_child_dir(parent, child, exact - 1u, set_directory_mode, &short_made);
+    const char first = child[0];
+    const int short_removed = short_made ? rmdir(child) : 0;
+    mu_assert("one byte short is refused",
+              short_msg != NULL && strcmp(short_msg, "child path fits") == 0);
+    mu_assert("one byte short writes nothing",
+              first == '\0' && short_made == 0 && short_removed == 0);
+    int made = 0;
+    const char *msg = stage_private_child_dir(parent, child, exact, set_directory_mode, &made);
+    const size_t written = strnlen(child, exact);
+    const int removed = made ? rmdir(child) : 0;
+    mu_assert("exact size is accepted", msg == NULL && made == 1 && removed == 0);
+    mu_assert("exact size holds the whole path", written + 1u == exact);
+    return NULL;
+}
+
+static char *test_child_path_buffer_boundary(void)
+{
+    char *parent = calloc(TEST_BUFFER_256, 1u);
+    char *child = calloc(TEST_BUFFER_512, 1u);
+    char *msg = "allocation failed";
+    int created = 0;
+    if (parent && child) {
+        created = setup_scratch_dir(parent, TEST_BUFFER_256, "boundary") == 0;
+        msg = created ? check_child_path_boundary(parent, child) : "create parent directory";
+    }
+    const int rm_parent = created ? rmdir(parent) : 0;
+    free(child);
+    free(parent);
+    if (rm_parent != 0 && !msg)
+        msg = "remove parent directory";
+    return msg;
+}
+
 static char *test_tmpdir_accepts_private_under_0755_with_buffers(char *parent, char *child)
 {
     return check_private_under_0755_with_mode(parent, child, TEST_BUFFER_512, set_directory_mode);
@@ -1242,10 +1290,10 @@ static int scrub_if_present(const char *path)
 {
     if (!path || path[0] == '\0')
         return 0;
-    struct stat st;
-    if (lstat(path, &st) != 0)
+    /* No separate existence check: the mode change reports a missing path itself. */
+    if (set_directory_mode(path, S_IRWXU) != 0)
         return errno == ENOENT ? 0 : -1;
-    if (set_directory_mode(path, S_IRWXU) != 0 || rmdir(path) != 0)
+    if (rmdir(path) != 0)
         return -1;
     return 1;
 }
@@ -2367,6 +2415,7 @@ static const MuTest platform_tests[] = {
     MU_TEST(test_cosign_wait_exit_outcomes),
     MU_TEST(test_cosign_wait_reaps_child_on_eintr_cap),
     MU_TEST(test_tmpdir_setup_failure_cleans_up_directories),
+    MU_TEST(test_child_path_buffer_boundary),
     MU_TEST(test_verify_missing_registry),
     MU_TEST(test_verify_no_matching_entry),
     MU_TEST(test_verify_missing_bundle),
