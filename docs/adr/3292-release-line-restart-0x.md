@@ -1,7 +1,7 @@
 <!-- markdownlint-disable MD013 MD041 MD060 -->
 # ADR-3292: Restart the release line at 0.1.0; 1.0.0 becomes the first stable release
 
-- **Status**: Accepted (partially superseded by [ADR-3398](3398-delete-withdrawn-rc-releases.md) for Decision 3: withdrawn candidate and tester releases are deleted after 0.1.0 rather than kept)
+- **Status**: Accepted
 - **Date**: 2026-10-12
 - **Deciders**: lusoris
 - **Tags**: release, governance, roadmap, go, supply-chain
@@ -169,3 +169,9 @@ forge write.
 - Source: ledger id `vmafx-go-latest-0x` (paraphrased): ship the retraction in
   v0.1.0, claim only the measured scope, and tell Go consumers to pin v0.1.0.
 - Related: epic #2567 (Rust core), milestone renumbering of 2026-10-12.
+
+### Status update 2026-12-14
+
+[ADR-3398](3398-delete-withdrawn-rc-releases.md) supersedes Decision 3 only:
+the withdrawn 1.0.0 candidate and tester releases are deleted after 0.1.0
+instead of kept. The other decisions of this record stand.
