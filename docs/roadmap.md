@@ -83,9 +83,9 @@ changed is which release ships each stage.
 
 | Stage | Release | Theme | Tracking issue |
 | --- | --- | --- | --- |
-| **RC1** | withdrawn `v1.0.0-rc.1` | correctness and tester readiness | — |
-| **RC2** | withdrawn `v1.0.0-rc.2` | stabilisation and repair | — |
-| **RC3** | withdrawn `v1.0.0-rc.3`; carry-over in 0.2.0 | twin exactness, overflow audit at 8K and 16K | [#1721](https://github.com/vidiko/vmafx/issues/1721) |
+| **RC1** | withdrawn `v1.0.0-rc.1` (deleted after 0.1.0, [ADR-3398](adr/3398-delete-withdrawn-rc-releases.md)) | correctness and tester readiness | — |
+| **RC2** | withdrawn `v1.0.0-rc.2` (deleted after 0.1.0, [ADR-3398](adr/3398-delete-withdrawn-rc-releases.md)) | stabilisation and repair | — |
+| **RC3** | withdrawn `v1.0.0-rc.3` (deleted after 0.1.0, [ADR-3398](adr/3398-delete-withdrawn-rc-releases.md)); carry-over in 0.2.0 | twin exactness, overflow audit at 8K and 16K | [#1721](https://github.com/vidiko/vmafx/issues/1721) |
 | **RC4** | 0.1.0 | first full Rust metric, zero-copy device-frame import, new VMAFx API and its bindings, FFmpeg filters and series redesign, GStreamer element, provenance, input formats, scoring API contract, engineering principles, OBS-ready API | [#1723](https://github.com/vidiko/vmafx/issues/1723) |
 | **RC5** | 0.2.0 (metrics: 0.7.0; deployment: 0.10.0) | deduplication, tool consolidation, device-targeted scoring; the new metrics and the cloud-native deployment moved out | [#1724](https://github.com/vidiko/vmafx/issues/1724) |
 | **RC6** | 0.2.0 | GPU capability source of truth, GPU format envelope, legacy GPU build variants | [#1725](https://github.com/vidiko/vmafx/issues/1725) |

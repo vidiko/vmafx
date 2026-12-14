@@ -36,7 +36,7 @@ training run.
 
 Download the source archive for the RC1 release from the
 [VMAFx releases page](https://github.com/vidiko/vmafx/releases), or check out the
-exact RC1 tag in Git. Keep the source checkout: the current native release
+exact RC1 tag in Git (early candidates were deleted after 0.1.0 per [ADR-3398](../adr/3398-delete-withdrawn-rc-releases.md)). Keep the source checkout: the current native release
 payload contains `vmaf` and the library, while the report launcher and its small
 YUV fixtures live in the source tree.
 
