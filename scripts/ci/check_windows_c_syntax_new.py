@@ -114,6 +114,12 @@ MESON_WIN_DEFINE_RE = re.compile(r"'(-D[A-Za-z_][A-Za-z0-9_]*(?:=[^'\s]+)?)'")
 MESON_STR_MACRO_RE = re.compile(r"-D([A-Z][A-Z0-9_]*)=\"")
 MESON_BOOL_TOKEN_RE = re.compile(r"'(?:\\.|[^'\\\n])*'|[()]|\b(?:or|and)\b")
 MESON_OR_WORD_RE = re.compile(r"\bor\b")
+MESON_NEGATED_RE = re.compile(r"^not\s*\((?P<inner>.*)\)$", re.DOTALL)
+MESON_TARGET_CALL_RE = re.compile(
+    r"\b(?:executable|library|static_library|shared_library|both_libraries|shared_module)\s*\(",
+)
+MESON_IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+MAX_NEGATION_DEPTH = 8
 
 DIAG_RE = re.compile(
     r"^(?P<file>.+?):(?P<line>[0-9]+):(?P<col>[0-9]+): "
@@ -304,12 +310,65 @@ def _classify_host_eq(cond: str) -> tuple[bool, bool]:
     return win_only, off_win
 
 
+def _negated_inner(atom: str) -> str | None:
+    """Return the expression of `not ( ... )` when `atom` is exactly that form."""
+    match = MESON_NEGATED_RE.match(atom)
+    if match is None:
+        return None
+    inner = match.group("inner")
+    depth = 0
+    for tok in MESON_BOOL_TOKEN_RE.findall(inner):
+        depth += {"(": 1, ")": -1}.get(tok, 0)
+        if depth < 0:
+            return None
+    return inner.strip() if depth == 0 else None
+
+
+def _flip_host_eq(match: re.Match[str]) -> str:
+    """Rewrite one `host_machine.system() ==|!= '...'` test with the other operator."""
+    op = "!=" if match.group(1) == "==" else "=="
+    return f"host_machine.system() {op} '{match.group(2)}'"
+
+
+def _flip_host_in(match: re.Match[str]) -> str:
+    """Rewrite one `host_machine.system() [not] in [...]` test with the other operator."""
+    op = "not in" if match.group(1) == "in" else "in"
+    return f"host_machine.system() {op} [{match.group(2)}]"
+
+
+def _negate_host_tests(expr: str) -> str:
+    """Swap `==`/`!=` and `in`/`not in` in the host-system tests of `expr`."""
+    return MESON_HOST_IN_RE.sub(_flip_host_in, MESON_HOST_EQ_RE.sub(_flip_host_eq, expr))
+
+
+def _resolve_negation(atom: str) -> str | None:
+    """Apply the outer `not ( ... )` wrappers of `atom` to its host-system tests.
+
+    Meson's `not` binds tighter than a comparison, so only the parenthesized form negates a
+    host test. A negated compound (`and`/`or` inside) returns None: it narrows nothing here.
+    """
+    negated = False
+    for _ in range(MAX_NEGATION_DEPTH):
+        inner = _negated_inner(atom)
+        if inner is None:
+            break
+        atom, negated = inner, not negated
+    else:
+        return None
+    if not negated:
+        return atom
+    if len(_split_top_level(atom, "or")) > 1 or len(_split_top_level(atom, "and")) > 1:
+        return None
+    return _negate_host_tests(atom)
+
+
 def _classify_or_branch(branch: str) -> tuple[bool, bool]:
     """Classify one top-level `or` branch (a conjunction of `and` terms)."""
     win_only = False
     off_win = False
-    for atom in _split_top_level(branch, "and"):
-        if MESON_OR_WORD_RE.search(atom) is not None:
+    for raw_atom in _split_top_level(branch, "and"):
+        atom = _resolve_negation(raw_atom)
+        if atom is None or MESON_OR_WORD_RE.search(atom) is not None:
             continue
         in_win, in_off = _classify_host_in(atom)
         eq_win, eq_off = _classify_host_eq(atom)
@@ -435,6 +494,23 @@ def _loop_c_candidates(stmt: str, state: _FileParseState) -> list[str]:
     return expanded
 
 
+def _list_var_c_candidates(stmt: str, state: _FileParseState) -> list[str]:
+    """Expand stored source-list variables that a target declaration in `stmt` names.
+
+    The statement's own gating then applies to those sources. A list recorded under an
+    off-Windows block or ternary keeps that exclusion and is not expanded.
+    """
+    call = MESON_TARGET_CALL_RE.search(stmt)
+    if call is None:
+        return []
+    names = MESON_IDENT_RE.findall(MESON_QUOTED_RE.sub("''", stmt[call.start() :]))
+    expanded: list[str] = []
+    for name in dict.fromkeys(names):
+        if state.list_gating.get(name) != "off":
+            expanded.extend(i for i in state.list_items.get(name, ()) if i.endswith(".c"))
+    return expanded
+
+
 def _collect_c_sources(stmt: str, state: _FileParseState) -> list[str]:
     """Extract normalized `core/**/*.c` paths referenced by one Meson statement."""
     candidates = [item for item in MESON_QUOTED_RE.findall(stmt) if item.endswith(".c")]
@@ -442,6 +518,7 @@ def _collect_c_sources(stmt: str, state: _FileParseState) -> list[str]:
         if suffix.endswith(".c") and var_name in state.str_vars:
             candidates.append(state.str_vars[var_name] + suffix)
     candidates.extend(_loop_c_candidates(stmt, state))
+    candidates.extend(_list_var_c_candidates(stmt, state))
     resolved: list[str] = []
     for raw in candidates:
         norm = _norm_core_posix(state.meson_dir, raw)

@@ -235,6 +235,30 @@ def _run_git(root: Path, *args: str) -> None:
         raise AssertionError(proc.stderr)
 
 
+NEGATION_AND_LIST_MESON = """\
+if not (host_machine.system() == 'linux')
+  executable('not_linux', 'not_linux.c')
+endif
+if not (host_machine.system() in ['linux', 'darwin'])
+  executable('not_in_unix', 'not_in_unix.c')
+endif
+if not (host_machine.system() != 'windows')
+  executable('not_off_windows', 'not_off_windows.c')
+endif
+if not (host_machine.system() == 'windows')
+  executable('not_windows', 'not_windows.c')
+endif
+win_sources = ['win_list.c']
+if host_machine.system() == 'windows'
+  executable('win_list', win_sources)
+endif
+if host_machine.system() != 'windows'
+  posix_sources = ['posix_list.c']
+endif
+executable('posix_list', posix_sources)
+"""
+
+
 def _write_repo_file(root: Path, relative: str, content: str) -> Path:
     """Write UTF-8 LF text to `root / relative`, creating parent directories."""
     path = root / relative
@@ -400,6 +424,26 @@ class CheckWindowsCSyntaxContract(unittest.TestCase):
             self.assertNotIn(f"-I{root / 'core/test/posix_inc'}", flags)
             self.assertIn("-D_USE_MATH_DEFINES", parsed.defines)
             self.assertNotIn("-D_GNU_SOURCE", parsed.defines)
+
+    def test_negated_host_tests_and_list_variable_targets(self) -> None:
+        """Read `not ( ... )` host tests and source lists that Windows-gated targets name."""
+        with tempfile.TemporaryDirectory(prefix="vmafx-meson-negation-") as tmp:
+            root = Path(tmp)
+            _write_repo_file(root, "core/meson.build", NEGATION_AND_LIST_MESON)
+            parsed = check.parse_meson_tree(root)
+            token = b"#ifdef _WIN32\n#endif\n"
+            plain = b"int f(void);\n"
+            cases = (
+                ("core/not_linux.c", token, True),
+                ("core/not_in_unix.c", token, True),
+                ("core/not_off_windows.c", plain, True),
+                ("core/win_list.c", plain, True),
+                ("core/not_windows.c", token, False),
+                ("core/posix_list.c", token, False),
+            )
+            for relative, content, expected in cases:
+                with self.subTest(relative=relative):
+                    self.assertIs(check.is_windows_compiled_c(relative, content, parsed), expected)
 
     def test_external_header_diagnostic_is_kept(self) -> None:
         """Diagnostics whose primary location is outside `tree_root` map to the include line."""
