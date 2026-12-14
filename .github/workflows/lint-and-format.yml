@@ -117,7 +117,8 @@ jobs:
     # required-aggregator
     name: Tidy Changed
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    # ADR-3660: plus 14 min per raised APT step cap (1 raised, was 30).
+    timeout-minutes: 44
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -168,7 +169,8 @@ jobs:
       - name: Install deps
         id: apt-install
         if: steps.cpp-changes.outputs.any == 'true'
-        timeout-minutes: 10
+        # ADR-3660: plus 14 min for the APT retry window (was 10).
+        timeout-minutes: 24
         run: |
           # ADR-0692 (design notes)
           sudo bash scripts/ci/install-llvm.sh 22
@@ -308,7 +310,8 @@ jobs:
     # required-aggregator
     name: Tidy Ratchet
     runs-on: ubuntu-26.04
-    timeout-minutes: 50
+    # ADR-3660: plus 14 min per raised APT step cap (1 raised, was 50).
+    timeout-minutes: 64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -341,7 +344,8 @@ jobs:
       - name: Install deps
         id: apt-install
         if: steps.impact.outputs.c_core == 'true'
-        timeout-minutes: 10
+        # ADR-3660: plus 14 min for the APT retry window (was 10).
+        timeout-minutes: 24
         run: |
           sudo bash scripts/ci/install-llvm.sh 22 --source=apt.llvm.org
           bash scripts/ci/apt-install-cached.sh refresh
@@ -521,11 +525,18 @@ jobs:
           locale -a | grep -qix 'de_DE.utf8'
       - name: Fetch the test pairs
         if: steps.impact.outputs.gstreamer_element == 'true'
-        run: >-
-          bash scripts/test/fetch-test-yuvs.sh
-          src01_hrc00_576x324.yuv src01_hrc01_576x324.yuv
-          checkerboard_1920_1080_10_3_0_0.yuv checkerboard_1920_1080_10_3_1_0.yuv
-          checkerboard_1920_1080_10_3_10_0.yuv
+        uses: ./.github/actions/netflix-fixtures
+        with:
+          phase: get
+          names: >-
+            src01_hrc00_576x324.yuv src01_hrc01_576x324.yuv
+            checkerboard_1920_1080_10_3_0_0.yuv checkerboard_1920_1080_10_3_1_0.yuv
+            checkerboard_1920_1080_10_3_10_0.yuv
+      - name: Finish provisioning Netflix fixtures
+        if: steps.impact.outputs.gstreamer_element == 'true'
+        uses: ./.github/actions/netflix-fixtures
+        with:
+          phase: finish
       - name: Build libvmafx
         if: steps.impact.outputs.gstreamer_element == 'true'
         run: |
@@ -578,7 +589,8 @@ jobs:
     # required-aggregator
     name: Tidy SYCL
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    # ADR-3660: plus 14 min per raised APT step cap (1 raised, was 45).
+    timeout-minutes: 59
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -653,7 +665,8 @@ jobs:
       - name: Install oneAPI DPC++ compiler + clang-tidy
         id: apt-install
         if: steps.detect.outputs.files != ''
-        timeout-minutes: 10
+        # ADR-3660: plus 14 min for the APT retry window (was 10).
+        timeout-minutes: 24
         run: |
           wget --tries=3 --retry-connrefused --retry-on-host-error -qO "$RUNNER_TEMP/oneapi-key.asc" \
             https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB
@@ -738,7 +751,8 @@ jobs:
     name: Cppcheck
     # ADR-0359, ADR-3286 (design notes)
     runs-on: ${{ vars.ARC_RUNNERS_ENABLED == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) && 'arc-runners' || 'ubuntu-26.04' }}
-    timeout-minutes: 45
+    # ADR-3660: plus 14 min per raised APT step cap (1 raised, was 45).
+    timeout-minutes: 59
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -771,7 +785,8 @@ jobs:
       - name: Install
         id: apt-install
         if: steps.impact.outputs.c_core == 'true'
-        timeout-minutes: 5
+        # ADR-3660: plus 14 min for the APT retry window (was 5).
+        timeout-minutes: 19
         run: |
           bash scripts/ci/apt-install-cached.sh refresh
           mkdir -p "${RUNNER_TEMP}/apt-archives"

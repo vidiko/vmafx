@@ -31,12 +31,18 @@ HOOK_ENTRY = ["python3", "scripts/ci/check-dco.py", "--merge-base", "origin/mast
 
 
 def push_gate(
-    repo: fx.Repo, *args: str, to_ref: str | None = None, head_sha: str | None = None
+    repo: fx.Repo,
+    *args: str,
+    to_ref: str | None = None,
+    from_ref: str | None = None,
+    head_sha: str | None = None,
 ) -> TextCommandResult:
     """Run the gate as the pre-push hook does: no ``--base``/``--head``."""
     env = fx.clean_env()
     if to_ref is not None:
         env["PRE_COMMIT_TO_REF"] = to_ref
+    if from_ref is not None:
+        env["PRE_COMMIT_FROM_REF"] = from_ref
     if head_sha is not None:
         env["HEAD_SHA"] = head_sha
     return run(
@@ -83,6 +89,17 @@ class DcoPrePushTest(unittest.TestCase):
         bot = self.repo.commit("fix: apply review suggestion", REVIEW_BOT, True, fx.HUMAN)
         self.repo.commit("fix: three", fx.HUMAN, signoff=True)
         done = push_gate(self.repo, "--merge-base", "main")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn(bot[:10], done.stdout)
+        self.assertIn("coderabbitai[bot]", done.stdout)
+        self.assertIn("Co-authored-by", done.stdout)
+
+    def test_negative_pushed_review_bot_commit_still_refused(self) -> None:
+        """An already-pushed review bot commit under a signed human tip stays refused (#3426)."""
+        self.repo.commit("fix: one", fx.HUMAN, signoff=True)
+        bot = self.repo.commit("fix: apply review suggestion", REVIEW_BOT, True, fx.HUMAN)
+        self.repo.commit("fix: three", fx.HUMAN, signoff=True)
+        done = push_gate(self.repo, "--merge-base", "main", from_ref=bot)
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         self.assertIn(bot[:10], done.stdout)
         self.assertIn("coderabbitai[bot]", done.stdout)

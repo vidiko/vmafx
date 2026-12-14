@@ -201,6 +201,16 @@ requests carrying the `run-e2e-k8s` label, which
 - `ghcr.io/vidiko/vmafx-e2e-driver:e2e-test`, the failover driver, a test image
   that is never published.
 
+These names are local tags, loaded into kind and never pulled. The chart's
+default repositories name the published release images, so both cases point the
+chart at the loaded ones: the CPU score case with `--set image.repository` and
+`--set operator.image.repository` in
+`test/e2e/kuttl-tests/01-chart-cpu-score/00-install.yaml`, and the failover case
+with `image.repository`, `controller.image.repository` and
+`node.image.repository` in `test/e2e/controller-ha/values.yaml`.
+`scripts/ci/test_e2e_runtime_contract.py` checks that every repository the
+cases set is one the workflow builds and loads.
+
 The cheap standard-library contract test also runs in the always-on Rules
 workflow, so ordinary pull requests cannot change the image target or remove
 the executable scoring case without a gate failure. Kuttl XML, cluster

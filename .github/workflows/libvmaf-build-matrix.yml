@@ -550,6 +550,13 @@ jobs:
              -o /tmp/pc_static_smoke
           echo "static link OK"
 
+      - name: Restore Netflix vmaf_resource fixtures
+        if: ${{ ((startsWith(matrix.os, 'ubuntu') && !matrix.sycl && !matrix.cuda && !matrix.hip) || matrix.os == 'macos-latest') && steps.impact.outputs.c_core == 'true' }}
+        uses: ./.github/actions/netflix-fixtures
+        with:
+          phase: get
+          resource: 'true'
+
       - name: Run meson dnn suite (DNN leg)
         if: ${{ (matrix.dnn) && steps.impact.outputs.c_core == 'true' }}
         run: >-
@@ -560,24 +567,6 @@ jobs:
       - name: Prefetch Go modules for the suite
         if: ${{ (!matrix.sycl && !matrix.cuda && !matrix.hip) && steps.impact.outputs.c_core == 'true' }}
         run: sudo "$(command -v python3)" scripts/ci/prefetch_go_modules.py
-
-      # The src01 8-bit pair is one input of the bit-exact tests' all-or-none
-      # set (core/test/vmafx_fixture_util.h), so the whole set comes with it.
-      - name: Fetch gate test YUV fixtures (Metal leg)
-        if: ${{ (contains(matrix.meson_extra, 'enable_metal=enabled')) && steps.impact.outputs.c_core == 'true' }}
-        run: >-
-          bash scripts/test/fetch-test-yuvs.sh
-          src01_hrc00_576x324.yuv
-          src01_hrc01_576x324.yuv
-          checkerboard_1920_1080_10_3_0_0.yuv
-          checkerboard_1920_1080_10_3_1_0.yuv
-          checkerboard_1920_1080_10_3_10_0.yuv
-          sparks_ref_480x270.yuv42010le.yuv
-          sparks_dis_480x270.yuv42010le.yuv
-          ref_dock-na-HDR_res2160_rate5p0_maxRate100000_bufSize200000_fps59p940_576x324_1frame.yuv
-          dis_dock-na-HDR_res1440_rate15p0_maxRate10000_bufSize20000_fps59p940_576x324_1frame.yuv
-          src01_hrc00_576x324.yuv422p10le.yuv
-          src01_hrc01_576x324.yuv422p10le.yuv
 
       - name: Run tests
         if: ${{ (!matrix.sycl && !matrix.cuda && !matrix.hip) && steps.impact.outputs.c_core == 'true' }}
@@ -594,21 +583,6 @@ jobs:
           connect-timeout-seconds: 1800
 
       # ADR-0726 (design notes)
-
-      - name: Restore Netflix vmaf_resource fixtures
-        id: fixtures
-        if: ${{ ((startsWith(matrix.os, 'ubuntu') && !matrix.sycl && !matrix.cuda && !matrix.hip) || matrix.os == 'macos-latest') && steps.impact.outputs.c_core == 'true' }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: python/test/resource
-          key: vmaf-fixtures-resource-v1-${{ hashFiles('python/test/*_test.py', 'python/test/resource/test_*.py') }}
-          restore-keys: |
-            vmaf-fixtures-resource-v1-
-            vmaf-fixtures-resource-
-
-      - name: Drop unusable restored fixtures
-        if: ${{ ((startsWith(matrix.os, 'ubuntu') && !matrix.sycl && !matrix.cuda && !matrix.hip) || matrix.os == 'macos-latest') && steps.impact.outputs.c_core == 'true' }}
-        run: bash scripts/ci/prune-corrupt-fixtures.sh --restore-tracked python/test/resource
 
       # The motion PQ pin rows read this bundle; a failed download fails the leg.
       - name: Fetch the PQ fixture
@@ -659,11 +633,11 @@ jobs:
           phase: finish
 
       - name: Save Netflix vmaf_resource fixtures
-        if: ${{ success() && (((startsWith(matrix.os, 'ubuntu') && !matrix.sycl && !matrix.cuda && !matrix.hip) || matrix.os == 'macos-latest') && steps.impact.outputs.c_core == 'true') && steps.fixtures.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        if: ${{ success() && (((startsWith(matrix.os, 'ubuntu') && !matrix.sycl && !matrix.cuda && !matrix.hip) || matrix.os == 'macos-latest') && steps.impact.outputs.c_core == 'true') }}
+        uses: ./.github/actions/netflix-fixtures
         with:
-          path: python/test/resource
-          key: vmaf-fixtures-resource-v1-${{ hashFiles('python/test/*_test.py', 'python/test/resource/test_*.py') }}
+          phase: finish
+          resource: 'true'
 
       # ADR-1495 (design notes)
       - name: Check the host math library (icx)
@@ -704,6 +678,82 @@ jobs:
         with:
           name: ${{ matrix.name }}-vmaf
           path: ./install/bin/vmaf
+
+  # Issue #3777: the fuzz matrix builds with the project default (both), so a
+  # shared-only build could hide white-box link failures. This job runs on the
+  # same pull-request path as the build legs and only links the affected
+  # harnesses; it does not run a fuzzer.
+  # required-aggregator
+  shared-link:
+    needs: tier
+    if: needs.tier.outputs.light == 'true'
+    name: Shared-only white-box link
+    runs-on: ubuntu-26.04
+    # ADR-3660: plus 14 min per raised APT step cap (1 raised, was 35).
+    timeout-minutes: 49
+    env:
+      # -Dfuzz=true refuses a non-Clang compiler.
+      CC: clang-22
+      CXX: clang++-22
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Plan CI impact (ADR-1140)
+        id: impact
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python3 scripts/ci/plan-ci-impact.py --event "$EVENT_NAME" \
+            --base "$BASE_SHA" --head "$HEAD_SHA" --github-output "$GITHUB_OUTPUT"
+
+      - name: Not impacted — shared-only link skipped by plan
+        if: steps.impact.outputs.c_core != 'true'
+        env:
+          MODE: ${{ steps.impact.outputs.mode }}
+          REASON: ${{ steps.impact.outputs.reason }}
+        run: echo "::notice::c_core not impacted (mode=$MODE reason=$REASON) — shared-only link satisfied without running (ADR-1140)"
+
+      - name: Install build dependencies
+        if: steps.impact.outputs.c_core == 'true'
+        # ADR-3660: plus 14 min for the APT retry window (was 15).
+        timeout-minutes: 29
+        run: |
+          bash scripts/ci/apt-install-cached.sh refresh
+          sudo bash scripts/ci/install-llvm.sh 22
+          grep -v '^#' .github/apt/fuzz.txt | xargs sudo apt-get install -y --no-install-recommends
+          sudo pip3 install --break-system-packages --ignore-installed --require-hashes \
+            -r requirements/locks/build.txt
+
+      - name: Configure (clang + libFuzzer, shared-only)
+        if: steps.impact.outputs.c_core == 'true'
+        run: |
+          # shellcheck disable=SC2046  # the helper prints one option per line, split on purpose
+          meson setup build-shared core \
+              --buildtype=debug \
+              -Ddefault_library=shared \
+              -Db_sanitize=address \
+              -Db_lundef=false \
+              -Db_lto=false \
+              -Dfuzz=true \
+              -Denable_cuda=false \
+              -Denable_sycl=false \
+              -Dwerror=true \
+              $(scripts/ci/werror-args.sh true)
+
+      - name: Link white-box harnesses
+        if: steps.impact.outputs.c_core == 'true'
+        run: |
+          ninja -C build-shared \
+            test/fuzz/fuzz_json_model \
+            test/fuzz/fuzz_dnn_sidecar \
+            test/dnn/test_dnn_session_api \
+            test/dnn/test_ep_fp16 \
+            test/dnn/test_ort_internals
 
   # ADR-0115, ADR-0116, ADR-1387 (design notes)
   windows:
@@ -910,6 +960,10 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: '3.14.10'
+
+      - name: Test Windows job-object process containment
+        if: steps.leg.outputs.run == 'true'
+        run: python -m unittest -v scripts.lib.test_safe_subprocess.ProcessTreeContainmentTests scripts.lib.test_safe_subprocess.WindowsJobObjectTests scripts.lib.test_safe_subprocess.WindowsSpawnContainmentTests scripts.lib.test_safe_subprocess.WindowsTreeTerminationTests scripts.lib.test_safe_subprocess.WindowsProcessProbeTests
 
       - name: Install meson and ninja
         if: steps.leg.outputs.run == 'true'

@@ -55,7 +55,7 @@ FORK_PATHS = (
     "ai",
 )
 SOURCE_PATHS = ("libvmaf/src/", "libvmaf/tools/", "python/vmaf/")
-TEST_PATHS = ("libvmaf/test/", "python/test/")
+TEST_PATHS = ("libvmaf/test/", "libvmaf/tools/test/", "python/test/")
 KERNEL_PATHS = (
     "libvmaf/src/feature/x86/",
     "libvmaf/src/feature/arm64/",

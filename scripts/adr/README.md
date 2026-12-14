@@ -94,17 +94,18 @@ side-pointer.
 
 ## CI collision guard
 
-`adr-collision-check` in `.github/workflows/rule-enforcement.yml` runs two
-phases on every PR:
+`adr-collision-check` in `.github/workflows/rule-enforcement.yml` checks every
+ADR file a pull request adds, in two phases. Phase 1 compares them with the
+pull request base and with each other. Phase 2 compares them with the heads of
+the other open pull requests. It passes over a pull request stacked on this
+one, the ADR files of a pull request merged into it that this one still holds
+as files, and an ADR file carried unchanged. Phase 2 is
+**best-effort**: if the `gh` call fails (rate-limit, token scope), it emits a
+warning but does not block the PR.
 
-- **Phase 1 — vs master**: fails if an ADR number added by this PR already
-  exists on `origin/master` (catches post-merge renumbering failures).
-- **Phase 2 — vs open PRs**: uses `gh pr list` to fetch every open PR's HEAD
-  SHA and base branch, skips descendant stacked PRs whose `baseRefName` chain
-  reaches the current PR branch, then checks independent PRs' `docs/adr/` trees
-  for overlapping numbers (catches in-flight collisions before either PR
-  merges).  Phase 2 is **best-effort**: if the `gh` call fails (rate-limit,
-  token scope), it emits a warning but does not block the PR.
+[What the CI gate counts as a collision](../../docs/development/adr-workflow.md#what-the-ci-gate-counts-as-a-collision)
+holds the full rules, and
+[ADR-3648](../../docs/adr/3648-adr-guard-merged-and-carried.md) records them.
 
 ## Tests
 

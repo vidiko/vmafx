@@ -203,6 +203,7 @@ class LaneConfiguration(unittest.TestCase):
         self.assertIn("$(CURDIR)/scripts/ci/clang-tidy-hip.sh", variable("TIDY_RATCHET_EXTRA_hip"))
 
     def test_container_and_hosted_job_install_the_same_clang_tidy(self) -> None:
+        """Check that hosted CPU jobs install and select the container's clang-tidy major."""
         script = SCRIPT.read_text(encoding="utf-8")
         match = re.search(r"^CLANG_TIDY_MAJOR=(\d+)$", script, re.MULTILINE)
         self.assertIsNotNone(match)
@@ -765,7 +766,7 @@ class LaneEnvironmentFailure(unittest.TestCase):
         """Prove the harness exits 0 when apt-get update and ensure_zimg_dev lack guards."""
         script_text = SCRIPT.read_text(encoding="utf-8")
         unguarded = re.sub(
-            r"(apt-get --error-on=any -o Acquire::Retries=3 update -qq)\s*\|\|\n\s*die [^\n]+",
+            r"(apt-get --error-on=any -o Acquire::Retries=30 update -qq)\s*\|\|\n\s*die [^\n]+",
             r"\1",
             script_text,
         ).replace(

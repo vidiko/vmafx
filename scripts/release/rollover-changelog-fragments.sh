@@ -17,6 +17,9 @@ FRAG_ROOT="$REPO_ROOT/changelog.d"
 CHANGELOG="$REPO_ROOT/CHANGELOG.md"
 CONFIG="$REPO_ROOT/release-please-config.json"
 MANIFEST="$REPO_ROOT/.release-please-manifest.json"
+# Exceptions to the changelog-fragment-evidence-link hook. They name only active fragments,
+# so the cut that removes every active fragment removes every entry too.
+EVIDENCE_LIST="$REPO_ROOT/.config/lint-exceptions.d/changelog-fragment-evidence-link.toml"
 CONCAT="$SCRIPT_DIR/concat-changelog-fragments.sh"
 if [[ -n "${VMAFX_REPO_ROOT:-}" ]]; then
   CONCAT="$REPO_ROOT/scripts/release/concat-changelog-fragments.sh"
@@ -223,7 +226,7 @@ fi
 # per-section index behind. Nothing is discarded either way -- the archive is a
 # tracked file, and the receipt records the sha256 of the rendered body in both
 # cases.
-python3 - "$CHANGELOG" "$tmp_body" "$tmp_changelog" "$version" "$release_date" \
+python3 -B - "$CHANGELOG" "$tmp_body" "$tmp_changelog" "$version" "$release_date" \
   "$archive_path" "$REPO_ROOT" <<'PYEOF'
 import pathlib
 import re
@@ -270,7 +273,7 @@ else:
         f"## [{version}] - {date}",
         "",
         f"This release collects {sum(c for _, c in sections)} changelog entries.",
-        "They are recorded in full, unedited, in",
+        "They are recorded in full in",
         # CHANGELOG.md sits at the repository root, so the link is the path
         # as-is; stripping the leading "docs/" would break it.
         f"[`{archive_rel}`]({archive_rel}) — too long to read inline here.",
@@ -285,22 +288,29 @@ else:
 
     new_lines = lines[: start + 1] + index + lines[end:]
 
+    sys.path.insert(0, str(pathlib.Path(repo_root) / "scripts" / "release"))
+    from archive_links import ARCHIVE_REWRITTEN_NOTE, rewrite_for_archive
+
+    archived_body = rewrite_for_archive(body)
     archive = pathlib.Path(repo_root) / archive_rel
     archive.parent.mkdir(parents=True, exist_ok=True)
     archive.write_text(
         f"<!-- markdownlint-disable -->\n"
         f"# Changelog archive — {version}\n\n"
-        f"The complete, unedited changelog body for {version} ({date}).\n"
+        f"The complete changelog body for {version} ({date}). "
+        f"{ARCHIVE_REWRITTEN_NOTE}; "
+        f"the receipt's sha256 covers the body before that rewrite.\n"
         f"[`CHANGELOG.md`](../../CHANGELOG.md) carries the per-section index.\n\n"
-        f"---\n\n{body}",
+        f"---\n\n{archived_body}",
         encoding="utf-8",
+        newline="\n",
     )
 
 # A first release has no older section below Unreleased, so the archived index
 # would end the file with its trailing blank line; end-of-file-fixer rejects it.
 while new_lines and not new_lines[-1].strip():
     new_lines.pop()
-pathlib.Path(out_file).write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+pathlib.Path(out_file).write_text("\n".join(new_lines) + "\n", encoding="utf-8", newline="\n")
 PYEOF
 
 if [[ "$(grep -Ec "^## \\[${escaped_version}\\] - ${release_date}$" "$tmp_changelog")" -ne 1 ]]; then
@@ -341,6 +351,12 @@ mv "$tmp_config" "$CONFIG"
 printf '{\n  "version": "%s",\n  "date": "%s",\n  "source_commit": "%s",\n  "source_count": %d,\n  "rendered_sha256": "%s"\n}\n' \
   "$version" "$release_date" "$source_commit" "${#sources[@]}" "$body_sha256" >"$receipt"
 rm -f -- "${sources[@]}"
+if [[ -f "$EVIDENCE_LIST" ]]; then
+  # Keep the header comment, drop every [[exception]] entry: an entry left behind names an
+  # untracked path and fails scripts/ci/lint_exceptions.py check.
+  evidence_header="$(awk '/^\[\[exception\]\]/ { exit } { print }' "$EVIDENCE_LIST")"
+  printf '%s\n' "$evidence_header" >"$EVIDENCE_LIST"
+fi
 
 "$CONCAT" --check
 active_after=0
@@ -352,6 +368,10 @@ for section in added changed deprecated removed fixed security; do
 done
 if [[ "$active_after" -ne 0 ]]; then
   printf 'ERROR: active changelog fragments remain after rollover\n' >&2
+  exit 1
+fi
+if [[ -f "$EVIDENCE_LIST" ]] && grep -q '^\[\[exception\]\]' "$EVIDENCE_LIST"; then
+  printf 'ERROR: evidence-link exceptions remain after rollover: %s\n' "$EVIDENCE_LIST" >&2
   exit 1
 fi
 if [[ -f "$FRAG_ROOT/_pre_fragment_legacy.md" ]]; then

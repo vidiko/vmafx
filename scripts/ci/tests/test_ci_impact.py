@@ -335,6 +335,23 @@ class RoutingContract(unittest.TestCase):
         self.assertTrue(plan.selectors["c_core"])
         self.assertTrue(plan.selectors["golden_harness"])
 
+    def test_fixture_action_selects_every_consumer(self) -> None:
+        plan = _plan_for([".github/actions/netflix-fixtures/action.yml"])
+        self.assertEqual(plan.mode, "impact")
+        for selector in (
+            "build_work",
+            "c_core",
+            "rust",
+            "golden_harness",
+            "upstream_consumers",
+            "tiny_ai",
+            "python",
+            "actions",
+            "gstreamer_element",
+        ):
+            with self.subTest(selector=selector):
+                self.assertTrue(plan.selectors[selector])
+
     def test_golden_fixture_change_runs_goldens(self) -> None:
         plan = _plan_for(["python/test/resource/yuv/src01_hrc00_576x324.yuv"])
         self.assertTrue(plan.selectors["golden_harness"])
@@ -699,6 +716,10 @@ class MsvcLegRouting(unittest.TestCase):
                 plan = _plan_for([path])
                 self.assertTrue(plan.selectors[self.SELECTOR])
                 self.assertTrue(plan.selectors[self.SYCL_ZIP_SELECTOR])
+
+    def test_safe_subprocess_tests_select_the_msvc_leg(self) -> None:
+        plan = _plan_for(["scripts/lib/test_safe_subprocess.py"])
+        self.assertTrue(plan.selectors[self.SELECTOR])
 
     def test_docs_only_change_leaves_both_sycl_legs_off(self) -> None:
         plan = _plan_for(["docs/index.md"])
