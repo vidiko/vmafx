@@ -152,7 +152,6 @@ class OldOrgTests(unittest.TestCase):
             ("lua/standards.lua", f"{OLD_ORG}/x"),
             ("tools/markdownlint/package.json", f"{OLD_ORG}/x"),
             ("tools/markdownlint/package-lock.json", f"{OLD_ORG}/x"),
-            (K8S_VALUES, f"{LEGACY_IMAGE}-operator"),
             ("docs/api/pelorus-interop.md", f"{OLD_ORG}/x # {INLINE_MARKER}"),
         ]
         for path, line in entries:
@@ -163,6 +162,17 @@ class OldOrgTests(unittest.TestCase):
             line = f"{OLD_ORG}/x # {INLINE_MARKER}"
             self.assertIn("(a)", self.hits(line, "example.txt")[0])
         self.assertTrue(self.hits(f"OTHER={OLD_ORG}/x", "build-config.env"))
+
+    def test_chart_images_have_no_exception(self) -> None:
+        """Reject legacy chart and E2E images while preserving state history."""
+        for path in (K8S_VALUES, ".github/workflows/e2e-k8s.yml"):
+            with self.subTest(path=path):
+                self.assertTrue(
+                    self.hits(f"{LEGACY_IMAGE}-operator", path),
+                    f"{path} must report the legacy image on {DAY}",
+                )
+                self.assertEqual([], self.hits(f"{OLD_REGISTRY}/vidiko/vmafx-operator", path))
+        self.assertEqual([], self.hits(f"| **T-X** | {LEGACY_IMAGE}-node:v1 |", "docs/state.md"))
 
     def test_marker_only_line_expires(self) -> None:
         # A marker line without an old-organisation reference reaches only MARKER_RULE; the

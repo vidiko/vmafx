@@ -98,20 +98,6 @@ EXCEPTIONS = (
         "rendered by Praetor; follows when Praetor renames them",
     ),
     ExceptionRule(
-        (
-            ".github/workflows/helm-chart.yml",
-            "api/vmafx-platform.toml",
-            "deploy/helm/vmafx/AGENTS.md",
-            "deploy/helm/vmafx/templates/NOTES.txt",
-            "deploy/helm/vmafx/values.yaml",
-            "docs/development/k8s-deployment.md",
-            "scripts/ci/tests/test_helm_controller_auth.py",
-            "scripts/ci/tests/test_helm_controller_workload.py",
-        ),
-        "k8s and chart image references switch in the follow-up PR once vidiko image tags exist",
-        match_pattern=GHCR_REF,
-    ),
-    ExceptionRule(
         ("docs/usage/tester-image.md",),
         "images published before the move carry the old workflow identity (MEL category D)",
         line_pattern=re.compile(
