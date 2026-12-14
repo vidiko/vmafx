@@ -84,7 +84,11 @@ a budget = new ADR superseding that part of ADR-1454.
 source. `scripts/docs/agents_migration_check.py` = one-off proof for a migration PR
 (old file vs pages: units, headings, tokens); `agents_index.py` imports nothing
 from it, it imports `map_links` / `render` from the generator. Both tested in
-`scripts/docs/tests/test_agents_index.py` (hook `test-agents-index`). Guide:
+`scripts/docs/tests/test_agents_index.py` (hook `test-agents-index`).
+`scripts/docs/agents_cochange_check.py` (hook `check-agents-cochange`, tested in
+`scripts/docs/tests/test_agents_cochange_check.py` via `test-agents-cochange`) reuses
+`split_front_matter` / `parse_front_matter` and flags changed tests naming
+co-changed explicit `paths:` entries missing that test. Guide:
 [agents index](../../docs/development/agents-index.md).
 
 ### `scripts/adr/next-free.sh --claim` lock + claim file independent of cwd

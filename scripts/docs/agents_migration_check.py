@@ -273,6 +273,7 @@ def compare_units(
 
 
 def _sizes(directory: str, root: Path, report: Report) -> None:
+    """Append the new index size and the page size spread to ``report``; returns nothing."""
     pages_dir = root / directory / agents_index.PAGES_DIR
     index = root / directory / agents_index.INDEX_NAME
     sizes = sorted(
@@ -294,6 +295,7 @@ def _sizes(directory: str, root: Path, report: Report) -> None:
 
 
 def _new_sources(directory: str, root: Path) -> list[tuple[str, str]]:
+    """Return ``(path, text)`` per non-area page, front matter blanked so line numbers match."""
     pages_dir = root / directory / agents_index.PAGES_DIR
     sources: list[tuple[str, str]] = []
     for path in sorted(pages_dir.glob("*.md")):
@@ -310,6 +312,7 @@ def _new_sources(directory: str, root: Path) -> list[tuple[str, str]]:
 
 
 def _index_is_stale(directory: str, root: Path) -> list[str]:
+    """Return one stale-message line per generated file that differs from its rendering."""
     outputs = {
         agents_index.INDEX_NAME: agents_index.render(directory, root),
         **agents_index.render_areas(directory, root),
@@ -365,6 +368,7 @@ def check(old_text: str, directory: str, root: Path = ROOT) -> Report:
 
 
 def _git_show(ref_path: str, root: Path, env: dict[str, str]) -> str:
+    """Return the text ``git show <ref>:<path>`` prints for ``ref_path``."""
     result = run_command(
         ("git", "-C", str(root), "show", ref_path),
         allowed_executables=("git",),
@@ -377,6 +381,7 @@ def _git_show(ref_path: str, root: Path, env: dict[str, str]) -> str:
 
 
 def _read_split_ref(ref: str, directory: str, root: Path, env: dict[str, str]) -> str | None:
+    """Return the split pages at ``ref`` joined as one old text, or ``None`` if ``ref`` has none."""
     pages_rel = posixpath.join(directory, agents_index.PAGES_DIR)
     listing = run_command(
         ("git", "-C", str(root), "ls-tree", "-z", "--name-only", f"{ref}:{pages_rel}"),

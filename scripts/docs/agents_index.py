@@ -584,14 +584,22 @@ def stale_message(
     )
 
 
-def _process(directory: str, root: Path, write: bool, sizes: dict[str, int]) -> int:
-    """Render and check or write ``<directory>/AGENTS.md`` (plus area sub-indexes)."""
+def _render_outputs(directory: str, root: Path, sizes: dict[str, int]) -> dict[str, str] | None:
+    """Return ``<directory>/AGENTS.md`` and its area sub-indexes rendered, recording the index size.
+
+    ``None`` means a hand-written index without ``AGENTS.d/``, which the generator leaves alone.
+    """
 
     if not (root / directory / PAGES_DIR).is_dir() and (root / directory / INDEX_NAME).is_file():
-        return 0
+        return None
     rendered = render(directory, root)
     sizes[directory] = len(rendered.encode("utf-8"))
-    outputs = {INDEX_NAME: rendered, **render_areas(directory, root)}
+    return {INDEX_NAME: rendered, **render_areas(directory, root)}
+
+
+def _emit_outputs(directory: str, root: Path, outputs: dict[str, str], write: bool) -> int:
+    """Write the rendered files, or report each one that differs from its rendering."""
+
     status = 0
     for name, text in outputs.items():
         output = root / directory / name
@@ -606,7 +614,7 @@ def _process(directory: str, root: Path, write: bool, sizes: dict[str, int]) -> 
 
 
 def _canonical_directory(name: str, root: Path = ROOT) -> str:
-    """Normalize a CLI directory argument relative to ``root``, rejecting escapes."""
+    """Return a CLI directory argument as its resolved path relative to ``root``, rejecting escapes."""
 
     raw = name.replace("\\", "/")
     if not raw or raw.startswith("/"):
@@ -616,9 +624,12 @@ def _canonical_directory(name: str, root: Path = ROOT) -> str:
         raise AgentsIndexError(f"{name!r}: directory argument escapes --root")
     canonical = "" if normalized == "." else normalized
     resolved_root = root.resolve()
-    if not (resolved_root / canonical).resolve().is_relative_to(resolved_root):
+    resolved = (resolved_root / canonical).resolve()
+    if not resolved.is_relative_to(resolved_root):
         raise AgentsIndexError(f"{name!r}: directory argument escapes --root")
-    return canonical
+    # an in-root symlink names its target, so check_chains sees the real load path
+    relative = resolved.relative_to(resolved_root).as_posix()
+    return "" if relative == "." else relative
 
 
 def _restricted_directories(names: Sequence[str], root: Path) -> set[str] | None:
@@ -645,9 +656,16 @@ def main(argv: list[str] | None = None) -> int:
     try:
         restricted = _restricted_directories(args.directories, root)
         directories = sorted(restricted) if restricted is not None else discover(root)
+        rendered: dict[str, dict[str, str]] = {}
         for directory in directories:
-            status = max(status, _process(directory, root, args.write, sizes))
+            outputs = _render_outputs(directory, root, sizes)
+            if outputs is not None:
+                rendered[directory] = outputs
         violations = check_chains(root, restricted, sizes)
+        # --write changes no file while any selected load path is over the cap
+        if not (args.write and violations):
+            for directory, outputs in rendered.items():
+                status = max(status, _emit_outputs(directory, root, outputs, args.write))
     except AgentsIndexError as exc:
         print(f"agents index: {exc}", file=sys.stderr)
         return EXIT_INVALID

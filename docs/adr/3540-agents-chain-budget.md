@@ -24,12 +24,12 @@ most of the budget before a subdirectory's own invariants were read, so even
 directories that had already adopted [ADR-1454](1454-agents-index-and-topic-pages.md)
 (`scripts/ci` at 2,425 bytes) exceeded 32,768 bytes in aggregate.
 
-Separately, `.cursor/rules/vmafx-workspace.mdc` carried three workspace rules
-outside `AGENTS.md` (`.vscode/` defaults and `clangd` as the single C/C++
-language server, keeping every agent integration enabled, and running the
-smallest checked-in task while keeping build output out of tracked files). The
-next `praetorctl compile-context --verify` release refuses hand-maintained
-agent instruction files outside `AGENTS.md` (issue 3346).
+The three workspace rules that `.cursor/rules/vmafx-workspace.mdc` carried
+outside `AGENTS.md` (issue 3346) are not part of this decision: PR 3433
+(commit `fce70fb07d`) already moved them into `docs/development/ide-setup.md`
+and the "Agent integration contract" section of
+`docs/development/agent-reference.md`, with one pointer line in `AGENTS.md`
+section 9.
 
 ## Decision
 
@@ -55,10 +55,8 @@ banner and usage paragraph every rendered index repeats to at most 350 bytes.
 `--write` runs the same load-path check as `--check` on the rendered bytes, so
 a render that crosses the cap exits 65 and names every file on the path.
 
-Move the three workspace rules from `.cursor/rules/vmafx-workspace.mdc` into
-root `AGENTS.md` (`## 11. Workspace`) and remove
-`.cursor/rules/vmafx-workspace.mdc` so `praetorctl compile-context` generates
-the Cursor projection from the single canonical root file.
+Leave the workspace rules where PR 3433 put them; this decision adds no root
+`AGENTS.md` section for them.
 
 ## Alternatives considered
 
@@ -67,7 +65,7 @@ the Cursor projection from the single canonical root file.
 | Raise Codex `project_doc_max_bytes` in a checked-in config | Avoids splitting existing `AGENTS.md` files | Only helps one client and one configuration path; Codex, Gemini, Antigravity, opencode, Claude Code and editors each enforce separate instruction budgets | Rejected |
 | One flat index at the repository root | Eliminates multi-directory chain sums | Loses directory-scoped routing and pushes root `AGENTS.md` past the cap on every task | Rejected |
 | Trim invariant text in place | Keeps single-file layout without `AGENTS.d/` | Drops binding invariants; ADR-1454 already measured five register passes that could not shrink dense files | Rejected |
-| Enforce `CHAIN_MAX_BYTES` = 32,768 (30,720 target) with parent-first ADR-1454 splits and root workspace rules | Keeps every load path within cap across clients with zero lost invariants and single-source context compilation | Adds `AGENTS.d/` directories for oversized parents and leaves | Chosen |
+| Enforce `CHAIN_MAX_BYTES` = 32,768 (30,720 target) with parent-first ADR-1454 splits | Keeps every load path within cap across clients with zero lost invariants and single-source context compilation | Adds `AGENTS.d/` directories for oversized parents and leaves | Chosen |
 
 ## Consequences
 
@@ -84,9 +82,10 @@ the Cursor projection from the single canonical root file.
   `cmd/vmafx-controller`, `cmd/vmafx-tune`, `cmd/vmafx-mcp` and the `core/`
   leaves) become ADR-1454 topic or area indexes verified lossless by
   `scripts/docs/agents_migration_check.py`.
-- Root `AGENTS.md` holds all workspace and agent-integration rules (`## 11.
-  Workspace`), and `.cursor/rules/vmafx-workspace.mdc` is deleted so
-  `praetorctl compile-context --verify` has a single canonical source.
+- The workspace rules stay where PR 3433 moved them
+  (`docs/development/ide-setup.md` and the agent integration contract in
+  `docs/development/agent-reference.md`, pointed to from `AGENTS.md`
+  section 9); this change does not touch them.
 
 ## References
 
@@ -96,5 +95,4 @@ the Cursor projection from the single canonical root file.
   [Agents index and topic pages](../development/agents-index.md#load-path-budget).
 - Codex `rust-v0.165.0`, `codex-rs/core/src/agents_md.rs`:
   `project_doc_max_bytes` = 32,768, measured against commit `d25215367`.
-- Issues 3191 (`AGENTS.md` load-path cap) and 3346
-  (`.cursor/rules/vmafx-workspace.mdc` outside `AGENTS.md`).
+- Issue 3191 (`AGENTS.md` load-path cap).

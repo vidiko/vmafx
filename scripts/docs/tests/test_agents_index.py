@@ -489,6 +489,67 @@ class ChainBudgetTests(Fixture):
         self.assertEqual(status, agents_index.EXIT_INVALID, err)
         self.assertIn("tools/gate/AGENTS.md: load path", err)
 
+    def snapshot(self) -> dict[str, bytes]:
+        """Return the bytes of every file under the fixture root."""
+
+        return {
+            path.relative_to(self.root).as_posix(): path.read_bytes()
+            for path in sorted(self.root.rglob("*"))
+            if path.is_file()
+        }
+
+    def test_write_under_the_cap_writes_the_index(self) -> None:
+        self.write_hand("", 10_000)
+        self.assertFalse(self.index().exists())
+        status, err = self.run_index("--write")
+        self.assertEqual(status, 0, err)
+        rendered = agents_index.render(DIRECTORY, self.root)
+        self.assertEqual(self.index().read_text(encoding="utf-8"), rendered)
+
+    def test_write_over_the_cap_changes_no_file(self) -> None:
+        leaf_size = len(agents_index.render(DIRECTORY, self.root).encode("utf-8"))
+        self.write_hand("", agents_index.CHAIN_MAX_BYTES - leaf_size + 1)
+        before = self.snapshot()
+        status, err = self.run_index("--write")
+        self.assertEqual(status, agents_index.EXIT_INVALID, err)
+        self.assertIn("tools/gate/AGENTS.md: load path 32769 bytes", err)
+        self.assertEqual(self.snapshot(), before)
+        self.assertFalse(self.index().exists())
+
+        self.write_hand("", agents_index.CHAIN_MAX_BYTES - leaf_size)
+        self.assertEqual(self.run_index("--write")[0], 0)
+        self.write("_index.md", HEAD + "\n" + "y" * 100 + "\n")
+        before = self.snapshot()
+        status, err = self.run_index("--write")
+        self.assertEqual(status, agents_index.EXIT_INVALID, err)
+        self.assertIn("tools/gate/AGENTS.md: load path", err)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_write_at_exactly_the_cap_writes_the_index(self) -> None:
+        leaf_size = len(agents_index.render(DIRECTORY, self.root).encode("utf-8"))
+        self.write_hand("", agents_index.CHAIN_MAX_BYTES - leaf_size)
+        status, err = self.run_index("--write")
+        self.assertEqual(status, 0, err)
+        self.assertEqual(len(self.index().read_bytes()), leaf_size)
+
+    def test_an_in_root_symlink_argument_checks_its_target_chain(self) -> None:
+        leaf_size = len(agents_index.render(DIRECTORY, self.root).encode("utf-8"))
+        self.write_hand("", agents_index.CHAIN_MAX_BYTES - leaf_size)
+        self.assertEqual(self.run_index("--write")[0], 0)
+        (self.root / "linked").symlink_to(self.root / DIRECTORY, target_is_directory=True)
+        status, err = self.check_arg("linked")
+        self.assertEqual(status, 0, err)
+        self.write_hand("", agents_index.CHAIN_MAX_BYTES - leaf_size + 1)
+        for mode in ("--check", "--write"):
+            with self.subTest(mode=mode):
+                before = self.snapshot()
+                status, _, err = quiet(
+                    agents_index.main, [mode, "--root", str(self.root), "linked"]
+                )
+                self.assertEqual(status, agents_index.EXIT_INVALID, err)
+                self.assertIn("tools/gate/AGENTS.md: load path 32769 bytes", err)
+                self.assertEqual(self.snapshot(), before)
+
     def check_arg(self, arg: str) -> tuple[int, str]:
         """Run ``agents_index.py --check`` restricted to ``arg`` and return (status, stderr)."""
 
@@ -821,7 +882,9 @@ class MigrationTests(Fixture):
         self.assertEqual(status, agents_index.EXIT_INVALID, err)
         self.assertIn("area unused has no page", err)
 
-    def test_old_ref_reads_already_split_tree_before_area_grouping(self) -> None:
+    def _commit_split_tree(self) -> dict[str, str]:
+        """Commit the fixture's pages as ``HEAD`` and return the isolated Git home."""
+
         home = {"HOME": str(self.root), "XDG_CONFIG_HOME": str(self.root / ".config")}
         environment = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         environment.update(home)
@@ -840,6 +903,21 @@ class MigrationTests(Fixture):
                 text=True,
                 check=True,
             )
+        return home
+
+    def test_old_ref_skips_area_files_of_an_already_grouped_tree(self) -> None:
+        self._group_into_areas()
+        home = self._commit_split_tree()
+        with mock.patch.dict(os.environ, home):
+            status, out, err = quiet(
+                migration.main, ["--old-ref", "HEAD", "--root", str(self.root), DIRECTORY]
+            )
+        self.assertEqual(status, 0, out + err)
+        self.assertIn("content units: 5 old, 5 new", out)
+        self.assertIn("OK: nothing lost", out)
+
+    def test_old_ref_reads_already_split_tree_before_area_grouping(self) -> None:
+        home = self._commit_split_tree()
         self._group_into_areas()
         with mock.patch.dict(os.environ, home):
             status, out, err = quiet(
