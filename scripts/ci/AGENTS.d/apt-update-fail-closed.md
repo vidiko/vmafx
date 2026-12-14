@@ -5,6 +5,7 @@ paths:
   - scripts/ci/tests/test-apt-install-cached.sh
   - scripts/ci/install-*.sh
   - scripts/dev/tidy-lane.sh
+  - scripts/ci/tests/test_tidy_lane_container.py
   - scripts/release/tests/test-docker-image-runtime-contract.sh
   - scripts/setup/*.sh
   - test/e2e/incus-kind-vm.sh
