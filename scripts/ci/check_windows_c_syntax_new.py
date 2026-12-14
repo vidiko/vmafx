@@ -9,12 +9,15 @@ sources or targets inside `if host_machine.system() == 'windows'` blocks in
 Windows UCRT64 `-Werror` build on struct table initializer mismatches after
 passing Linux checks and review.
 
-For each changed `core/**/*.c` file compiled by the Windows build, this check
-compiles the head copy and (when head emits diagnostics) the merge-base copy
-with `zig cc -target x86_64-windows-gnu -std=c11 -Wall -Wextra`, using include
-paths and defines read from `core/**/meson.build` plus a minimal stand-in
-`config.h` and `vcs_version.h`. Warnings and errors absent from the merge-base
-copy fail the check.
+For each changed Windows-gated `core/**/*.c` file, this check compiles the head
+copy and (when head emits diagnostics) the merge-base copy with
+`zig cc -target x86_64-windows-gnu -std=c11 -Wall -Wextra`, using include paths
+and defines read from `core/**/meson.build` plus a minimal stand-in `config.h`
+and `vcs_version.h`. Warnings and errors absent from the merge-base copy fail
+the check.
+
+A file every platform builds and that holds no `_WIN32` token is out of scope:
+the Linux jobs compile the same code.
 
 Exit 0 when no file gains a diagnostic, 1 on a new diagnostic or new fatal
 compile error, 2 when the compiler or git is missing or fails.
@@ -690,7 +693,12 @@ def _under_any_dir(relative: str, dirs: set[str]) -> bool:
 
 
 def is_windows_compiled_c(relative: str, content: bytes, meson_tree: MesonTree) -> bool:
-    """Return True when `relative` is a `core/**/*.c` file compiled by the Windows build."""
+    """Return True when `relative` is a Windows-gated `core/**/*.c` file.
+
+    Gated means a `_WIN32` token in the source or a target inside a Windows-only
+    `meson.build` block. A file of an ungated target without the token returns False,
+    although Windows builds it too: the Linux jobs compile the same code.
+    """
     if not (relative.startswith("core/") and relative.endswith(".c")):
         return False
     pure_off_dirs = meson_tree.off_win_dirs - meson_tree.win_only_dirs

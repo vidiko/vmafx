@@ -425,6 +425,21 @@ class CheckWindowsCSyntaxContract(unittest.TestCase):
             self.assertIn("-D_USE_MATH_DEFINES", parsed.defines)
             self.assertNotIn("-D_GNU_SOURCE", parsed.defines)
 
+    def test_ungated_target_needs_a_win32_token(self) -> None:
+        """A target every platform builds is in scope only when its source names `_WIN32`."""
+        with tempfile.TemporaryDirectory(prefix="vmafx-meson-ungated-") as tmp:
+            root = Path(tmp)
+            _write_repo_file(root, "core/meson.build", "executable('tool', ['tool.c'])\n")
+            parsed = check.parse_meson_tree(root)
+            self.assertIn("core/tool.c", parsed.any_win_files)
+            self.assertNotIn("core/tool.c", parsed.win_only_files)
+            self.assertFalse(check.is_windows_compiled_c("core/tool.c", b"int f(void);\n", parsed))
+            self.assertTrue(
+                check.is_windows_compiled_c(
+                    "core/tool.c", b"#ifdef _WIN32\nint f(void);\n#endif\n", parsed
+                )
+            )
+
     def test_negated_host_tests_and_list_variable_targets(self) -> None:
         """Read `not ( ... )` host tests and source lists that Windows-gated targets name."""
         with tempfile.TemporaryDirectory(prefix="vmafx-meson-negation-") as tmp:
