@@ -266,6 +266,12 @@ def clean_send_signal_zero_keyword_probe(cmd):
     proc = subprocess.Popen(cmd, start_new_session=True)
     proc.send_signal(signal=0)
     return proc
+
+
+def clean_send_signal_zero_sig_keyword_probe(cmd):
+    proc = subprocess.Popen(cmd, start_new_session=True)
+    proc.send_signal(sig=0)
+    return proc
 """
 
 BOUNDARY_PY = """\
@@ -352,6 +358,11 @@ def send_signal_after_zero_probe_is_reported(cmd):
 def send_signal_keyword_is_reported(cmd):
     proc = subprocess.Popen(cmd, start_new_session=True)
     proc.send_signal(signal=signal.SIGTERM)  # reported
+
+
+def send_signal_popen_sig_keyword_is_reported(cmd):
+    proc = subprocess.Popen(cmd, start_new_session=True)
+    proc.send_signal(sig=signal.SIGTERM)  # reported
 """
 
 # Known gap (issue 3838): the exemption binds the variable name for the whole function, so a
@@ -407,7 +418,7 @@ class SemgrepNewSessionLeaderKill(cleanup_harness.SemgrepRuleHarness):
 
     def test_boundary_send_signal_and_distinct_receiver_binding(self) -> None:
         """Boundary: send_signal, other or signal-zero group kills, process_group=-0 report."""
-        self.assertEqual(BOUNDARY_HITS, (10, 11, 16, 22, 30, 38, 53, 59, 65, 72, 78, 83))
+        self.assertEqual(BOUNDARY_HITS, (10, 11, 16, 22, 30, 38, 53, 59, 65, 72, 78, 83, 88))
         target = "scripts/ci/boundary_leader_kill.py"
         project = self.planted_project((target,), source=BOUNDARY_PY)
         lines = self.scan(project, [target], extra_args=("--no-git-ignore",))

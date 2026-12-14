@@ -463,8 +463,9 @@ rules:
     #
     # Filters:
     # - pattern-either (call): $P.kill(), $P.terminate(), or $P.send_signal($LSIG)
-    #   (positional or signal=) with $LSIG not 0, literal or propagated: signal 0
-    #   only probes that the child exists and delivers nothing.
+    #   (positional, sig= for subprocess.Popen, signal= for asyncio processes)
+    #   with $LSIG not 0, literal or propagated: signal 0 only probes that the
+    #   child exists and delivers nothing.
     # - pattern-either (spawn): pattern-inside a def / async def assigning $P
     #   from $SPAWN (with or without await, and `with $SPAWN(...) as $P:`) with
     #   start_new_session=True or process_group=$G ($G != None).
@@ -487,6 +488,7 @@ rules:
           - patterns:
               - pattern-either:
                   - pattern: $P.send_signal($LSIG)
+                  - pattern: $P.send_signal(sig=$LSIG)
                   - pattern: $P.send_signal(signal=$LSIG)
               - metavariable-pattern:
                   metavariable: $LSIG
