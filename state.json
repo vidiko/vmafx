@@ -2,51 +2,53 @@
   "badges": {
     "best-practices": {
       "color": "#1f883d",
-      "fetched_at": "2026-12-14T10:17:28Z",
+      "fetched_at": "2026-12-15T07:47:08Z",
       "message": "passing"
     },
     "builds": {
       "color": "#1f883d",
-      "fetched_at": "2026-12-14T10:17:28Z",
+      "fetched_at": "2026-12-15T07:47:08Z",
       "message": "passing"
     },
     "ffmpeg": {
       "color": "#1f883d",
-      "fetched_at": "2026-12-14T10:17:28Z",
+      "fetched_at": "2026-12-15T07:47:08Z",
       "message": "passing"
     },
     "go": {
       "color": "#1f883d",
-      "fetched_at": "2026-12-14T10:17:28Z",
+      "fetched_at": "2026-12-15T07:47:08Z",
       "message": "passing"
     },
     "lint": {
       "color": "#1f883d",
-      "fetched_at": "2026-12-14T10:17:28Z",
+      "fetched_at": "2026-12-15T07:47:08Z",
       "message": "passing"
     },
     "rust": {
       "color": "#1f883d",
-      "fetched_at": "2026-12-14T10:17:28Z",
+      "fetched_at": "2026-12-15T07:47:08Z",
       "message": "passing"
     },
     "scorecard": {
-      "color": "#1f883d",
+      "color": "#6e7781",
       "fetched_at": "2026-12-14T10:17:28Z",
-      "message": "8.7 / 10"
+      "message": "stale"
     },
     "security": {
       "color": "#1f883d",
-      "fetched_at": "2026-12-14T10:17:28Z",
+      "fetched_at": "2026-12-15T07:47:08Z",
       "message": "passing"
     },
     "tests": {
       "color": "#1f883d",
-      "fetched_at": "2026-12-14T10:17:28Z",
+      "fetched_at": "2026-12-15T07:47:08Z",
       "message": "passing"
     }
   },
-  "failures": [],
-  "generated_at": "2026-12-14T10:17:28Z",
+  "failures": [
+    "scorecard: HTTP Error 404: Not Found"
+  ],
+  "generated_at": "2026-12-15T07:47:08Z",
   "version": 1
 }
