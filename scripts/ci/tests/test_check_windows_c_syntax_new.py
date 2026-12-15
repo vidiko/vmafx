@@ -26,6 +26,7 @@ import contextlib
 import importlib.util
 import io
 import os
+import re
 import shlex
 import shutil
 import sys
@@ -46,12 +47,14 @@ from scripts.ci.tests.scanner_test_support import (  # noqa: E402
     pre_commit_hooks,
     scanner_hooks,
 )
+from scripts.lib.new_scanner_findings import Comparison, ToolError  # noqa: E402
 from scripts.lib.safe_subprocess import run as run_command  # noqa: E402
 
 SKIP_LIVE_ZIG_REASON = (
-    "ziglang is absent from this test environment (tooling-tests lock omits ziglang); "
-    "alternate coverage: the test-windows-c-syntax-new pre-commit hook runs this suite "
-    "with ziglang==0.17.1 installed, and the parser/boundary classes in this file always run"
+    "ziglang is absent from this test environment; alternate coverage: Tooling Tests installs "
+    "it from requirements/locks/tooling-tests.txt and runs this class, the "
+    "test-windows-c-syntax-new pre-commit hook runs it with the same pin, and the "
+    "parser/boundary classes in this file always run"
 )
 
 CORE_MESON = """\
@@ -562,6 +565,51 @@ class CheckWindowsCSyntaxContract(unittest.TestCase):
             self.assertNotIn("-DOPTIONAL_PATH", parsed.file_defines.get("core/b.c", []))
             self.assertIn("-DPROJECT_WIDE", parsed.defines)
 
+    def test_tooling_lock_pins_the_hook_zig(self) -> None:
+        """Tooling Tests installs the hook's exact `ziglang`, so CI runs the compiler-backed class."""
+        config = (REPO / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+        hook_pins = set(re.findall(r"ziglang==[0-9][0-9.]*", config))
+        self.assertEqual(len(hook_pins), 1, hook_pins)
+        lock_input = (REPO / "requirements/locks/tooling-tests.in").read_text(encoding="utf-8")
+        lock = (REPO / "requirements/locks/tooling-tests.txt").read_text(encoding="utf-8")
+        pin = hook_pins.pop()
+        self.assertIn(pin, lock_input.splitlines())
+        self.assertIn(f"{pin} \\\n    --hash=sha256:", lock)
+
+    def test_unresolved_target_sources_keep_their_defines_local(self) -> None:
+        """A target whose sources are not quoted paths adds its `c_args` to no other source."""
+        with tempfile.TemporaryDirectory(prefix="vmafx-meson-source-set-") as tmp:
+            root = Path(tmp)
+            _write_repo_file(
+                root,
+                "core/meson.build",
+                "if host_machine.system() == 'windows'\n"
+                "  win_sources = subdir_source_set.all_sources()\n"
+                "  executable('a', win_sources, c_args: ['-DOPTIONAL_PATH'])\n"
+                "  executable('b', 'b.c')\n"
+                "endif\n",
+            )
+            parsed = check.parse_meson_tree(root)
+            self.assertNotIn("-DOPTIONAL_PATH", parsed.defines)
+            self.assertNotIn("-DOPTIONAL_PATH", parsed.file_defines.get("core/b.c", []))
+
+    def test_c_mode_follows_the_project_list(self) -> None:
+        """The C mode is the first `c_std` entry `zig cc` accepts; `none` and no list give c11."""
+        cases = {
+            "project('x', 'c', default_options: ['c_std=c23,c2x,c17,none'])\n": "c23",
+            "project('x', 'c', default_options: [\n  'c_std=none,gnu17',\n])\n": "gnu17",
+            "project('x', 'c', default_options: ['c_std=none'])\n": "c11",
+            "project('x', 'c')\n": "c11",
+        }
+        for meson_text, expected in cases.items():
+            with self.subTest(meson_text=meson_text):
+                with tempfile.TemporaryDirectory(prefix="vmafx-meson-c-std-") as tmp:
+                    root = Path(tmp)
+                    _write_repo_file(root, "core/meson.build", meson_text)
+                    self.assertEqual(check.parse_meson_tree(root).c_std, expected)
+        with tempfile.TemporaryDirectory(prefix="vmafx-meson-c-std-") as tmp:
+            self.assertEqual(check.parse_meson_tree(Path(tmp)).c_std, "c11")
+
     def test_non_core_paths_skip_the_tree_and_sources(self) -> None:
         """A delta without `core/**/*.c` reads no tree and no source before reporting zero."""
 
@@ -624,7 +672,7 @@ class CheckWindowsCSyntaxContract(unittest.TestCase):
                 f"{ext_hdr}:1:9: warning: macro expansion type mismatch [-Wint-conversion]\n"
             )
             findings, fatal_line, fatal_key, saw_error = check._parse_diagnostics(
-                stderr_text, source, tree_root
+                stderr_text, source, "core/test/macro_caller.c", tree_root
             )
             self.assertIsNone(fatal_line)
             self.assertIsNone(fatal_key)
@@ -900,6 +948,63 @@ class CheckWindowsCSyntaxNewLive(_GitRepoTestCase):
         self.assertEqual(status, 1, err)
         self.assertIn("not checked: core/test/fatal_changed.c:", out)
         self.assertIn("brand_new_missing.h", out)
+
+    def test_c23_code_in_a_gated_file_passes(self) -> None:
+        """A `_WIN32` source using C23 `nullptr` passes when the project selects C23."""
+        c23_meson = "project('fixture-vmaf', ['c'], default_options: ['c_std=c23,c2x,c17,none'])\n"
+        meson_path = self.root / "core/meson.build"
+        _write_repo_file(
+            self.root,
+            "core/meson.build",
+            meson_path.read_text(encoding="utf-8").replace(
+                "project('fixture-vmaf', ['c'])\n", c23_meson
+            ),
+        )
+        _write_repo_file(
+            self.root,
+            "core/test/c23_null.c",
+            "#ifdef _WIN32\nvoid *win_null(void) { return nullptr; }\n#endif\n",
+        )
+        status, out, err = self.invoke_main(["--base-branch", "master", "core/test/c23_null.c"])
+        self.assertEqual(status, 0, out + err)
+        self.assertEqual(out, "")
+
+    def test_changed_sibling_source_keeps_its_old_warning(self) -> None:
+        """A changed caller including a changed token-free sibling keeps the sibling's old warning."""
+        caller = '#ifdef _WIN32\n#include "sibling_support.c"\nint win_caller(void) { return 0; }\n#endif\n'
+        support = "static int support_helper(void)\n{\n    int unused_sibling_var = 3;\n    return 0;\n}\n"
+        _run_git(self.root, "switch", "-q", "master")
+        _write_repo_file(self.root, "core/test/sibling_caller.c", caller)
+        _write_repo_file(self.root, "core/test/sibling_support.c", support)
+        _run_git(self.root, "add", "core/test")
+        _run_git(self.root, "commit", "-q", "-m", "base sibling")
+        _run_git(self.root, "switch", "-q", "-C", "change")
+        _write_repo_file(self.root, "core/test/sibling_caller.c", "/* caller */\n" + caller)
+        _write_repo_file(self.root, "core/test/sibling_support.c", "/* support */\n" + support)
+        status, out, err = self.invoke_main(
+            [
+                "--base-branch",
+                "master",
+                "core/test/sibling_caller.c",
+                "core/test/sibling_support.c",
+            ]
+        )
+        self.assertEqual(status, 0, out + err)
+        self.assertEqual(out, "")
+
+    def test_clean_head_does_not_read_the_base_copy(self) -> None:
+        """A clean head compile returns before the merge-base bytes are read."""
+        _write_repo_file(self.root, "core/test/existing_warn.c", "#ifdef _WIN32\nint ok;\n#endif\n")
+
+        def _no_base(*_args: object, **_kwargs: object) -> bytes:
+            raise ToolError("base read")
+
+        with mock.patch.object(Comparison, "old_bytes", _no_base):
+            status, out, err = self.invoke_main(
+                ["--base-branch", "master", "core/test/existing_warn.c"]
+            )
+        self.assertEqual(status, 0, out + err)
+        self.assertEqual(out, "")
 
     def test_fixture_ignores_outer_hook_refs(self) -> None:
         """Outer `PRE_COMMIT_*_REF` variables do not leak into isolated test runs."""

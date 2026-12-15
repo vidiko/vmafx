@@ -11,8 +11,9 @@ passing Linux checks and review.
 
 For each changed Windows-gated `core/**/*.c` file, this check compiles the head
 copy and (when head emits diagnostics) the merge-base copy with
-`zig cc -target x86_64-windows-gnu -std=c11 -Wall -Wextra`, using include paths
-and defines read from `core/**/meson.build` plus a minimal stand-in `config.h`
+`zig cc -target x86_64-windows-gnu -Wall -Wextra` in the C mode `core/meson.build`
+selects (first accepted `c_std` entry), using include paths and defines read from
+`core/**/meson.build` plus a minimal stand-in `config.h`
 and `vcs_version.h`. Warnings and errors absent from the merge-base copy fail
 the check.
 
@@ -96,6 +97,12 @@ STANDIN_CONFIG_H = """\
 STANDIN_VCS_VERSION_H = '#define VMAF_VERSION "0.0.0"\n'
 FALLBACK_CORE_INCLUDES = ("core/include", "core/src", "core/test")
 NON_WINDOWS_DEFINES = frozenset({"-D_GNU_SOURCE", "-D_DARWIN_C_SOURCE"})
+# C modes the pinned `zig cc` (Clang frontend) accepts; `none` and MSVC-only values are not
+# here, so `project_c_std` skips them the way Meson skips a standard the compiler refuses.
+ZIG_C_STDS = frozenset(
+    {"c23", "c2x", "c17", "c18", "c11", "c99", "gnu23", "gnu2x", "gnu17", "gnu18", "gnu11"}
+)
+DEFAULT_C_STD = "c11"
 REGULAR_GIT_MODES = frozenset({"100644", "100755"})
 
 C_CONTINUATION_RE = re.compile(r"\\\r?\n")
@@ -130,6 +137,7 @@ MESON_STR_MACRO_RE = re.compile(r"-D([A-Z][A-Z0-9_]*)=\"")
 MESON_BOOL_TOKEN_RE = re.compile(r"'(?:\\.|[^'\\\n])*'|[()]|\b(?:or|and)\b")
 MESON_OR_WORD_RE = re.compile(r"\bor\b")
 MESON_NEGATED_RE = re.compile(r"^not\s*\((?P<inner>.*)\)$", re.DOTALL)
+MESON_C_STD_RE = re.compile(r"""['"]c_std=([A-Za-z0-9_,]+)['"]""")
 MESON_TARGET_CALL_RE = re.compile(
     r"\b(?:executable|library|static_library|shared_library|both_libraries|shared_module)\s*\(",
 )
@@ -202,6 +210,7 @@ class MesonTree:
     includes_by_dir: dict[str, list[Path]] = field(default_factory=dict)
     defines: list[str] = field(default_factory=list)
     file_defines: dict[str, list[str]] = field(default_factory=dict)
+    c_std: str = DEFAULT_C_STD
 
 
 @dataclass
@@ -625,12 +634,14 @@ def _record_includes_and_defines(
     in_win_only: bool,
     in_off_win: bool,
     in_skip_inc: bool,
-    target_sources: list[str],
+    target_sources: list[str] | None,
 ) -> None:
     """Extract active `include_directories(...)` and `-D` flags from `stmt`.
 
-    The `-D` flags of a target call (its `c_args`) go to that target's sources only;
-    other statements, such as project arguments, add flags for every source.
+    The `-D` flags of a target call (its `c_args`) go to that target's sources only, and
+    to none when its sources are not quoted paths (a source set, a generated list);
+    other statements (`target_sources` None), such as project arguments, add flags for
+    every source.
     """
     if in_off_win:
         return
@@ -650,9 +661,9 @@ def _record_includes_and_defines(
             meson_tree.defines.append(stub_flag)
 
 
-def _define_buckets(meson_tree: MesonTree, target_sources: list[str]) -> list[list[str]]:
+def _define_buckets(meson_tree: MesonTree, target_sources: list[str] | None) -> list[list[str]]:
     """Return the define lists a flag joins: each target source's own, or the shared one."""
-    if not target_sources:
+    if target_sources is None:
         return [meson_tree.defines]
     return [meson_tree.file_defines.setdefault(path, []) for path in target_sources]
 
@@ -741,7 +752,7 @@ def _process_meson_statement(
         in_win_only=in_win_only,
         in_off_win=in_off_win,
         in_skip_inc=in_skip_inc,
-        target_sources=c_paths if MESON_TARGET_CALL_RE.search(stmt) else [],
+        target_sources=c_paths if MESON_TARGET_CALL_RE.search(stmt) else None,
     )
 
 
@@ -759,9 +770,28 @@ def _seed_meson_queue(tree_root: Path, meson_tree: MesonTree) -> collections.deq
     return queue
 
 
+def project_c_std(tree_root: Path) -> str:
+    """Return the first `c_std` value in `core/meson.build` that `zig cc` accepts.
+
+    Meson takes the first standard of `c_std=c23,c2x,c17,none` the compiler accepts;
+    the pinned `zig cc` accepts every value in `ZIG_C_STDS`, so the first such entry is
+    the mode the Windows build compiles in. No list, or none known, keeps `DEFAULT_C_STD`.
+    """
+    meson_file = tree_root / "core" / "meson.build"
+    if not meson_file.is_file() or meson_file.stat().st_size > MAX_MESON_BYTES:
+        return DEFAULT_C_STD
+    match = MESON_C_STD_RE.search(meson_file.read_text(encoding="utf-8", errors="replace"))
+    if match is None:
+        return DEFAULT_C_STD
+    for value in match.group(1).split(","):
+        if value.strip() in ZIG_C_STDS:
+            return value.strip()
+    return DEFAULT_C_STD
+
+
 def parse_meson_tree(tree_root: Path) -> MesonTree:
     """Parse `core/**/meson.build` under `tree_root` without recursion."""
-    meson_tree = MesonTree()
+    meson_tree = MesonTree(c_std=project_c_std(tree_root))
     queue = _seed_meson_queue(tree_root, meson_tree)
     visited: set[str] = set()
     steps = 0
@@ -939,13 +969,19 @@ def _build_finding(
     included_line: int,
     source_resolved: Path,
     source_lines: list[str],
-    tree_resolved: Path,
+    roots: tuple[Path, ...],
 ) -> Finding:
-    """Convert one non-fatal diagnostic into a `Finding` tuple."""
+    """Convert one non-fatal diagnostic into a `Finding` tuple.
+
+    `roots` are the support tree and the staging root of the compiled source; a file
+    under either is named by its repository path and quoted from its own line, so a
+    staged changed sibling and its merge-base copy give the same finding.
+    """
     if diag_path == source_resolved:
         return (line_no, f"{kind}: {msg}", _line_at(source_lines, line_no))
-    if diag_path.is_relative_to(tree_resolved):
-        rel_hdr = diag_path.relative_to(tree_resolved).as_posix()
+    root = next((r for r in roots if diag_path.is_relative_to(r)), None)
+    if root is not None:
+        rel_hdr = diag_path.relative_to(root).as_posix()
         hdr_lines = (
             diag_path.read_bytes().decode("latin-1").splitlines() if diag_path.is_file() else []
         )
@@ -957,15 +993,23 @@ def _build_finding(
     )
 
 
+def _staging_root(source: Path, relative: str) -> Path:
+    """Return the directory `source` was staged under as `<root>/<relative>`."""
+    root = source.resolve()
+    for _ in PurePosixPath(relative).parts:
+        root = root.parent
+    return root
+
+
 def _parse_diagnostics(
-    stderr_text: str, source: Path, tree_root: Path
+    stderr_text: str, source: Path, relative: str, tree_root: Path
 ) -> tuple[list[Finding], str | None, str | None, bool]:
     """Parse `zig cc` stderr into `(findings, fatal_line, fatal_key, saw_error)`."""
     raw_lines = stderr_text.splitlines()
     if len(raw_lines) > MAX_DIAG_LINES:
         raise ToolError(f"compiler output exceeds {MAX_DIAG_LINES} lines")
     source_resolved = source.resolve()
-    tree_resolved = tree_root.resolve()
+    roots = (tree_root.resolve(), _staging_root(source, relative))
     source_lines = source.read_bytes().decode("latin-1").splitlines()
     findings: list[Finding] = []
     fatal_line: str | None = None
@@ -1000,7 +1044,7 @@ def _parse_diagnostics(
                 included_line,
                 source_resolved,
                 source_lines,
-                tree_resolved,
+                roots,
             )
         )
     return findings, fatal_line, fatal_key, saw_error
@@ -1021,7 +1065,8 @@ def compile_unit(
     # Zig 0.17.1's `zig cc` wrapper does not recognize `-fsyntax-only`: Clang skips
     # emitting the temporary object file and Zig fails renaming it into its cache
     # (`FileNotFound`, rc 1). Compiling with `-c -o <temp_obj>` runs the same
-    # `x86_64-windows-gnu` C11 `-Wall -Wextra` frontend check without linking.
+    # `x86_64-windows-gnu` `-Wall -Wextra` frontend check without linking, in the C mode
+    # `core/meson.build` selects (`project_c_std`).
     argv = [
         zig,
         "cc",
@@ -1034,7 +1079,7 @@ def compile_unit(
         "-fno-color-diagnostics",
         "-fno-caret-diagnostics",
         "-Wno-unused-command-line-argument",
-        "-std=c11",
+        f"-std={meson_tree.c_std}",
         "-Wall",
         "-Wextra",
         *meson_tree.defines,
@@ -1051,7 +1096,9 @@ def compile_unit(
         timeout_seconds=COMPILE_TIMEOUT_SECONDS,
         max_output_bytes=MAX_COMPILE_OUTPUT_BYTES,
     )
-    found, fatal_line, fatal_key, saw_error = _parse_diagnostics(proc.stderr, source, tree_root)
+    found, fatal_line, fatal_key, saw_error = _parse_diagnostics(
+        proc.stderr, source, relative, tree_root
+    )
     if proc.returncode != 0 and not saw_error:
         detail = proc.stderr.strip() or proc.stdout.strip() or f"exit status {proc.returncode}"
         raise ToolError(f"zig cc failed on {relative}: {detail}")
@@ -1085,20 +1132,24 @@ def _compare_unit(
     zig: str,
     relative: str,
     head_source: Path,
-    old_bytes: bytes,
     head_ctx: tuple[Path, MesonTree],
     base_loader: list[tuple[Path, MesonTree]],
     comparison: Comparison,
     temp_dir: Path,
     gen_inc: Path,
 ) -> int:
-    """Compile head (and base if needed) for `relative`; print and count new findings."""
+    """Compile head (and base if needed) for `relative`; print and count new findings.
+
+    The merge-base bytes are read only after the head compile reports a diagnostic, so
+    a clean replacement never depends on reading the old file.
+    """
     head_tree, head_meson = head_ctx
     head_res = compile_unit(
         zig, head_source, relative, head_tree, gen_inc, head_meson, temp_dir / "work"
     )
     if not head_res.findings and head_res.fatal_line is None:
         return 0
+    old_bytes = comparison.old_bytes(relative)
     base_res = _compile_base_unit(
         zig, relative, old_bytes, base_loader, comparison, temp_dir, gen_inc
     )
@@ -1184,7 +1235,6 @@ def scan_changes(zig: str, comparison: Comparison, paths: list[Path]) -> int:
                 zig,
                 relative,
                 head_source,
-                comparison.old_bytes(relative),
                 (head_tree, head_meson),
                 base_loader,
                 comparison,

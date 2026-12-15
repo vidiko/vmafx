@@ -783,10 +783,11 @@ Three hook trios compare changed sources against their merge-base copy through
 - `windows-c-syntax-new`, `windows-c-syntax-new-push` and
   `test-windows-c-syntax-new` run `scripts/ci/check_windows_c_syntax_new.py`
   with pinned `zig cc` (`ziglang==0.17.1`, `-target x86_64-windows-gnu
-  -std=c11 -Wall -Wextra`) on changed `core/**/*.c` files compiled by the
+  -Wall -Wextra` in the C mode `core/meson.build` selects, today `c23`) on changed `core/**/*.c` files compiled by the
   Windows build (`_WIN32` tokens or `host_machine.system() == 'windows'`
   blocks in `meson.build`), using Meson's include directories and a stand-in
-  `config.h`.
+  `config.h`. Tooling Tests installs the same `ziglang` pin, so CI runs the
+  compiler-backed tests too.
 
 ## Regression checks
 
