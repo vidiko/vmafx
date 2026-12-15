@@ -345,21 +345,31 @@ def _negated_inner(atom: str) -> str | None:
     return inner.strip() if depth == 0 else None
 
 
-def _unwrap_groups(expr: str) -> str:
-    """Remove parentheses that enclose all of `expr`, as in `((a and b))`."""
+def _enclosed_inner(expr: str) -> str | None:
+    """Return the inside of `expr` when one pair of parentheses encloses all of it."""
+    if not (expr.startswith("(") and expr.endswith(")")):
+        return None
+    inner = expr[1:-1]
+    depth = 0
+    for tok in MESON_BOOL_TOKEN_RE.findall(inner):
+        depth += {"(": 1, ")": -1}.get(tok, 0)
+        if depth < 0:
+            return None
+    return inner.strip() if depth == 0 else None
+
+
+def _unwrap_groups(expr: str) -> str | None:
+    """Remove parentheses that enclose all of `expr`, as in `((a and b))`.
+
+    Returns None when groups remain after `MAX_NEGATION_DEPTH` removals: an expression that
+    deep gets no reading, so it never narrows a block to off-Windows.
+    """
     for _ in range(MAX_NEGATION_DEPTH):
-        if not (expr.startswith("(") and expr.endswith(")")):
-            break
-        inner = expr[1:-1]
-        depth = 0
-        for tok in MESON_BOOL_TOKEN_RE.findall(inner):
-            depth += {"(": 1, ")": -1}.get(tok, 0)
-            if depth < 0:
-                return expr
-        if depth != 0:
+        inner = _enclosed_inner(expr)
+        if inner is None:
             return expr
-        expr = inner.strip()
-    return expr
+        expr = inner
+    return None if _enclosed_inner(expr) is not None else expr
 
 
 def _flip_host_eq(match: re.Match[str]) -> str:
@@ -387,13 +397,19 @@ def _resolve_negation(atom: str) -> str | None:
     """
     negated = False
     for _ in range(MAX_NEGATION_DEPTH):
-        inner = _negated_inner(_unwrap_groups(atom))
+        unwrapped = _unwrap_groups(atom)
+        if unwrapped is None:
+            return None
+        inner = _negated_inner(unwrapped)
         if inner is None:
             break
         atom, negated = inner, not negated
     else:
         return None
-    atom = _unwrap_groups(atom)
+    unwrapped = _unwrap_groups(atom)
+    if unwrapped is None:
+        return None
+    atom = unwrapped
     if not negated:
         return atom
     if len(_split_top_level(atom, "or")) > 1 or len(_split_top_level(atom, "and")) > 1:

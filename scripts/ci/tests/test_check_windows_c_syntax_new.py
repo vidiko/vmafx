@@ -480,6 +480,23 @@ class CheckWindowsCSyntaxContract(unittest.TestCase):
             self.assertIn("core/grouped_simple.c", parsed.off_win_files)
             self.assertFalse(check.is_windows_compiled_c("core/grouped_simple.c", token, parsed))
 
+    def test_grouping_past_the_limit_gives_no_reading(self) -> None:
+        """Groups left after the unwrap limit give no reading, never an off-Windows one."""
+        limit = check.MAX_NEGATION_DEPTH
+        compound = "(host_machine.system() == 'windows') and get_option('x')"
+        simple = "host_machine.system() == 'windows'"
+        flipped = "host_machine.system() != 'windows'"
+
+        def wrap(expr: str, pairs: int) -> str:
+            return "not (" + "(" * pairs + expr + ")" * pairs + ")"
+
+        for pairs in (limit - 1, limit, limit + 1, limit * 4):
+            with self.subTest(expr="compound", pairs=pairs):
+                self.assertIsNone(check._resolve_negation(wrap(compound, pairs)))
+            with self.subTest(expr="simple", pairs=pairs):
+                expected = flipped if pairs <= limit else None
+                self.assertEqual(check._resolve_negation(wrap(simple, pairs)), expected)
+
     def test_subdir_target_sees_parent_variables(self) -> None:
         """A child target names a parent list: `files()` keeps the parent dir, a plain list does not."""
         with tempfile.TemporaryDirectory(prefix="vmafx-meson-subdir-vars-") as tmp:
