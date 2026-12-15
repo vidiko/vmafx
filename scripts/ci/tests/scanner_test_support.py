@@ -29,10 +29,15 @@ def isolate_pre_commit_environment(test_case: unittest.TestCase) -> None:
             del os.environ[key]
 
 
+def pre_commit_hooks() -> dict[str, dict[str, Any]]:
+    """Read every hook definition of the repository's pre-commit configuration, keyed by id."""
+    config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text())
+    return {hook["id"]: hook for repo in config["repos"] for hook in repo["hooks"]}
+
+
 def scanner_hooks(scanner: str) -> tuple[dict[str, Any], dict[str, Any]]:
     """Read the actual commit and push hook definitions used by pre-commit."""
-    config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text())
-    hooks = {hook["id"]: hook for repo in config["repos"] for hook in repo["hooks"]}
+    hooks = pre_commit_hooks()
     return hooks[f"{scanner}-new"], hooks[f"{scanner}-new-push"]
 
 

@@ -34,7 +34,6 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import yaml  # type: ignore[import-untyped]
 from identify import extensions
 
 REPO = Path(__file__).resolve().parents[3]
@@ -44,6 +43,7 @@ from scripts.ci import check_windows_c_syntax_new as check  # noqa: E402
 from scripts.ci.tests.scanner_test_support import (  # noqa: E402
     assert_push_contract,
     isolate_pre_commit_environment,
+    pre_commit_hooks,
     scanner_hooks,
 )
 from scripts.lib.safe_subprocess import run as run_command  # noqa: E402
@@ -303,7 +303,7 @@ class _GitRepoTestCase(unittest.TestCase):
         to_ref: str | None = None,
         extra: tuple[str, ...] = (),
     ) -> tuple[int, str, str]:
-        """Execute the `.pre-commit-config.yaml` push entry inside `self.root`."""
+        """Execute the registered pre-push hook entry inside `self.root`."""
         _run_git(self.root, "branch", "-f", "origin/master", "master")
         _, hook = scanner_hooks("windows-c-syntax")
         copied = (
@@ -344,8 +344,7 @@ class CheckWindowsCSyntaxContract(unittest.TestCase):
         commit, _ = scanner_hooks("windows-c-syntax")
         self.assertEqual(commit["types_or"], ["c"])
         self.assertEqual(commit["additional_dependencies"], ["ziglang==0.17.1"])
-        config = yaml.safe_load((REPO / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
-        hooks = {hook["id"]: hook for repo in config["repos"] for hook in repo["hooks"]}
+        hooks = pre_commit_hooks()
         self.assertIn("test-windows-c-syntax-new", hooks)
         test_hook = hooks["test-windows-c-syntax-new"]
         self.assertIn("ziglang==0.17.1", test_hook["additional_dependencies"])
