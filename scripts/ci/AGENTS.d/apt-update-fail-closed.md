@@ -17,6 +17,7 @@ paths:
   - docker/dev/ubuntu-*.Dockerfile
   - mcp-server/vmaf-mcp/Dockerfile
   - .pre-commit-config.yaml
+  - scripts/ci/tests/test_check_windows_c_syntax_new.py
 invariant: ADR-3537 enforces fail-closed flags on every tracked apt refresh command (continuation lines joined).
 area: gates
 ---

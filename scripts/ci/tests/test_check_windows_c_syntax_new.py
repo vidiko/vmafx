@@ -13,9 +13,9 @@ Windows C syntax check against `master`:
   `config.h` stand-in; non-gated files are skipped;
 - negative: struct table rows one initializer short (`-Wmissing-field-initializers`,
   PR 3725 head e97df62d4e) or one initializer too many (`-Wexcess-initializers`,
-  PR 3725 head 966a575281) fail with exit 1 and name the offending line;
+  PR 3725 head 966a575281) name the offending line and exit 1 with `--strict`;
 - boundary: a fatal `#include` error in head only prints `not checked: <file>: ...`
-  and fails with exit 1; the same fatal `#include` error in both base and head
+  and exits 1 with `--strict`. The same fatal `#include` error in both base and head
   prints the pre-existing `not checked:` note and exits 0; a missing compiler
   exits 2 with the reason; an empty diff exits 0 with a note.
 """
@@ -353,9 +353,12 @@ class CheckWindowsCSyntaxContract(unittest.TestCase):
     """Hook registration, file classification, token stripping, and Meson parser checks."""
 
     def test_push_and_test_hook_contract(self) -> None:
-        """Verify pre-commit, pre-push, and planted-recall test hooks mirror flawfinder-new."""
+        """Check hook selection, pinned dependencies and visible advisory output."""
         assert_push_contract(self, "windows-c-syntax")
-        commit, _ = scanner_hooks("windows-c-syntax")
+        commit, push = scanner_hooks("windows-c-syntax")
+        for hook in (commit, push):
+            self.assertIs(hook.get("verbose"), True)
+            self.assertNotIn("--strict", shlex.split(hook["entry"]))
         self.assertEqual(commit["types_or"], ["c"])
         self.assertEqual(commit["additional_dependencies"], ["ziglang==0.17.1"])
         hooks = pre_commit_hooks()
@@ -863,6 +866,22 @@ class CheckWindowsCSyntaxBoundariesWithoutZig(_GitRepoTestCase):
         self.assertEqual(out, "")
         self.assertIn("zig is not on PATH", err)
 
+    def test_oversized_meson_exits_two_in_both_modes(self) -> None:
+        """A reader limit is a check fault even when diagnostics are advisory."""
+        git_bin = shutil.which("git")
+        assert git_bin is not None
+        with (
+            mock.patch.object(check, "find_zig_or_none", return_value=git_bin),
+            mock.patch.object(check, "MAX_MESON_BYTES", 1),
+        ):
+            for flags in ([], ["--strict"]):
+                argv = [*flags, "--base-branch", "master", "core/src/plain.c"]
+                status, out, err = self.invoke_main(argv)
+                self.assertEqual(status, 2, err)
+                self.assertEqual(out, "")
+                self.assertIn("meson.build exceeds", err)
+                self.assertNotIn("advisory", err)
+
     def test_empty_diff_exits_zero_with_note(self) -> None:
         """An empty file list or empty outgoing diff exits 0 and prints a note."""
         git_bin = shutil.which("git")
@@ -935,6 +954,58 @@ class CheckWindowsCSyntaxNewLive(_GitRepoTestCase):
             }
         )
 
+    def assert_advisory(self, err: str) -> None:
+        """Check that one finding produces one visible, non-blocking summary."""
+        self.assertEqual(len(err.splitlines()), 1, err)
+        self.assertTrue(err.startswith("1 new Windows C diagnostic(s)"), err)
+        self.assertIn("advisory", err)
+        self.assertIn("does not block", err)
+        self.assertIn("issue 3854", err)
+
+    def test_source_set_string_define_is_advisory_by_default(self) -> None:
+        """The reader misses a source-set target's string define until issue 3854."""
+        meson = """project('fixture', ['c'])
+if host_machine.system() == 'windows'
+  ss = ssmod.source_set()
+  ss.add(files('x.c'))
+  executable('a', ss.all_sources(), c_args: ['-DOPTIONAL_PATH="v"'])
+endif
+"""
+        _run_git(self.root, "switch", "-q", "master")
+        _write_repo_file(self.root, "core/meson.build", meson)
+        _write_repo_file(self.root, "core/x.c", "int f(void) { return 0; }\n")
+        _run_git(self.root, "add", "core/meson.build", "core/x.c")
+        _run_git(self.root, "commit", "-q", "-m", "source set")
+        _run_git(self.root, "switch", "-q", "-C", "change")
+        _write_repo_file(self.root, "core/x.c", "const char *p(void) { return OPTIONAL_PATH; }\n")
+        argv = ["--base-branch", "master", "core/x.c"]
+        status, out, err = self.invoke_main(argv)
+        self.assertEqual(status, 0, err)
+        self.assertIn("use of undeclared identifier 'OPTIONAL_PATH'", out)
+        self.assert_advisory(err)
+        strict_status, strict_out, strict_err = self.invoke_main(["--strict", *argv])
+        self.assertEqual(strict_status, 1, strict_err)
+        self.assertEqual(strict_out, out)
+        self.assertNotIn("advisory", strict_err)
+
+    def test_unused_variable_is_advisory_by_default(self) -> None:
+        """A genuine Windows warning stays visible without blocking the change."""
+        source = "#ifdef _WIN32\nint f(void) { int unused = 1; return 0; }\n#endif\n"
+        _write_repo_file(self.root, "core/test/existing_warn.c", source)
+        status, out, err = self.invoke_main(
+            ["--base-branch", "master", "core/test/existing_warn.c"]
+        )
+        self.assertEqual(status, 0, err)
+        self.assertIn("-Wunused-variable", out)
+        self.assert_advisory(err)
+
+    def test_clean_change_has_no_summary(self) -> None:
+        """A clean Windows translation unit produces no output in either mode."""
+        _write_repo_file(self.root, "core/test/existing_warn.c", "#ifdef _WIN32\nint x;\n#endif\n")
+        for flags in ([], ["--strict"]):
+            argv = [*flags, "--base-branch", "master", "core/test/existing_warn.c"]
+            self.assertEqual(self.invoke_main(argv), (0, "", ""))
+
     def test_unchanged_diagnostics_in_gated_file_pass(self) -> None:
         """A pre-existing warning in a `_WIN32` file still passes when lines shift."""
         shifted = "/* header comment */\n\n" + BASE_WARN_C
@@ -989,10 +1060,10 @@ class CheckWindowsCSyntaxNewLive(_GitRepoTestCase):
         self.assertEqual(result, (0, "", ""))
 
     def test_struct_row_one_initializer_short_fails_and_names_line(self) -> None:
-        """A struct table row missing one initializer (PR 3725 e97df62d4e) fails at its line."""
+        """Strict mode reports the missing initializer (PR 3725 e97df62d4e) at its line."""
         _write_repo_file(self.root, "core/test/test_win_only.c", SHORT_INIT_WIN_ONLY_C)
         status, out, err = self.invoke_main(
-            ["--base-branch", "master", "core/test/test_win_only.c"]
+            ["--strict", "--base-branch", "master", "core/test/test_win_only.c"]
         )
         self.assertEqual(status, 1, err)
         self.assertIn("core/test/test_win_only.c:6:", out)
@@ -1000,10 +1071,10 @@ class CheckWindowsCSyntaxNewLive(_GitRepoTestCase):
         self.assertIn('{"C:\\\\", 0, 1},', out)
 
     def test_struct_row_one_initializer_too_many_fails_and_names_line(self) -> None:
-        """A struct table row with an excess initializer (PR 3725 966a575281) fails at its line."""
+        """Strict mode reports the excess initializer (PR 3725 966a575281) at its line."""
         _write_repo_file(self.root, "core/test/test_win_only.c", EXCESS_INIT_WIN_ONLY_C)
         status, out, err = self.invoke_main(
-            ["--base-branch", "master", "core/test/test_win_only.c"]
+            ["--strict", "--base-branch", "master", "core/test/test_win_only.c"]
         )
         self.assertEqual(status, 1, err)
         self.assertIn("core/test/test_win_only.c:7:", out)
@@ -1015,7 +1086,7 @@ class CheckWindowsCSyntaxNewLive(_GitRepoTestCase):
         updated = BASE_WARN_C + "\nstatic int extra_unused(void) { int added_var = 2; return 0; }\n"
         _write_repo_file(self.root, "core/test/existing_warn.c", updated)
         status, out, err = self.invoke_main(
-            ["--base-branch", "master", "core/test/existing_warn.c"]
+            ["--strict", "--base-branch", "master", "core/test/existing_warn.c"]
         )
         self.assertEqual(status, 1, err)
         self.assertIn("added_var", out)
@@ -1032,7 +1103,9 @@ class CheckWindowsCSyntaxNewLive(_GitRepoTestCase):
         _run_git(self.root, "commit", "-q", "-m", "docs")
         _run_git(self.root, "switch", "-q", "master")
         self.assertFalse((self.root / "core/test/test_win_only.c").exists())
-        status, out, err = self.run_push_hook(from_ref="previous-tip", to_ref="change")
+        status, out, err = self.run_push_hook(
+            from_ref="previous-tip", to_ref="change", extra=("--strict",)
+        )
         self.assertEqual(status, 1, err)
         self.assertIn("core/test/test_win_only.c:6:", out)
         self.assertIn("-Wmissing-field-initializers", out)
@@ -1063,15 +1136,18 @@ class CheckWindowsCSyntaxNewLive(_GitRepoTestCase):
         self.assertEqual(out, "")
 
     def test_fatal_include_error_in_head_only_is_a_finding(self) -> None:
-        """A fatal `#include` error in head when base compiled prints `not checked:` and exits 1."""
+        """A new fatal include counts as one advisory finding or exits 1 in strict mode."""
         broken = '#ifdef _WIN32\n#include "missing_head_only.h"\n#endif\n'
         _write_repo_file(self.root, "core/test/existing_warn.c", broken)
-        status, out, err = self.invoke_main(
-            ["--base-branch", "master", "core/test/existing_warn.c"]
-        )
-        self.assertEqual(status, 1, err)
+        argv = ["--base-branch", "master", "core/test/existing_warn.c"]
+        status, out, err = self.invoke_main(argv)
+        self.assertEqual(status, 0, err)
+        self.assert_advisory(err)
         self.assertIn("not checked: core/test/existing_warn.c:", out)
         self.assertIn("missing_head_only.h", out)
+        strict_status, strict_out, strict_err = self.invoke_main(["--strict", *argv])
+        self.assertEqual(strict_status, 1, strict_err)
+        self.assertEqual(strict_out, out)
 
     def test_fatal_include_error_in_both_prints_note_and_exits_zero(self) -> None:
         """A pre-existing fatal `#include` error in both base and head prints a note and exits 0."""
@@ -1088,7 +1164,7 @@ class CheckWindowsCSyntaxNewLive(_GitRepoTestCase):
         self.assertIn("preexisting_sdk.h", out)
 
     def test_different_fatal_include_error_in_head_fails(self) -> None:
-        """Replacing a pre-existing fatal `#include` with a different fatal `#include` exits 1."""
+        """Strict mode exits 1 when the fatal include changes."""
         fatal_base = '#ifdef _WIN32\n#include "preexisting_sdk.h"\n#endif\n'
         _run_git(self.root, "switch", "-q", "master")
         _write_repo_file(self.root, "core/test/fatal_changed.c", fatal_base)
@@ -1101,7 +1177,7 @@ class CheckWindowsCSyntaxNewLive(_GitRepoTestCase):
             '#ifdef _WIN32\n#include "brand_new_missing.h"\n#endif\n',
         )
         status, out, err = self.invoke_main(
-            ["--base-branch", "master", "core/test/fatal_changed.c"]
+            ["--strict", "--base-branch", "master", "core/test/fatal_changed.c"]
         )
         self.assertEqual(status, 1, err)
         self.assertIn("not checked: core/test/fatal_changed.c:", out)

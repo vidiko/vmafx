@@ -4,6 +4,7 @@ paths:
   - .pre-commit-config.yaml
   - .github/workflows/lint-and-format.yml
   - .github/workflows/nightly.yml
+  - scripts/ci/tests/test_check_windows_c_syntax_new.py
 invariant: ADR-3533 ban: tracked YAML/shell, `Dockerfile*`/`Containerfile*`, `*.Dockerfile`/`*.Containerfile`; comments/data count.
 area: gates
 ---

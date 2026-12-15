@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright 2026 Lusoris
 # SPDX-License-Identifier: EUPL-1.2
-"""Refuse new Windows C compiler diagnostics in changed core/*.c sources.
+"""Report new Windows C compiler diagnostics in changed core/*.c sources.
 
 Linux jobs do not compile Windows-gated translation units under `core/` (`_WIN32`
 sources or targets inside `if host_machine.system() == 'windows'` blocks in
@@ -14,22 +14,23 @@ copy and (when head emits diagnostics) the merge-base copy with
 `zig cc -target x86_64-windows-gnu -Wall -Wextra` in the C mode `core/meson.build`
 selects (first accepted `c_std` entry), using include paths and defines read from
 `core/**/meson.build` plus a minimal stand-in `config.h`
-and `vcs_version.h`. Warnings and errors absent from the merge-base copy fail
-the check.
+and `vcs_version.h`. The check reports warnings and errors absent from the
+merge-base copy. The reader can miss target-specific defines and report false
+positives. Findings are advisory until issue 3854 replaces the reader with
+Meson introspection and makes the check blocking. Windows CI remains blocking.
 
 A file every platform builds and that holds no `_WIN32` token is out of scope:
 the Linux jobs compile the same code.
 
-Known limits of this `meson.build` reader (each one only skips this local pre-push
-check; the Windows CI build still compiles the file):
+The `meson.build` reader can also skip files that Windows CI compiles.
 
 - The `else` arm of `if host_machine.system() != 'windows'` reads as ungated, so a
   token-free source of a Windows-only target in that arm is skipped.
 - A `subdir()` child sees a copy of the parent variables, but its own assignments do
   not flow back: a parent target that names a list the child fills finds no sources.
 
-Exit 0 when no file gains a diagnostic, 1 on a new diagnostic or new fatal
-compile error, 2 when the compiler or git is missing or fails.
+The default exit status is 0 even for new diagnostics or new fatal compile
+errors. `--strict` exits 1 on those findings. Check faults exit 2 in both modes.
 """
 
 from __future__ import annotations
@@ -1261,20 +1262,33 @@ def scan_changes(zig: str, comparison: Comparison, paths: list[Path]) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Return 0 for clean Windows C syntax, 1 for new findings, or 2 for tool errors."""
+    """Report findings, exiting 1 for strict findings or 2 for check faults."""
     parser = argparse.ArgumentParser(description=(__doc__ or "").partition("\n")[0])
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="exit 1 on new diagnostics (advisory by default until issue 3854)",
+    )
+    args = argparse.Namespace()
     try:
-        zig, comparison, paths = comparison_arguments(parser, argv, find_zig_or_none() or "zig")
-        failed = scan_changes(zig, comparison, paths)
+        zig, comparison, paths = comparison_arguments(
+            parser, argv, find_zig_or_none() or "zig", namespace=args
+        )
+        count = scan_changes(zig, comparison, paths)
     except (ToolError, OSError, ValueError, RuntimeError) as error:
         print(f"check_windows_c_syntax_new: {error}", file=sys.stderr)
         return 2
-    if failed:
-        print(
-            f"\n{failed} new Windows C diagnostic(s); the Windows -Werror build fails on each.",
-            file=sys.stderr,
-        )
+    if not count:
+        return 0
+    summary = f"{count} new Windows C diagnostic(s)"
+    if args.strict:
+        print(summary, file=sys.stderr)
         return 1
+    print(
+        f"{summary} (advisory until issue 3854). This check does not block commits or pushes. "
+        "Windows CI remains blocking. --strict exits 1.",
+        file=sys.stderr,
+    )
     return 0
 
 
