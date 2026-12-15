@@ -19,6 +19,14 @@ the check.
 A file every platform builds and that holds no `_WIN32` token is out of scope:
 the Linux jobs compile the same code.
 
+Known limits of this `meson.build` reader (each one only skips this local pre-push
+check; the Windows CI build still compiles the file):
+
+- The `else` arm of `if host_machine.system() != 'windows'` reads as ungated, so a
+  token-free source of a Windows-only target in that arm is skipped.
+- A `subdir()` child sees a copy of the parent variables, but its own assignments do
+  not flow back: a parent target that names a list the child fills finds no sources.
+
 Exit 0 when no file gains a diagnostic, 1 on a new diagnostic or new fatal
 compile error, 2 when the compiler or git is missing or fails.
 """
@@ -193,6 +201,7 @@ class MesonTree:
     any_win_files: set[str] = field(default_factory=set)
     includes_by_dir: dict[str, list[Path]] = field(default_factory=dict)
     defines: list[str] = field(default_factory=list)
+    file_defines: dict[str, list[str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -288,10 +297,15 @@ def _logical_meson_lines(text: str) -> list[str]:
 
 
 def _classify_host_in(cond: str) -> tuple[bool, bool]:
-    """Evaluate `host_machine.system() [not] in [...]` predicates in `cond`."""
+    """Evaluate `cond` when all of it is one `host_machine.system() [not] in [...]` test.
+
+    A host test nested in a larger expression, as in `get_option('x') == (host test)`,
+    gives no reading: the outer expression decides where the block runs.
+    """
     win_only = False
     off_win = False
-    for op, raw_items in MESON_HOST_IN_RE.findall(cond):
+    whole = MESON_HOST_IN_RE.fullmatch(cond.strip())
+    for op, raw_items in [whole.groups()] if whole is not None else []:
         systems = set(MESON_QUOTED_RE.findall(raw_items))
         in_set = "windows" in systems
         if (op == "in" and not in_set) or ("not" in op and in_set):
@@ -320,10 +334,11 @@ def _split_top_level(expr: str, word: str) -> list[str]:
 
 
 def _classify_host_eq(cond: str) -> tuple[bool, bool]:
-    """Evaluate `host_machine.system() ==|!= '...'` predicates in `cond`."""
+    """Evaluate `cond` when all of it is one `host_machine.system() ==|!= '...'` test."""
     win_only = False
     off_win = False
-    for op, system in MESON_HOST_EQ_RE.findall(cond):
+    whole = MESON_HOST_EQ_RE.fullmatch(cond.strip())
+    for op, system in [whole.groups()] if whole is not None else []:
         if op == "==" and system == "windows":
             win_only = True
         elif op == "==" or system == "windows":
@@ -610,8 +625,13 @@ def _record_includes_and_defines(
     in_win_only: bool,
     in_off_win: bool,
     in_skip_inc: bool,
+    target_sources: list[str],
 ) -> None:
-    """Extract active `include_directories(...)` and `-D` flags from `stmt`."""
+    """Extract active `include_directories(...)` and `-D` flags from `stmt`.
+
+    The `-D` flags of a target call (its `c_args`) go to that target's sources only;
+    other statements, such as project arguments, add flags for every source.
+    """
     if in_off_win:
         return
     if not in_skip_inc:
@@ -619,12 +639,22 @@ def _record_includes_and_defines(
         _extract_include_paths(stmt, state, tree_root, bucket)
     if in_win_only or state.meson_dir == "core":
         for flag in MESON_WIN_DEFINE_RE.findall(stmt):
-            if flag not in NON_WINDOWS_DEFINES and flag not in meson_tree.defines:
-                meson_tree.defines.append(flag)
+            if flag in NON_WINDOWS_DEFINES:
+                continue
+            for define_list in _define_buckets(meson_tree, target_sources):
+                if flag not in define_list:
+                    define_list.append(flag)
     for macro in MESON_STR_MACRO_RE.findall(stmt):
         stub_flag = f'-D{macro}=""'
         if stub_flag not in meson_tree.defines:
             meson_tree.defines.append(stub_flag)
+
+
+def _define_buckets(meson_tree: MesonTree, target_sources: list[str]) -> list[list[str]]:
+    """Return the define lists a flag joins: each target source's own, or the shared one."""
+    if not target_sources:
+        return [meson_tree.defines]
+    return [meson_tree.file_defines.setdefault(path, []) for path in target_sources]
 
 
 def _update_loop_stack(stmt: str, state: _FileParseState) -> bool:
@@ -695,7 +725,8 @@ def _process_meson_statement(
     _record_list_assignment(stmt, state, in_win_only, in_off_win)
     if _enqueue_subdir(stmt, state, in_win_only, in_off_win, meson_tree, queue):
         return
-    for c_path in _collect_c_sources(stmt, state):
+    c_paths = _collect_c_sources(stmt, state)
+    for c_path in c_paths:
         if in_off_win:
             meson_tree.off_win_files.add(c_path)
         else:
@@ -710,6 +741,7 @@ def _process_meson_statement(
         in_win_only=in_win_only,
         in_off_win=in_off_win,
         in_skip_inc=in_skip_inc,
+        target_sources=c_paths if MESON_TARGET_CALL_RE.search(stmt) else [],
     )
 
 
@@ -772,12 +804,14 @@ def is_windows_compiled_c(relative: str, content: bytes, meson_tree: MesonTree) 
     """
     if not (relative.startswith("core/") and relative.endswith(".c")):
         return False
+    if relative in meson_tree.win_only_files:
+        return True
     pure_off_dirs = meson_tree.off_win_dirs - meson_tree.win_only_dirs
     if _under_any_dir(relative, pure_off_dirs):
         return False
     if relative in (meson_tree.off_win_files - meson_tree.any_win_files):
         return False
-    if relative in meson_tree.win_only_files or _under_any_dir(relative, meson_tree.win_only_dirs):
+    if _under_any_dir(relative, meson_tree.win_only_dirs):
         return True
     return has_win32_token(content)
 
@@ -1004,6 +1038,7 @@ def compile_unit(
         "-Wall",
         "-Wextra",
         *meson_tree.defines,
+        *meson_tree.file_defines.get(relative, []),
         *include_flags,
         str(source),
     ]
@@ -1103,12 +1138,30 @@ def _select_windows_c_units(
     return selected
 
 
+def _core_c_paths(comparison: Comparison, paths: list[Path]) -> list[Path]:
+    """Keep the changed paths that name a `core/**/*.c` file, before any file is read."""
+    root = comparison.root.resolve()
+    kept: list[Path] = []
+    for path in paths:
+        if path.suffix != ".c":
+            continue
+        if ".." in path.parts:
+            raise ToolError(f"source path escapes repository: {path}")
+        if path.absolute().relative_to(root).as_posix().startswith("core/"):
+            kept.append(path)
+    return kept
+
+
 def scan_changes(zig: str, comparison: Comparison, paths: list[Path]) -> int:
     """Scan selected Windows-gated `core/**/*.c` files and return the new-finding count."""
     if len(paths) > MAX_CHANGED_FILES:
         raise ToolError(f"path list exceeds {MAX_CHANGED_FILES} entries")
     if not paths:
         print("no changed files in diff; 0 Windows-gated C files checked")
+        return 0
+    paths = _core_c_paths(comparison, paths)
+    if not paths:
+        print("no core/*.c files in diff; 0 Windows-gated C files checked")
         return 0
     failed = 0
     with tempfile.TemporaryDirectory(prefix="windows-c-syntax-") as temp:

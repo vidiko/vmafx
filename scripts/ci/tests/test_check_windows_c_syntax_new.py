@@ -497,6 +497,92 @@ class CheckWindowsCSyntaxContract(unittest.TestCase):
                 expected = flipped if pairs <= limit else None
                 self.assertEqual(check._resolve_negation(wrap(simple, pairs)), expected)
 
+    def test_nested_host_comparison_is_not_a_host_test(self) -> None:
+        """`get_option('x') == (host test)` gives no reading; a bare Linux test still excludes."""
+        with tempfile.TemporaryDirectory(prefix="vmafx-meson-nested-host-") as tmp:
+            root = Path(tmp)
+            _write_repo_file(
+                root,
+                "core/meson.build",
+                "if get_option('feature_switch') == (host_machine.system() == 'linux')\n"
+                "  executable('nested', 'nested.c')\n"
+                "endif\n"
+                "if get_option('x') in (host_machine.system() in ['linux', 'darwin'])\n"
+                "  executable('nested_in', 'nested_in.c')\n"
+                "endif\n"
+                "if host_machine.system() == 'linux'\n"
+                "  executable('linux_only', 'linux_only.c')\n"
+                "endif\n",
+            )
+            parsed = check.parse_meson_tree(root)
+            token = b"#ifdef _WIN32\nint f(void);\n#endif\n"
+            for relative in ("core/nested.c", "core/nested_in.c"):
+                with self.subTest(relative=relative):
+                    self.assertNotIn(relative, parsed.off_win_files)
+                    self.assertTrue(check.is_windows_compiled_c(relative, token, parsed))
+            self.assertIn("core/linux_only.c", parsed.off_win_files)
+            self.assertFalse(check.is_windows_compiled_c("core/linux_only.c", token, parsed))
+
+    def test_windows_target_beats_a_linux_only_directory(self) -> None:
+        """A Windows target naming a file of a Linux-only subdir keeps that file in scope."""
+        with tempfile.TemporaryDirectory(prefix="vmafx-meson-dir-veto-") as tmp:
+            root = Path(tmp)
+            _write_repo_file(
+                root,
+                "core/meson.build",
+                "if host_machine.system() == 'linux'\n"
+                "  subdir('shared')\n"
+                "endif\n"
+                "if host_machine.system() == 'windows'\n"
+                "  executable('win', 'shared/x.c')\n"
+                "endif\n",
+            )
+            _write_repo_file(root, "core/shared/meson.build", "executable('lin', 'y.c')\n")
+            parsed = check.parse_meson_tree(root)
+            plain = b"int f(void);\n"
+            self.assertTrue(check.is_windows_compiled_c("core/shared/x.c", plain, parsed))
+            self.assertFalse(check.is_windows_compiled_c("core/shared/y.c", plain, parsed))
+
+    def test_target_defines_stay_with_their_target(self) -> None:
+        """A target's `c_args` define reaches its own sources only; project arguments reach all."""
+        with tempfile.TemporaryDirectory(prefix="vmafx-meson-target-defines-") as tmp:
+            root = Path(tmp)
+            _write_repo_file(
+                root,
+                "core/meson.build",
+                "add_project_arguments('-DPROJECT_WIDE', language: 'c')\n"
+                "if host_machine.system() == 'windows'\n"
+                "  executable('a', 'a.c', c_args: ['-DOPTIONAL_PATH'])\n"
+                "  executable('b', 'b.c')\n"
+                "endif\n",
+            )
+            parsed = check.parse_meson_tree(root)
+            self.assertNotIn("-DOPTIONAL_PATH", parsed.defines)
+            self.assertIn("-DOPTIONAL_PATH", parsed.file_defines.get("core/a.c", []))
+            self.assertNotIn("-DOPTIONAL_PATH", parsed.file_defines.get("core/b.c", []))
+            self.assertIn("-DPROJECT_WIDE", parsed.defines)
+
+    def test_non_core_paths_skip_the_tree_and_sources(self) -> None:
+        """A delta without `core/**/*.c` reads no tree and no source before reporting zero."""
+
+        class _NoRead:
+            root = Path.cwd()
+            ref = "HEAD"
+
+            def copy(self, path: Path, directory: Path) -> None:
+                raise AssertionError(f"read {path}")
+
+        def _no_tree(*_args: object, **_kwargs: object) -> Path:
+            raise AssertionError("tree materialized")
+
+        paths = [Path("docs/notes.md"), Path("tools/generated.c")]
+        with mock.patch.object(check, "_materialize_core_tree", _no_tree):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                result = check.scan_changes("zig", _NoRead(), paths)  # type: ignore[arg-type]
+        self.assertEqual(result, 0)
+        self.assertIn("0 Windows-gated C files checked", out.getvalue())
+
     def test_subdir_target_sees_parent_variables(self) -> None:
         """A child target names a parent list: `files()` keeps the parent dir, a plain list does not."""
         with tempfile.TemporaryDirectory(prefix="vmafx-meson-subdir-vars-") as tmp:
