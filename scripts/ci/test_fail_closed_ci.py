@@ -2515,6 +2515,25 @@ def child_default_sigint() -> Generator[None, None, None]:
         signal.signal(signal.SIGINT, signal.SIG_IGN)
 
 
+# The isolated installer must never forward cleanup to a caller-provided command.
+FIXTURE_CLEANUP = """import sys
+from pathlib import Path
+
+root = Path(__file__).parent
+allowed = {
+    ("-f", str(root / "installer")),
+    ("-f", "--", str(root / "sources" / "microsoft-prod.list")),
+    ("-f", "--", str(root / "sources" / "azure-cli.sources")),
+}
+if tuple(sys.argv[1:]) not in allowed:
+    sys.exit("unexpected fixture cleanup")
+target = Path(sys.argv[-1])
+if target.resolve() != root.resolve() / target.relative_to(root):
+    sys.exit("unexpected fixture cleanup")
+target.unlink(missing_ok=True)
+"""
+
+
 class InstallStepContract(unittest.TestCase):
     """Keep LLVM installs off a single network source and MSYS2 inherit steps out of paccache."""
 
@@ -2577,6 +2596,7 @@ class InstallStepContract(unittest.TestCase):
 
     def write_installer_stubs(self, stubs: Path, bash: str, checksum: str) -> Path:
         """Write the installer tool stubs and return the path to their call log."""
+        (stubs / "cleanup.py").write_text(FIXTURE_CLEANUP, encoding="utf-8")
         calls = stubs / "calls"
         check_sources = (
             'for file in "$APT_SOURCES_DIR"/{microsoft-prod.list,azure-cli.sources}; do\n'
@@ -2600,7 +2620,7 @@ class InstallStepContract(unittest.TestCase):
             "bash": "apt-get --error-on=any -o Acquire::Retries=30 update -q\n",
             "sudo": 'exec "$@"\n',
             "tee": 'while IFS= read -r line; do printf "%s\\n" "$line"; done\n',
-            "rm": f'exec {shlex.quote(shutil.which("rm") or "/bin/rm")} "$@"\n',
+            "rm": f'exec {shlex.quote(sys.executable)} -I -S "$STUBS/cleanup.py" "$@"\n',
             "sha256sum": f'exec {shlex.quote(checksum)} "$@"\n',
         }
         for tool, body in bodies.items():
@@ -2732,6 +2752,18 @@ class InstallStepContract(unittest.TestCase):
         with mock.patch.object(Path, "write_text", windows_write):
             status, output, _ = self.run_installer("printf %s ok\n")
         self.assertEqual((status, output), (0, "ok"))
+
+    def test_installer_cleanup_is_confined(self) -> None:
+        """Reject unexpected targets, options and extra operands."""
+        for args in (
+            '-f "$STUBS/sources/oneAPI.list"',
+            '-rf "$STUBS/installer"',
+            '-f "$STUBS/installer" "$STUBS/calls"',
+        ):
+            with self.subTest(args=args):
+                status, output, _ = self.run_installer(f"rm {args}\n")
+                self.assertNotEqual(status, 0)
+                self.assertIn("unexpected fixture cleanup", output)
 
     def test_runner_sources_removed_before_refresh_in_both_modes(self) -> None:
         """Check both source modes remove Microsoft and Azure APT sources before refreshing."""
