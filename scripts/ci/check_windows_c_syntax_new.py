@@ -101,6 +101,10 @@ MESON_TOKEN_RE = re.compile(
 )
 MESON_STR_ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*'([^']*)'$")
 MESON_LIST_VAR_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*(\+?=)\s*(.+)$")
+MESON_FILES_CALL_RE = re.compile(r"\bfiles\s*\(")
+# A `files()` item is stored already resolved to its `core/...` path behind this mark,
+# because Meson binds a `files()` value to the directory that defined it.
+FILES_ORIGIN_MARK = "//"
 MESON_INC_CALL_RE = re.compile(r"\binclude_directories\s*\(([^()]*)\)")
 MESON_SUBDIR_RE = re.compile(r"^subdir\s*\(\s*'([^']+)'\s*\)")
 MESON_FOREACH_RE = re.compile(
@@ -149,6 +153,18 @@ class _LoopFrame:
     var_name: str
     items: tuple[str, ...]
     gating: str
+
+
+@dataclass
+class _InheritedVars:
+    """Variables a parent `meson.build` passes into a `subdir()` (Meson shares one scope)."""
+
+    str_vars: dict[str, str] = field(default_factory=dict)
+    list_items: dict[str, list[str]] = field(default_factory=dict)
+    list_gating: dict[str, str] = field(default_factory=dict)
+
+
+_QueueEntry = tuple[str, bool, bool, _InheritedVars]
 
 
 @dataclass
@@ -209,6 +225,8 @@ def has_win32_token(content: bytes) -> bool:
 def _norm_core_posix(base_dir: str, raw: str) -> str | None:
     """Normalize `raw` relative to `base_dir` into a `core/...` POSIX path."""
     cleaned = raw.strip()
+    if cleaned.startswith(FILES_ORIGIN_MARK):
+        base_dir, cleaned = "", cleaned[len(FILES_ORIGIN_MARK) :]
     if not cleaned:
         return None
     parts: list[str] = []
@@ -327,6 +345,23 @@ def _negated_inner(atom: str) -> str | None:
     return inner.strip() if depth == 0 else None
 
 
+def _unwrap_groups(expr: str) -> str:
+    """Remove parentheses that enclose all of `expr`, as in `((a and b))`."""
+    for _ in range(MAX_NEGATION_DEPTH):
+        if not (expr.startswith("(") and expr.endswith(")")):
+            break
+        inner = expr[1:-1]
+        depth = 0
+        for tok in MESON_BOOL_TOKEN_RE.findall(inner):
+            depth += {"(": 1, ")": -1}.get(tok, 0)
+            if depth < 0:
+                return expr
+        if depth != 0:
+            return expr
+        expr = inner.strip()
+    return expr
+
+
 def _flip_host_eq(match: re.Match[str]) -> str:
     """Rewrite one `host_machine.system() ==|!= '...'` test with the other operator."""
     op = "!=" if match.group(1) == "==" else "=="
@@ -352,12 +387,13 @@ def _resolve_negation(atom: str) -> str | None:
     """
     negated = False
     for _ in range(MAX_NEGATION_DEPTH):
-        inner = _negated_inner(atom)
+        inner = _negated_inner(_unwrap_groups(atom))
         if inner is None:
             break
         atom, negated = inner, not negated
     else:
         return None
+    atom = _unwrap_groups(atom)
     if not negated:
         return atom
     if len(_split_top_level(atom, "or")) > 1 or len(_split_top_level(atom, "and")) > 1:
@@ -477,6 +513,9 @@ def _record_list_assignment(
     )
     gating = "off" if (in_off_win or ternary_off) else ("win" if in_win_only else "any")
     quoted = MESON_QUOTED_RE.findall(rhs)
+    if MESON_FILES_CALL_RE.search(rhs) is not None:
+        resolved = (_norm_core_posix(state.meson_dir, item) for item in quoted)
+        quoted = [FILES_ORIGIN_MARK + path for path in resolved if path is not None]
     if op == "=":
         state.list_items[name] = list(quoted)
         state.list_gating[name] = gating
@@ -592,25 +631,34 @@ def _update_loop_stack(stmt: str, state: _FileParseState) -> bool:
     return False
 
 
+def _snapshot_vars(state: _FileParseState) -> _InheritedVars:
+    """Copy the variables visible at a `subdir()` call for the child file."""
+    return _InheritedVars(
+        str_vars=dict(state.str_vars),
+        list_items={name: list(items) for name, items in state.list_items.items()},
+        list_gating=dict(state.list_gating),
+    )
+
+
 def _enqueue_subdir(
     stmt: str,
-    meson_dir: str,
+    state: _FileParseState,
     in_win_only: bool,
     in_off_win: bool,
     meson_tree: MesonTree,
-    queue: collections.deque[tuple[str, bool, bool]],
+    queue: collections.deque[_QueueEntry],
 ) -> bool:
     """Queue `subdir(...)` when matched and record directory-level platform gating."""
     subdir_match = MESON_SUBDIR_RE.match(stmt)
     if subdir_match is None:
         return False
-    sub_norm = _norm_core_posix(meson_dir, subdir_match.group(1))
+    sub_norm = _norm_core_posix(state.meson_dir, subdir_match.group(1))
     if sub_norm is not None:
         if in_off_win:
             meson_tree.off_win_dirs.add(sub_norm)
         elif in_win_only:
             meson_tree.win_only_dirs.add(sub_norm)
-        queue.append((sub_norm, in_win_only, in_off_win))
+        queue.append((sub_norm, in_win_only, in_off_win, _snapshot_vars(state)))
     return True
 
 
@@ -619,7 +667,7 @@ def _process_meson_statement(
     state: _FileParseState,
     tree_root: Path,
     meson_tree: MesonTree,
-    queue: collections.deque[tuple[str, bool, bool]],
+    queue: collections.deque[_QueueEntry],
 ) -> None:
     """Apply one logical Meson statement to `state`, `meson_tree`, and `queue`."""
     if _update_if_stack(stmt, state.if_stack) or _update_loop_stack(stmt, state):
@@ -629,7 +677,7 @@ def _process_meson_statement(
     if str_assign is not None and not in_off_win:
         state.str_vars[str_assign.group(1)] = str_assign.group(2)
     _record_list_assignment(stmt, state, in_win_only, in_off_win)
-    if _enqueue_subdir(stmt, state.meson_dir, in_win_only, in_off_win, meson_tree, queue):
+    if _enqueue_subdir(stmt, state, in_win_only, in_off_win, meson_tree, queue):
         return
     for c_path in _collect_c_sources(stmt, state):
         if in_off_win:
@@ -649,17 +697,17 @@ def _process_meson_statement(
     )
 
 
-def _seed_meson_queue(
-    tree_root: Path, meson_tree: MesonTree
-) -> collections.deque[tuple[str, bool, bool]]:
+def _seed_meson_queue(tree_root: Path, meson_tree: MesonTree) -> collections.deque[_QueueEntry]:
     """Create the initial worklist of `core/**/meson.build` directories."""
-    queue: collections.deque[tuple[str, bool, bool]] = collections.deque()
+    queue: collections.deque[_QueueEntry] = collections.deque()
     if (tree_root / "core" / "meson.build").is_file():
         meson_tree.has_root_meson = True
-        queue.append(("core", False, False))
+        queue.append(("core", False, False, _InheritedVars()))
     elif (tree_root / "core").is_dir():
         for extra in sorted((tree_root / "core").rglob("meson.build"))[:MAX_MESON_FILES]:
-            queue.append((extra.parent.relative_to(tree_root).as_posix(), False, False))
+            queue.append(
+                (extra.parent.relative_to(tree_root).as_posix(), False, False, _InheritedVars())
+            )
     return queue
 
 
@@ -673,7 +721,7 @@ def parse_meson_tree(tree_root: Path) -> MesonTree:
         steps += 1
         if steps > MAX_MESON_FILES:
             raise ToolError("meson.build traversal exceeds file limit")
-        meson_dir, inherited_win, inherited_off = queue.popleft()
+        meson_dir, inherited_win, inherited_off, inherited_vars = queue.popleft()
         meson_file = tree_root / meson_dir / "meson.build"
         if meson_dir in visited or not meson_file.is_file():
             continue
@@ -681,7 +729,14 @@ def parse_meson_tree(tree_root: Path) -> MesonTree:
         if meson_file.stat().st_size > MAX_MESON_BYTES:
             raise ToolError(f"{meson_file} exceeds {MAX_MESON_BYTES} bytes")
         text = meson_file.read_text(encoding="utf-8", errors="replace")
-        state = _FileParseState(meson_dir, inherited_win, inherited_off)
+        state = _FileParseState(
+            meson_dir,
+            inherited_win,
+            inherited_off,
+            str_vars=inherited_vars.str_vars,
+            list_items=inherited_vars.list_items,
+            list_gating=inherited_vars.list_gating,
+        )
         for stmt in _logical_meson_lines(text):
             _process_meson_statement(stmt, state, tree_root, meson_tree, queue)
     return meson_tree

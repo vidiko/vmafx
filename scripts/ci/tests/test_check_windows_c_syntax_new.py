@@ -459,6 +459,51 @@ class CheckWindowsCSyntaxContract(unittest.TestCase):
                 with self.subTest(relative=relative):
                     self.assertIs(check.is_windows_compiled_c(relative, content, parsed), expected)
 
+    def test_grouped_compound_negation_is_not_off_windows(self) -> None:
+        """`not (((windows) and x))` runs on Windows when x is false, so it narrows nothing."""
+        with tempfile.TemporaryDirectory(prefix="vmafx-meson-grouped-") as tmp:
+            root = Path(tmp)
+            _write_repo_file(
+                root,
+                "core/meson.build",
+                "if not (((host_machine.system() == 'windows') and get_option('x')))\n"
+                "  executable('grouped', 'grouped.c')\n"
+                "endif\n"
+                "if not ((host_machine.system() == 'windows'))\n"
+                "  executable('grouped_simple', 'grouped_simple.c')\n"
+                "endif\n",
+            )
+            parsed = check.parse_meson_tree(root)
+            token = b"#ifdef _WIN32\nint f(void);\n#endif\n"
+            self.assertNotIn("core/grouped.c", parsed.off_win_files)
+            self.assertTrue(check.is_windows_compiled_c("core/grouped.c", token, parsed))
+            self.assertIn("core/grouped_simple.c", parsed.off_win_files)
+            self.assertFalse(check.is_windows_compiled_c("core/grouped_simple.c", token, parsed))
+
+    def test_subdir_target_sees_parent_variables(self) -> None:
+        """A child target names a parent list: `files()` keeps the parent dir, a plain list does not."""
+        with tempfile.TemporaryDirectory(prefix="vmafx-meson-subdir-vars-") as tmp:
+            root = Path(tmp)
+            _write_repo_file(
+                root,
+                "core/meson.build",
+                "sources = files('x.c')\nnames = ['y.c']\nsubdir('test')\n",
+            )
+            _write_repo_file(
+                root,
+                "core/test/meson.build",
+                "if host_machine.system() == 'windows'\n"
+                "  executable('win', sources)\n"
+                "  executable('win_names', names)\n"
+                "endif\n",
+            )
+            parsed = check.parse_meson_tree(root)
+            plain = b"int f(void);\n"
+            self.assertIn("core/x.c", parsed.win_only_files)
+            self.assertIn("core/test/y.c", parsed.win_only_files)
+            self.assertNotIn("core/test/x.c", parsed.win_only_files)
+            self.assertTrue(check.is_windows_compiled_c("core/x.c", plain, parsed))
+
     def test_external_header_diagnostic_is_kept(self) -> None:
         """Diagnostics whose primary location is outside `tree_root` map to the include line."""
         with tempfile.TemporaryDirectory(prefix="vmafx-diag-parse-") as tmp:
