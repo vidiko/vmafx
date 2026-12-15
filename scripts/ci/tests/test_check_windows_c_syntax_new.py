@@ -261,6 +261,17 @@ endif
 executable('posix_list', posix_sources)
 """
 
+OFF_WINDOWS_APPEND_MESON = """\
+project('fixture', ['c'])
+sources = files('win.c')
+if host_machine.system() != 'windows'
+  sources += files('posix.c')
+endif
+if host_machine.system() == 'windows'
+  executable('win', sources)
+endif
+"""
+
 
 def _write_repo_file(root: Path, relative: str, content: str) -> Path:
     """Write UTF-8 LF text to `root / relative`, creating parent directories."""
@@ -462,6 +473,98 @@ class CheckWindowsCSyntaxContract(unittest.TestCase):
                 with self.subTest(relative=relative):
                     self.assertIs(check.is_windows_compiled_c(relative, content, parsed), expected)
 
+    def test_off_windows_append_skips_only_the_appended_source(self) -> None:
+        """A Windows target sees the original list without the POSIX addition."""
+        with tempfile.TemporaryDirectory(prefix="vmafx-meson-append-") as tmp:
+            root = Path(tmp)
+            _write_repo_file(root, "core/meson.build", OFF_WINDOWS_APPEND_MESON)
+            parsed = check.parse_meson_tree(root)
+            self.assertEqual(parsed.win_only_files, {"core/win.c"})
+            self.assertNotIn("core/posix.c", parsed.any_win_files)
+
+    def test_off_windows_assignment_preserves_windows_sources(self) -> None:
+        """Reassigning the list on other hosts leaves its Windows value intact."""
+        with tempfile.TemporaryDirectory(prefix="vmafx-meson-assign-") as tmp:
+            root = Path(tmp)
+            meson = OFF_WINDOWS_APPEND_MESON.replace("sources +=", "sources =")
+            _write_repo_file(root, "core/meson.build", meson)
+            parsed = check.parse_meson_tree(root)
+            self.assertEqual(parsed.win_only_files, {"core/win.c"})
+            self.assertNotIn("core/posix.c", parsed.any_win_files)
+
+    def test_subdir_target_keeps_mixed_append_gating(self) -> None:
+        """A child target resolves plain filenames with each parent append's gating."""
+        with tempfile.TemporaryDirectory(prefix="vmafx-meson-mixed-") as tmp:
+            root = Path(tmp)
+            _write_repo_file(
+                root,
+                "core/meson.build",
+                "sources = ['replaced.c']\n"
+                "sources = ['common.c']\n"
+                "if host_machine.system() == 'windows'\n"
+                "  sources += ['win.c']\n"
+                "else\n"
+                "  sources += ['posix.c']\n"
+                "endif\n"
+                "subdir('test')\n",
+            )
+            _write_repo_file(root, "core/test/meson.build", "executable('tool', sources)\n")
+            parsed = check.parse_meson_tree(root)
+            self.assertNotIn("core/test/replaced.c", parsed.any_win_files)
+            self.assertIn("core/test/common.c", parsed.any_win_files)
+            self.assertNotIn("core/test/common.c", parsed.win_only_files)
+            self.assertIn("core/test/win.c", parsed.win_only_files)
+            self.assertNotIn("core/test/posix.c", parsed.any_win_files)
+
+    def test_foreach_keeps_mixed_item_gating(self) -> None:
+        """Loop expansions keep Windows-only stems and skip off-Windows stems."""
+        with tempfile.TemporaryDirectory(prefix="vmafx-meson-foreach-") as tmp:
+            root = Path(tmp)
+            _write_repo_file(
+                root,
+                "core/meson.build",
+                "names = ['common']\n"
+                "if host_machine.system() == 'windows'\n"
+                "  names += ['win']\n"
+                "else\n"
+                "  names += ['posix']\n"
+                "endif\n"
+                "foreach name : names\n"
+                "  executable(name, name + '.c')\n"
+                "endforeach\n",
+            )
+            parsed = check.parse_meson_tree(root)
+            self.assertIn("core/common.c", parsed.any_win_files)
+            self.assertNotIn("core/common.c", parsed.win_only_files)
+            self.assertIn("core/win.c", parsed.win_only_files)
+            self.assertNotIn("core/posix.c", parsed.any_win_files)
+
+    def test_foreach_body_follows_visible_items(self) -> None:
+        """A literal in the loop body inherits the gating of the iterations that run."""
+        with tempfile.TemporaryDirectory(prefix="vmafx-meson-loop-body-") as tmp:
+            root = Path(tmp)
+            _write_repo_file(
+                root,
+                "core/meson.build",
+                "names = []\n"
+                "if host_machine.system() != 'windows'\n"
+                "  names += ['posix']\n"
+                "endif\n"
+                "foreach name : names\n"
+                "  executable('off_' + name, 'off.c')\n"
+                "endforeach\n"
+                "if host_machine.system() == 'windows'\n"
+                "  names += ['win']\n"
+                "endif\n"
+                "foreach name : names\n"
+                "  executable(name, 'visible.c')\n"
+                "endforeach\n",
+            )
+            parsed = check.parse_meson_tree(root)
+            self.assertIn("core/off.c", parsed.off_win_files)
+            self.assertNotIn("core/off.c", parsed.any_win_files)
+            self.assertIn("core/visible.c", parsed.win_only_files)
+
     def test_grouped_compound_negation_is_not_off_windows(self) -> None:
         """`not (((windows) and x))` runs on Windows when x is false, so it narrows nothing."""
         with tempfile.TemporaryDirectory(prefix="vmafx-meson-grouped-") as tmp:
@@ -592,6 +695,51 @@ class CheckWindowsCSyntaxContract(unittest.TestCase):
             parsed = check.parse_meson_tree(root)
             self.assertNotIn("-DOPTIONAL_PATH", parsed.defines)
             self.assertNotIn("-DOPTIONAL_PATH", parsed.file_defines.get("core/b.c", []))
+
+    def test_unresolved_target_does_not_share_string_defines(self) -> None:
+        """A source set with no known paths contributes no string macro to other targets."""
+        with tempfile.TemporaryDirectory(prefix="vmafx-meson-string-set-") as tmp:
+            root = Path(tmp)
+            _write_repo_file(
+                root,
+                "core/meson.build",
+                "if host_machine.system() == 'windows'\n"
+                "  win_sources = ss.all_sources()\n"
+                "  executable('a', win_sources, c_args: ['-DOPTIONAL_PATH=\"value\"'])\n"
+                "  executable('b', 'b.c')\n"
+                "endif\n",
+            )
+            parsed = check.parse_meson_tree(root)
+            self.assertEqual(parsed.defines, [])
+            self.assertEqual(parsed.file_defines.get("core/b.c", []), [])
+
+    def test_target_string_define_reaches_only_its_source(self) -> None:
+        """Only the source of the declaring target receives the empty string stub."""
+        with tempfile.TemporaryDirectory(prefix="vmafx-meson-string-target-") as tmp:
+            root = Path(tmp)
+            _write_repo_file(
+                root,
+                "core/meson.build",
+                "executable('a', 'a.c', c_args: ['-DOPTIONAL_PATH=\"value\"'])\n"
+                "executable('b', 'b.c')\n",
+            )
+            parsed = check.parse_meson_tree(root)
+            self.assertIn('-DOPTIONAL_PATH=""', parsed.file_defines["core/a.c"])
+            self.assertEqual(parsed.defines, [])
+            self.assertEqual(parsed.file_defines.get("core/b.c", []), [])
+
+    def test_project_string_define_stays_shared(self) -> None:
+        """Project arguments supply the string stub to every source."""
+        with tempfile.TemporaryDirectory(prefix="vmafx-meson-string-project-") as tmp:
+            root = Path(tmp)
+            _write_repo_file(
+                root,
+                "core/meson.build",
+                "if host_machine.system() == 'windows'\n"
+                "  add_project_arguments('-DPROJ=\"x\"', language: 'c')\n"
+                "endif\n",
+            )
+            self.assertIn('-DPROJ=""', check.parse_meson_tree(root).defines)
 
     def test_c_mode_follows_the_project_list(self) -> None:
         """The C mode is the first `c_std` entry `zig cc` accepts; `none` and no list give c11."""
@@ -829,6 +977,16 @@ class CheckWindowsCSyntaxNewLive(_GitRepoTestCase):
         )
         self.assertEqual(status, 0, err)
         self.assertIn("no Windows-gated core/*.c files in diff; 0 files checked", out)
+
+    def test_off_windows_append_skips_posix_header(self) -> None:
+        """Compile the Windows source while skipping the POSIX-only header."""
+        _write_repo_file(self.root, "core/meson.build", OFF_WINDOWS_APPEND_MESON)
+        _write_repo_file(self.root, "core/win.c", "int win_only(void) { return 0; }\n")
+        _write_repo_file(
+            self.root, "core/posix.c", "#include <sys/mman.h>\nint posix_only(void) { return 0; }\n"
+        )
+        result = self.invoke_main(["--base-branch", "master", "core/posix.c", "core/win.c"])
+        self.assertEqual(result, (0, "", ""))
 
     def test_struct_row_one_initializer_short_fails_and_names_line(self) -> None:
         """A struct table row missing one initializer (PR 3725 e97df62d4e) fails at its line."""

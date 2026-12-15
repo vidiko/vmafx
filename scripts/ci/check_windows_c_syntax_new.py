@@ -162,12 +162,20 @@ class _IfFrame:
     pure_non_win_only: bool
 
 
+@dataclass(frozen=True)
+class _MesonItem:
+    """A list value or expanded source with the platform gating of its origin."""
+
+    value: str
+    gating: str = "any"
+
+
 @dataclass
 class _LoopFrame:
     """Active state for one Meson `foreach` loop."""
 
     var_name: str
-    items: tuple[str, ...]
+    items: tuple[_MesonItem, ...]
     gating: str
 
 
@@ -176,8 +184,7 @@ class _InheritedVars:
     """Variables a parent `meson.build` passes into a `subdir()` (Meson shares one scope)."""
 
     str_vars: dict[str, str] = field(default_factory=dict)
-    list_items: dict[str, list[str]] = field(default_factory=dict)
-    list_gating: dict[str, str] = field(default_factory=dict)
+    list_items: dict[str, list[_MesonItem]] = field(default_factory=dict)
 
 
 _QueueEntry = tuple[str, bool, bool, _InheritedVars]
@@ -193,8 +200,7 @@ class _FileParseState:
     if_stack: list[_IfFrame] = field(default_factory=list)
     loop_stack: list[_LoopFrame] = field(default_factory=list)
     str_vars: dict[str, str] = field(default_factory=dict)
-    list_items: dict[str, list[str]] = field(default_factory=dict)
-    list_gating: dict[str, str] = field(default_factory=dict)
+    list_items: dict[str, list[_MesonItem]] = field(default_factory=dict)
 
 
 @dataclass
@@ -538,74 +544,87 @@ def _active_gating(state: _FileParseState) -> tuple[bool, bool, bool]:
     return in_win_only, in_off_win, in_skip_inc
 
 
-def _record_list_assignment(
-    stmt: str, state: _FileParseState, in_win_only: bool, in_off_win: bool
-) -> None:
-    """Track list variable items and platform gating for `foreach` loops."""
-    assign = MESON_LIST_VAR_RE.match(stmt)
-    if assign is None:
-        return
-    name, op, rhs = assign.groups()
+def _list_item_gating(rhs: str, in_win_only: bool, in_off_win: bool) -> str:
+    """Account for ternaries whose Windows branch contributes no items."""
     ternary_off = "?" in rhs and (
         "host_machine.system() != 'linux' ? []" in rhs
         or "host_machine.system() != 'darwin' ? []" in rhs
         or "host_machine.system() == 'windows' ? []" in rhs
     )
-    gating = "off" if (in_off_win or ternary_off) else ("win" if in_win_only else "any")
+    return "off" if (in_off_win or ternary_off) else ("win" if in_win_only else "any")
+
+
+def _record_list_assignment(
+    stmt: str, state: _FileParseState, in_win_only: bool, in_off_win: bool
+) -> None:
+    """Keep each item's assignment gating for targets and `foreach` loops."""
+    assign = MESON_LIST_VAR_RE.match(stmt)
+    if assign is None:
+        return
+    name, op, rhs = assign.groups()
+    gating = _list_item_gating(rhs, in_win_only, in_off_win)
     quoted = MESON_QUOTED_RE.findall(rhs)
     if MESON_FILES_CALL_RE.search(rhs) is not None:
         resolved = (_norm_core_posix(state.meson_dir, item) for item in quoted)
         quoted = [FILES_ORIGIN_MARK + path for path in resolved if path is not None]
-    if op == "=":
-        state.list_items[name] = list(quoted)
-        state.list_gating[name] = gating
-    else:
-        state.list_items.setdefault(name, []).extend(quoted)
-        prev = state.list_gating.get(name)
-        state.list_gating[name] = gating if prev in {None, gating} else "any"
+    # Windows skips the entire assignment in an off-Windows block.
+    if op == "=" and not in_off_win:
+        state.list_items[name] = []
+    state.list_items.setdefault(name, []).extend(_MesonItem(item, gating) for item in quoted)
 
 
-def _loop_c_candidates(stmt: str, state: _FileParseState) -> list[str]:
+def _loop_c_candidates(stmt: str, state: _FileParseState) -> list[_MesonItem]:
     """Expand `foreach` variable `.c` concatenations in `stmt`."""
     loop_vars = {loop.var_name: loop.items for loop in state.loop_stack}
     fallback_items = state.loop_stack[-1].items if state.loop_stack else ()
-    expanded: list[str] = []
+    expanded: list[_MesonItem] = []
     for prefix, var_name, suffix in MESON_LOOP_SUFFIX_RE.findall(stmt):
         for item in loop_vars.get(var_name, fallback_items):
-            expanded.append(f"{prefix}{item}{suffix}")
+            expanded.append(_MesonItem(f"{prefix}{item.value}{suffix}", item.gating))
     return expanded
 
 
-def _list_var_c_candidates(stmt: str, state: _FileParseState) -> list[str]:
-    """Expand stored source-list variables that a target declaration in `stmt` names.
-
-    The statement's own gating then applies to those sources. A list recorded under an
-    off-Windows block or ternary keeps that exclusion and is not expanded.
-    """
+def _list_var_c_candidates(stmt: str, state: _FileParseState) -> list[_MesonItem]:
+    """Expand the Windows-visible items of source lists named by a target."""
     call = MESON_TARGET_CALL_RE.search(stmt)
     if call is None:
         return []
     names = MESON_IDENT_RE.findall(MESON_QUOTED_RE.sub("''", stmt[call.start() :]))
-    expanded: list[str] = []
-    for name in dict.fromkeys(names):
-        if state.list_gating.get(name) != "off":
-            expanded.extend(i for i in state.list_items.get(name, ()) if i.endswith(".c"))
-    return expanded
+    return [
+        item
+        for name in dict.fromkeys(names)
+        for item in state.list_items.get(name, ())
+        if item.gating != "off" and item.value.endswith(".c")
+    ]
 
 
-def _collect_c_sources(stmt: str, state: _FileParseState) -> list[str]:
-    """Extract normalized `core/**/*.c` paths referenced by one Meson statement."""
-    candidates = [item for item in MESON_QUOTED_RE.findall(stmt) if item.endswith(".c")]
+def _collect_c_sources(stmt: str, state: _FileParseState) -> list[_MesonItem]:
+    """Collect literal and expanded C sources with their original gating."""
+    candidates = [_MesonItem(item) for item in MESON_QUOTED_RE.findall(stmt) if item.endswith(".c")]
     for var_name, suffix in MESON_CONCAT_RE.findall(stmt):
         if suffix.endswith(".c") and var_name in state.str_vars:
-            candidates.append(state.str_vars[var_name] + suffix)
+            candidates.append(_MesonItem(state.str_vars[var_name] + suffix))
     candidates.extend(_loop_c_candidates(stmt, state))
     candidates.extend(_list_var_c_candidates(stmt, state))
+    return candidates
+
+
+def _record_c_sources(
+    stmt: str, state: _FileParseState, meson_tree: MesonTree, in_win_only: bool, in_off_win: bool
+) -> list[str]:
+    """Combine statement and item gating and return normalized paths for target defines."""
     resolved: list[str] = []
-    for raw in candidates:
-        norm = _norm_core_posix(state.meson_dir, raw)
-        if norm is not None:
-            resolved.append(norm)
+    for item in _collect_c_sources(stmt, state):
+        norm = _norm_core_posix(state.meson_dir, item.value)
+        if norm is None:
+            continue
+        resolved.append(norm)
+        if in_off_win:
+            meson_tree.off_win_files.add(norm)
+        else:
+            meson_tree.any_win_files.add(norm)
+            if in_win_only or item.gating == "win":
+                meson_tree.win_only_files.add(norm)
     return resolved
 
 
@@ -648,17 +667,24 @@ def _record_includes_and_defines(
     if not in_skip_inc:
         bucket = meson_tree.includes_by_dir.setdefault(state.meson_dir, [])
         _extract_include_paths(stmt, state, tree_root, bucket)
-    if in_win_only or state.meson_dir == "core":
-        for flag in MESON_WIN_DEFINE_RE.findall(stmt):
-            if flag in NON_WINDOWS_DEFINES:
-                continue
-            for define_list in _define_buckets(meson_tree, target_sources):
-                if flag not in define_list:
-                    define_list.append(flag)
-    for macro in MESON_STR_MACRO_RE.findall(stmt):
-        stub_flag = f'-D{macro}=""'
-        if stub_flag not in meson_tree.defines:
-            meson_tree.defines.append(stub_flag)
+    flags = _statement_defines(stmt, include_plain=in_win_only or state.meson_dir == "core")
+    if not flags:
+        return
+    for define_list in _define_buckets(meson_tree, target_sources):
+        for flag in flags:
+            if flag not in define_list:
+                define_list.append(flag)
+
+
+def _statement_defines(stmt: str, *, include_plain: bool) -> list[str]:
+    """Collect eligible plain flags and string stubs before assigning them to sources."""
+    flags = []
+    if include_plain:
+        flags = [
+            flag for flag in MESON_WIN_DEFINE_RE.findall(stmt) if flag not in NON_WINDOWS_DEFINES
+        ]
+    flags.extend(f'-D{macro}=""' for macro in MESON_STR_MACRO_RE.findall(stmt))
+    return flags
 
 
 def _define_buckets(meson_tree: MesonTree, target_sources: list[str] | None) -> list[list[str]]:
@@ -673,13 +699,12 @@ def _update_loop_stack(stmt: str, state: _FileParseState) -> bool:
     foreach_match = MESON_FOREACH_RE.match(stmt)
     if foreach_match is not None:
         loop_var, list_var = foreach_match.groups()
-        state.loop_stack.append(
-            _LoopFrame(
-                var_name=loop_var,
-                items=tuple(state.list_items.get(list_var, ())),
-                gating=state.list_gating.get(list_var, "any"),
-            )
-        )
+        items = state.list_items.get(list_var, ())
+        # Preserve an entirely off-Windows loop so its body records exclusions.
+        visible = tuple(item for item in items if item.gating != "off") or tuple(items)
+        gates = {item.gating for item in visible}
+        gating = gates.pop() if len(gates) == 1 else "any"
+        state.loop_stack.append(_LoopFrame(loop_var, visible, gating))
         return True
     if stmt == "endforeach":
         if state.loop_stack:
@@ -693,7 +718,6 @@ def _snapshot_vars(state: _FileParseState) -> _InheritedVars:
     return _InheritedVars(
         str_vars=dict(state.str_vars),
         list_items={name: list(items) for name, items in state.list_items.items()},
-        list_gating=dict(state.list_gating),
     )
 
 
@@ -736,14 +760,7 @@ def _process_meson_statement(
     _record_list_assignment(stmt, state, in_win_only, in_off_win)
     if _enqueue_subdir(stmt, state, in_win_only, in_off_win, meson_tree, queue):
         return
-    c_paths = _collect_c_sources(stmt, state)
-    for c_path in c_paths:
-        if in_off_win:
-            meson_tree.off_win_files.add(c_path)
-        else:
-            meson_tree.any_win_files.add(c_path)
-            if in_win_only:
-                meson_tree.win_only_files.add(c_path)
+    c_paths = _record_c_sources(stmt, state, meson_tree, in_win_only, in_off_win)
     _record_includes_and_defines(
         stmt,
         state,
@@ -813,7 +830,6 @@ def parse_meson_tree(tree_root: Path) -> MesonTree:
             inherited_off,
             str_vars=inherited_vars.str_vars,
             list_items=inherited_vars.list_items,
-            list_gating=inherited_vars.list_gating,
         )
         for stmt in _logical_meson_lines(text):
             _process_meson_statement(stmt, state, tree_root, meson_tree, queue)
