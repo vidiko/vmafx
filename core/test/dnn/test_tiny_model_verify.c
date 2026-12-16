@@ -1261,12 +1261,13 @@ static char *test_child_path_buffer_boundary(void)
     char *parent = calloc(TEST_BUFFER_256, 1u);
     char *child = calloc(TEST_BUFFER_512, 1u);
     char *msg = "allocation failed";
-    int created = 0;
+    int rm_parent = 0;
     if (parent && child) {
-        created = setup_scratch_dir(parent, TEST_BUFFER_256, "boundary") == 0;
+        const int created = setup_scratch_dir(parent, TEST_BUFFER_256, "boundary") == 0;
         msg = created ? check_child_path_boundary(parent, child) : "create parent directory";
+        if (created)
+            rm_parent = rmdir(parent);
     }
-    const int rm_parent = created ? rmdir(parent) : 0;
     free(child);
     free(parent);
     if (rm_parent != 0 && !msg)
