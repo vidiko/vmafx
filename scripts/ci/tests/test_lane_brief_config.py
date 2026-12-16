@@ -40,12 +40,17 @@ FIX_CLAUSES = (
     "*.md change: markdownlint-cli2",
     "changelog-fragment-no-lint-directive",
 )
+WINDOWS_C_REVIEW = (
+    "Windows-gated C change: python3 -B scripts/ci/check_windows_c_syntax_new.py --strict "
+    "--outgoing --base-branch origin/master; report diagnostics, 'not checked' lines and any "
+    "zero-file message"
+)
 REVIEW_CLAUSES = (
     "Write nothing in the worktree",
     "return: final message only",
     "grep the test tree for each changed literal",
     "build-option change: meson setup",
-    "Windows-gated C change: run windows-c-syntax-new",
+    WINDOWS_C_REVIEW,
 )
 MAX_STAGES = 8
 MAX_ENTRIES = 32
@@ -75,7 +80,7 @@ SAFE_REVIEW_BRIEF = (
     "return: final message only. Put the report in the final message.\n"
     "grep the test tree for each changed literal\n"
     "build-option change: meson setup\n"
-    "Windows-gated C change: run windows-c-syntax-new\n"
+    f"{WINDOWS_C_REVIEW}\n"
 )
 FIX_BRIEF = "task: fix\n\nFix the issue.\n"
 IMPL_BRIEF = (
@@ -173,9 +178,9 @@ class LaneBriefConfigShapeTest(unittest.TestCase):
         self.assertIn(REVIEW_CLAUSES[3], review)
 
     def test_review_stage_holds_windows_c_syntax_clause(self) -> None:
-        """The review stage requires running windows-c-syntax-new on Windows-gated C changes."""
+        """Review the committed merge-base delta in strict mode on a detached checkout."""
         review = load_config()["required_by_stage"]["review"]
-        self.assertIn(REVIEW_CLAUSES[4], review)
+        self.assertIn(WINDOWS_C_REVIEW, review)
 
     def test_config_change_runs_this_file(self) -> None:
         # A change to the config alone must select the suite that holds this file.

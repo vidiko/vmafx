@@ -38,25 +38,24 @@ from __future__ import annotations
 import argparse
 import collections
 import importlib.util
-import io
 import os
 import re
 import shutil
 import sys
-import tarfile
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from scripts.ci import extract_tree_blobs
 from scripts.lib.new_scanner_findings import (
     Comparison,
     Finding,
     ToolError,
     added_findings,
     comparison_arguments,
-    git_bytes,
+    revision_entries,
 )
 from scripts.lib.safe_subprocess import run as run_command
 
@@ -65,7 +64,7 @@ MAX_COMPILE_OUTPUT_BYTES = 8 * 1_048_576
 MAX_MESON_BYTES = 2 * 1_048_576
 MAX_MESON_FILES = 256
 MAX_MESON_STATEMENTS = 20_000
-MAX_ARCHIVE_MEMBERS = 10_000
+MAX_SUPPORT_FILES = 10_000
 MAX_CHANGED_FILES = 10_000
 MAX_DIAG_LINES = 10_000
 MAX_INCLUDE_DIRS = 128
@@ -104,7 +103,6 @@ ZIG_C_STDS = frozenset(
     {"c23", "c2x", "c17", "c18", "c11", "c99", "gnu23", "gnu2x", "gnu17", "gnu18", "gnu11"}
 )
 DEFAULT_C_STD = "c11"
-REGULAR_GIT_MODES = frozenset({"100644", "100755"})
 
 C_CONTINUATION_RE = re.compile(r"\\\r?\n")
 C_TRIVIA_RE = re.compile(
@@ -214,6 +212,7 @@ class MesonTree:
     off_win_files: set[str] = field(default_factory=set)
     off_win_dirs: set[str] = field(default_factory=set)
     any_win_files: set[str] = field(default_factory=set)
+    any_win_dirs: set[str] = field(default_factory=set)
     includes_by_dir: dict[str, list[Path]] = field(default_factory=dict)
     defines: list[str] = field(default_factory=list)
     file_defines: dict[str, list[str]] = field(default_factory=dict)
@@ -738,8 +737,10 @@ def _enqueue_subdir(
     if sub_norm is not None:
         if in_off_win:
             meson_tree.off_win_dirs.add(sub_norm)
-        elif in_win_only:
-            meson_tree.win_only_dirs.add(sub_norm)
+        else:
+            meson_tree.any_win_dirs.add(sub_norm)
+            if in_win_only:
+                meson_tree.win_only_dirs.add(sub_norm)
         queue.append((sub_norm, in_win_only, in_off_win, _snapshot_vars(state)))
     return True
 
@@ -811,7 +812,7 @@ def parse_meson_tree(tree_root: Path) -> MesonTree:
     """Parse `core/**/meson.build` under `tree_root` without recursion."""
     meson_tree = MesonTree(c_std=project_c_std(tree_root))
     queue = _seed_meson_queue(tree_root, meson_tree)
-    visited: set[str] = set()
+    visited: set[tuple[str, bool]] = set()
     steps = 0
     while queue:
         steps += 1
@@ -819,9 +820,10 @@ def parse_meson_tree(tree_root: Path) -> MesonTree:
             raise ToolError("meson.build traversal exceeds file limit")
         meson_dir, inherited_win, inherited_off, inherited_vars = queue.popleft()
         meson_file = tree_root / meson_dir / "meson.build"
-        if meson_dir in visited or not meson_file.is_file():
+        visit = (meson_dir, inherited_off)
+        if visit in visited or not meson_file.is_file():
             continue
-        visited.add(meson_dir)
+        visited.add(visit)
         if meson_file.stat().st_size > MAX_MESON_BYTES:
             raise ToolError(f"{meson_file} exceeds {MAX_MESON_BYTES} bytes")
         text = meson_file.read_text(encoding="utf-8", errors="replace")
@@ -853,7 +855,7 @@ def is_windows_compiled_c(relative: str, content: bytes, meson_tree: MesonTree) 
         return False
     if relative in meson_tree.win_only_files:
         return True
-    pure_off_dirs = meson_tree.off_win_dirs - meson_tree.win_only_dirs
+    pure_off_dirs = meson_tree.off_win_dirs - meson_tree.any_win_dirs
     if _under_any_dir(relative, pure_off_dirs):
         return False
     if relative in (meson_tree.off_win_files - meson_tree.any_win_files):
@@ -903,43 +905,25 @@ def _write_standin_headers(gen_inc: Path) -> None:
     (gen_inc / "vcs_version.h").write_text(STANDIN_VCS_VERSION_H, encoding="utf-8", newline="\n")
 
 
-def _wanted_core_support_paths(comparison: Comparison, rev: str) -> set[str]:
-    """List regular `core/` headers, included sources, and `meson.build` paths in `rev`."""
+def _wanted_core_support_entries(comparison: Comparison, rev: str) -> dict[str, tuple[str, str]]:
+    """Keep the modes and object IDs of regular support files under `core/`."""
+    entries = revision_entries(comparison.git, comparison.root, rev, pathspecs=["core"])
     return {
-        path
-        for path, mode in comparison.modes(rev).items()
-        if mode in REGULAR_GIT_MODES
+        path: entry
+        for path, entry in entries.items()
+        if entry[0] in extract_tree_blobs.REGULAR_BLOB_MODES
         and path.startswith("core/")
         and ".." not in PurePosixPath(path).parts
-        and (
-            path.endswith((".h", ".cuh", ".inc", ".c", "/meson.build"))
-            or path == "core/meson.build"
-        )
+        and path.endswith((".h", ".cuh", ".inc", ".c", "/meson.build"))
     }
 
 
 def _materialize_core_tree(comparison: Comparison, rev: str, dest: Path) -> Path:
-    """Extract `core/` headers and `meson.build` files from `rev` into `dest`."""
-    dest.mkdir(parents=True, exist_ok=True)
-    wanted = _wanted_core_support_paths(comparison, rev)
-    if not wanted:
-        return dest
-    status, tar_bytes = git_bytes(
-        comparison.git, ["archive", "--format=tar", rev, "--", "core"], comparison.root
-    )
-    if status != 0:
-        raise ToolError(f"git archive against {rev} failed")
-    with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:") as archive:
-        members = archive.getmembers()
-        if len(members) > MAX_ARCHIVE_MEMBERS:
-            raise ToolError(f"git archive against {rev} exceeds {MAX_ARCHIVE_MEMBERS} entries")
-        for member in members:
-            if member.isfile() and member.name in wanted:
-                extracted = archive.extractfile(member)
-                if extracted is not None:
-                    target = dest / member.name
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(extracted.read())
+    """Read raw blobs in one batch so archive attributes cannot alter compiler inputs."""
+    wanted = _wanted_core_support_entries(comparison, rev)
+    specs = extract_tree_blobs._select_regular_blobs(wanted, MAX_SUPPORT_FILES)
+    blobs = extract_tree_blobs._read_batch_blobs(comparison.git, comparison.root, specs)
+    extract_tree_blobs._write_blobs(dest, blobs)
     return dest
 
 

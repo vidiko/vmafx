@@ -324,6 +324,7 @@ class _GitRepoTestCase(unittest.TestCase):
             "scripts/__init__.py",
             "scripts/lib/safe_subprocess.py",
             "scripts/lib/new_scanner_findings.py",
+            "scripts/ci/extract_tree_blobs.py",
             "scripts/ci/check_windows_c_syntax_new.py",
         )
         for relative in copied:
@@ -349,6 +350,13 @@ class _GitRepoTestCase(unittest.TestCase):
         return proc.returncode, proc.stdout, proc.stderr
 
 
+def _tooling_zig_pin() -> str:
+    """Read the single exact Zig pin from the Tooling Tests lock input."""
+    lock_input = (REPO / "requirements/locks/tooling-tests.in").read_text(encoding="utf-8")
+    (pin,) = (line for line in lock_input.splitlines() if line.startswith("ziglang=="))
+    return pin
+
+
 class CheckWindowsCSyntaxContract(unittest.TestCase):
     """Hook registration, file classification, token stripping, and Meson parser checks."""
 
@@ -356,15 +364,16 @@ class CheckWindowsCSyntaxContract(unittest.TestCase):
         """Check hook selection, pinned dependencies and visible advisory output."""
         assert_push_contract(self, "windows-c-syntax")
         commit, push = scanner_hooks("windows-c-syntax")
+        pin = _tooling_zig_pin()
         for hook in (commit, push):
+            self.assertEqual(hook["additional_dependencies"], [pin])
             self.assertIs(hook.get("verbose"), True)
             self.assertNotIn("--strict", shlex.split(hook["entry"]))
         self.assertEqual(commit["types_or"], ["c"])
-        self.assertEqual(commit["additional_dependencies"], ["ziglang==0.17.1"])
         hooks = pre_commit_hooks()
         self.assertIn("test-windows-c-syntax-new", hooks)
         test_hook = hooks["test-windows-c-syntax-new"]
-        self.assertIn("ziglang==0.17.1", test_hook["additional_dependencies"])
+        self.assertIn(pin, test_hook["additional_dependencies"])
         self.assertIs(test_hook["pass_filenames"], False)
 
     def test_hook_type_c_covers_dot_c_and_skips_headers(self) -> None:
@@ -632,6 +641,27 @@ class CheckWindowsCSyntaxContract(unittest.TestCase):
             self.assertIn("core/linux_only.c", parsed.off_win_files)
             self.assertFalse(check.is_windows_compiled_c("core/linux_only.c", token, parsed))
 
+    def test_shared_subdir_is_checked_in_either_branch_order(self) -> None:
+        """A Linux visit must not hide a Windows visit to the same subdirectory."""
+        for first, second in (("linux", "windows"), ("windows", "linux"), ("linux", None)):
+            with self.subTest(first=first, second=second), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                arm = f"elif host_machine.system() == '{second}'" if second else "else"
+                _write_repo_file(
+                    root,
+                    "core/meson.build",
+                    f"if host_machine.system() == '{first}'\n"
+                    "  subdir('shared')\n"
+                    f"{arm}\n"
+                    "  subdir('shared')\n"
+                    "endif\n",
+                )
+                _write_repo_file(root, "core/shared/meson.build", "executable('x', 'x.c')\n")
+                relative = "core/shared/x.c"
+                source = _write_repo_file(root, relative, "#ifdef _WIN32\nint x;\n#endif\n")
+                parsed = check.parse_meson_tree(root)
+                self.assertTrue(check.is_windows_compiled_c(relative, source.read_bytes(), parsed))
+
     def test_windows_target_beats_a_linux_only_directory(self) -> None:
         """A Windows target naming a file of a Linux-only subdir keeps that file in scope."""
         with tempfile.TemporaryDirectory(prefix="vmafx-meson-dir-veto-") as tmp:
@@ -675,11 +705,9 @@ class CheckWindowsCSyntaxContract(unittest.TestCase):
         """Tooling Tests installs the hook's exact `ziglang`, so CI runs the compiler-backed class."""
         config = (REPO / ".pre-commit-config.yaml").read_text(encoding="utf-8")
         hook_pins = set(re.findall(r"ziglang==[0-9][0-9.]*", config))
-        self.assertEqual(len(hook_pins), 1, hook_pins)
-        lock_input = (REPO / "requirements/locks/tooling-tests.in").read_text(encoding="utf-8")
+        pin = _tooling_zig_pin()
+        self.assertEqual(hook_pins, {pin})
         lock = (REPO / "requirements/locks/tooling-tests.txt").read_text(encoding="utf-8")
-        pin = hook_pins.pop()
-        self.assertIn(pin, lock_input.splitlines())
         self.assertIn(f"{pin} \\\n    --hash=sha256:", lock)
 
     def test_unresolved_target_sources_keep_their_defines_local(self) -> None:
@@ -965,6 +993,7 @@ class CheckWindowsCSyntaxNewLive(_GitRepoTestCase):
     def test_source_set_string_define_is_advisory_by_default(self) -> None:
         """The reader misses a source-set target's string define until issue 3854."""
         meson = """project('fixture', ['c'])
+ssmod = import('sourceset')
 if host_machine.system() == 'windows'
   ss = ssmod.source_set()
   ss.add(files('x.c'))
@@ -1110,6 +1139,23 @@ endif
         self.assertIn("core/test/test_win_only.c:6:", out)
         self.assertIn("-Wmissing-field-initializers", out)
 
+    def test_outgoing_includes_export_ignored_header(self) -> None:
+        """Archive attributes must not hide a committed header from the compiler."""
+        _write_repo_file(self.root, ".gitattributes", "core/x.h export-ignore\n")
+        header = _write_repo_file(self.root, "core/x.h", "#define VALUE 42\n")
+        source = '#ifdef _WIN32\n#include "x.h"\nint x = VALUE;\n#endif\n'
+        _write_repo_file(self.root, "core/x.c", source)
+        _run_git(self.root, "add", ".gitattributes", "core/x.h", "core/x.c")
+        _run_git(self.root, "commit", "-q", "-m", "exclude header from archives")
+        git = shutil.which("git")
+        assert git is not None
+        comparison = Comparison(git, self.root, "master", ref="HEAD")
+        tree = check._materialize_core_tree(comparison, "HEAD", self.root / "tree")
+        self.assertEqual((tree / "core/x.h").read_bytes(), header.read_bytes())
+        status, out, err = self.invoke_main(["--strict", "--outgoing", "--base-branch", "master"])
+        self.assertEqual(status, 0, out + err)
+        self.assertEqual(out, "")
+
     def test_push_hook_resolves_included_c_and_cuh_support_files(self) -> None:
         """Materialized outgoing and base trees retain included `.c` and `.cuh` files."""
         _run_git(self.root, "switch", "-q", "master")
@@ -1158,10 +1204,13 @@ endif
         _run_git(self.root, "commit", "-q", "-m", "base with missing sdk")
         _run_git(self.root, "switch", "-q", "-C", "change")
         _write_repo_file(self.root, "core/test/fatal_both.c", "/* edited */\n" + fatal_base)
-        status, out, err = self.invoke_main(["--base-branch", "master", "core/test/fatal_both.c"])
-        self.assertEqual(status, 0, err)
-        self.assertIn("not checked: core/test/fatal_both.c:", out)
-        self.assertIn("preexisting_sdk.h", out)
+        for flags in ([], ["--strict"]):
+            with self.subTest(flags=flags):
+                argv = [*flags, "--base-branch", "master", "core/test/fatal_both.c"]
+                status, out, err = self.invoke_main(argv)
+                self.assertEqual(status, 0, err)
+                self.assertIn("not checked: core/test/fatal_both.c:", out)
+                self.assertIn("preexisting_sdk.h", out)
 
     def test_different_fatal_include_error_in_head_fails(self) -> None:
         """Strict mode exits 1 when the fatal include changes."""
