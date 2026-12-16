@@ -72,9 +72,13 @@ static int set_directory_mode(const char *dir, mode_t mode)
     if (fd < 0)
         return errno == EACCES ? fchmodat(AT_FDCWD, dir, mode, 0) : -1;
     const int result = fchmod(fd, mode);
+    /* A successful close may change errno. Cleanup distinguishes ENOENT. */
+    const int mode_errno = result != 0 ? errno : 0;
     const int closed = close(fd);
     if (closed != 0)
         return -1;
+    if (result != 0)
+        errno = mode_errno;
     return result;
 }
 
