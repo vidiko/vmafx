@@ -2588,7 +2588,7 @@ class InstallStepContract(unittest.TestCase):
         calls = stubs / "calls"
         # A caller's rm wrapper can find this same stub again on the isolated PATH.
         rm = shutil.which("rm", path=os.defpath) or "/bin/rm"
-        realpath = shlex.quote(shutil.which("realpath", path=os.defpath) or "/usr/bin/realpath")
+        py = shlex.quote(str(Path(sys.executable).resolve()))
         check_sources = (
             'for file in "$APT_SOURCES_DIR"/{microsoft-prod.list,azure-cli.sources}; do\n'
             '  if [[ -e $file ]]; then echo "refusing refresh: Microsoft/Azure sources remain" >&2; exit 91; fi\n'
@@ -2618,11 +2618,12 @@ class InstallStepContract(unittest.TestCase):
             "    case $arg in --) options=0; continue ;; -?*) continue ;; esac\n"
             "  fi\n"
             # rm unlinks a final symlink itself, even when it points back inside the case.
-            "  parent=.\n"
-            "  if [[ $arg == */* ]]; then parent=${arg%/*}/; fi\n"
-            f'  parent=$({realpath} -m -- "$parent") || exit 1\n'
-            f'  target=$({realpath} -m -- "$arg") || exit 1\n'
-            '  if [[ $target != "$root/"* || $parent/ != "$root/"* ]]; then\n'
+            f"  if ! {py} -I -c 'import os, sys\n"
+            "root, arg = sys.argv[1:]\n"
+            'parent = os.path.realpath(os.path.dirname(arg) or ".")\n'
+            "target = os.path.realpath(arg)\n"
+            "sys.exit(target == root or os.path.commonpath((root, parent, target)) != root)'"
+            ' "$root" "$arg"; then\n'
             '    echo "refusing rm outside $root: $arg" >&2; exit 1\n'
             "  fi\n"
             "done\n"
@@ -2762,6 +2763,46 @@ class InstallStepContract(unittest.TestCase):
                 status, output, calls = self.run_installer(self.installer())
         self.assertEqual(status, 0, output)
         self.assertIn("rm -f -- <stubs>/sources/microsoft-prod.list", calls)
+
+    def test_rm_stub_without_gnu_realpath(self) -> None:
+        """Keep removals confined when the system realpath rejects GNU's -m option."""
+        bash, checksum = self.installer_tools()
+        with tempfile.TemporaryDirectory() as directory:
+            tools = Path(directory)
+            (tools / "rm").symlink_to(shutil.which("rm", path=os.defpath) or "/bin/rm")
+            realpath = tools / "realpath"
+            realpath.write_text(
+                '#!/bin/sh\nif [ "$1" = -m ]; then echo "unsupported -m" >&2; exit 1; fi\n',
+                encoding="utf-8",
+            )
+            realpath.chmod(0o755)
+            stubs = tools / "case"
+            stubs.mkdir()
+            with mock.patch("os.defpath", directory):
+                calls = self.write_installer_stubs(stubs, bash, checksum)
+
+            inside = stubs / "remove me"
+            outside = tools / "keep me"
+            for operand in (inside, outside):
+                with self.subTest(operand=operand):
+                    operand.touch()
+                    result = run_command(
+                        [stubs / "rm", "-f", "--", stubs / "missing", operand],
+                        allowed_executables=(stubs / "rm",),
+                        env={"PATH": str(stubs), "CALLS": str(calls)},
+                        capture_output=True,
+                        text=True,
+                        timeout_seconds=10,
+                    )
+                    if operand == inside:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertFalse(inside.exists())
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertEqual(
+                            result.stderr, f"refusing rm outside {stubs.resolve()}: {outside}\n"
+                        )
+                        self.assertTrue(outside.exists())
 
     def test_rm_stub_refuses_outside_target(self) -> None:
         """Refuse the entire removal when a later operand escapes the case directory."""
