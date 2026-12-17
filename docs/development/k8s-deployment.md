@@ -205,7 +205,7 @@ since `vmafx-mcp` serves no health path. `vmafx-mcp --version` prints the
 build version, which checks an image without a controller:
 
 ```bash
-docker run --rm --entrypoint vmafx-mcp ghcr.io/vmafx/vmafx-node:<tag> --version
+docker run --rm --entrypoint vmafx-mcp ghcr.io/vidiko/vmafx-node:<tag> --version
 ```
 
 Node pods on Intel GPUs with the xe kernel driver request the device
@@ -248,7 +248,7 @@ What the chart renders:
   SQLite store one replica, the `Recreate` strategy and the queue on a
   claim; with the PostgreSQL store `controller.replicas` replicas and a
   rolling update. Liveness and readiness probe `/healthz` and `/readyz` on
-  the HTTP port. Image `ghcr.io/vmafx/vmafx-controller:v<appVersion>`.
+  the HTTP port. Image `ghcr.io/vidiko/vmafx-controller:v<appVersion>`.
 - **`<release>-controller` service account**, used only by the controller
   pods and the only account bound to the `VmafxTenant` reader Role
   ([ADR-1592](../adr/1592-helm-split-service-accounts.md)); the server, job
@@ -436,13 +436,13 @@ kubectl scale -n vmafx deployment/vmafx --replicas=4
 # Rolling update to a new image (replace the tag with a published release,
 # for example v1.0.0-rc.2)
 kubectl set image -n vmafx deployment/vmafx \
-  vmafx=ghcr.io/vmafx/vmafx-server:<release tag>
+  vmafx=ghcr.io/vidiko/vmafx-server:<release tag>
 ```
 
-The chart's `image.repository` defaults to `ghcr.io/vmafx/vmafx-server`, the
+The chart's `image.repository` defaults to `ghcr.io/vidiko/vmafx-server`, the
 Go server image. The release workflow `docker-publish-operator-node.yml`
 publishes it, together with the operator and node images, when a release is
-published. The CLI and GPU images (`ghcr.io/vmafx/vmafx`) are documented in
+published. The CLI and GPU images (`ghcr.io/vidiko/vmafx`) are documented in
 [docker-production.md](docker-production.md).
 
 The vmafx-node worker Deployment, and the controller Deployment on the

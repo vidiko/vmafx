@@ -930,19 +930,16 @@ that name pre-move images. Inline exceptions use the marker defined as
 that marker only in the paths listed by `MARKER_RULE` in the same module,
 still through 2026-12-22, and refuses it anywhere else.
 
-Four MEL category C exceptions were entered on 2026-11-20 and renewed on
+Three MEL category C exceptions were entered on 2026-11-20 and renewed on
 2026-12-01 and 2026-12-12; they expire on 2026-12-22. Revisit them when the
-vidiko image tags publish, the next ffmpeg-patches series is signed under the
-vidiko identity and Praetor renders the renamed references; before 2026-12-22
-each is re-filed with its own category and trigger. After expiry their
-references are reported with the reason:
+next ffmpeg-patches series is signed under the vidiko identity and Praetor
+renders the renamed references; before 2026-12-22 each is re-filed with its
+own category and trigger. After expiry their references are reported with the
+reason:
 
 - Vendored Pelorus files and its interoperability guide: update banners when Pelorus is re-vendored from vidiko/pelorus.
 - `FFMPEG_FIX_SERIES_REPO` in `build-config.env`: the signed ffmpeg-patches v0.7.0 workflow identity changes with the next series release.
 - `lua/standards.lua` and the two `tools/markdownlint` package files: Praetor renders them and must rename them.
-- `ghcr.io/` image references in Kubernetes manifests, chart configuration and
-  the workflows, docs and tests that use them: switch in the follow-up PR when
-  vidiko image tags exist.
 
 The tester guide's pre-move signing identity uses a MEL category D exception
 from 2026-11-20 through 2027-03-20.
