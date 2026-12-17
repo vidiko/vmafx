@@ -3,6 +3,9 @@ paths:
   - dev/Containerfile
   - scripts/ci/install-cuda-toolkit.sh
   - build-config.env
+  - scripts/ci/test_ffmpeg_series_pin.py
+  - scripts/ci/tests/test_check_old_org_refs.py
+  - scripts/ci/tests/test_prefetch_go_modules.py
 invariant: Install CUDA via installer script; use unversioned intel-basekit; install rocm-hip-runtime-dev without rccl.
 ---
 <!-- markdownlint-disable MD013 -->

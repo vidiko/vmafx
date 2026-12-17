@@ -148,7 +148,6 @@ class OldOrgTests(unittest.TestCase):
             ("core/src/interop/pelorus_x.c", f"{OLD_ORG}/x"),
             ("core/test/test_pelorus_interop.c", f"{OLD_ORG}/x"),
             ("docs/api/pelorus-interop.md", f"{OLD_ORG}/x"),
-            ("build-config.env", f"FFMPEG_FIX_SERIES_REPO={OLD_ORG}/x"),
             ("lua/standards.lua", f"{OLD_ORG}/x"),
             ("tools/markdownlint/package.json", f"{OLD_ORG}/x"),
             ("tools/markdownlint/package-lock.json", f"{OLD_ORG}/x"),
@@ -162,7 +161,13 @@ class OldOrgTests(unittest.TestCase):
         with self.subTest(path="example.txt"):
             line = f"{OLD_ORG}/x # {INLINE_MARKER}"
             self.assertIn("(a)", self.hits(line, "example.txt")[0])
-        self.assertTrue(self.hits(f"OTHER={OLD_ORG}/x", "build-config.env"))
+
+    def test_build_config_rejects_old_organisation(self) -> None:
+        """The release repository and unrelated keys are both checked."""
+        for key in ("FFMPEG_FIX_SERIES_REPO", "OTHER"):
+            with self.subTest(key=key):
+                line = f'{key}="https://{OLD_HOST}/{OLD_ORG}/ffmpeg-patches"'
+                self.assertTrue(self.hits(line, "build-config.env"))
 
     def test_marker_only_line_expires(self) -> None:
         # A marker line without an old-organisation reference reaches only MARKER_RULE; the
