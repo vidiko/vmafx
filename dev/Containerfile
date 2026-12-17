@@ -1101,7 +1101,7 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 WORKDIR /build/vmaf
 USER vmaf
 
-ARG FFMPEG_TAG=n9.0.2
+ARG FFMPEG_TAG=n9.1
 ARG FFMPEG_REMOTE=https://github.com/FFmpeg/FFmpeg.git
 RUN /build/vmaf/scripts/ci/checkout-annotated-tag.sh \
         "${FFMPEG_REMOTE}" "${FFMPEG_TAG}" /build/ffmpeg

@@ -278,7 +278,7 @@ RUN git clone --depth=1 --branch "v${SVTAV1_VERSION}" \
 # ---------------------------------------------------------------------------
 FROM ffmpeg-deps-base AS ffmpeg-builder-cpu
 
-ARG FFMPEG_TAG=n9.0.2
+ARG FFMPEG_TAG=n9.1
 ARG FFMPEG_REMOTE=https://github.com/FFmpeg/FFmpeg.git
 
 # Restate the shell in this named stage so static Dockerfile linters can prove
