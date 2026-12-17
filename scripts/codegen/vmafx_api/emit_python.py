@@ -660,7 +660,9 @@ def pyproject_text(api: Api) -> str:
         'test-command = "python {project}/scripts/ci/score-wheel-fixture.py"\n\n'
         "[tool.cibuildwheel.linux]\n"
         'archs = ["x86_64", "aarch64"]\n'
-        'before-all = "python scripts/ci/build-wheel-libvmafx.py"\n'
+        # xxd embeds the test model. Override cp39 only for the native build.
+        'before-all = "dnf install -y /usr/bin/xxd && '
+        'PATH=/opt/python/cp312-cp312/bin:$PATH python scripts/ci/build-wheel-libvmafx.py"\n'
         'repair-wheel-command = "auditwheel repair -w {dest_dir} {wheel}"\n\n'
         "[tool.cibuildwheel.macos]\n"
         'archs = ["arm64"]\n'

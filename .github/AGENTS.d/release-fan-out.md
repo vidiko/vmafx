@@ -4,6 +4,7 @@ paths:
   - .github/workflows/supply-chain.yml
   - scripts/release/verify-release-version.sh
   - dev/Containerfile
+  - scripts/release/tests/test_distribution.py
   - scripts/ci/tests/test_intel_oneapi_lock.py
 invariant: Single root package draft release; release-publish environment; native release-build stage; tag-bound recovery.
 ---

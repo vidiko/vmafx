@@ -364,7 +364,10 @@ HEAD_REF=release-please--branches--master--components--vmafx \
 Before publication, repository setup must provide two protected environments:
 
 - `release-publish` for GHCR writes, release-blob signing, build-provenance
-  attestations, and GitHub Release attachment;
+  attestations, GitHub Release attachment and the Homebrew tap pull request.
+  On final releases, `supply-chain.yml`'s `homebrew-tap` job installs PyYAML
+  from `requirements/locks/docs-check.txt` with hash verification before
+  `scripts/release/distribution.py` generates the formula.
 - `pypi-publish` for the PyPI Trusted Publisher identities of `vmaf-mcp`
   and `vmafx` (the wheels job `vmafx-publish-pypi`). The wheels are built
   by the reusable `.github/workflows/vmafx-wheels.yml`, which
@@ -396,6 +399,38 @@ write scope, so they run in `release-publish` as well, with `contents: read`.
 Each writes its attestation bundle as a workflow artifact; the protected
 attachment job is the sole job that uploads the two bundles to the GitHub
 Release ([ADR-1356](../adr/1356-release-provenance-attest.md)).
+
+### Rehearsing the vmafx wheels
+
+The `wheels` job in `release-dry-run.yml` calls the same
+[`vmafx-wheels.yml`](../../.github/workflows/vmafx-wheels.yml) matrix as the
+release. On a pull request, `scripts/ci/release-dry-run-plan.sh` selects it
+when a wheel input changes. It then builds the merge commit, so a change that
+breaks the wheels only together with `master` fails there. A scheduled or
+manual run builds the commit it was started on. The dry run has read-only
+permissions and skips artifact uploads. Only the release passes the validated
+tag and hands the distributions to the PyPI publisher.
+
+cibuildwheel builds for CPython 3.12 through 3.14 on Linux x86_64, Linux
+aarch64 under QEMU, macOS arm64 and Windows AMD64. It installs each repaired
+wheel and scores five frames with `scripts/ci/score-wheel-fixture.py`.
+The Linux x86_64 job also builds the source distribution and runs
+`twine check --strict` on its dry-run distributions.
+
+To reproduce the Linux x86_64 wheels, run this from the repository root
+with Docker and uv available. The container needs the scoring script and
+both YUV files under `testdata/`.
+
+```bash
+uvx --from cibuildwheel==4.3.5 cibuildwheel --platform linux --archs x86_64 --output-dir dist bindings/python
+```
+
+Linux `before-all` installs `xxd` to embed the models and puts CPython 3.12
+first on `PATH` for the native build only. This lets pip install the locked
+Meson and lets the build script find Meson and Ninja. Each wheel retains
+its own Python interpreter. Change the configuration in
+`scripts/codegen/vmafx_api/emit_python.py` and regenerate it with
+`python3 scripts/codegen/vmafx-api.py --write`.
 
 ### Native Linux release layout
 

@@ -437,12 +437,9 @@ jobs:
               'Release Dry Run',
             ];
 
-            // GitHub does not create a dependent job's check run until every
-            // `needs` job has completed. The BUG-098 exact-name gates therefore
-            // remain absent while their distinctly named work checks run. Keep
-            // polling through that legitimate absence, plus a short propagation
-            // window after the last dependency completes. Matrix gates depend on
-            // the aggregate matrix result, so each maps every row in that matrix.
+            // GitHub registers a gate only after all its dependencies finish.
+            // Wait for every matrix row plus propagation time (BUG-098).
+            // Reusable workflows report each row as "caller / child job".
             // ADR-1319 extends the same rule to hosted hardware-admission probes.
             const delayedStrictDependencies = {
               "Coverage GPU": ["Probe GPU Full Runner"],
@@ -959,9 +956,11 @@ jobs:
             }
 
             function delayedRegistrationStillExpected(dependencies, name, nowMs) {
-              return (dependencies[name] || []).some(dependency => {
-                const run = byName[dependency];
-                if (!run) return false;
+              const deps = dependencies[name];
+              if (!deps) return false;
+              return Object.values(byName).some(run => {
+                const caller = name === 'Release Dry Run' ? run.name.split(' / ')[0] : run.name;
+                if (!deps.includes(caller)) return false;
                 if (activeStatuses.has(run.status)) return true;
                 if (notOwed.has(name) && run.conclusion === 'skipped') return false;
                 const completedMs = Date.parse(run.completed_at || 0);
