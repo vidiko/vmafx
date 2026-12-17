@@ -8,12 +8,12 @@
 # (docs/state.md row T-CI-DEV-CONTAINER-DISK-UBUNTU-2604-2026-10-11).
 #
 # Usage:
-#   free-runner-disk.sh           remove the directories (Linux runner, sudo) and print the
+#   free-runner-disk.sh           remove the directories (GitHub-hosted Linux, sudo) and print the
 #                                 free space of / before and after
 #   free-runner-disk.sh --list    print the directories, one per line (no root;
 #                                 scripts/ci/tests/test_free_runner_disk.py)
 #
-# Exit 0 removed or listed, 1 a removal failed, 2 usage.
+# Exit 0 removed or listed, 1 cleanup refused or failed, 2 usage.
 
 set -euo pipefail
 
@@ -24,22 +24,22 @@ DIRS=(
   /opt/hostedtoolcache/CodeQL
 )
 
-case "${1:-}" in
-  --list)
-    if [[ $# -ne 1 ]]; then
-      echo "usage: $0 [--list]" >&2
-      exit 2
-    fi
-    printf '%s\n' "${DIRS[@]}"
-    exit 0
-    ;;
-  "")
-    ;;
-  *)
+if [[ ${RUNNER_ENVIRONMENT:-} == github-hosted && ${RUNNER_OS:-} == Linux &&
+  ${GITHUB_ACTIONS:-} == true ]]; then
+  DIRS+=(/usr/local/.ghcup /usr/share/swift)
+elif [[ $# -eq 0 ]]; then
+  echo "Refusing disk cleanup outside GitHub-hosted Linux runners" >&2
+  exit 1
+fi
+
+if [[ $# -ne 0 ]]; then
+  if [[ $# -ne 1 || $1 != --list ]]; then
     echo "usage: $0 [--list]" >&2
     exit 2
-    ;;
-esac
+  fi
+  printf '%s\n' "${DIRS[@]}"
+  exit 0
+fi
 
 df -h / | tail -n 1
 sudo rm -rf -- "${DIRS[@]}"
