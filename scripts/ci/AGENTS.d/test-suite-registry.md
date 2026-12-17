@@ -5,6 +5,7 @@ paths:
   - scripts/ci/tests/test_suite_registry.py
   - .github/test-suites.json
   - requirements/locks/tooling-tests.in
+  - scripts/ci/tests/test_check_windows_c_syntax_new.py
 invariant: Every test file is in one suite with required checks; Tooling Tests runs registry, not hand list.
 area: tests
 ---

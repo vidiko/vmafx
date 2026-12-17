@@ -5,6 +5,7 @@ paths:
   - .github/ci-tier.json
   - .github/workflows/ci-tier.yml
   - .pre-commit-config.yaml
+  - scripts/ci/tests/test_check_windows_c_syntax_new.py
 invariant: Path match, config change, unknown paths -> full; no glob drift.
 area: gates
 ---

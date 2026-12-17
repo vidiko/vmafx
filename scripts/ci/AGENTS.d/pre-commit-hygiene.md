@@ -1,6 +1,7 @@
 ---
 paths:
   - .pre-commit-config.yaml
+  - scripts/ci/tests/test_check_windows_c_syntax_new.py
 invariant: Third-party code enters through Meson wraps or `ffmpeg-patches/`, never a submodule; verify hook revision bumps.
 area: gates
 ---
