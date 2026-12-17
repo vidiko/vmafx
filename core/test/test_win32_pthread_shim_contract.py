@@ -14,6 +14,11 @@ for it and leaves the caller out where it is missing; those are listed in
 `PROBED` with the Meson variable that guards them, and the test checks that the
 guard is still in `core/test/meson.build`.
 
+A call compiled only when `_WIN32` is undefined never reaches the shim: the true
+branch of `#ifndef _WIN32` or `#if !defined(_WIN32)`, or the `#else` of
+`#ifdef _WIN32` or `#if defined(_WIN32)`, at any depth. An `#elif` branch is not
+counted, and neither is a condition that combines `_WIN32` with anything else.
+
 The shim has a timed wait (Q-302): `pthread_cond_timedwait()` converts its
 CLOCK_REALTIME deadline with `vmaf_w32_timeout_ms()` and reports ETIMEDOUT only
 once the clock has passed it, and the host fences of `core/src/vmafx/fence.c`
@@ -25,7 +30,9 @@ Device-free and compiler-free: reads the sources only.
 from __future__ import annotations
 
 import re
+import tempfile
 import unittest
+from collections.abc import Iterator
 from pathlib import Path
 
 CORE = Path(__file__).resolve().parents[1]
@@ -51,25 +58,45 @@ PLATFORM_ONLY = dict.fromkeys(
     ("src/vmafx/fence.c", ("VMAFX_HOST_FENCE_COND_CLOCK", "__linux__")),
 )
 DIRECTIVE = re.compile(r"^\s*#\s*(if|ifdef|ifndef|elif|else|endif)\b(.*)$")
+# Conditions that hold exactly when _WIN32 is defined, and exactly when it is not,
+# after whitespace is removed.
+WIN32_DEFINED = frozenset(("ifdef_WIN32", "ifdefined(_WIN32)", "ifdefined_WIN32"))
+WIN32_UNDEFINED = frozenset(("ifndef_WIN32", "if!defined(_WIN32)", "if!defined_WIN32"))
+
+
+def directive_walk(text: str) -> Iterator[tuple[str, list[tuple[str, bool]]]]:
+    """Yield each code line of `text` (comments removed) with its enclosing
+    conditionals, outermost first, as (directive + condition, in #else)."""
+    stack: list[tuple[str, bool]] = []
+    for line in COMMENT.sub("", text).splitlines():
+        match = DIRECTIVE.match(line)
+        if not match:
+            yield line, stack
+            continue
+        kind, rest = match.group(1), match.group(2)
+        if kind in ("if", "ifdef", "ifndef"):
+            stack.append((kind + rest, False))
+        elif kind == "elif" and stack:
+            stack[-1] = ("if" + rest, False)
+        elif kind == "else" and stack:
+            stack[-1] = (stack[-1][0], True)
+        elif kind == "endif" and stack:
+            stack.pop()
+
+
+def windows_excluded(stack: list[tuple[str, bool]]) -> bool:
+    """True when one enclosing branch compiles only with _WIN32 undefined."""
+    for cond, in_else in stack:
+        bare = "".join(cond.split())
+        if bare in (WIN32_DEFINED if in_else else WIN32_UNDEFINED):
+            return True
+    return False
 
 
 def calls_in_true_branch(text: str, function: str, names: tuple[str, ...]) -> bool:
     """True when every call of `function` in `text` sits in the true branch of
     an #if / #ifdef whose condition names one of `names`."""
-    stack: list[tuple[str, bool]] = []  # (directive + condition, in #else)
-    for line in COMMENT.sub("", text).splitlines():
-        match = DIRECTIVE.match(line)
-        if match:
-            kind, rest = match.group(1), match.group(2)
-            if kind in ("if", "ifdef", "ifndef"):
-                stack.append((kind + rest, False))
-            elif kind == "elif" and stack:
-                stack[-1] = ("if" + rest, False)
-            elif kind == "else" and stack:
-                stack[-1] = (stack[-1][0], True)
-            elif kind == "endif" and stack:
-                stack.pop()
-            continue
+    for line, stack in directive_walk(text):
         if re.search(rf"\b{function}\s*\(", line):
             guarded = any(
                 not in_else and not cond.startswith("ifndef") and any(n in cond for n in names)
@@ -91,9 +118,12 @@ def calls_outside_shim(root: Path) -> dict[str, set[str]]:
         for path in sorted((root / sub).rglob("*")):
             if path.suffix not in SUFFIXES or "compat/win32" in path.as_posix():
                 continue
-            code = COMMENT.sub("", path.read_text(encoding="utf-8", errors="replace"))
-            for name in CALL.findall(code):
-                found.setdefault(name, set()).add(path.relative_to(root).as_posix())
+            text = path.read_text(encoding="utf-8", errors="replace")
+            for line, stack in directive_walk(text):
+                if windows_excluded(stack):
+                    continue
+                for name in CALL.findall(line):
+                    found.setdefault(name, set()).add(path.relative_to(root).as_posix())
     return found
 
 
@@ -160,6 +190,38 @@ class Win32PthreadShimContract(unittest.TestCase):
         code = "static void f(void) { (void)pthread_self(); }\n"
         self.assertEqual(set(CALL.findall(COMMENT.sub("", code))), {"pthread_self"})
         self.assertNotIn("pthread_self", shim_functions(SHIM.read_text(encoding="utf-8")))
+
+    def test_a_call_only_built_without_win32_is_not_reported(self) -> None:
+        call = "void f(void) { pthread_sigmask(0, 0, 0); }\n"
+        cases = {
+            "else of ifdef": "#ifdef _WIN32\nvoid w(void);\n#else\n" + call + "#endif\n",
+            "ifndef": "#ifndef _WIN32\n" + call + "#endif\n",
+            "not defined": "#if !defined(_WIN32)\n" + call + "#endif\n",
+            "else of if defined": "#if defined( _WIN32 )\n#else\n" + call + "#endif\n",
+            "nested": "#ifdef _WIN32\n#else\n#if X\n" + call + "#endif\n#endif\n",
+        }
+        for label, code in cases.items():
+            with self.subTest(label), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "src").mkdir()
+                (root / "src" / "x.c").write_text(code, encoding="utf-8")
+                self.assertNotIn("pthread_sigmask", calls_outside_shim(root))
+
+    def test_a_call_windows_can_build_is_reported(self) -> None:
+        call = "void f(void) { pthread_sigmask(0, 0, 0); }\n"
+        cases = {
+            "bare": call,
+            "true branch of ifdef": "#ifdef _WIN32\n" + call + "#endif\n",
+            "after the endif": "#ifndef _WIN32\nvoid g(void);\n#endif\n" + call,
+            "elif after ifdef": "#ifdef _WIN32\n#elif X\n" + call + "#endif\n",
+            "combined condition": "#if defined(_WIN32) && X\n#else\n" + call + "#endif\n",
+        }
+        for label, code in cases.items():
+            with self.subTest(label), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "src").mkdir()
+                (root / "src" / "x.c").write_text(code, encoding="utf-8")
+                self.assertEqual(calls_outside_shim(root).get("pthread_sigmask"), {"src/x.c"})
 
 
 if __name__ == "__main__":
