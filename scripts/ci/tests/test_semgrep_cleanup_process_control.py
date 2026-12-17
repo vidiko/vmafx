@@ -173,27 +173,39 @@ def good_plain(process):
 PLANTED_HITS = tuple(n for n, line in enumerate(PLANTED_PY.splitlines(), 1) if "# reported" in line)
 
 
-class SemgrepCleanupProcessControl(unittest.TestCase):
-    """Verify recall, path scope, and real-module cleanliness for the cleanup rule."""
+class SemgrepRuleHarness(unittest.TestCase):
+    """Shared Semgrep scan and temporary-project harness for `.semgrep.yml` rule tests."""
+
+    rule: str = RULE
+    planted_source: str = PLANTED_PY
+    temp_prefix: str = "vmafx-semgrep-cpc-"
 
     def setUp(self) -> None:
         """Prepare the isolated Semgrep launcher from the vendored-scope test helper."""
         self.launcher = vendored_scope.SemgrepVendoredScope("setUp")
         self.launcher.setUp()
 
-    def scan(self, project: Path, targets: list[str]) -> dict[str, list[int]]:
-        """Return finding lines per path for this rule, from the production rule file."""
+    def scan(
+        self,
+        project: Path,
+        targets: list[str],
+        *,
+        config: str = ".semgrep.yml",
+        extra_args: Sequence[str] = (),
+    ) -> dict[str, list[int]]:
+        """Return finding lines per path for `self.rule`, from `config`."""
         prefix, executable = self.launcher.semgrep_argv(project)
         argv = [
             *prefix,
             "scan",
-            "--config=.semgrep.yml",
+            f"--config={config}",
             "--json",
             "--quiet",
             "--metrics=off",
             "--disable-version-check",
             "--jobs",
             "1",
+            *extra_args,
             *targets,
         ]
         env = dict(os.environ)
@@ -223,7 +235,7 @@ class SemgrepCleanupProcessControl(unittest.TestCase):
         self.assertEqual(rule_errors, [], "Semgrep could not load .semgrep.yml")
         lines: dict[str, list[int]] = {}
         for result in report.get("results", []):
-            if result["check_id"].rsplit(".", 1)[-1] == RULE:
+            if result["check_id"].rsplit(".", 1)[-1] == self.rule:
                 path = Path(result["path"])
                 if path.is_absolute():
                     with contextlib.suppress(ValueError):
@@ -231,17 +243,30 @@ class SemgrepCleanupProcessControl(unittest.TestCase):
                 lines.setdefault(path.as_posix(), []).append(result["start"]["line"])
         return {path: sorted(found) for path, found in lines.items()}
 
-    def planted_project(self, rel_paths: Sequence[str]) -> Path:
-        """Create a temporary project with `.semgrep.yml` and `PLANTED_PY` at `rel_paths`."""
-        temp = tempfile.TemporaryDirectory(prefix="vmafx-semgrep-cpc-")
+    def planted_project(
+        self,
+        rel_paths: Sequence[str],
+        *,
+        source: str | None = None,
+        copy_ignore: bool = False,
+    ) -> Path:
+        """Create a temporary project with `.semgrep.yml` and planted source at `rel_paths`."""
+        temp = tempfile.TemporaryDirectory(prefix=self.temp_prefix)
         self.addCleanup(temp.cleanup)
         project = Path(temp.name)
         shutil.copyfile(ROOT / ".semgrep.yml", project / ".semgrep.yml")
+        if copy_ignore:
+            shutil.copyfile(ROOT / ".semgrepignore", project / ".semgrepignore")
+        content = self.planted_source if source is None else source
         for rel_path in rel_paths:
             target = project / rel_path
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(PLANTED_PY, encoding="utf-8")
+            target.write_text(content, encoding="utf-8")
         return project
+
+
+class SemgrepCleanupProcessControl(SemgrepRuleHarness):
+    """Verify recall, path scope, and real-module cleanliness for the cleanup rule."""
 
     def test_planted_defect_recall(self) -> None:
         """Assert both in-scope paths report all planted defects and no clean cases."""
