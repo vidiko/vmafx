@@ -85,11 +85,6 @@ EXCEPTIONS = (
         "vendored mirror; banner changes when Pelorus is re-vendored from vidiko/pelorus",
     ),
     ExceptionRule(
-        ("build-config.env",),
-        "ffmpeg-patches v0.7.0 is signed under the VMAFx workflow identity; the pin moves with the next series release",
-        line_pattern=re.compile(r"^\s*(?:export\s+)?FFMPEG_FIX_SERIES_REPO\s*="),
-    ),
-    ExceptionRule(
         (
             "lua/standards.lua",
             "tools/markdownlint/package.json",

@@ -1,7 +1,7 @@
 <!-- markdownlint-disable MD013 -->
 # ffmpeg-patches/
 
-Local patch series against FFmpeg **n9.0.2** integrating VMAFx through
+Local patch series against FFmpeg **n9.1** integrating VMAFx through
 `libavfilter/vf_vmafx*` and unified rate-control / profile CLI options.
 
 Every build applies the **shared FFmpeg fix series** first: fixes to FFmpeg
@@ -38,7 +38,7 @@ The series consists of four consecutive patches:
   filter for ONNX neural pre-processing. Built from canonical source
   `ffmpeg-patches/src/vf_vmafx_pre.c`. Enabled via `--enable-libvmafx`.
 
-The `-qpfile` option (`0043`) and the loopback decoder hwaccel (`0044`) ship in
+The `-qpfile` option (`0040`) and the loopback decoder hwaccel (`0041`) ship in
 the shared fix series (ADR-3143).
 
 ## Test Scripts

@@ -153,7 +153,7 @@ RUN set -e; \
     done < /tmp/ffmpeg-patches/series.txt
 
 # --enable-libvmafx builds the vmafx and vmafx_tune filters on libvmafx.
-# `--enable-libnpp` is omitted: FFmpeg n9.0.2 removed libnpp and retains the
+# `--enable-libnpp` is omitted: FFmpeg n9.1 has no libnpp support and retains the
 # option only as a warning-producing compatibility no-op. The npp_* filter set
 # is unrelated to VMAF; cuvid + nvdec + nvenc + vmafx are the surfaces
 # this image uses. Re-add the option only if a future FFmpeg release restores
