@@ -17,11 +17,19 @@
 
 ### Fixed
 
+- **CI:** A ticked **Decision matrix** box in a pull-request description now needs its decision record in the same diff. [`scripts/ci/deliverables-check.sh`](scripts/ci/deliverables-check.sh) accepts either a `docs/research/NNNN-*.md` digest or a top-level `docs/adr/NNNN-*.md` that holds `## Alternatives considered` at the head commit; the local [`scripts/ci/validate-pr-body.sh`](scripts/ci/validate-pr-body.sh) reads that ADR at `HEAD`. A table left only in the description fails with `ADR-0108 decision matrix`, and a deleted ADR does not count. [`scripts/ci/tests/test_deliverables_matrix_record.py`](scripts/ci/tests/test_deliverables_matrix_record.py) covers each accepted and refused shape.
+
+
 - **Hooks:** `make install-hooks` backs up stale Lefthook shims so removed hook
   stages stop running obsolete commands during Git operations. Code:
   [`install.py`](scripts/githooks/install.py); test:
   `test_install_retires_stale_lefthook_shims` in
   [`test_install.py`](scripts/githooks/tests/test_install.py).
+
+
+- The [LLVM installer tests](scripts/ci/test_fail_closed_ci.py) now bypass
+  local `rm` wrappers that caused timeouts and refuse to remove files outside
+  each test's temporary directory.
 
 ## [0.1.0] - 2026-12-14
 
