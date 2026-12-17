@@ -25,6 +25,7 @@ RUN wget --tries=3 --retry-connrefused --retry-on-host-error -q "${FFMPEG_REMOTE
 # script), then ffmpeg-patches/.
 COPY ffmpeg-patches/ /tmp/ffmpeg-patches/
 COPY build-config.env scripts/ci/ffmpeg-shared-series.sh /tmp/ffmpeg-shared/
+COPY --chmod=0755 scripts/ci/check-ffmpeg-build-warnings.sh /usr/local/bin/check-ffmpeg-build-warnings.sh
 WORKDIR /FFmpeg-${FFMPEG_TAG}
 RUN FFMPEG_FIX_SERIES_CACHE=none \
     bash /tmp/ffmpeg-shared/ffmpeg-shared-series.sh apply --method apply .
@@ -52,8 +53,15 @@ RUN ./configure \
         --disable-stripping \
         --nvccflags="${NVCC_FLAGS}" && \
     make -j"$(nproc)" 2>&1 | tee /tmp/ffmpeg-build.log && \
-    if grep -Ei '(^|[[:space:]])warning([[:space:]#:])' /tmp/ffmpeg-build.log; then \
-        echo "FATAL: FFmpeg emitted compiler warnings" >&2; \
+    if bash /usr/local/bin/check-ffmpeg-build-warnings.sh /tmp/ffmpeg-build.log; then \
+        :; \
+    else \
+        status=$?; \
+        if [ "$status" -eq 1 ]; then \
+            echo "FATAL: FFmpeg emitted compiler warnings" >&2; \
+        else \
+            echo "FATAL: the warning scan failed to read the build log" >&2; \
+        fi; \
         exit 1; \
     fi && \
     rm /tmp/ffmpeg-build.log && \
