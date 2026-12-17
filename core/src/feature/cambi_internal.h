@@ -290,6 +290,9 @@ int vmaf_cambi_test_tvi_hard_threshold_condition(int sample, int diff, double tv
 int vmaf_cambi_test_get_vlt_luma(double visibility_luminance_threshold, VmafLumaRange luma_range,
                                  VmafEOTF eotf);
 int vmaf_cambi_test_open_heatmaps(char *path, unsigned enc_width, unsigned enc_height);
+int vmaf_cambi_test_validate_image(const VmafPicture *pic);
+bool vmaf_cambi_test_spatial_pooling_sparse(const float *c_values, double topk, unsigned width,
+                                            unsigned height, double *result);
 
 #ifdef __cplusplus
 }
