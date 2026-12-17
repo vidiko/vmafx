@@ -2,6 +2,8 @@
 paths:
   - dev/Containerfile
   - build-config.env
+  - scripts/ci/test_ffmpeg_series_pin.py
+  - scripts/ci/tests/test_check_old_org_refs.py
 invariant: Release bundle compiles in Debian 13 release-build; never base on Ubuntu; xxd and patchelf pinned.
 ---
 <!-- markdownlint-disable MD013 -->
