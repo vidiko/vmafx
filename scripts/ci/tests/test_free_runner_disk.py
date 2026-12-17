@@ -18,6 +18,7 @@ BASH = shutil.which("bash") or "bash"
 GITHUB_DIR = Path(__file__).resolve().parents[3] / ".github"
 WORKFLOW = GITHUB_DIR / "workflows" / "dev-container-build.yml"
 HOSTED = {"RUNNER_ENVIRONMENT": "github-hosted", "RUNNER_OS": "Linux", "GITHUB_ACTIONS": "true"}
+MIRROR = {**HOSTED, "GITEA_ACTIONS": "true"}
 BASE_DIRS = [
     "/usr/share/dotnet",
     "/usr/local/lib/android",
@@ -27,7 +28,7 @@ BASE_DIRS = [
 STUBS = r"""
 df() { :; }
 tail() { :; }
-sudo() { printf '%s\n' sudo "$@"; }
+sudo() { printf '%s\n' sudo "$@"; return "${SUDO_STATUS:-0}"; }
 source "$0" "$@"
 """
 
@@ -51,14 +52,24 @@ class FreeRunnerDisk(unittest.TestCase):
         self.assertEqual(listed.returncode, 0, listed.stderr)
         paths = listed.stdout.splitlines()
         self.assertEqual(paths, [*BASE_DIRS, "/usr/local/.ghcup", "/usr/share/swift"])
-        cleanup = run(**HOSTED)
-        self.assertEqual(cleanup.returncode, 0, cleanup.stderr)
-        self.assertEqual(cleanup.stdout.splitlines(), ["sudo", "rm", "-rf", "--", *paths])
+        for runner in (HOSTED, {**HOSTED, "GITEA_ACTIONS": "false"}):
+            with self.subTest(runner=runner):
+                cleanup = run(**runner)
+                self.assertEqual(cleanup.returncode, 0, cleanup.stderr)
+                self.assertEqual(cleanup.stderr, "")
+                self.assertEqual(cleanup.stdout.splitlines(), ["sudo", "rm", "-rf", "--", *paths])
 
-    def test_other_environments_list_only_the_original_paths_and_refuse_cleanup(self) -> None:
-        """Each runner marker must be present and match before sudo can run."""
+    def test_failed_sudo_propagates_on_hosted_linux(self) -> None:
+        """A failed removal must stop the script before the final disk report."""
+        cleanup = run(**HOSTED, SUDO_STATUS="42")
+        self.assertEqual(cleanup.returncode, 42, cleanup.stderr)
+        self.assertTrue(cleanup.stdout.startswith("sudo\n"))
+
+    def test_other_environments_list_only_the_original_paths_and_skip_cleanup(self) -> None:
+        """Gitea overrides hosted markers, and each required marker must match."""
         cases = [
             {},
+            MIRROR,
             {**HOSTED, "RUNNER_ENVIRONMENT": "self-hosted"},
             {**HOSTED, "RUNNER_OS": "macOS"},
             {**HOSTED, "GITHUB_ACTIONS": "false"},
@@ -68,20 +79,23 @@ class FreeRunnerDisk(unittest.TestCase):
             with self.subTest(runner=runner):
                 listed = run("--list", **runner)
                 self.assertEqual(listed.returncode, 0, listed.stderr)
+                self.assertEqual(listed.stderr, "")
                 self.assertEqual(listed.stdout.splitlines(), BASE_DIRS)
                 cleanup = run(**runner)
                 self.assertEqual(cleanup.stdout, "")
-                self.assertEqual(cleanup.returncode, 1)
+                self.assertEqual(cleanup.returncode, 0, cleanup.stderr)
+                self.assertIn("Skipping disk cleanup", cleanup.stderr)
                 self.assertIn("GitHub-hosted Linux", cleanup.stderr)
 
     def test_invalid_arguments_are_refused(self) -> None:
-        """An explicit empty argument must never select cleanup."""
-        for args in [("--remove-everything",), ("--list", "extra"), ("",)]:
-            with self.subTest(args=args):
-                result = run(*args, **HOSTED)
-                self.assertEqual(result.returncode, 2)
-                self.assertIn("usage", result.stderr)
-                self.assertEqual(result.stdout, "")
+        """Invalid arguments must fail even when cleanup would be skipped."""
+        for runner in (HOSTED, MIRROR, {}):
+            for args in [("--remove-everything",), ("--list", "extra"), ("",)]:
+                with self.subTest(runner=runner, args=args):
+                    result = run(*args, **runner)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn("usage", result.stderr)
+                    self.assertEqual(result.stdout, "")
 
     def test_dev_container_job_frees_disk_before_building(self) -> None:
         document = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
