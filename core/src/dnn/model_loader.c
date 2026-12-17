@@ -1616,7 +1616,12 @@ static int derive_bundle_name(const char *doc, size_t len, const char *base, cha
     };
     json_open_buffer(&stream, doc, len);
     json_set_streaming(&stream, false);
-    const int err = scan_registry(&scan);
+    int err = scan_registry(&scan);
+    /* pdjson retains the first error, including failures inside json_skip().
+     * Translate it once while the stream still owns the diagnostic. */
+    const char *error = json_get_error(&stream);
+    if (error)
+        err = strcmp(error, "out of memory") == 0 ? -ENOMEM : -EBADMSG;
     json_close(&stream);
     return err;
 }

@@ -735,6 +735,7 @@ cosign verify-blob --bundle vmafx-tester-windows-<ARCH>-<VERSION>.zip.sigstore.j
   --certificate-identity-regexp '^https://github\.com/vidiko/vmafx/\.github/workflows/windows-tester-bundle\.yml@refs/heads/master$' `
   --certificate-oidc-issuer https://token.actions.githubusercontent.com `
   vmafx-tester-windows-<ARCH>-<VERSION>.zip
+if ($LASTEXITCODE -ne 0) { throw 'Cosign signature verification failed.' }
 
 # The SPDX software bill of materials (the .spdx.json asset) is attested on the zip:
 gh attestation verify vmafx-tester-windows-<ARCH>-<VERSION>.zip -R vidiko/vmafx `

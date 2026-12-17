@@ -795,23 +795,14 @@ repo or in CI secrets.
 
 The OIDC identity is the workflow path inside the repo. The release blobs
 and MCP wheel come from `supply-chain.yml`; the container images come from
-`docker-publish-production.yml`. For the private bundle copy, use a base
-directory you own whose path other users cannot rename or write to.
+`docker-publish-production.yml`. For a release asset and its matching
+`FILE.bundle`, use the [release blob recipe](#verify-a-release-blob) to
+check both the signature and the signer's numeric owner ID.
 
 ```bash
 # The release tag to verify. v1.0.0-rc.1 and v1.0.0-rc.2 use the
 # slsa-verifier recipe further down.
 tag=v0.1.0
-
-# Release blob. Every vmaf/libvmaf.so*/libvmafx.so* asset has a matching
-# FILE.bundle. Copy it once into a private directory from mktemp -d.
-work=$(mktemp -d "${XDG_RUNTIME_DIR:-$HOME}/vmafx-verify.XXXXXX") || exit 1
-trap 'rm -rf "$work"' EXIT
-cp vmaf.bundle "$work/vmaf.bundle"
-cosign verify-blob --bundle "$work/vmaf.bundle" vmaf \
-  --certificate-identity \
-    "https://github.com/vidiko/vmafx/.github/workflows/supply-chain.yml@refs/tags/${tag}" \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
 # Release blob, build provenance (ADR-1356). gh fetches the attestation from
 # GitHub. Works for every native asset; the vmaf-mcp wheel and sdist from the
@@ -884,15 +875,30 @@ and `--signer-workflow`, replace `vidiko` with the organisation name in the
 [recorded rc.3 certificate](../research/2985-signer-owner-id-binding.md#findings),
 and use `288567244` in both the attestation and blob certificate owner checks.
 
-This checks the attestation certificate, not the separate cosign blob signature.
+##### Verify a release blob
+
+The cosign blob signature is separate from the build attestation.
 For a cosign bundle (`<artifact>.bundle`), require a single-certificate
 Sigstore v0.3 bundle (rejecting legacy, duplicate-key and mixed-format bundles
 so the certificate checked here is the one `cosign verify-blob` verifies) and
 read Fulcio extension `1.3.6.1.4.1.57264.1.17` (source repository owner
-identifier) using Python 3 with `pyasn1` and `pyasn1-modules`. Run it in the
-same shell on the private copy in `$work`:
+identifier) using Python 3 with `pyasn1` and `pyasn1-modules`.
+
+Run this block from the directory containing `vmaf` and `vmaf.bundle`.
+Set `tag` to the release you downloaded. Use a base directory you own
+whose path other users cannot rename or write to. Both checks read one
+private copy, and a failed signature check skips the owner check.
 
 ```bash
+(
+tag=v0.1.0
+work=$(mktemp -d "${XDG_RUNTIME_DIR:-$HOME}/vmafx-verify.XXXXXX") || exit 1
+trap 'rm -rf "$work"' EXIT
+cp vmaf.bundle "$work/vmaf.bundle" || exit 1
+cosign verify-blob --bundle "$work/vmaf.bundle" vmaf \
+  --certificate-identity \
+    "https://github.com/vidiko/vmafx/.github/workflows/supply-chain.yml@refs/tags/${tag}" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com &&
 if python3 - "$work/vmaf.bundle" <<'PY'; then
 import base64, json, pathlib, sys
 from pyasn1.codec.der.decoder import decode
@@ -951,9 +957,13 @@ else
   echo "bundle format or owner ID mismatch" >&2
   false
 fi
+)
 ```
 
-The command exits with a nonzero status via `false` on a mismatch.
+Only accept the asset if the block exits zero. To check failure handling,
+change one byte in a disposable copy of `vmaf` and keep its original bundle.
+Run the block in that directory with the same tag. It must exit nonzero
+without printing `owner ID OK`, even if the shell already defines `work`.
 
 For tiny-model bundles, libvmaf runs this check itself before verification
 ([ADR-2985](../adr/2985-signer-owner-id-binding.md)).

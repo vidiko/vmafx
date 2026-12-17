@@ -37,6 +37,7 @@ test_model_loader = executable('test_model_loader',
      '../../src/compat/path_utf8.c'],
     objects : log_cpp23_test_objects,
     link_with : pdjson_default_impl,
+    dependencies : [pthread_dependency, thread_lib],
     include_directories : dnn_test_inc,
     c_args : dnn_defines,
 )
@@ -54,8 +55,11 @@ test_tiny_model_verify = executable('test_tiny_model_verify',
      '../../src/compat/path_utf8.c'],
     objects : log_cpp23_test_objects,
     link_with : pdjson_default_impl,
+    dependencies : [pthread_dependency, thread_lib],
     include_directories : dnn_test_inc,
-    c_args : dnn_defines,
+    # Inject allocator failures into the registry stream only. The separately
+    # compiled pdjson_default_impl still supplies the real json_open_buffer.
+    c_args : dnn_defines + ['-Djson_open_buffer=vmafx_test_json_open_buffer'],
 )
 
 # Dedicated restrictive-umask build of test_tiny_model_verify.c. The flawfinder
@@ -72,6 +76,7 @@ if host_machine.system() != 'windows'
          '../../src/compat/path_utf8.c'],
         objects : log_cpp23_test_objects,
         link_with : pdjson_default_impl,
+        dependencies : [pthread_dependency, thread_lib],
         include_directories : dnn_test_inc,
         c_args : dnn_defines + ['-DTINY_VERIFY_UMASK_ONLY=1'],
     )

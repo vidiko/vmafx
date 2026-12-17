@@ -29,6 +29,10 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+
+/* Call the real parser initializer from the test target's interposer. */
+#undef json_open_buffer
+#include "pdjson.h"
 #endif
 
 #include "compat/crt_portable.h"
@@ -173,6 +177,54 @@ static char *run_with_registry_body(const char *body, const char *onnx_path, int
     free(dir);
     free(path);
     return result;
+}
+
+static size_t fail_registry_allocation;
+
+static int fail_next_allocation(void)
+{
+    if (!fail_registry_allocation)
+        return 0;
+    fail_registry_allocation--;
+    return fail_registry_allocation == 0u;
+}
+
+static void *registry_malloc(size_t size)
+{
+    return fail_next_allocation() ? NULL : malloc(size);
+}
+
+static void *registry_realloc(void *ptr, size_t size)
+{
+    return fail_next_allocation() ? NULL : realloc(ptr, size);
+}
+
+void vmafx_test_json_open_buffer(json_stream *stream, const void *buffer, size_t size);
+void vmafx_test_json_open_buffer(json_stream *stream, const void *buffer, size_t size)
+{
+    json_open_buffer(stream, buffer, size);
+    if (fail_registry_allocation) {
+        const json_allocator allocator = {registry_malloc, registry_realloc, free};
+        json_set_allocator(stream, &allocator);
+    }
+}
+
+static char *test_verify_registry_allocation_failure(void)
+{
+    /* Initial stack, first key, then stack growth inside each json_skip(). */
+    const char *root = "{\"extra\":[[[[]]]]}";
+    const char *entry = "{\"models\":[{\"extra\":[[]]}]}";
+    const struct {
+        const char *body;
+        size_t fail_at;
+    } cases[] = {{root, 1u}, {root, 2u}, {root, 3u}, {entry, 3u}};
+    for (size_t i = 0u; i < MU_TABLE_LEN(cases); i++) {
+        fail_registry_allocation = cases[i].fail_at;
+        char *msg = run_with_registry_body(cases[i].body, "x.onnx", -ENOMEM, "registry_oom");
+        fail_registry_allocation = 0u;
+        mu_assert_msg(msg);
+    }
+    return run_with_registry_body("{\"extra\":[}", "x.onnx", -EBADMSG, "registry_skip");
 }
 
 static char *test_verify_missing_registry(void)
@@ -1671,31 +1723,44 @@ static char *test_verify_malformed_bundle_no_close_quote(void)
     return run_with_registry_body(body, "/tmp/m.onnx", -EBADMSG, "mal_bclose.json");
 }
 
-static char *setup_bundle_dir_fixture(char *dir, char *onnx, char *bundle)
+static char *setup_bundle_dir_fixture(const char *dir, char *onnx, char *bundle, const char *name)
 {
-    mu_assert("create private root", setup_scratch_dir(dir, TEST_BUFFER_256, "bundle_isdir") == 0);
     const char *registry = "{\"models\":[{\"onnx\":\"d.onnx\","
                            "\"sigstore_bundle\":\"d.onnx.sigstore.json\"}]}";
     int n = snprintf(onnx, TEST_BUFFER_512, "%s/d.onnx", dir);
-    mu_assert("ONNX path fits", (size_t)n < TEST_BUFFER_512);
-    n = snprintf(bundle, TEST_BUFFER_512, "%s.sigstore.json", onnx);
+    mu_assert("ONNX path fits", n > 0 && (size_t)n < TEST_BUFFER_512);
+    n = snprintf(bundle, TEST_BUFFER_512, "%s/%s", dir, name);
     mu_assert("bundle path fits", n > 0 && (size_t)n < TEST_BUFFER_512);
     mu_assert("write registry", write_in_dir(dir, "registry.json", registry) == 0);
     mu_assert("create directory at bundle path", mkdir(bundle, S_IRWXU) == 0);
     return NULL;
 }
 
-static char *test_verify_bundle_is_directory_with_buffers(char *dir, char *onnx, char *bundle)
+static char *run_bundle_dir_fixture(char *dir, char *onnx, char *bundle, const char *name)
 {
-    mu_assert_msg(setup_bundle_dir_fixture(dir, onnx, bundle));
-
-    const int err = vmaf_dnn_verify_signature(onnx, NULL);
-    mu_assert("remove fixture file", cleanup_in_dir(dir, "registry.json") == 0);
-    const int removed_bundle = rmdir(bundle);
+    mu_assert("create private root", setup_scratch_dir(dir, TEST_BUFFER_256, "bundle_isdir") == 0);
+    char *msg = setup_bundle_dir_fixture(dir, onnx, bundle, name);
+    const int err = msg ? 0 : vmaf_dnn_verify_signature(onnx, NULL);
+    /* A failed write can leave a partial registry. mkdir is the last setup step. */
+    const int removed_file = cleanup_in_dir(dir, "registry.json");
+    const int removed_bundle = msg ? 0 : rmdir(bundle);
     const int removed_root = rmdir(dir);
-    mu_assert("remove fixture", removed_bundle == 0 && removed_root == 0);
+    mu_assert("remove fixture", removed_file == 0 && removed_bundle == 0 && removed_root == 0);
+    mu_assert_msg(msg);
     mu_assert("bundle is directory -> -EINVAL", err == -EINVAL);
     return NULL;
+}
+
+static char *test_verify_bundle_is_directory_with_buffers(char *dir, char *onnx, char *bundle)
+{
+    /* Collide with the registry to fail mkdir after the file was written. */
+    char *msg = run_bundle_dir_fixture(dir, onnx, bundle, "registry.json");
+    mu_assert("mkdir collision reported",
+              msg && strcmp(msg, "create directory at bundle path") == 0);
+    struct stat st;
+    const int rc = lstat(dir, &st);
+    mu_assert("no scratch root after mkdir failure", confirmed_absence(rc, errno));
+    return run_bundle_dir_fixture(dir, onnx, bundle, "d.onnx.sigstore.json");
 }
 
 static char *check_fifo_bundle(const char *dir, char *path, char *record)
@@ -2138,18 +2203,41 @@ static void noop_sigusr1_handler(int sig)
     (void)sig;
 }
 
-static int reap_helper_pid(pid_t pid, int force_kill)
+static pid_t wait_helper_pid(pid_t pid, int options)
 {
-    if (pid <= 0)
-        return 0;
-    if (force_kill && kill(pid, SIGKILL) != 0 && errno != ESRCH)
-        return -1;
     int status = 0;
     for (unsigned i = 0u; i < 4096u; i++) {
-        if (waitpid(pid, &status, 0) >= 0 || errno != EINTR)
-            return 0;
+        const pid_t result = waitpid(pid, &status, options);
+        if (result >= 0 || errno != EINTR)
+            return result;
     }
     return -1;
+}
+
+/* 0 if already reaped, 1 if cleanup found a child, -1 on cleanup error. */
+static int cleanup_sleeper(pid_t child)
+{
+    if (child <= 0)
+        return -1;
+    const pid_t result = wait_helper_pid(child, WNOHANG);
+    if (result < 0)
+        return errno == ECHILD ? 0 : -1;
+    if (result != 0)
+        return 1;
+    if (kill(child, SIGKILL) != 0 && errno != ESRCH)
+        return -1;
+    return wait_helper_pid(child, 0) == child ? 1 : -1;
+}
+
+static char *test_sleeper_cleanup_detects_unreaped_child(void)
+{
+    const pid_t child = fork();
+    if (child == 0)
+        _exit(0);
+    mu_assert("fork unreaped child", child > 0);
+    mu_assert("cleanup detects an unreaped child", cleanup_sleeper(child) == 1);
+    mu_assert("cleanup recognizes an already reaped child", cleanup_sleeper(child) == 0);
+    return NULL;
 }
 
 static int set_fd_nonblock(int fd)
@@ -2246,6 +2334,32 @@ static int cosign_wait_keeping_mask(pid_t child, int *mask_kept)
     return rc;
 }
 
+/* Each process keeps two ends of the three pipes. Attempt all four closes. */
+static int close_unused_ends(int a, int b, int c, int d)
+{
+    const int first = close(a);
+    const int second = close(b);
+    const int third = close(c);
+    const int fourth = close(d);
+    return first == 0 && second == 0 && third == 0 && fourth == 0;
+}
+
+static char *check_wait_result(pid_t child, pid_t sender, int stop_fd, int hold_fd, int closed)
+{
+    int mask_kept = 0;
+    const int wait_rc = closed ? cosign_wait_keeping_mask(child, &mask_kept) : -EIO;
+    const int closed_stop = close(stop_fd);
+    const pid_t reaped_sender = wait_helper_pid(sender, 0);
+    const int leaked = cleanup_sleeper(child);
+    const int closed_hold = close(hold_fd);
+    mu_assert("wait helper pipe cleanup", closed && closed_stop == 0 && closed_hold == 0);
+    mu_assert("reap wait helpers", reaped_sender == sender && leaked >= 0);
+    mu_assert("cosign wait returns -EINTR at retry cap", wait_rc == -EINTR);
+    mu_assert("cosign child reaped before vmaf_dnn_cosign_wait returns", leaked == 0);
+    mu_assert("caller signal mask restored after the reap", mask_kept);
+    return NULL;
+}
+
 /* The SIGUSR1 sender keeps firing until stop_pipe closes, which happens only
  * after vmaf_dnn_cosign_wait() returns, so it interrupts both the bounded wait
  * and the reap that follows it. */
@@ -2256,37 +2370,21 @@ static char *drive_cosign_wait_eintr(int *ready_pipe, int *hold_pipe, int *stop_
     if (child < 0)
         return "fork sleeper child";
     if (child == 0) {
-        if (close(ready_pipe[0]) != 0 || close(hold_pipe[1]) != 0 || close(stop_pipe[0]) != 0 ||
-            close(stop_pipe[1]) != 0)
+        if (!close_unused_ends(ready_pipe[0], hold_pipe[1], stop_pipe[0], stop_pipe[1]))
             _exit(2);
         run_wait_sleeper_child(ready_pipe[1], hold_pipe[0]);
     }
     const pid_t sender = fork();
     if (sender < 0) {
-        const int reaped = reap_helper_pid(child, 1);
-        return reaped == 0 ? "fork sender child" : "reap sleeper after fork failure";
+        return cleanup_sleeper(child) < 0 ? "reap sleeper after fork failure" : "fork sender child";
     }
     if (sender == 0) {
-        if (close(ready_pipe[1]) != 0 || close(hold_pipe[0]) != 0 || close(hold_pipe[1]) != 0 ||
-            close(stop_pipe[1]) != 0)
+        if (!close_unused_ends(ready_pipe[1], hold_pipe[0], hold_pipe[1], stop_pipe[1]))
             _exit(2);
         run_pipe_eintr_sender(self, ready_pipe[0], stop_pipe[0]);
     }
-    const int closed_parent = (close(ready_pipe[0]) == 0 && close(ready_pipe[1]) == 0 &&
-                               close(hold_pipe[0]) == 0 && close(stop_pipe[0]) == 0);
-    int mask_kept = 0;
-    const int wait_rc = closed_parent ? cosign_wait_keeping_mask(child, &mask_kept) : -EIO;
-    const int leaked_alive = (kill(child, 0) == 0 || errno != ESRCH);
-    const int closed_stop = close(stop_pipe[1]);
-    const int closed_hold = close(hold_pipe[1]);
-    const int reaped_sender = reap_helper_pid(sender, 0);
-    const int cleaned_child = leaked_alive ? reap_helper_pid(child, 1) : 0;
-    mu_assert("wait helper pipe cleanup", closed_parent && closed_stop == 0 && closed_hold == 0 &&
-                                              reaped_sender == 0 && cleaned_child == 0);
-    mu_assert("cosign wait returns -EINTR at retry cap", wait_rc == -EINTR);
-    mu_assert("cosign child reaped before vmaf_dnn_cosign_wait returns", !leaked_alive);
-    mu_assert("caller signal mask restored after the reap", mask_kept);
-    return NULL;
+    const int closed = close_unused_ends(ready_pipe[0], ready_pipe[1], hold_pipe[0], stop_pipe[0]);
+    return check_wait_result(child, sender, stop_pipe[1], hold_pipe[1], closed);
 }
 
 static char *open_and_drive_wait_pipes(void)
@@ -2418,10 +2516,12 @@ static const MuTest common_tests[] = {
 #ifndef _WIN32
 static const MuTest platform_tests[] = {
     MU_TEST(test_cosign_wait_exit_outcomes),
+    MU_TEST(test_sleeper_cleanup_detects_unreaped_child),
     MU_TEST(test_cosign_wait_reaps_child_on_eintr_cap),
     MU_TEST(test_tmpdir_setup_failure_cleans_up_directories),
     MU_TEST(test_child_path_buffer_boundary),
     MU_TEST(test_verify_missing_registry),
+    MU_TEST(test_verify_registry_allocation_failure),
     MU_TEST(test_verify_no_matching_entry),
     MU_TEST(test_verify_missing_bundle),
     MU_TEST(test_verify_entry_without_bundle),

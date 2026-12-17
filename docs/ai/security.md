@@ -147,20 +147,9 @@ To verify a model by hand before loading it, copy the bundle once into a
 private directory. Use a base directory you own whose path other users cannot
 rename or write to.
 
-```bash
-work=$(mktemp -d "${XDG_RUNTIME_DIR:-$HOME}/vmafx-verify.XXXXXX") || exit 1
-trap 'rm -rf "$work"' EXIT
-cp model/tiny/vmaf_tiny_v2.onnx.sigstore.json "$work/bundle.json"
-cosign verify-blob \
-    --certificate-identity-regexp '^https://github\.com/vidiko/vmafx/\.github/workflows/supply-chain\.yml@refs/(heads/master|tags/v[0-9][0-9A-Za-z.+-]*)$' \
-    --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-    --bundle "$work/bundle.json" \
-    model/tiny/vmaf_tiny_v2.onnx
-```
-
-The expression is anchored at both ends (`^` and `$`): cosign searches the
-certificate's identity for it, so an unanchored pattern also accepts an
-identity with anything before or after it.
+The workflow expression below is anchored at both ends (`^` and `$`).
+Cosign searches the certificate's identity for a match, so an unanchored
+pattern also accepts an identity with extra text before or after it.
 
 The identity includes the organisation's login, `vidiko`. The certificate's
 numeric owner ID, `340303765`, binds the certificate to the organisation even
@@ -172,6 +161,15 @@ using Python 3 with `pyasn1` and `pyasn1-modules`, as in the
 [release guide](../development/release.md#check-the-signers-owner-id):
 
 ```bash
+(
+work=$(mktemp -d "${XDG_RUNTIME_DIR:-$HOME}/vmafx-verify.XXXXXX") || exit 1
+trap 'rm -rf "$work"' EXIT
+cp model/tiny/vmaf_tiny_v2.onnx.sigstore.json "$work/bundle.json" || exit 1
+cosign verify-blob \
+    --certificate-identity-regexp '^https://github\.com/vidiko/vmafx/\.github/workflows/supply-chain\.yml@refs/(heads/master|tags/v[0-9][0-9A-Za-z.+-]*)$' \
+    --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+    --bundle "$work/bundle.json" \
+    model/tiny/vmaf_tiny_v2.onnx &&
 if python3 - "$work/bundle.json" <<'PY'; then
 import base64, json, pathlib, sys
 from pyasn1.codec.der.decoder import decode
@@ -230,9 +228,11 @@ else
   echo "bundle format or owner ID mismatch" >&2
   false
 fi
+)
 ```
 
-Load the model only after both commands succeed.
+Load the model only if this block exits zero. If cosign fails, the
+owner check is skipped.
 
 The `--tiny-model-verify` flag does all of this at load time
 (T6-9, [ADR-0211](../adr/0211-model-registry-sigstore.md);

@@ -459,8 +459,9 @@ VMAF_EXPORT const char *vmaf_dnn_session_attached_ep(VmafDnnSession *sess);
  *         directory fails ownership, permission or sticky-bit checks, -EPROTO
  *         when the bundle is not a valid v0.3 bundle or its certificate names
  *         another identity or owner or cosign exits non-zero, -EFBIG when the
- *         registry or bundle exceeds 1 MiB, -EIO / -ENOMEM when the registry
- *         or bundle cannot be read or allocated, -ENAMETOOLONG when a derived
+ *         registry or bundle exceeds 1 MiB, -EIO on a short read or write, -ENOMEM
+ *         on allocation failure, including registry parsing and preparation
+ *         of the private bundle copy, -ENAMETOOLONG when a derived
  *         path including its terminator exceeds `PATH_MAX` or PATH exceeds the
  *         cosign search limit, -EINTR when waiting for `cosign` hits the
  *         signal-interrupt retry cap (after terminating and reaping the child),

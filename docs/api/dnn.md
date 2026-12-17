@@ -514,7 +514,7 @@ The function:
 | `-EPROTO` | Preflight rejected the bundle format, certificate owner ID or workflow identity before cosign ran, or cosign failed to verify the signature. |
 | `-EFBIG` | Registry or bundle file exceeds the 1 MiB size limit. |
 | `-EIO` | Short read of the registry or bundle file, or short write of the temporary bundle copy. |
-| `-ENOMEM` | Allocation failed while reading the registry or bundle or preparing the temporary copy. |
+| `-ENOMEM` | Allocation failed while reading or parsing the registry, reading the bundle or preparing the temporary copy. |
 | `-ENAMETOOLONG` | The derived bundle name, registry-directory join or temporary copy path exceeds the path buffer, or `PATH` exceeds the 64 KiB cosign search limit. |
 | `-EINTR` | Waiting on `cosign` hit the signal-interrupt retry cap; the child is terminated and reaped before returning. |
 | `-ENOSYS` | Windows build: the supply-chain path needs POSIX process spawning. |
