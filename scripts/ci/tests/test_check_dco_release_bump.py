@@ -35,7 +35,7 @@ def write_paths(repo: fx.Repo, paths: tuple[str, ...], text: str) -> None:
     for rel in paths:
         target = repo.path / rel
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(text, encoding="utf-8")
+        target.write_text(text, encoding="utf-8", newline="\n")
 
 
 def commit_paths(
@@ -64,7 +64,9 @@ class ReleaseBumpPrePushTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.repo = fx.Repo(Path(tmp.name))
         config = {"packages": {".": {"extra-files": [MARKERS[0], {"path": MARKERS[1]}]}}}
-        (self.repo.path / "release-please-config.json").write_text(json.dumps(config))
+        (self.repo.path / "release-please-config.json").write_text(
+            json.dumps(config), encoding="utf-8", newline="\n"
+        )
         write_paths(self.repo, (*MARKERS, MANIFEST), "0.1.0\n")
         self.repo.git(["add", "-A"])
         self.repo.git(["commit", "-q", "-s", "-m", "chore: add release config"])
@@ -127,7 +129,9 @@ class ReleaseBumpPrePushTest(unittest.TestCase):
 
     def set_config(self, config: object) -> None:
         """Replace the release config on ``release`` with a signed human commit."""
-        (self.repo.path / "release-please-config.json").write_text(json.dumps(config))
+        (self.repo.path / "release-please-config.json").write_text(
+            json.dumps(config), encoding="utf-8", newline="\n"
+        )
         self.repo.git(["add", "release-please-config.json"])
         self.repo.git(["commit", "-q", "-s", "-m", "chore: change release config"])
 
@@ -142,7 +146,9 @@ class ReleaseBumpPrePushTest(unittest.TestCase):
         done = push_gate(self.repo, "--merge-base", "main", from_ref=bump)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         wider = {"packages": {".": {"extra-files": [*own, "scripts/run.sh"]}}}
-        (self.repo.path / "release-please-config.json").write_text(json.dumps(wider))
+        (self.repo.path / "release-please-config.json").write_text(
+            json.dumps(wider), encoding="utf-8", newline="\n"
+        )
         write_paths(self.repo, ("scripts/run.sh",), "widened\n")
         self.repo.git(["add", "-A"], fx.RELEASE_BOT_IDENT)
         self.repo.git(["commit", "-q", "-F", "-"], fx.RELEASE_BOT_IDENT, stdin=SUBJECT)
@@ -199,6 +205,12 @@ class ReleaseBumpPrePushTest(unittest.TestCase):
         self.assertIn(f"dco: skip {bump[:12]}", done.stdout)
         self.assertIn(top[:10], done.stdout)
         self.assertIn("Signed-off-by", done.stdout)
+
+    def test_planted_non_ascii_digits_are_refused(self) -> None:
+        """Planted: a subject spelled with non-ASCII digits is not the release shape."""
+        bump = self.bump(message="chore(master): release \u0660.\u0661.\u0661")
+        self.rollover()
+        self.assert_refused(bump, bump)
 
     def test_boundary_rc_version_bump_passes(self) -> None:
         """A release-candidate bump subject is the same release-please shape."""

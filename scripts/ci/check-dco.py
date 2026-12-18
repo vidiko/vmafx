@@ -199,8 +199,10 @@ LANDED_COAUTHOR_EXCEPTION_RULE = "dco-landed-release-bot-coauthor"
 PYTHON_LOCK_EXCEPTION_RULE = "dco-python-lock-refresh"
 PYTHON_LOCK_SUBJECT = "chore(deps): refresh Python dependency locks"
 # A pre-push release-please version bump already on the remote branch (ADR-3661): the
-# exact release subject, and only the manifest and the configured version markers.
-RELEASE_BUMP_SUBJECT_RE = re.compile(r"chore\(master\): release \d+\.\d+\.\d+(?:-rc\.\d+)?")
+# exact release subject in ASCII digits, and only the manifest and the configured markers.
+RELEASE_BUMP_SUBJECT_RE = re.compile(
+    r"chore\(master\): release [0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[0-9]+)?"
+)
 RELEASE_PLEASE_CONFIG = "release-please-config.json"
 RELEASE_PLEASE_MANIFEST = ".release-please-manifest.json"
 # GitHub caps the List commits on a pull request endpoint at 250 commits.
