@@ -1,7 +1,11 @@
 <!-- markdownlint-disable MD060 -->
 # ADR-0726: Drop Vulkan backend
 
-- **Status**: Accepted
+- **Status**: Superseded by [ADR-3402](3402-vulkan-integer-compute-path.md)
+
+> [!NOTE]
+> Superseded by [ADR-3402](3402-vulkan-integer-compute-path.md)
+
 - **Date**: 2026-05-28
 - **Deciders**: Lusoris (user direction)
 - **Tags**: vulkan, gpu, backend, build, breaking, fork-local

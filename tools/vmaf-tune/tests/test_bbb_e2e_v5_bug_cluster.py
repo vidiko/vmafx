@@ -4,13 +4,13 @@
 
 The v5 probe surfaced three follow-ups against the v4 fixes:
 
-* **V5-1** — ``vmaf --backend vulkan`` must exit non-zero (ADR-0726,
-  2026-05-28). The original V5-1 pinned the strict-mode refusal
-  message produced when Vulkan init failed; ADR-0726 dropped the
-  Vulkan backend entirely so the CLI now rejects the value outright.
-  This file's harder integration test additionally honours
-  ``VMAF_BIN_FOR_TESTS`` and probes standard build directories so
-  the gate fires whenever a binary is reachable.
+* **V5-1** — ``vmaf --backend vulkan`` must be refused when Vulkan is
+  not available (ADR-0726, 2026-05-28) and must score when the backend is
+  compiled in and usable. The original V5-1 pinned the strict-mode refusal
+  message produced when Vulkan init failed; ADR-0726 dropped the Vulkan
+  backend entirely, but the integer ADM path (#3319) adds it back behind
+  ``-Denable_vulkan=true``. The test reads ``--list-backends`` so the same
+  test holds on both build flavours.
 * **V5-2** — ``vmaf-tune ladder`` against a container source
   (``.mp4`` / ``.mkv``) produced VMAF 4-9 instead of 80-95 because
   the encode pipe re-interpreted the container's compressed bytes
@@ -52,7 +52,7 @@ import pytest
 _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE.parent / "src"))
 
-from _vmaf_cli import fork_vmaf_under_test
+from _vmaf_cli import fork_vmaf_under_test, run_absolute_tool
 
 from vmaftune.corpus import (
     _VMAF_RAW_SUFFIXES,
@@ -89,21 +89,18 @@ def _find_yuv_resource_root() -> Path | None:
     return None
 
 
-def test_vmaf_backend_vulkan_rejected_after_adr_0726() -> None:
-    """``vmaf --backend vulkan`` MUST exit non-zero (V5-1 / ADR-0726).
+def test_vmaf_backend_vulkan_matches_build() -> None:
+    """``vmaf --backend vulkan`` follows the build's Vulkan support (V5-1).
 
-    ADR-0726 (2026-05-28) dropped the Vulkan backend from libvmaf.
-    The CLI now rejects ``--backend vulkan`` outright — either at the
-    argparse layer or via the "not compiled in" guard — and exits
-    non-zero. This pin guards against accidental reintroduction of
-    a vulkan code path that would silently succeed.
+    ADR-0726 (2026-05-28) dropped the Vulkan backend. The integer ADM
+    path (#3319) adds it back behind ``-Denable_vulkan=true``, so a
+    blanket "must exit non-zero" pin now fails the Vulkan CI leg. Probe
+    ``--list-backends`` and require the scoring command to succeed when
+    Vulkan is compiled in and usable, and to be refused otherwise.
 
     The binary is the build under test (``_vmaf_cli.fork_vmaf_under_test``:
     ``VMAF_BIN``, ``VMAF_BIN_FOR_TESTS``, then the repository's build
-    directories, never ``PATH``). An upstream ``vmaf`` prints
-    "unrecognized option '--backend'" and exits 0, which this test would
-    report as an ADR-0726 regression, so a binary under test without
-    ``--backend`` fails instead.
+    directories, never ``PATH``).
     """
     binary = fork_vmaf_under_test()
     yuv_root = _find_yuv_resource_root()
@@ -113,6 +110,17 @@ def test_vmaf_backend_vulkan_rejected_after_adr_0726() -> None:
     dist = yuv_root / "checkerboard_1920_1080_10_3_1_0.yuv"
     if not ref.exists() or not dist.exists():
         pytest.skip(f"checkerboard YUVs missing under {yuv_root}")
+    probe = run_absolute_tool(
+        [str(binary), "--list-backends"], capture_output=True, text=True, timeout=120
+    )
+    assert (
+        probe.returncode == 0
+    ), f"{binary} --list-backends failed (rc={probe.returncode}, stderr={probe.stderr!r})"
+    report = json.loads(probe.stdout)
+    vulkan_usable = any(
+        row.get("name") == "vulkan" and row.get("compiled") and row.get("usable")
+        for row in report.get("backends", [])
+    )
     cmd = [
         str(binary),
         "--backend",
@@ -131,10 +139,16 @@ def test_vmaf_backend_vulkan_rejected_after_adr_0726() -> None:
         "8",
     ]
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
-    assert proc.returncode != 0, (
-        "ADR-0726 regression: --backend vulkan exited 0 — Vulkan was "
-        f"dropped 2026-05-28 and must be rejected (stderr={proc.stderr!r})"
-    )
+    if vulkan_usable:
+        assert proc.returncode == 0, (
+            "Vulkan is compiled in and usable, but --backend vulkan failed "
+            f"(stderr={proc.stderr!r})"
+        )
+    else:
+        assert proc.returncode != 0, (
+            "Vulkan is not usable in this build, but --backend vulkan exited 0 "
+            f"(stderr={proc.stderr!r})"
+        )
 
 
 # ---------------------------------------------------------------------------

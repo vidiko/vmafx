@@ -98,6 +98,12 @@ __attribute__((weak)) char __libc_single_threaded = 1;
 #include "sycl/picture_sycl.h"
 #endif
 
+#ifdef HAVE_VULKAN
+#include "libvmaf/libvmaf_vulkan.h"
+
+#include "vulkan/common.h"
+#endif
+
 #ifdef HAVE_METAL
 #include "libvmaf/libvmaf_metal.h"
 #include "metal/import.h"
@@ -168,6 +174,15 @@ typedef struct VmafContext {
             unsigned pic_cnt;
         } pinned_pool;
     } sycl;
+#endif
+#ifdef HAVE_VULKAN
+    /* ADR-3402: caller-imported Vulkan state. Ownership stays with the
+     * caller — same lifetime model as the SYCL / HIP backends: clear
+     * (not free) on successful vmaf_close(), destroy only after close
+     * returns 0. A nonzero result retains it for retry. */
+    struct {
+        VmafVulkanState *state;
+    } vulkan;
 #endif
 #ifdef HAVE_METAL
     /* T8-IOS (ADR-0423): caller-imported MTLDevice + IOSurface ring.
@@ -1117,6 +1132,37 @@ static void set_fex_hip_device(VmafFeatureExtractorContext *fex_ctx, const VmafC
 }
 #endif
 
+#ifdef HAVE_VULKAN
+/* ADR-3402: stash the caller-imported Vulkan state on the VmafContext.
+ * Mirrors vmaf_hip_import_state field-for-field — ownership stays with
+ * the caller; the caller calls vmaf_vulkan_state_destroy() only after
+ * vmaf_close() returns 0. Implementation lives here (not in
+ * core/src/vulkan/common.c) because it needs VmafContext field access,
+ * the same convention as the CUDA / SYCL / HIP / Metal twins. */
+int vmaf_vulkan_import_state(VmafContext *vmaf, VmafVulkanState *vulkan_state)
+{
+    if (!vmaf)
+        return -EINVAL;
+    if (!vulkan_state)
+        return -EINVAL;
+
+    vmaf->vulkan.state = vulkan_state;
+    vmaf->active_backend = VMAF_BACKEND_VULKAN;
+    return 0;
+}
+
+/* Hand a freshly created extractor context the imported Vulkan device.
+ * A Vulkan twin without an imported state (extractor driven without a
+ * context, or a CPU-flagged caller) creates its own device in init(),
+ * so no fallback is injected here. */
+static void set_fex_vulkan_state(VmafFeatureExtractorContext *fex_ctx, VmafContext *vmaf)
+{
+    if (!(fex_ctx->fex->flags & VMAF_FEATURE_EXTRACTOR_VULKAN))
+        return;
+    fex_ctx->fex->vulkan_state = vmaf->vulkan.state;
+}
+#endif
+
 static void set_fex_framesync(VmafFeatureExtractorContext *fex_ctx, VmafContext *vmaf)
 {
     if (fex_ctx->fex->flags & VMAF_FEATURE_FRAME_SYNC)
@@ -1136,6 +1182,9 @@ static void fex_ctx_bind_backends(VmafFeatureExtractorContext *fex_ctx, VmafCont
 #ifdef HAVE_HIP
     set_fex_hip_frame(fex_ctx, vmaf);
     set_fex_hip_device(fex_ctx, vmaf);
+#endif
+#ifdef HAVE_VULKAN
+    set_fex_vulkan_state(fex_ctx, vmaf);
 #endif
     set_fex_framesync(fex_ctx, vmaf);
 }
@@ -2154,7 +2203,11 @@ static int vmaf_close_backends(VmafContext *vmaf)
     vmaf_hip_shared_frame_destroy(&vmaf->hip.frame);
     vmaf->hip.state = NULL;
 #endif
-#if !defined(HAVE_CUDA) && !defined(HAVE_SYCL) && !defined(HAVE_METAL) && !defined(HAVE_HIP)
+#ifdef HAVE_VULKAN
+    vmaf->vulkan.state = NULL;
+#endif
+#if !defined(HAVE_CUDA) && !defined(HAVE_SYCL) && !defined(HAVE_METAL) && !defined(HAVE_HIP) &&    \
+    !defined(HAVE_VULKAN)
     (void)vmaf; /* CPU-only build: no backend state to release. */
 #endif
     return 0;
@@ -2532,8 +2585,72 @@ static unsigned compute_fex_flags(const VmafContext *vmaf)
     if (vmaf->metal.state)
         fex_flags |= VMAF_FEATURE_EXTRACTOR_METAL;
 #endif
+#ifdef HAVE_VULKAN
+    /* ADR-3402: Vulkan-flagged extractors are selected when a Vulkan
+     * state pointer has been imported via vmaf_vulkan_import_state().
+     * The Vulkan backend is host-pic (no gpumask gate), like HIP /
+     * Metal. */
+    if (vmaf->vulkan.state)
+        fex_flags |= VMAF_FEATURE_EXTRACTOR_VULKAN;
+#endif
     return fex_flags;
 }
+
+/* A model can request several features that one CPU twin computes from the
+ * same option set. A GPU twin may implement only one of them (the Vulkan
+ * ADM draft emits ADM2 but not ADM3); registering the GPU context first would
+ * make the CPU context look like a duplicate and skip the missing output.
+ * Return the CPU twin for the whole group when the GPU extractor cannot emit
+ * every same-option feature the CPU twin provides. */
+static int fex_provides_feature(const VmafFeatureExtractor *fex, const char *name)
+{
+    if (!fex || !fex->provided_features || !name)
+        return 0;
+    for (unsigned i = 0; fex->provided_features[i]; i++) {
+        if (!strcmp(fex->provided_features[i], name)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static VmafFeatureExtractor *fex_for_shared_model_group(VmafFeatureExtractor *fex,
+                                                        const VmafModel *model, unsigned index,
+                                                        unsigned gpu_mask)
+{
+    if (!(fex->flags & gpu_mask))
+        return fex;
+
+    VmafFeatureExtractor *cpu =
+        vmaf_get_feature_extractor_by_feature_name(model->feature[index].name, 0);
+    if (!cpu || cpu == fex)
+        return fex;
+
+    for (unsigned j = 0; j < model->n_features; j++) {
+        if (j == index)
+            continue;
+        if (!vmaf_fex_effective_options_equal(cpu, model->feature[index].opts_dict,
+                                              model->feature[j].opts_dict))
+            continue;
+        if (fex_provides_feature(fex, model->feature[j].name))
+            continue;
+        if (!fex_provides_feature(cpu, model->feature[j].name))
+            continue;
+        VmafFeatureExtractor *cpu_j =
+            vmaf_get_feature_extractor_by_feature_name(model->feature[j].name, 0);
+        if (cpu_j != cpu)
+            continue;
+        vmaf_log(VMAF_LOG_LEVEL_INFO,
+                 "feature '%s': %s cannot emit '%s' under the same options; computing the "
+                 "group on the CPU\n",
+                 model->feature[index].name, fex->name, model->feature[j].name);
+        return cpu;
+    }
+    return fex;
+}
+
+static VmafFeatureExtractor *fex_honouring_model_options(VmafFeatureExtractor *fex,
+                                                         const VmafModelFeature *feature);
 
 /* Pick the extractor that can honour every option the model sets for this
  * feature (ADR-1183).
@@ -2546,11 +2663,24 @@ static unsigned compute_fex_flags(const VmafContext *vmaf)
  * initialization and say so at INFO level; the rest of the model keeps running
  * on the device. Returns NULL when no extractor provides the feature at all
  * (the caller turns that into -EINVAL). */
+static VmafFeatureExtractor *fex_honouring_model_feature(VmafFeatureExtractor *fex,
+                                                         const VmafModel *model, unsigned index)
+{
+    const VmafModelFeature *feature = &model->feature[index];
+    const unsigned gpu_mask = VMAF_FEATURE_EXTRACTOR_CUDA | VMAF_FEATURE_EXTRACTOR_SYCL |
+                              VMAF_FEATURE_EXTRACTOR_HIP | VMAF_FEATURE_EXTRACTOR_METAL |
+                              VMAF_FEATURE_EXTRACTOR_VULKAN;
+
+    fex = fex_for_shared_model_group(fex, model, index, gpu_mask);
+    return fex_honouring_model_options(fex, feature);
+}
+
 static VmafFeatureExtractor *fex_honouring_model_options(VmafFeatureExtractor *fex,
                                                          const VmafModelFeature *feature)
 {
     const unsigned gpu_mask = VMAF_FEATURE_EXTRACTOR_CUDA | VMAF_FEATURE_EXTRACTOR_SYCL |
-                              VMAF_FEATURE_EXTRACTOR_HIP | VMAF_FEATURE_EXTRACTOR_METAL;
+                              VMAF_FEATURE_EXTRACTOR_HIP | VMAF_FEATURE_EXTRACTOR_METAL |
+                              VMAF_FEATURE_EXTRACTOR_VULKAN;
 
     if (!(fex->flags & gpu_mask) || !feature->opts_dict)
         return fex;
@@ -2594,7 +2724,7 @@ int vmaf_engine_use_features_from_model(VmafContext *vmaf, VmafModel *model)
             return -EINVAL;
         }
 
-        fex = fex_honouring_model_options(fex, &model->feature[i]);
+        fex = fex_honouring_model_feature(fex, model, i);
         if (!fex)
             return -EINVAL;
         err = vmaf_feature_extractor_impl_select(fex, &fex);
@@ -2715,7 +2845,8 @@ int vmaf_engine_feature_backend_twin(VmafContext *vmaf, const char *feature_name
     *twin_name = NULL;
 
     const unsigned gpu_mask = VMAF_FEATURE_EXTRACTOR_CUDA | VMAF_FEATURE_EXTRACTOR_SYCL |
-                              VMAF_FEATURE_EXTRACTOR_HIP | VMAF_FEATURE_EXTRACTOR_METAL;
+                              VMAF_FEATURE_EXTRACTOR_HIP | VMAF_FEATURE_EXTRACTOR_METAL |
+                              VMAF_FEATURE_EXTRACTOR_VULKAN;
     const VmafFeatureExtractor *cpu_fex = vmaf_get_feature_extractor_by_name(feature_name);
     if (!cpu_fex || (cpu_fex->flags & gpu_mask))
         return -EINVAL;
@@ -2745,6 +2876,8 @@ static enum VmafBackend fex_flags_backend(uint64_t flags)
         return VMAF_BACKEND_HIP;
     if (flags & VMAF_FEATURE_EXTRACTOR_METAL)
         return VMAF_BACKEND_METAL;
+    if (flags & VMAF_FEATURE_EXTRACTOR_VULKAN)
+        return VMAF_BACKEND_VULKAN;
     return VMAF_BACKEND_UNKNOWN;
 }
 
@@ -2896,7 +3029,7 @@ static bool fex_ctx_runs_on_caller_thread(const VmafFeatureExtractorContext *fex
 {
     const uint64_t not_pooled = VMAF_FEATURE_EXTRACTOR_CUDA | VMAF_FEATURE_EXTRACTOR_SYCL |
                                 VMAF_FEATURE_EXTRACTOR_HIP | VMAF_FEATURE_EXTRACTOR_METAL |
-                                VMAF_FEATURE_EXTRACTOR_TEMPORAL;
+                                VMAF_FEATURE_EXTRACTOR_VULKAN | VMAF_FEATURE_EXTRACTOR_TEMPORAL;
     return (fex_ctx->fex->flags & not_pooled) != 0 || fex_ctx->caller_thread_dispatch;
 }
 
@@ -3232,7 +3365,8 @@ static int flush_non_temporal_cpu_extractors(VmafContext *vmaf)
         if (fex->flags & VMAF_FEATURE_EXTRACTOR_TEMPORAL)
             continue;
         if (fex->flags & (VMAF_FEATURE_EXTRACTOR_CUDA | VMAF_FEATURE_EXTRACTOR_SYCL |
-                          VMAF_FEATURE_EXTRACTOR_HIP | VMAF_FEATURE_EXTRACTOR_METAL))
+                          VMAF_FEATURE_EXTRACTOR_HIP | VMAF_FEATURE_EXTRACTOR_METAL |
+                          VMAF_FEATURE_EXTRACTOR_VULKAN))
             continue;
         if (!fex->flush)
             continue;
@@ -3283,7 +3417,7 @@ static int flush_context_threaded(VmafContext *vmaf)
         for (unsigned i = 0; i < rfe.cnt; i++) {
             if (!(rfe.fex_ctx[i]->fex->flags &
                   (VMAF_FEATURE_EXTRACTOR_TEMPORAL | VMAF_FEATURE_EXTRACTOR_HIP |
-                   VMAF_FEATURE_EXTRACTOR_METAL)))
+                   VMAF_FEATURE_EXTRACTOR_METAL | VMAF_FEATURE_EXTRACTOR_VULKAN)))
                 continue;
             /* Leave GPU extractors entirely to flush_context_cuda /
              * flush_context_sycl, which run collect-then-flush in the same

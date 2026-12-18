@@ -232,12 +232,13 @@ jobs:
               'macOS Metal',
               'Shared-only white-box link',
               // Backend build legs — a backend that ships must not be able to
-              // stop compiling without blocking a merge. All four are hosted
+              // stop compiling without blocking a merge. All five are hosted
               // compile/link lanes; none needs a GPU.
               'Ubuntu CUDA',
               'Ubuntu CUDA static',
               'Ubuntu SYCL',
               'Ubuntu SYCL+CUDA',
+              'Ubuntu Vulkan+CUDA',
               // build.yml rows. `Linux Intel LLVM` is the only leg that
               // builds every Linux backend at once under one icx/icpx
               // identity; `Windows MSVC+CUDA (full)` was deliberately renamed

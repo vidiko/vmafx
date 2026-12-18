@@ -12,8 +12,9 @@ is_sycl_enabled = get_option('enable_sycl') == true
 # ADR-0209 / T7-10: HIP scaffold — install the public header whenever the
 # scaffold is opted in so downstream consumers can compile against it.
 is_hip_enabled = get_option('enable_hip') == true
-# ADR-0726: Vulkan backend removed. The `enable_vulkan` option and
-# `libvmaf_vulkan.h` no longer exist.
+# ADR-3402: the Vulkan integer compute path is back behind
+# `enable_vulkan`; install its public header with the other platform
+# headers so downstream consumers can compile `vmaf_vulkan_*` calls.
 
 platform_specific_headers = []
 
@@ -36,6 +37,12 @@ endif
 if is_hip_enabled
   platform_specific_headers += 'libvmaf_hip.h'
 endif
+
+# ADR-3402: install the Vulkan public header in both configurations. A build
+# without `-Denable_vulkan=true` still ships the documented -ENOSYS stubs
+# (`core/src/vulkan/stubs.c` and the compat backend), so downstream consumers
+# must be able to include `libvmaf/libvmaf_vulkan.h` from the install tree.
+platform_specific_headers += 'libvmaf_vulkan.h'
 
 # `enable_metal` is a feature option (`disabled`/`enabled`/`auto`). Install the
 # public header whenever Metal is opted in (or auto-resolved on macOS) so that
