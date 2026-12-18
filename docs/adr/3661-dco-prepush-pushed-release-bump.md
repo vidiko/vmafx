@@ -1,0 +1,84 @@
+<!-- markdownlint-disable MD013 MD041 MD060 -->
+# ADR-3661: Pre-push skips the release bot's version bump already on the remote branch
+
+- **Status**: Accepted
+- **Date**: 2026-12-18
+- **Deciders**: Operator
+- **Tags**: `ci`, `dco`, `release`
+
+## Context
+
+The release flow finalizes a release pull request with one maintainer commit on
+top of the release bot's version bump: `make docs-render`, then
+`scripts/release/rollover-changelog-fragments.sh --version X.Y.Z --date
+YYYY-MM-DD` ([release guide](../development/release.md), "Automation flow" step
+2). `scripts/release/verify-release-version.sh` refuses the tag without that
+rollover's dated heading and receipt.
+
+On release pull request #3877 the `dco-sign-off` pre-push hook
+(`scripts/ci/check-dco.py --merge-base origin/master`) refused that push. The
+branch's first commit, `chore(master): release 0.1.1`, is authored by
+`vmafx-release-bot[bot]`, carries no `Signed-off-by:` trailer, and is already on
+the remote branch. [ADR-3544](3544-dco-refuse-bot-authored-commits.md) refuses
+bot-authored commits outside the branch opener's identity, and the
+pre-push exemption of [ADR-3658](3658-dco-prepush-pushed-release-bot.md) covers
+only release-bot lock refreshes. The documented release step therefore could not
+be pushed without bypassing the hook.
+
+## Decision
+
+In `--merge-base` mode only, `check_pr()` drops a commit from the judged list
+before the opener is inferred when `is_pushed_release_bump()` holds:
+
+- the commit is reachable from the remote ref (`--pushed-ref`, else
+  `PRE_COMMIT_FROM_REF`) and not from `REF`, the same `pushed_commits()` set
+  ADR-3658 uses;
+- its normalized author identity is `vmafx-release-bot[bot]`
+  (`NORMALIZED_RELEASE_BOT`);
+- its whole message is one subject line that fully matches
+  `RELEASE_BUMP_SUBJECT_RE` (`chore(master): release X.Y.Z`, optionally
+  `-rc.N`);
+- its changed paths are non-empty and every one is `.release-please-manifest.json`
+  or an `extra-files` path of `release-please-config.json` as read from that
+  commit's own tree. A missing or malformed config exempts nothing, and a commit
+  that edits the config itself is judged.
+
+The gate prints `dco: skip <sha> <subject>: release-please version bump already
+on the remote branch (ADR-3661)` for each dropped commit. Every outgoing commit,
+human or bot, is judged as before. Pull request mode and landed mode are
+unchanged: in CI the release bot opens the release pull request, and
+`DCO_RELEASE_PR` keeps its sign-off exemption.
+
+## Alternatives considered
+
+| Option | Why not |
+| --- | --- |
+| Skip every already-pushed commit | Drops the #3426 catch for a pulled review-bot commit (ADR-3658). |
+| Have the release workflow run the rollover itself | A workflow change before the cut; the maintainer step stays documented and tested. |
+| Re-author the bump as a maintainer | Rewrites the release bot's branch; release-please force-pushes it back on the next master push. |
+| Push with the hook disabled | Bypasses the gate (`--no-verify` is refused in this repository). |
+
+## Consequences
+
+- **Positive**: The documented release finalization pushes through the normal
+  hook; pulled review-bot commits, outgoing bot commits and unsigned human
+  commits stay refused locally.
+- **Negative**: Pre-push mode reads `release-please-config.json` from the bump
+  commit with one bounded `git show`, only for release-bot commits already on
+  the remote branch.
+- **Neutral / follow-ups**: A release-please config shape change (new package,
+  new marker) widens the accepted paths only through that tracked config.
+
+## References
+
+- [ADR-2462](2462-dco-sign-off-required.md): DCO sign-off requirement and
+  pre-push hook.
+- [ADR-3544](3544-dco-refuse-bot-authored-commits.md): bot-author refusal
+  outside the branch opener's branch.
+- [ADR-3658](3658-dco-prepush-pushed-release-bot.md): pre-push exemption for an
+  already-pushed release-bot lock refresh.
+- Decision `vmafx-011-release-dco-gate-20261218` (2026-12-18, pre-push gate for
+  the 0.1.1 release finalization, `(paraphrased)`): skip in pre-push mode only
+  commits already reachable from the remote ref, keep every outgoing commit
+  checked, leave the CI DCO check unchanged, plant failing cases in both
+  directions, and record the scope in an ADR before pushing the finalization.

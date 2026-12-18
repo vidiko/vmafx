@@ -290,6 +290,18 @@ Sign-off and attribution checks still run; `--pushed-ref` outside
 `--merge-base`, and a new branch or an unresolved ref judges every commit as
 new.
 
+Pre-push mode also skips the release bot's version bump on a release pull
+request branch once it is on the remote
+([ADR-3661](../adr/3661-dco-prepush-pushed-release-bump.md)), so the
+maintainer's changelog rollover commit (release guide, "Automation flow" step
+2) can be pushed on top. The skipped commit must be reachable from the remote
+ref, be authored by `vmafx-release-bot[bot]`, have a one-line message matching
+`chore(master): release X.Y.Z` (optionally `-rc.N`), and change only
+`.release-please-manifest.json` or `extra-files` paths of
+`release-please-config.json` as read from that commit. The gate names each
+skipped commit on a `dco: skip` line; every outgoing commit is still judged,
+and pull request and landed modes are unchanged.
+
 One conditional landed-mode (`--landed`) exemption strips a single exact
 release-bot `Co-authored-by:` trailer line (`RELEASE_BOT_COAUTHOR` in
 `scripts/ci/check-dco.py`) before the landed attribution scan when the commit

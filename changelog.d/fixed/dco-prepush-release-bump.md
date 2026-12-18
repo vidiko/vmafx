@@ -1,0 +1,1 @@
+- The `dco-sign-off` pre-push hook lets a maintainer push the changelog rollover onto a release pull request: it skips the release bot's version bump once that bump is on the remote branch, and still checks every commit being pushed ([ADR-3661](docs/adr/3661-dco-prepush-pushed-release-bump.md)).

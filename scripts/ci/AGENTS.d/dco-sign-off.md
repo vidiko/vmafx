@@ -7,6 +7,7 @@ paths:
   - scripts/ci/tests/test_check_dco.py
   - scripts/ci/tests/test_check_dco_attribution.py
   - scripts/ci/tests/test_check_dco_landed.py
+  - scripts/ci/tests/test_check_dco_release_bump.py
 invariant: DCO attribution: NUL fields, bounded Unicode-normalized messages/bodies, event-file CI input; sign-off rules retained.
 area: gates
 ---
@@ -53,7 +54,14 @@ Gate: `Signed-off-by:` trailer on each non-merge PR commit; model/tool attributi
     Empty/all-zero ref = nothing pushed; unresolvable ref = notice + judge all (fail closed).
     `--pushed-ref` outside `--merge-base` -> exit 2. PR-mode opener check = second barrier.
 
-11. **Message-file mode.** Merge commits exempt; shared sign-off helper; Git failures exit 2;
+11. **Pre-push pushed release bump ([ADR-3661](../../../docs/adr/3661-dco-prepush-pushed-release-bump.md)).**
+    `--merge-base` mode only: commit reachable from pushed ref, release-bot identity, message =
+    one subject fully matching `RELEASE_BUMP_SUBJECT_RE`, every path = manifest or `extra-files`
+    of `release-please-config.json` read from that commit -> dropped before opener inference,
+    named on a `dco: skip` line. Missing/malformed config = nothing exempt; config edit judged.
+    Outgoing commits judged unchanged; PR + landed modes untouched.
+
+12. **Message-file mode.** Merge commits exempt; shared sign-off helper; Git failures exit 2;
     `--pushed-ref` refused like every other range option (exit 2).
 
 Required context `DCO Sign-off` = job `dco-sign-off` in `rule-enforcement.yml`; one entry in

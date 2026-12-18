@@ -85,8 +85,10 @@ push, else ``HEAD``. It catches commits that never passed the local commit-msg
 hook, such as a review bot's commit pulled from the pull request branch. A
 commit already on the remote branch (reachable from ``--pushed-ref``, else
 ``PRE_COMMIT_FROM_REF``) passes the bot-opener check only when it is a
-release-bot lock refresh of excepted paths (ADR-3658); every other commit is
-judged as before.
+release-bot lock refresh of excepted paths (ADR-3658). A release-bot version
+bump already on the remote branch, with the one-line ``chore(master): release
+X.Y.Z`` message and only release-please marker paths, is skipped and named on a
+``dco: skip`` line (ADR-3661); every other commit is judged as before.
 
 ``BASE_SHA``, ``HEAD_SHA``, ``PR_AUTHOR``, ``PR_AUTHOR_TYPE``,
 ``DCO_RELEASE_PR``, ``PR_CREATED_AT``, ``LANDING_IDENTITY``,
@@ -196,6 +198,11 @@ LANDED_COAUTHOR_EXCEPTION_RULE = "dco-landed-release-bot-coauthor"
 # ADR-3560: each Python lock output has its own path-exact exception.
 PYTHON_LOCK_EXCEPTION_RULE = "dco-python-lock-refresh"
 PYTHON_LOCK_SUBJECT = "chore(deps): refresh Python dependency locks"
+# A pre-push release-please version bump already on the remote branch (ADR-3661): the
+# exact release subject, and only the manifest and the configured version markers.
+RELEASE_BUMP_SUBJECT_RE = re.compile(r"chore\(master\): release \d+\.\d+\.\d+(?:-rc\.\d+)?")
+RELEASE_PLEASE_CONFIG = "release-please-config.json"
+RELEASE_PLEASE_MANIFEST = ".release-please-manifest.json"
 # GitHub caps the List commits on a pull request endpoint at 250 commits.
 PULL_COMMIT_LIMIT = 250
 FORGE_FILE_STATUSES = frozenset(
@@ -492,6 +499,44 @@ def is_exempt_bot_author(
         and commit.sha in pushed
         and is_release_bot_refresh(commit.sha, name, email, root=root, subject=commit.subject)
     )
+
+
+def release_marker_paths(sha: str) -> frozenset[str]:
+    """Return the manifest and every ``extra-files`` path in the commit's own release config.
+
+    A missing, unreadable or malformed config yields the empty set, so nothing is exempt.
+    """
+    done = run_git_result(["show", "--end-of-options", f"{sha}:{RELEASE_PLEASE_CONFIG}"])
+    if done.returncode != 0:
+        return frozenset()
+    try:
+        packages = json.loads(done.stdout)["packages"].values()
+        extra = [
+            entry if isinstance(entry, str) else entry["path"]
+            for package in packages
+            for entry in package.get("extra-files", [])
+        ]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return frozenset()
+    if not all(isinstance(path, str) and path for path in extra):
+        return frozenset()
+    return frozenset([RELEASE_PLEASE_MANIFEST, *extra])
+
+
+def is_pushed_release_bump(commit: Commit, pushed: frozenset[str]) -> bool:
+    """True for the release bot's own version bump that is already on the remote branch."""
+    if commit.sha not in pushed:
+        return False
+    identity = (normalized_identity(commit.author_name), normalized_identity(commit.author_email))
+    if identity != NORMALIZED_RELEASE_BOT:
+        return False
+    if commit.message.strip() != commit.subject or not RELEASE_BUMP_SUBJECT_RE.fullmatch(
+        commit.subject
+    ):
+        return False
+    paths = commit_changed_paths(commit.sha)
+    markers = release_marker_paths(commit.sha)
+    return bool(paths) and set(paths) <= markers
 
 
 def pr_attribution_reason(
@@ -1084,13 +1129,28 @@ def report_body_findings(body_findings: list[tuple[int, str]]) -> None:
         print("  Edit the pull request body to remove model/tool attribution.")
 
 
+def skip_pushed_release_bumps(commits: list[Commit], pushed: frozenset[str]) -> list[Commit]:
+    """Drop release-please version bumps already on the remote branch, naming each one."""
+    kept = []
+    for commit in commits:
+        if is_pushed_release_bump(commit, pushed):
+            print(
+                f"dco: skip {commit.sha[:12]} {commit.subject}: release-please version bump "
+                "already on the remote branch (ADR-3661)"
+            )
+            continue
+        kept.append(commit)
+    return kept
+
+
 def check_pr(args: argparse.Namespace) -> int:
     """Enforce commit and body attribution on every PR, and commit sign-offs unless exempt."""
     commits = list_commits(args.base, args.head)
     pre_push = bool(args.merge_base)
     pushed = pushed_commits(args.base, args.pushed_ref) if pre_push else frozenset()
-    opener = branch_opener(commits, pre_push)
     root = Path(args.exceptions_root)
+    commits = skip_pushed_release_bumps(commits, pushed) if pre_push else commits
+    opener = branch_opener(commits, pre_push)
     exemption = pr_signoff_exemption(args)
     judge_commit: Callable[[Commit], str | None]
     if exemption is not None:
