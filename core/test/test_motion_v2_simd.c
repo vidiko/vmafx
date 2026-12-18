@@ -437,6 +437,102 @@ static char *test_neon_mixed_diff_bpc12(void)
 
 #endif /* ARCH_AARCH64 */
 
+/* -----------------------------------------------------------------------
+ * 16-bit-lane fast-path boundary cases (upstream 300d98af79af port).
+ *
+ * Six picture kinds; kinds 3 and 4 put constant row differences of D and
+ * -(D + 1) with D = 2^(bpc - 1) so the first filter output y = d * 2^(16 - bpc)
+ * lands just inside and just outside int16, which walks the fast path's
+ * overflow fallback. The width list crosses the fast path's w >= 64 bound.
+ * Every case must stay bit-exact against the scalar reference.
+ */
+static void fill_motion_pair_kinds(int kind, unsigned bpc, uint16_t *prev, uint16_t *cur,
+                                   unsigned w, unsigned h, uint32_t seed)
+{
+    uint32_t state = seed;
+    const int maxv = (1 << bpc) - 1;
+    const int D = 1 << (bpc - 1);
+    const int diffs[4] = {D - 1, D, -D, -(D + 1)};
+    for (unsigned r = 0; r < h; r++)
+        for (unsigned c = 0; c < w; c++) {
+            int p = (int)(simd_test_xorshift32(&state) & (uint32_t)maxv);
+            int q;
+            if (kind == 0) {
+                q = (int)(simd_test_xorshift32(&state) & (uint32_t)maxv);
+            } else if (kind == 1 || ((r / 8) & 1)) {
+                q = p + (int)(simd_test_xorshift32(&state) % 13u) - 6;
+                q = q < 0 ? 0 : q > maxv ? maxv : q;
+            } else {
+                const int d = diffs[kind - 2];
+                /* d = prev - cur */
+                if (d >= 0) {
+                    q = 100 > maxv ? maxv : 100;
+                    p = q + d;
+                } else {
+                    p = 100 > maxv ? maxv : 100;
+                    q = p - d;
+                }
+                if (p > maxv)
+                    p = maxv;
+                if (q > maxv)
+                    q = maxv;
+            }
+            prev[r * w + c] = (uint16_t)p;
+            cur[r * w + c] = (uint16_t)q;
+        }
+}
+
+static char *test_avx2_boundary_kinds(void)
+{
+    static const unsigned bpcs[] = {10u, 12u, 14u};
+    static const unsigned sizes[][2] = {
+        {32u, 12u}, {64u, 12u}, {66u, 8u}, {97u, 20u}, {130u, 9u}, {80u, 12u},
+    };
+    const size_t npix = 130u * 20u;
+    uint16_t *prev = (uint16_t *)simd_test_aligned_malloc(sizeof(uint16_t) * npix, ALIGN_BYTES);
+    uint16_t *cur = (uint16_t *)simd_test_aligned_malloc(sizeof(uint16_t) * npix, ALIGN_BYTES);
+    int32_t *y_scalar = (int32_t *)simd_test_aligned_malloc(sizeof(int32_t) * 130u, ALIGN_BYTES);
+    int32_t *y_avx2 = (int32_t *)simd_test_aligned_malloc(sizeof(int32_t) * 130u, ALIGN_BYTES);
+    if (!prev || !cur || !y_scalar || !y_avx2) {
+        simd_test_aligned_free(prev);
+        simd_test_aligned_free(cur);
+        simd_test_aligned_free(y_scalar);
+        simd_test_aligned_free(y_avx2);
+        return "allocation failure (boundary kinds)";
+    }
+    for (unsigned bpc_i = 0; bpc_i < 3u; bpc_i++) {
+        const unsigned bpc = bpcs[bpc_i];
+        for (int kind = 0; kind < 6; kind++) {
+            for (size_t s = 0; s < sizeof(sizes) / sizeof(sizes[0]); s++) {
+                const unsigned w = sizes[s][0], h = sizes[s][1];
+                fill_motion_pair_kinds(kind, bpc, prev, cur, w, h,
+                                       0x51d00u + (uint32_t)kind * 7919u);
+                const uint64_t sad_s = motion_score_pipeline_16_scalar_ref(
+                    (const uint8_t *)prev, (ptrdiff_t)w * sizeof(uint16_t), (const uint8_t *)cur,
+                    (ptrdiff_t)w * sizeof(uint16_t), y_scalar, w, h, bpc);
+                const uint64_t sad_v = motion_score_pipeline_16_avx2(
+                    (const uint8_t *)prev, (ptrdiff_t)w * sizeof(uint16_t), (const uint8_t *)cur,
+                    (ptrdiff_t)w * sizeof(uint16_t), y_avx2, w, h, bpc);
+                if (sad_s != sad_v) {
+                    (void)fprintf(
+                        stderr, "avx2 boundary: %ux%u @%ubpc kind %d: scalar %llu, avx2 %llu\n", w,
+                        h, bpc, kind, (unsigned long long)sad_s, (unsigned long long)sad_v);
+                    simd_test_aligned_free(prev);
+                    simd_test_aligned_free(cur);
+                    simd_test_aligned_free(y_scalar);
+                    simd_test_aligned_free(y_avx2);
+                    return "motion_score_pipeline_16_avx2 diverges on a fast-path boundary case";
+                }
+            }
+        }
+    }
+    simd_test_aligned_free(prev);
+    simd_test_aligned_free(cur);
+    simd_test_aligned_free(y_scalar);
+    simd_test_aligned_free(y_avx2);
+    return NULL;
+}
+
 char *run_tests(void)
 {
 #if ARCH_X86
@@ -447,6 +543,7 @@ char *run_tests(void)
     mu_run_test(test_neg_diff_bpc12);
     mu_run_test(test_mixed_diff_bpc10);
     mu_run_test(test_mixed_diff_bpc12);
+    mu_run_test(test_avx2_boundary_kinds);
 #elif ARCH_AARCH64
     mu_run_test(test_neon_neg_diff_bpc10);
     mu_run_test(test_neon_neg_diff_bpc12);
