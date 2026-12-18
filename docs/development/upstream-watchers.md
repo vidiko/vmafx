@@ -24,7 +24,8 @@ opens a GitHub tracking issue the moment the feature appears.
 | `upstream-ffmpeg-hip-hwdec-watcher.yml` | Sundays 06:30 | `hwcontext_hip.{c,h}` under `libavutil/`, or an `AV_HWDEVICE_TYPE_HIP` / `_ROCM` enum variant in `libavutil/hwcontext.h`, read through the contents API of the FFmpeg mirror | `T-FFMPEG-HIP-FILTER-DEFERRED` row in `docs/state.md` | [ADR-0448](../adr/0448-active-upstream-monitoring-discipline.md) |
 | `upstream-netflix-955-watcher.yml` | Sundays 06:00 | Netflix/vmaf#1494 merging (it closes #955) | the Netflix#955 `i4_adm_cm` deferral row | [ADR-0448](../adr/0448-active-upstream-monitoring-discipline.md) |
 
-The two `upstream-watcher.yml` jobs run detection scripts under `scripts/upstream-watcher/`;
+The two `upstream-watcher.yml` jobs run detection scripts under
+`scripts/upstream-watcher/`;
 the other two are workflow-only (the poll is inline in the workflow, using
 `gh api`).
 
@@ -70,6 +71,44 @@ When the watcher files a tracking issue, or a local run reports a commit:
    the pin has a row, move the pin heading in
    [`known-upstream-bugs.md`](known-upstream-bugs.md) forward.
 
+### Reviewing a disposition-only pull request
+
+Count the new ledger rows, not the upstream commits discussed in the pull
+request. Name every covered tracking issue with a `Closes #<number>` line;
+recording a disposition prevents another alert but does not close an existing
+issue. Do not add a row for a port that is still in flight.
+
+Keep result parity separate from performance parity in both the ledger and
+the pull request summary. For example, `0fd3081cb0a7` has matching ADM results
+but the fork keeps a scalar `adm_angle_flag` call per lane; its upstream
+speed-up was not taken. For `1cdb171abf13`, the last-column fix is present but
+the fork keeps a scalar tail, not the upstream masked-remainder speed change.
+The reviewed explanations live in
+`scripts/upstream-watcher/netflix-dispositions.tsv`; do not replace them with
+claims that the upstream optimizations were ported.
+
+Validate the actual ledger and its refusal cases before review:
+
+```bash
+python3 -m pytest -q scripts/upstream-watcher/tests/test_check_netflix_unported.py
+```
+
+When numerical tests support a disposition, attach the command and output,
+the tested revision, platform and toolchain. For the ADM rows, the focused
+Meson command is:
+
+```bash
+python3 scripts/ci/run_meson_test.py -- -C build --print-errorlogs \
+  test_adm_angle_flag test_integer_adm_dwt16_range \
+  test_adm_dwt2_x86 test_integer_adm_simd
+```
+
+Use the configured build directory instead of `build` when different. Record
+skipped dispatch paths and infrastructure failures explicitly; a missing log
+or an unsuccessful build is not evidence that the ADM tests passed.
+The [PR #3870 Windows replay](watcher-dispositions-3870-validation.md)
+records the focused command output and the AVX-512 coverage limitation.
+
 ### Exit codes
 
 - `0`: at least one upstream commit has no row.
@@ -86,8 +125,8 @@ Run the detection script directly from the repository root:
 python3 scripts/upstream-watcher/check_netflix_unported.py
 ```
 
-Pass `--json` to output structured JSON data, or `--upstream-ref <ref>` to evaluate
-against a specific branch or commit.
+Pass `--json` to output structured JSON data, or `--upstream-ref <ref>` to
+evaluate against a specific branch or commit.
 
 ## How the pattern works
 

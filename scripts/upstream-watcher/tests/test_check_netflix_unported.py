@@ -26,6 +26,45 @@ EXIT_ERROR = 2
 EXPECTED_JSON_ITEMS = 2
 GIT_TIMEOUT_S = 60
 
+# PR #3870: eleven handled alerts, not the separately tracked libsvm port.
+HANDLED_DISPOSITIONS = (
+    ("f023d6e6d9c41b2b359c0bd1c820ab18cea887b9", "not-applicable"),
+    ("684e10087ec03d780fefe9119afaf9dc577b6d30", "in-fork"),
+    ("3d253a40f2264fdc1dee6a1db2c858e002b0a0a0", "in-fork"),
+    ("a599b2b8630b742dd52e577ab7f039b3c87114c6", "in-fork"),
+    ("0fd3081cb0a7c7bd637ecef7dca9e2e3fd63367d", "in-fork"),
+    ("dae0d43e4e16e0253ffe33314dc6368cec3056c2", "in-fork"),
+    ("5e57ae014f859a6b04bd1b2a1cfc44ab26fc6c35", "in-fork"),
+    ("1cdb171abf132660445e10108437985abaf62c2a", "in-fork"),
+    ("a63e77cc229b4e0c0a7910d25b8ebe2a14468775", "in-fork"),
+    ("69c81c9f5d21a2dbc272d80bb0ddbe3dc6b94a06", "in-fork"),
+    ("5c15b0f12740e5e7324e8bcf13b60065f861e415", "in-fork"),
+)
+
+
+@pytest.mark.parametrize(("sha", "state"), HANDLED_DISPOSITIONS)
+def test_handled_alerts_in_repository_ledger(sha: str, state: str) -> None:
+    """Load the real ledger, preserving each reviewed alert's disposition."""
+    entries = MODULE.load_ledger(SCRIPT_PATH.with_name("netflix-dispositions.tsv"))
+    actual_state, reference = entries[sha]
+    assert actual_state == state
+    assert reference
+
+
+@pytest.mark.parametrize(
+    ("sha", "scalar_path"),
+    [
+        ("0fd3081cb0a7c7bd637ecef7dca9e2e3fd63367d", "scalar adm_angle_flag call per lane"),
+        ("1cdb171abf132660445e10108437985abaf62c2a", "scalar tail"),
+    ],
+)
+def test_adm_dispositions_do_not_claim_upstream_speedups(sha: str, scalar_path: str) -> None:
+    """Result parity must not be described as adopting the upstream speed-up."""
+    entries = MODULE.load_ledger(SCRIPT_PATH.with_name("netflix-dispositions.tsv"))
+    _, reference = entries[sha]
+    assert scalar_path in reference
+    assert "not taken" in reference
+
 
 def clean_git_environment() -> dict[str, str]:
     """Return the caller's environment without keys that start with "GIT_"."""
