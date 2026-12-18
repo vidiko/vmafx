@@ -1166,8 +1166,10 @@ def check_pr(args: argparse.Namespace) -> int:
     pre_push = bool(args.merge_base)
     pushed = pushed_commits(args.base, args.pushed_ref) if pre_push else frozenset()
     root = Path(args.exceptions_root)
-    commits = skip_pushed_release_bumps(commits, pushed) if pre_push else commits
+    # The opener comes from the whole range: a skipped bump stays the oldest commit, so
+    # no later commit of another bot can stand in as the opener (ADR-3661).
     opener = branch_opener(commits, pre_push)
+    commits = skip_pushed_release_bumps(commits, pushed) if pre_push else commits
     exemption = pr_signoff_exemption(args)
     judge_commit: Callable[[Commit], str | None]
     if exemption is not None:

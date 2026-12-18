@@ -301,7 +301,9 @@ ref, be authored by `vmafx-release-bot[bot]`, have a one-line message matching
 `release-please-config.json` as read from that commit; a commit that touches
 the config itself, or a config with a malformed `packages` or `extra-files`
 container, is never skipped. The gate names each
-skipped commit on a `dco: skip` line; every outgoing commit is still judged,
+skipped commit on a `dco: skip` line. The branch opener is inferred from the
+whole range before the skip, so an outgoing commit of another bot never
+becomes the opener; every outgoing commit is still judged,
 and pull request and landed modes are unchanged.
 
 One conditional landed-mode (`--landed`) exemption strips a single exact

@@ -27,8 +27,12 @@ be pushed without bypassing the hook.
 
 ## Decision
 
-In `--merge-base` mode only, `check_pr()` drops a commit from the judged list
-before the opener is inferred when `is_pushed_release_bump()` holds:
+In `--merge-base` mode only, `check_pr()` first infers the branch opener from
+the whole range, then drops a commit from the judged list when
+`is_pushed_release_bump()` holds. Because the opener is inferred first, a
+skipped bump that is the oldest commit stays the opener candidate: the release
+bot is not an eligible opener, so no later commit of another allow-listed bot
+can stand in as the branch owner. The dropped commit must meet all of these:
 
 - the commit is reachable from the remote ref (`--pushed-ref`, else
   `PRE_COMMIT_FROM_REF`) and not from `REF`, the same `pushed_commits()` set

@@ -196,6 +196,18 @@ class ReleaseBumpPrePushTest(unittest.TestCase):
         self.rollover()
         self.assert_refused(bump, bump)
 
+    def test_planted_outgoing_bot_does_not_become_the_opener(self) -> None:
+        """Planted: an outgoing allow-listed bot commit above the skipped bump stays refused."""
+        bump = self.bump()
+        bot = commit_paths(
+            self.repo, ("renovate.json",), "chore(deps): update", fx.BOT_IDENT, signoff=True
+        )
+        done = push_gate(self.repo, "--merge-base", "main", from_ref=bump)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn(f"dco: skip {bump[:12]}", done.stdout)
+        self.assertIn(bot[:10], done.stdout)
+        self.assertIn("not the branch opener", done.stdout)
+
     def test_negative_unsigned_outgoing_commit_still_refused(self) -> None:
         """Skipping the pushed bump does not relax the commits pushed on top."""
         bump = self.bump()

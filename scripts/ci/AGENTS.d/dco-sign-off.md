@@ -57,8 +57,8 @@ Gate: `Signed-off-by:` trailer on each non-merge PR commit; model/tool attributi
 11. **Pre-push pushed release bump ([ADR-3661](../../../docs/adr/3661-dco-prepush-pushed-release-bump.md)).**
     `--merge-base` mode only: commit reachable from pushed ref, release-bot identity, message =
     one subject fully matching `RELEASE_BUMP_SUBJECT_RE`, every path = manifest or `extra-files`
-    of `release-please-config.json` read from that commit -> dropped before opener inference,
-    named on a `dco: skip` line. Missing config or wrong container type = nothing exempt;
+    of `release-please-config.json` read from that commit -> dropped after opener inference
+    (opener from the whole range, so no later bot inherits it), named on a `dco: skip` line. Missing config or wrong container type = nothing exempt;
     any diff touching `release-please-config.json` judged (self-listing config too).
     Outgoing commits judged unchanged; PR + landed modes untouched.
 
