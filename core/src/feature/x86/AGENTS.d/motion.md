@@ -24,6 +24,11 @@ both files, and `core/test/test_motion_v2_simd.c` /
 `core/test/test_motion_avx512_parity.c` compare result with scalar
 reference. Keep every function at or under 60 lines (ADR-1142).
 
+The 16-bit-lane fast path (`vpmaddwd`, upstream 300d98af79af) is one row
+helper per pipeline (`fast_row_{16,8}_avx2`, `fast_row_{16,8}_avx512`):
+it returns whether the row was consumed, so the pipeline keeps its
+fallback to the 64-bit code without duplicating the block.
+
 ## `sad_avx512` takes the difference in unsigned lanes
 
 `sad_avx512()` forms `|a - b|` as `max_epu16(a, b) - min_epu16(a, b)`.
