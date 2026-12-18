@@ -42,6 +42,16 @@ def run(*args: str) -> subprocess.CompletedProcess[str]:
 
 
 class RunCapturedTests(unittest.TestCase):
+    def test_timeout_covers_loaded_hosted_compile(self) -> None:
+        """Allow twice the projected compile time while still bounding a hung compiler."""
+        timeout = load_run_captured_module().CC_TIMEOUT_S
+        self.assertGreaterEqual(
+            timeout,
+            2 * 120 * 19 / 5,
+            "5 of 19 targets in 120 s projects to 456 s, plus equal headroom for contention",
+        )
+        self.assertLessEqual(timeout, 20 * 60)
+
     def assert_run_options(self, mock_run: mock.Mock, mod: ModuleType, cmd: list[str]) -> None:
         """Check the bounded compile options passed by every in-process path."""
         options = mock_run.call_args.kwargs

@@ -449,6 +449,7 @@
         "requirements/locks/package-build.txt",
         "requirements/locks/twine.txt",
         ".github/workflows/supply-chain.yml",
+        ".github/workflows/vmafx-wheels.yml",
         ".github/workflows/release-dry-run.yml",
         "scripts/ci/release-dry-run-plan.sh"
       ]
