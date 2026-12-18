@@ -1,5 +1,5 @@
 project('libvmaf', ['c', 'cpp'],
-    version : '0.1.0', # x-release-please-version
+    version : '0.1.1', # x-release-please-version
     default_options : [
                        'warning_level=2',
                        'buildtype=release',
