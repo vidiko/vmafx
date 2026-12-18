@@ -1,0 +1,1 @@
+- **vmafx-tune:** `auto` accepts `--width`/`--height`/`--pix-fmt`/`--framerate` for raw YUV sources and passes them to the probe fallback and encoder, so `--execute` no longer exits 234 with an empty output (issue 3732).

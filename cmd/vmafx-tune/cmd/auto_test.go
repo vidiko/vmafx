@@ -7,12 +7,19 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
+	"io"
+	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/VMAFx/vmafx/pkg/tune/auto"
+	"github.com/VMAFx/vmafx/pkg/tune/executor"
 )
 
 func TestParseAllowCodecs(t *testing.T) {
@@ -41,8 +48,9 @@ func TestParseAllowCodecs(t *testing.T) {
 }
 
 // TestAutoFlagSurfaceMatchesPython pins the flag names and defaults against
-// the Python argparse surface. Operators script against these; a rename or a
-// changed default is a breaking change, not an implementation detail.
+// the Python argparse surface, including the --execute geometry flags.
+// Operators script against these; a rename or a changed default is a
+// breaking change, not an implementation detail.
 func TestAutoFlagSurfaceMatchesPython(t *testing.T) {
 	t.Parallel()
 
@@ -53,6 +61,10 @@ func TestAutoFlagSurfaceMatchesPython(t *testing.T) {
 		wantDefault string
 	}{
 		{"src", ""},
+		{"width", "0"},
+		{"height", "0"},
+		{"pix-fmt", "yuv420p"},
+		{"framerate", "0"},
 		{"target-vmaf", "93"},
 		{"max-budget-bitrate", "8000"},
 		{"allow-codecs", "libx264"},
@@ -260,6 +272,165 @@ func TestAutoNonSmokePlanCarriesNaNIntervalWidth(t *testing.T) {
 	if err := json.Unmarshal(raw, &probe); err == nil {
 		t.Error("the plan should not be RFC-8259 JSON; the Python emitter's " +
 			"allow_nan default is what we are reproducing")
+	}
+}
+
+// TestAutoRawYUVRequiresGeometry pins the usage errors for a headerless source:
+// plan-only needs no geometry, and every --execute run needs width, height and
+// a positive framerate.
+func TestAutoRawYUVRequiresGeometry(t *testing.T) {
+	t.Parallel()
+
+	base := autoFlags{
+		src:         "clip.yuv",
+		pixFmt:      "yuv420p",
+		framerate:   25,
+		allowCodecs: "libx264",
+	}
+	tests := []struct {
+		name    string
+		edit    func(*autoFlags)
+		wantErr bool
+	}{
+		{"plan-only without geometry", func(*autoFlags) {}, false},
+		{"execute without geometry", func(f *autoFlags) { f.execute = true }, true},
+		{
+			"execute with width only",
+			func(f *autoFlags) { f.execute = true; f.width = 320 },
+			true,
+		},
+		{
+			"execute with height only",
+			func(f *autoFlags) { f.execute = true; f.height = 240 },
+			true,
+		},
+		{
+			"execute with geometry",
+			func(f *autoFlags) { f.execute = true; f.width, f.height = 320, 240 },
+			false,
+		},
+		{
+			"execute without a positive framerate",
+			func(f *autoFlags) {
+				f.execute = true
+				f.width, f.height, f.framerate = 320, 240, 0
+			},
+			true,
+		},
+		{
+			"execute with a NaN framerate",
+			func(f *autoFlags) {
+				f.execute = true
+				f.width, f.height, f.framerate = 320, 240, math.NaN()
+			},
+			true,
+		},
+		{
+			"execute with an infinite framerate",
+			func(f *autoFlags) {
+				f.execute = true
+				f.width, f.height, f.framerate = 320, 240, math.Inf(1)
+			},
+			true,
+		},
+		{
+			"execute with an empty pix-fmt",
+			func(f *autoFlags) {
+				f.execute = true
+				f.width, f.height, f.pixFmt = 320, 240, " "
+			},
+			true,
+		},
+		{
+			"smoke without geometry",
+			func(f *autoFlags) { f.src, f.smoke = "", true },
+			false,
+		},
+		{
+			"smoke with execute without geometry",
+			func(f *autoFlags) { f.src, f.smoke, f.execute = "", true, true },
+			true,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			flags := base
+			tc.edit(&flags)
+			_, err := validateAutoFlags(&flags)
+			if gotErr := err != nil; gotErr != tc.wantErr {
+				t.Fatalf("validateAutoFlags() error = %v, wantErr %v", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+// TestAutoExecutorParamsCarryRawGeometry pins the encode knobs the executor
+// needs for a headerless source, through the same executePlan wiring the
+// command uses.
+func TestAutoExecutorParamsCarryRawGeometry(t *testing.T) {
+	t.Parallel()
+
+	var captured executor.Params
+	var capturedSrc string
+	flags := &autoFlags{
+		src:       "clip.yuv",
+		runsDir:   "runs",
+		width:     320,
+		height:    240,
+		pixFmt:    "yuv420p",
+		framerate: 24,
+	}
+	d := deps{Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	runPlan := func(_ context.Context, _ auto.Plan, src string, params executor.Params) ([]executor.ExecuteResult, error) {
+		capturedSrc = src
+		captured = params
+		return nil, nil
+	}
+	if err := executePlan(context.Background(), d, flags, auto.Plan{}, runPlan); err != nil {
+		t.Fatalf("executePlan: %v", err)
+	}
+	if capturedSrc != flags.src {
+		t.Errorf("RunPlan source = %q, want %q", capturedSrc, flags.src)
+	}
+	if captured.SourceIsContainer {
+		t.Error("raw YUV source should disable container input")
+	}
+	if captured.Width != 320 || captured.Height != 240 {
+		t.Errorf("geometry = %dx%d, want 320x240", captured.Width, captured.Height)
+	}
+	if captured.PixFmt != "yuv420p" || captured.Framerate != 24 {
+		t.Errorf("pixel format/framerate = %q/%v, want yuv420p/24", captured.PixFmt, captured.Framerate)
+	}
+
+	container := autoExecutorParams(&autoFlags{src: "clip.mkv", runsDir: "runs"})
+	if !container.SourceIsContainer {
+		t.Error("container source should keep container input")
+	}
+}
+
+// TestAutoRawPlanUsesProvidedGeometry checks the planner metadata seam.
+func TestAutoRawPlanUsesProvidedGeometry(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	out := filepath.Join(dir, "plan.json")
+	root := newRoot("dev")
+	root.Cobra().SetArgs([]string{
+		"auto", "--src", "clip.yuv", "--width", "320", "--height", "240",
+		"--smoke", "--output", out,
+	})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("execute auto: %v", err)
+	}
+	raw, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatalf("read plan: %v", err)
+	}
+	for _, want := range []string{`"width": 320`, `"height": 240`} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("plan missing %s:\n%s", want, raw)
+		}
 	}
 }
 

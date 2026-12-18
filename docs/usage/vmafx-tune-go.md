@@ -655,11 +655,16 @@ vmafx-tune-go auto --src <video> [flags]
 
 `--src` is required unless `--smoke` is given: the smoke planner probes
 nothing, and the plan then records an empty `src`. `--execute` always needs
-`--src`. A missing `--src` exits `2`.
+`--src`. A missing `--src` exits `2`. Only `--execute` validates the raw-YUV
+geometry flags below; a plan-only run may omit them.
 
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--src` | — | Source video. **Required** unless `--smoke` (and always with `--execute`). |
+| `--width` | `0` | With `--execute`: source width. Required for a raw YUV (`.yuv`/`.raw`) source; container geometry comes from ffprobe and this flag is ignored. |
+| `--height` | `0` | With `--execute`: source height (see `--width`). |
+| `--pix-fmt` | `yuv420p` | With `--execute`: pixel format of a raw YUV source. |
+| `--framerate` | `0` | With `--execute`: source framerate. Required for a raw YUV source. |
 | `--target-vmaf` | `93` | Target pooled-mean VMAF on the standard `[0, 100]` scale. |
 | `--max-budget-bitrate` | `8000` | Upper bound on the picked rendition's bitrate, in kbps. |
 | `--allow-codecs` | `libx264` | Comma-separated codec list the tree may pick from. A single entry short-circuits the compare-shortlist stage. |
