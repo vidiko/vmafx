@@ -30,6 +30,9 @@
 #       order. `am` (default) commits each patch with `git am --3way` and
 #       requires TREE's HEAD to be FFMPEG_COMMIT; `apply` uses `git apply`
 #       for a tree that is not a Git checkout (a release archive).
+#   ffmpeg-shared-series.sh inspect DEST
+#       Download, verify and unpack the series into the new directory DEST,
+#       then record its base tag/commit and the certificate-check inputs.
 #
 # Verification, always fail closed:
 #   1. the tarball's sha256 equals FFMPEG_FIX_SERIES_SHA256;
@@ -47,8 +50,8 @@
 #   FFMPEG_FIX_SERIES_URL     tarball location instead of the GitHub release
 #                             (a file:// URL in the tests)
 #   FFMPEG_FIX_SERIES_SUMS_URL  SHA256SUMS location instead of the release's (a
-#                             file:// URL in the tests); without it, a
-#                             FFMPEG_FIX_SERIES_URL override skips that check
+#                             file:// URL in the tests); a canonical release URL
+#                             still permits cosign verification of this manifest
 #   FFMPEG_FIX_SERIES_DOWNLOAD_SECONDS  timeout in seconds for downloads (default:
 #                             120); overrides DOWNLOAD_SECONDS
 #   FFMPEG_FIX_SERIES_CACHE   where the verified tarball is kept (default:
@@ -69,18 +72,26 @@ DOWNLOAD_SECONDS=120
 readonly DOWNLOAD_MAX_BYTES=67108864
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # What this run created and removes on exit.
-work_dir=""
-temporary_cache=""
+temporary_dirs=()
+inspect_only=false
 
-cleanup() {
-  if [ -n "$work_dir" ] && [ -d "$work_dir" ]; then
-    rm -rf -- "$work_dir"
-  fi
-  if [ -n "$temporary_cache" ] && [ -d "$temporary_cache" ]; then
-    rm -rf -- "$temporary_cache"
-  fi
+_cleanup() {
+  local status=$?
+  trap - EXIT INT TERM
+  local directory
+  for directory in "${temporary_dirs[@]}"; do
+    if [ -n "$directory" ] && [ -d "$directory" ]; then
+      rm -rf -- "$directory"
+    fi
+  done
+  exit "$status"
 }
-trap cleanup EXIT
+
+track_temporary_directory() {
+  temporary_dirs+=("$1")
+}
+
+trap _cleanup EXIT INT TERM
 
 die() { # die STATUS MESSAGE...
   local status=$1
@@ -143,13 +154,23 @@ load_config() {
 }
 
 sha256_of() { # sha256_of FILE
+  local output digest
   if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$1" | cut -d' ' -f1
+    output="$(sha256sum -- "$1")" || die 2 "sha256sum could not read $1"
   elif command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 "$1" | cut -d' ' -f1
+    output="$(shasum -a 256 "$1")" || die 2 "shasum could not read $1"
   else
     die 2 "sha256sum or shasum is required"
   fi
+  digest="${output%% *}"
+  # GNU coreutils prefixes the whole record with a backslash when a Windows
+  # path contains backslashes; the digest itself remains the following 64 hex
+  # characters (MSYS2 emits this for native temporary paths).
+  if [[ "$digest" =~ ^\\[0-9a-f]{64}$ ]]; then
+    digest="${digest:1}"
+  fi
+  [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || die 2 "sha256 tool returned an invalid digest for $1"
+  printf '%s' "$digest"
 }
 
 # Runs COMMAND and stops it after SECONDS; returns COMMAND status, or 124/142 on timeout.
@@ -307,9 +328,28 @@ verify_signature() { # verify_signature TARBALL WORK
     return 0
   fi
   if [ -n "${FFMPEG_FIX_SERIES_URL:-}" ]; then
-    [ "$mode" = auto ] || die 2 "FFMPEG_FIX_SERIES_URL overrides the release; its signature cannot be checked"
-    signature_status="not checked (FFMPEG_FIX_SERIES_URL overrides the release)"
+    [ "$mode" = auto ] || die 2 "release URL overrides cannot be checked with cosign"
+    signature_status="not checked (release tarball URL overrides signature source)"
     return 0
+  fi
+  verify_sums_signature "$work"
+  identity="${FFMPEG_FIX_SERIES_REPO}/.github/workflows/release-build.yml@refs/tags/${FFMPEG_FIX_SERIES_TAG}"
+  listed="$(awk -v name="$tarball_name" '$2 == name || $2 == "*" name {print $1}' "$work/SHA256SUMS")"
+  [ "$listed" = "$(sha256_of "$tarball")" ] ||
+    die 1 "the signed SHA256SUMS does not list ${tarball_name} with the pinned sha256"
+  signature_status="cosign verified ($identity)"
+}
+
+# One signature implementation for pinned builds and candidate inspection.
+verify_sums_signature() { # verify_sums_signature WORK
+  local work=$1 identity
+  command -v cosign >/dev/null 2>&1 || die 2 "cosign is required for signed inspection"
+  if [ "${inspect_only:-false}" = true ]; then
+    [ -z "${FFMPEG_FIX_SERIES_URL:-}${FFMPEG_FIX_SERIES_SUMS_URL:-}" ] ||
+      die 2 "release URL overrides cannot be inspected with cosign"
+  else
+    [ -z "${FFMPEG_FIX_SERIES_URL:-}" ] ||
+      die 2 "release tarball URL overrides cannot be checked with cosign"
   fi
   [ -f "$work/SHA256SUMS" ] || download "${release_url}/SHA256SUMS" "$work/SHA256SUMS"
   download "${release_url}/SHA256SUMS.sigstore.json" "$work/SHA256SUMS.sigstore.json"
@@ -320,10 +360,22 @@ verify_signature() { # verify_signature TARBALL WORK
     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
     "$work/SHA256SUMS" >/dev/null 2>"$work/cosign.log" ||
     die 1 "cosign refused SHA256SUMS of ${FFMPEG_FIX_SERIES_TAG}: $(tr '\n' ' ' <"$work/cosign.log")"
-  listed="$(awk -v name="$tarball_name" '$2 == name || $2 == "*" name {print $1}' "$work/SHA256SUMS")"
-  [ "$listed" = "$(sha256_of "$tarball")" ] ||
-    die 1 "the signed SHA256SUMS does not list ${tarball_name} with the pinned sha256"
-  signature_status="cosign verified ($identity)"
+}
+
+# Bootstrap only from signed release checksums, never from a self-hashed archive.
+inspect_series() { # inspect_series NEW_DESTINATION
+  local destination=$1 listed
+  [ "${FFMPEG_FIX_SERIES_VERIFY:-}" = cosign ] || die 2 "inspect requires cosign verification"
+  inspection_dir="$(mktemp -d "${TMPDIR:-/tmp}/ffmpeg-inspect.XXXXXX")"
+  track_temporary_directory "$inspection_dir"
+  verify_sums_signature "$inspection_dir"
+  listed="$(awk -v name="$tarball_name" '$2 == name || $2 == "*" name {print $1}' "$inspection_dir/SHA256SUMS")"
+  [[ "$listed" =~ ^[0-9a-f]{64}$ ]] || die 1 "signed SHA256SUMS must list exactly one tarball digest"
+  FFMPEG_FIX_SERIES_SHA256="$listed"
+  fetch_series
+  printf 'FFMPEG_FIX_SERIES_TAG=%s\nFFMPEG_FIX_SERIES_SHA256=%s\nFFMPEG_TAG=%s\nFFMPEG_COMMIT=%s\n' \
+    "$FFMPEG_FIX_SERIES_TAG" "$listed" "$verified_base_tag" "$verified_base_commit" >"$series_dir/verified.env"
+  mv -- "$series_dir" "$destination" || die 1 "cannot create $destination"
 }
 
 # A member outside the unpack directory would be written wherever it names.
@@ -333,11 +385,20 @@ check_members() { # check_members TARBALL
     case "$member" in
       /* | ../* | */../* | */..) die 1 "tarball member leaves the archive root: $member" ;;
     esac
-  done < <(tar -tzf "$1") || die 1 "tarball cannot be listed"
+  done < <(tar -tzf - <"$1") || die 1 "tarball cannot be listed"
 }
 
 base_value() { # base_value KEY FILE — base.env is data, never sourced
   sed -n "s/^$1=//p" "$2" | tr -d '\r"' | head -n 1
+}
+
+# Inspection accepts one exact data value, never duplicates or mismatched quotes.
+inspected_base_value() { # inspected_base_value KEY FILE
+  local value
+  value="$(sed -n "s/^$1=//p" "$2")"
+  value="${value%$'\r'}"
+  case "$value" in \"*\") value="${value:1:${#value}-2}" ;; esac
+  printf '%s' "$value"
 }
 
 # fetch_series — sets series_dir to the verified, unpacked series.
@@ -345,6 +406,7 @@ fetch_series() {
   local cache actual work
   if [ "${FFMPEG_FIX_SERIES_CACHE:-}" = none ]; then
     temporary_cache="$(mktemp -d "${TMPDIR:-/tmp}/ffmpeg-fix-series.XXXXXX")"
+    track_temporary_directory "$temporary_cache"
     cache="$temporary_cache"
   else
     cache="${FFMPEG_FIX_SERIES_CACHE:-${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}/vmafx/ffmpeg-fix-series}"
@@ -352,6 +414,7 @@ fetch_series() {
     mkdir -p "$cache" || die 2 "cannot create $cache"
   fi
   work_dir="$(mktemp -d "$cache/work.XXXXXX")"
+  track_temporary_directory "$work_dir"
   work="$work_dir"
   local tarball="$cache/$tarball_name" source_note="cache"
   if [ ! -f "$tarball" ] || [ "$(sha256_of "$tarball")" != "$FFMPEG_FIX_SERIES_SHA256" ]; then
@@ -366,13 +429,23 @@ fetch_series() {
   verify_signature "$tarball" "$work"
   check_members "$tarball"
   mkdir "$work/tree"
-  tar -xzf "$tarball" -C "$work/tree" --strip-components=1 || die 1 "tarball cannot be unpacked"
+  (
+    cd -- "$work/tree" || exit 1
+    tar -xzf - --strip-components=1 <"$tarball"
+  ) || die 1 "tarball cannot be unpacked"
   local base_tag base_commit
   [ -f "$work/tree/base.env" ] && [ -f "$work/tree/series.txt" ] ||
     die 1 "tarball has no base.env or series.txt"
   base_tag="$(base_value FFMPEG_TAG "$work/tree/base.env")"
   base_commit="$(base_value FFMPEG_COMMIT "$work/tree/base.env")"
-  if [ "$base_tag" != "$FFMPEG_TAG" ] || [ "$base_commit" != "$FFMPEG_COMMIT" ]; then
+  if [ "$inspect_only" = true ]; then
+    base_tag="$(inspected_base_value FFMPEG_TAG "$work/tree/base.env")"
+    base_commit="$(inspected_base_value FFMPEG_COMMIT "$work/tree/base.env")"
+    [[ "$base_tag" =~ ^n[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || die 1 "invalid inspected base tag"
+    [[ "$base_commit" =~ ^[0-9a-f]{40}$ ]] || die 1 "invalid inspected base commit"
+    verified_base_tag="$base_tag"
+    verified_base_commit="$base_commit"
+  elif [ "$base_tag" != "$FFMPEG_TAG" ] || [ "$base_commit" != "$FFMPEG_COMMIT" ]; then
     die 1 "shared series ${FFMPEG_FIX_SERIES_TAG} targets ${base_tag} (${base_commit}), build-config.env pins ${FFMPEG_TAG} (${FFMPEG_COMMIT}); pin a series release for that FFmpeg"
   fi
   series_dir="$work/tree"
@@ -423,9 +496,15 @@ apply_series() { # apply_series METHOD TREE
 # Dispatches CLI commands (fetch, apply; _run_with_deadline is test-only).
 main() { # main COMMAND [ARG...]
   local command="${1:-}" method=am
-  [ -n "$command" ] || die 2 "usage: $0 fetch DEST | apply [--method am|apply] TREE"
+  [ -n "$command" ] || die 2 "usage: $0 fetch DEST | inspect DEST | apply [--method am|apply] TREE"
   shift
   case "$command" in
+    inspect)
+      [ "$#" -eq 1 ] && [ ! -e "$1" ] || die 2 "inspect needs one new destination"
+      inspect_only=true
+      load_config
+      inspect_series "$1"
+      ;;
     fetch)
       [ "$#" -eq 1 ] || die 2 "fetch takes the directory to unpack into"
       [ ! -e "$1" ] || die 2 "fetch needs a new directory, this exists: $1"
