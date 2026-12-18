@@ -810,10 +810,12 @@ wheels. On the light tier its `impact` planner reads the `own_paths_only`
 selector `release_dry_run_wheels`, which lists the paths of the wheels group of
 `scripts/ci/release-dry-run-plan.sh` (`bindings/python/`, the `core/` Meson
 files and public headers, the wheel build and fixture scripts, the lock files
-and the two workflows); `test_required_release_legs.py` holds the selector and
+and the three workflows); `test_required_release_legs.py` holds the selector and
 the script's list equal. When selected, `plan` runs with `--wheels-only` and
-the `wheels` job builds, installs and scores the wheel before merging;
-otherwise the `Release Dry Run` gate reports `success` with a skip notice. The
+the `wheels` job builds, installs and scores the wheel before merging; a
+selected run whose plan says `wheels=false` fails the gate, since the two lists
+then disagree. Otherwise the `Release Dry Run` gate reports `success` with a
+skip notice. The
 image, GPU and MCP groups stay on the full tier (`ci: full`), the weekly run and
 a dispatch.
 

@@ -406,6 +406,12 @@ jobs:
             echo "::error::the dry-run plan did not succeed ($PLAN_RESULT)"
             exit 1
           fi
+          # The selector and the plan script list the same wheel inputs: a selected
+          # light-tier run whose plan turned the wheels group off built no wheel.
+          if [ "$FULL_TIER" != true ] && [ "$WHEELS_SELECTED" != true ]; then
+            echo "::error::selector release_dry_run_wheels matched a changed path, but the plan says wheels=$WHEELS_SELECTED; align .github/ci-impact.json with scripts/ci/release-dry-run-plan.sh"
+            exit 1
+          fi
           fail=0
           for group in IMAGES GPU MCP WHEELS; do
             selected_var="${group}_SELECTED"

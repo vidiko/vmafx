@@ -623,6 +623,11 @@ class DryRunGateScript(unittest.TestCase):
         self.assertTrue(self._run("success", wheels, impact=("success", "true"), **light))
         self.assertFalse(self._run("success", failed, impact=("success", "true"), **light))
         self.assertFalse(self._run("skipped", idle, impact=("success", "true"), **light))
+        # Planted: selected, but the plan turned the wheels group off (selector and
+        # plan script disagree), so no wheel was built.
+        self.assertFalse(self._run("success", idle, impact=("success", "true"), **light))
+        no_wheels = {**idle, "WHEELS": ("", "skipped")}
+        self.assertFalse(self._run("success", no_wheels, impact=("success", "true"), **light))
         # The planner itself must succeed in every tier.
         for impact in ("failure", "cancelled", "skipped"):
             with self.subTest(impact=impact):

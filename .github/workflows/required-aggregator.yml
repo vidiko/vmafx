@@ -334,7 +334,7 @@ jobs:
               // image, Windows zip and release workflows. The two tester gates
               // pass without work when the impact planner selects nothing for
               // them (selectors tester_image and windows_tester_zip); a run that
-              // started must pass. Release Dry Run routes its three groups
+              // started must pass. Release Dry Run routes its four groups
               // through scripts/ci/release-dry-run-plan.sh and reports on every
               // pull request. The publish jobs of those workflows never run on a
               // pull request and are not required.
