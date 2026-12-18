@@ -15,9 +15,34 @@
   stays `full`. See [ADR-3657](docs/adr/3657-merge-group-impact-route.md).
 
 
+- **The README links the community Discord server.** A Discord badge with the
+  permanent invite sits in the support group of the badge block in
+  [`README.md`](README.md).
+
+
+- **Cleanup process-control Semgrep rule widened to the whole Python tree.**
+  The rule now scans every Python file instead of the two `safe_subprocess`
+  copies, and the remaining cleanup `kill` / `terminate` sites suppress
+  `OSError`, including `testdata/_command.py`. The receiver set now also covers
+  process-like names ending in `worker`, `daemon`, `server`, or `runner`, so a
+  cleanup failure can no longer replace the exception being handled. See
+  [`.semgrep.yml`](.semgrep.yml) and the rule tests in
+  [`scripts/ci/tests/test_semgrep_cleanup_process_control.py`](scripts/ci/tests/test_semgrep_cleanup_process_control.py).
+
+
 ### Fixed
 
 - **CI:** A ticked **Decision matrix** box in a pull-request description now needs its decision record in the same diff. [`scripts/ci/deliverables-check.sh`](scripts/ci/deliverables-check.sh) accepts either a `docs/research/NNNN-*.md` digest or a top-level `docs/adr/NNNN-*.md` that holds `## Alternatives considered` at the head commit; the local [`scripts/ci/validate-pr-body.sh`](scripts/ci/validate-pr-body.sh) reads that ADR at `HEAD`. A table left only in the description fails with `ADR-0108 decision matrix`, and a deleted ADR does not count. [`scripts/ci/tests/test_deliverables_matrix_record.py`](scripts/ci/tests/test_deliverables_matrix_record.py) covers each accepted and refused shape.
+
+
+- The [runner cleanup script](scripts/ci/free-runner-disk.sh) now frees
+  the GHCup and Swift directories before GPU image builds. It refuses to
+  remove SDKs outside GitHub-hosted Linux jobs.
+
+
+- The [dev image](dev/Containerfile) now installs and verifies the exact
+  Intel oneAPI package set from a passing build. New Intel releases can
+  no longer change the toolkit during a rebuild.
 
 
 - **Hooks:** `make install-hooks` backs up stale Lefthook shims so removed hook
@@ -27,9 +52,26 @@
   [`test_install.py`](scripts/githooks/tests/test_install.py).
 
 
+- The [Homebrew release job](.github/workflows/supply-chain.yml) installs
+  PyYAML before generating the tap formula.
+- The [SYCL compiler wrapper](core/src/sycl/run_captured.py) allows up to
+  20 minutes for the node image build to compile the scratch check for
+  all 19 device targets on a busy runner.
+
+
 - The [LLVM installer tests](scripts/ci/test_fail_closed_ci.py) now bypass
   local `rm` wrappers that caused timeouts and refuse to remove files outside
   each test's temporary directory.
+
+
+- Fixed Linux x86_64 and aarch64 wheel builds for `vmafx`. The
+  [native build](bindings/python/pyproject.toml) now uses Python 3.12
+  to install Meson and includes the model needed for scoring. The
+  [release dry run](.github/workflows/release-dry-run.yml) exercises
+  the release wheel matrix on pull requests that change wheel inputs.
+- The Linux wheel build installs `xxd` from one pinned package version,
+  the one the release dry run used, so the release builds its embedded
+  models with the same tool as its rehearsal.
 
 ## [0.1.0] - 2026-12-14
 
