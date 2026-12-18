@@ -5759,7 +5759,7 @@ test_cuda_pic_preallocation = executable('test_cuda_pic_preallocation',
     include_directories : [libvmaf_inc, test_inc],
     link_with : vmaf_test_link,
     dependencies: [pthread_dependency, cuda_dependency],
-    c_args: ['-DHAVE_CUDA=1'],
+    c_args: ['-DHAVE_CUDA=1', '-DJSON_MODEL_PATH="'+join_paths(meson.project_source_root(), '../model/')+'"'] + zimg_defines,
     kwargs : test_link_kwargs,
 )
 

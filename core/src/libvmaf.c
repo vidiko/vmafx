@@ -201,6 +201,18 @@ typedef struct VmafContext {
         unsigned bpc;
         enum VmafPictureBufferType buf_type;
     } pic_params;
+    /* The format of the pictures the caller submits, fixed by the first pair.
+     * `pic_params` is the format of the context's own picture pool and can be
+     * the model's conversion target instead (16-bit ICtCp for HDR-VMAF): the
+     * two are separate so a 10-bit host input can convert to a 16-bit device
+     * pool without `validate_pic_params()` rejecting it. Zero until the first
+     * pair. */
+    struct {
+        unsigned w, h;
+        enum VmafPixelFormat pix_fmt;
+        unsigned bpc;
+        enum VmafPictureBufferType buf_type;
+    } input_params;
     unsigned pic_cnt;
     bool flushed;
     /* RC4 WP5 (#2142, ADR-2073): what the provenance record reads of the
@@ -316,9 +328,13 @@ typedef struct VmafContext {
 static void run_note_frame(VmafContext *vmaf)
 {
     if (atomic_load_explicit(&vmaf->run.frames, memory_order_relaxed) == 0u) {
-        const uint64_t size = ((uint64_t)vmaf->pic_params.w << 32) | vmaf->pic_params.h;
-        const uint32_t format =
-            ((uint32_t)vmaf->pic_params.bpc << 8) | ((uint32_t)vmaf->pic_params.pix_fmt & 0xffu);
+        const unsigned w = vmaf->input_params.w ? vmaf->input_params.w : vmaf->pic_params.w;
+        const unsigned h = vmaf->input_params.h ? vmaf->input_params.h : vmaf->pic_params.h;
+        const unsigned bpc = vmaf->input_params.w ? vmaf->input_params.bpc : vmaf->pic_params.bpc;
+        const unsigned pix_fmt = vmaf->input_params.w ? (unsigned)vmaf->input_params.pix_fmt :
+                                                        (unsigned)vmaf->pic_params.pix_fmt;
+        const uint64_t size = ((uint64_t)w << 32) | h;
+        const uint32_t format = (bpc << 8) | (pix_fmt & 0xffu);
         atomic_store_explicit(&vmaf->run.size, size, memory_order_relaxed);
         atomic_store_explicit(&vmaf->run.format, format, memory_order_relaxed);
         atomic_store_explicit(&vmaf->run.first_ns, vmafx_monotonic_ns(), memory_order_relaxed);
@@ -3181,11 +3197,11 @@ static int validate_pic_size(const VmafContext *vmaf, const VmafPicture *ref,
                  ref->w[0], ref->h[0], dist->w[0], dist->h[0]);
         return -EINVAL;
     }
-    if ((ref->w[0] != vmaf->pic_params.w) || (ref->h[0] != vmaf->pic_params.h)) {
+    if ((ref->w[0] != vmaf->input_params.w) || (ref->h[0] != vmaf->input_params.h)) {
         vmaf_log(VMAF_LOG_LEVEL_ERROR,
                  "the picture size changed from %ux%u to %ux%u; every picture "
                  "must be the size of the first\n",
-                 vmaf->pic_params.w, vmaf->pic_params.h, ref->w[0], ref->h[0]);
+                 vmaf->input_params.w, vmaf->input_params.h, ref->w[0], ref->h[0]);
         return -EINVAL;
     }
     return 0;
@@ -3196,6 +3212,16 @@ static int validate_pic_params(VmafContext *vmaf, const VmafPicture *ref, const 
     const VmafPicturePrivate *ref_priv = ref->priv;
     const VmafPicturePrivate *dist_priv = dist->priv;
 
+    if (!vmaf->input_params.w) {
+        vmaf->input_params.w = ref->w[0];
+        vmaf->input_params.h = ref->h[0];
+        vmaf->input_params.pix_fmt = ref->pix_fmt;
+        vmaf->input_params.bpc = ref->bpc;
+    }
+    /* Without a preallocated pool `pic_params` still describes the input; a
+     * CUDA/SYCL pool may already have set it to the model's conversion target
+     * (for example 16-bit ICtCp for HDR-VMAF), which must not be overwritten
+     * by the 10-bit host input. */
     if (!vmaf->pic_params.w) {
         vmaf->pic_params.w = ref->w[0];
         vmaf->pic_params.h = ref->h[0];
@@ -3203,14 +3229,15 @@ static int validate_pic_params(VmafContext *vmaf, const VmafPicture *ref, const 
         vmaf->pic_params.bpc = ref->bpc;
     }
     vmaf->pic_params.buf_type = ref_priv->buf_type;
+    vmaf->input_params.buf_type = ref_priv->buf_type;
 
     const int size_err = validate_pic_size(vmaf, ref, dist);
     if (size_err)
         return size_err;
-    if ((ref->pix_fmt != dist->pix_fmt) || (ref->pix_fmt != vmaf->pic_params.pix_fmt)) {
+    if ((ref->pix_fmt != dist->pix_fmt) || (ref->pix_fmt != vmaf->input_params.pix_fmt)) {
         return -EINVAL;
     }
-    if ((ref->bpc != dist->bpc) || (ref->bpc != vmaf->pic_params.bpc))
+    if ((ref->bpc != dist->bpc) || (ref->bpc != vmaf->input_params.bpc))
         return -EINVAL;
     if (ref_priv->buf_type != dist_priv->buf_type)
         return -EINVAL;
