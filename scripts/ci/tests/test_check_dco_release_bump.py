@@ -39,13 +39,15 @@ def push_to(
 ) -> TextCommandResult:
     """Run the gate as pre-commit runs it for a push of ``release`` to ``origin/<branch>``.
 
-    ``tracking`` sets ``refs/remotes/origin/<branch>``: empty means ``from_ref`` (an
-    existing destination whose tip pre-commit exported), None leaves it unset (a new
-    destination, where pre-commit derives ``from_ref`` from every remote-tracking ref).
+    ``origin`` is a bare repository beside the fixture. ``tracking`` puts ``<branch>``
+    there: empty means ``from_ref`` (an existing destination whose tip pre-commit
+    exported), None leaves the remote without it (a new destination, where pre-commit
+    derives ``from_ref`` from every remote-tracking ref).
     """
+    remote = repo.bare_origin()
     tip = from_ref if tracking == "" else tracking
     if tip:
-        repo.git(["update-ref", f"refs/remotes/origin/{branch}", tip])
+        repo.git(["push", "-q", "--force", str(remote), f"{tip}:refs/heads/{branch}"])
     env = fx.clean_env()
     env.update(PRE_COMMIT_REMOTE_NAME="origin", PRE_COMMIT_REMOTE_BRANCH=f"refs/heads/{branch}")
     if from_ref is not None:
@@ -258,6 +260,16 @@ class ReleaseBumpPrePushTest(unittest.TestCase):
         done = push_to(self.repo, bump, tracking=self.repo.base)
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         self.assertIn("skip withheld", done.stdout)
+
+    def test_planted_stale_tracking_ref_of_deleted_destination_is_refused(self) -> None:
+        """Planted: the server deleted the destination; the local tracking ref still names the bump."""
+        bump = self.bump()
+        self.repo.git(["update-ref", "refs/remotes/origin/release", bump])
+        self.rollover()
+        done = push_to(self.repo, bump, tracking=None)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("skip withheld", done.stdout)
+        self.assertNotIn(f"dco: skip {bump[:12]}", done.stdout)
 
     def test_planted_no_destination_is_refused(self) -> None:
         """Planted: without pre-commit's destination variables nothing is skipped."""

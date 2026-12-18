@@ -1147,7 +1147,7 @@ def report_body_findings(body_findings: list[tuple[int, str]]) -> None:
 
 
 def destination_pushed(args: argparse.Namespace, pushed: frozenset[str]) -> frozenset[str]:
-    """Return ``pushed`` only when the pushed ref is the destination's own tracking tip.
+    """Return ``pushed`` only when the pushed ref is the destination's live remote tip.
 
     For a new destination or an unknown remote tip, pre-commit derives the pushed ref
     from every remote-tracking ref, so it can reach commits of another branch. The
@@ -1240,21 +1240,31 @@ HEADS_PREFIX = "refs/heads/"
 
 
 def destination_tip(env: Mapping[str, str]) -> str:
-    """Return the remote-tracking commit of the push destination, or empty when unknown.
+    """Return the destination branch's live commit on the remote, or empty when unknown.
 
     pre-commit exports ``PRE_COMMIT_REMOTE_NAME`` and ``PRE_COMMIT_REMOTE_BRANCH`` for a
-    push. The tip is ``refs/remotes/<name>/<branch>``; a missing or unsafe name, a
-    destination outside ``refs/heads/`` or an unresolved tracking ref yields empty.
+    push. The tip is read from the remote with ``git ls-remote``, not from the local
+    tracking ref, which can outlive a branch deleted on the server. A missing or unsafe
+    name, a destination outside ``refs/heads/``, a failed query or an absent branch
+    yields empty.
     """
     name = env.get("PRE_COMMIT_REMOTE_NAME", "")
     branch = env.get("PRE_COMMIT_REMOTE_BRANCH", "")
     if not REMOTE_NAME_RE.fullmatch(name) or not branch.startswith(HEADS_PREFIX):
         return ""
-    ref = f"refs/remotes/{name}/{branch[len(HEADS_PREFIX) :]}"
-    done = run_git_result(
-        ["rev-parse", "--verify", "--quiet", "--end-of-options", f"{ref}^{{commit}}"]
-    )
-    return done.stdout.strip() if done.returncode == 0 else ""
+    try:
+        done = run_git_result(["ls-remote", "--heads", name, branch])
+    except UsageError as exc:
+        print(f"dco: destination {branch} on {name} could not be read: {exc}")
+        return ""
+    if done.returncode != 0:
+        return ""
+    for line in done.stdout.splitlines():
+        sha, _, ref = line.partition("\t")
+        # ls-remote matches patterns by trailing path components; keep the exact ref.
+        if ref == branch and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", sha):
+            return sha
+    return ""
 
 
 def resolve_push_range(args: argparse.Namespace) -> None:
