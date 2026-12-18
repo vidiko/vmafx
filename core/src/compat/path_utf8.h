@@ -98,6 +98,22 @@ int vmaf_mkdir_utf8(const char *path, mode_t mode);
  */
 int vmaf_remove_utf8(const char *path);
 
+#ifdef _WIN32
+/**
+ * Convert a UTF-8 encoded path to UTF-16 for a wide Win32 call, with the
+ * conversion the helpers above use. A path of 4096 bytes or more is refused,
+ * as by those helpers.
+ *
+ * @param path UTF-8 encoded path. Must not be NULL.
+ * @param out Buffer for the NUL-terminated UTF-16 path. Must not be NULL.
+ * @param out_len Capacity of out in wchar_t units, at least 1.
+ * @return 0 on success, -1 on failure with errno set: EINVAL for a NULL
+ *         argument or a zero capacity, EILSEQ for invalid UTF-8, and
+ *         ENAMETOOLONG when the path or its UTF-16 spelling does not fit.
+ */
+int vmaf_path_utf8_to_wide(const char *path, wchar_t *out, size_t out_len);
+#endif
+
 #ifdef __cplusplus
 }
 #endif

@@ -23,6 +23,10 @@
  *                         same thread; NULL when the variable is unset or does
  *                         not fit the 4096-byte buffer.
  *   vmaf_tmpfile_portable tmpfile(); tmpfile_s() under MSVC. NULL on failure.
+ *   vmaf_strerror_portable errno text copied into the caller's buffer:
+ *                         strerror_s() under MSVC, strerror() elsewhere, so
+ *                         only single-threaded callers (tests, diagnostics)
+ *                         may use it. Never NULL.
  *
  * "Under MSVC" means _MSC_VER, which clang-cl and icx-cl define as well: their
  * -Wdeprecated-declarations reads the same CRT deprecations as cl.exe's C4996.
@@ -89,6 +93,29 @@ static inline FILE *vmaf_tmpfile_portable(void)
 #else
     return tmpfile();
 #endif
+}
+
+/* errno text for a diagnostic, copied into buf.  strerror_r() has two
+ * incompatible signatures (XSI and GNU), so outside MSVC the text comes from
+ * strerror() and the caller keeps to one thread. */
+static inline const char *vmaf_strerror_portable(int err, char *buf, size_t len)
+{
+    if (!buf || len == 0) {
+        return "unknown error";
+    }
+#if defined(_MSC_VER)
+    if (strerror_s(buf, len, err) != 0) {
+        return "unknown error";
+    }
+#else
+    /* NOLINTNEXTLINE(concurrency-mt-unsafe) — one thread only (ADR-0141 / ADR-0278). */
+    const char *text = strerror(err);
+    /* A text longer than len - 1 bytes is cut; buf stays NUL-terminated. */
+    if (snprintf(buf, len, "%s", text ? text : "unknown error") < 0) {
+        return "unknown error";
+    }
+#endif
+    return buf;
 }
 
 #endif /* VMAF_COMPAT_CRT_PORTABLE_H_ */

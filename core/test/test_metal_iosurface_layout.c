@@ -22,6 +22,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "mu_table.h"
 #include "test.h"
 
 #include "metal/iosurface_layout.h"
@@ -29,7 +30,8 @@
 /* NOLINTBEGIN(modernize-use-nullptr): C translation unit; MSVC's C mode has
  * no `nullptr`. ADR-1138. */
 
-#define PAD 0xEEu
+#define SRC_PAD 0xEEu
+#define DST_PAD 0xDDu
 #define SRC_STRIDE ((size_t)32u)
 #define DST_STRIDE ((size_t)24u)
 #define ROWS 4u
@@ -87,15 +89,21 @@ static char *test_unsupported_formats_refused(void)
     return NULL;
 }
 
-/* Plan and read plane `plane` of a w x h picture from the source planes. */
+/* Plan and read plane `plane` of a w x h picture from the `src_count`
+ * source planes in `src` and `geo`.  -EINVAL when the layout names a source
+ * plane the caller did not supply, so a layout with more planes than the
+ * fixture cannot read past `src` or `geo`. */
 static int read_plane(const VmafMetalSurfaceFormat *fmt, const uint8_t *const *src,
-                      const VmafMetalSurfacePlane *geo, unsigned plane, unsigned w, unsigned h,
-                      uint8_t *dst)
+                      const VmafMetalSurfacePlane *geo, size_t src_count, unsigned plane,
+                      unsigned w, unsigned h, uint8_t *dst)
 {
     const unsigned pw = plane ? (w + 1u) / 2u : w;
     const unsigned ph = plane ? (h + 1u) / 2u : h;
     VmafMetalPlaneRead rd;
     const unsigned sp = vmaf_metal_surface_src_plane(fmt, plane);
+    if (sp >= src_count) {
+        return -EINVAL;
+    }
     const int err =
         vmaf_metal_plane_read_plan(fmt, fmt->planes, plane, fmt->bpc, &geo[sp], pw, ph, &rd);
     if (err) {
@@ -110,9 +118,8 @@ static unsigned get_sample(const uint8_t *row, unsigned bytes, unsigned idx)
     if (bytes == 1u) {
         return row[idx];
     }
-    uint16_t v = 0u;
-    memcpy(&v, row + (size_t)idx * 2u, sizeof(v));
-    return v;
+    const size_t at = (size_t)idx * 2u;
+    return (unsigned)row[at] | ((unsigned)row[at + 1u] << 8u);
 }
 
 static void put_sample(uint8_t *row, unsigned bytes, unsigned idx, unsigned v)
@@ -121,8 +128,38 @@ static void put_sample(uint8_t *row, unsigned bytes, unsigned idx, unsigned v)
         row[idx] = (uint8_t)v;
         return;
     }
-    const uint16_t s = (uint16_t)v;
-    memcpy(row + (size_t)idx * 2u, &s, sizeof(s));
+    const size_t at = (size_t)idx * 2u;
+    row[at] = (uint8_t)v;
+    row[at + 1u] = (uint8_t)(v >> 8u);
+}
+
+static void fill_bytes(uint8_t *buf, size_t count, uint8_t value)
+{
+    for (size_t i = 0u; i < count; ++i)
+        buf[i] = value;
+}
+
+static int padding_matches(const uint8_t *buf, size_t stride, size_t row_bytes, size_t rows,
+                           uint8_t sentinel)
+{
+    for (size_t y = 0u; y < rows; ++y) {
+        for (size_t x = row_bytes; x < stride; ++x) {
+            if (buf[y * stride + x] != sentinel)
+                return 0;
+        }
+    }
+    return 1;
+}
+
+static int source_padding_matches(const uint8_t *const *src, const VmafMetalSurfacePlane *geo,
+                                  size_t planes)
+{
+    for (size_t p = 0u; p < planes; ++p) {
+        if (!padding_matches(src[p], geo[p].bytes_per_row, geo[p].width * geo[p].bytes_per_element,
+                             geo[p].height, SRC_PAD))
+            return 0;
+    }
+    return 1;
 }
 
 /* True when the w x h plane `plane` of `out` holds f(plane, y, x). */
@@ -140,12 +177,12 @@ static int plane_matches(const uint8_t *out, unsigned bytes, unsigned plane, uns
 }
 
 /* A bi-planar surface as CoreVideo lays it out: Y rows, then Cb/Cr pairs,
- * each sample stored as f(...) << shift, row padding set to PAD. */
+ * each sample stored as f(...) << shift, row padding set to SRC_PAD. */
 static void fill_biplanar(uint8_t *y_plane, uint8_t *uv_plane, unsigned w, unsigned h,
                           unsigned bytes, unsigned shift, SampleFn f)
 {
-    memset(y_plane, (int)PAD, ROWS * SRC_STRIDE);
-    memset(uv_plane, (int)PAD, ROWS * SRC_STRIDE);
+    fill_bytes(y_plane, ROWS * SRC_STRIDE, SRC_PAD);
+    fill_bytes(uv_plane, ROWS * SRC_STRIDE, SRC_PAD);
     for (unsigned y = 0u; y < h; y++) {
         for (unsigned x = 0u; x < w; x++) {
             put_sample(y_plane + (size_t)y * SRC_STRIDE, bytes, x, f(0u, y, x) << shift);
@@ -160,13 +197,16 @@ static void fill_biplanar(uint8_t *y_plane, uint8_t *uv_plane, unsigned w, unsig
     }
 }
 
-/* NV12, 6x4 (chroma 3x2): Y = 16y + x, Cb = 100 + 10y + x, Cr = 200 + 10y + x. */
+/* NV12, 6x4 (chroma 3x2): Y is 0–53, Cb is 100–112 and Cr is 200–212.
+ * No sample byte equals SRC_PAD. */
 static unsigned nv12_value(unsigned plane, unsigned y, unsigned x)
 {
     return (plane == 0u) ? 16u * y + x : 100u * plane + 10u * y + x;
 }
 
-/* P010, 5x3 (odd: chroma 3x2), with the largest 10-bit sample (0xFFC0). */
+/* P010, 5x3 (chroma 3x2): Y is 1–150 plus 1023, Cb is 301–379 and Cr is
+ * 601–679. After shifting left by 6, the high byte is at most 169 or is
+ * 255 (for 1023), and the low byte is a multiple of 64. Neither equals SRC_PAD. */
 static unsigned p010_value(unsigned plane, unsigned y, unsigned x)
 {
     if (plane == 0u && y == 2u && x == 4u) {
@@ -186,14 +226,18 @@ static char *biplanar_reads_back(const VmafMetalSurfaceFormat *fmt, unsigned w, 
     const uint8_t *src[2] = {y_plane, uv_plane};
     const VmafMetalSurfacePlane geo[2] = {
         {w, h, bytes, SRC_STRIDE}, {(w + 1u) / 2u, (h + 1u) / 2u, (size_t)2u * bytes, SRC_STRIDE}};
-    uint8_t out[ROWS * DST_STRIDE];
     for (unsigned p = 0u; p < 3u; p++) {
-        memset(out, 0, sizeof(out));
-        mu_assert("bi-planar plane planned and read", read_plane(fmt, src, geo, p, w, h, out) == 0);
+        uint8_t out[ROWS * DST_STRIDE];
+        fill_bytes(out, sizeof(out), DST_PAD);
+        mu_assert("bi-planar plane planned and read",
+                  read_plane(fmt, src, geo, 2u, p, w, h, out) == 0);
         const unsigned pw = p ? (w + 1u) / 2u : w;
         const unsigned ph = p ? (h + 1u) / 2u : h;
         mu_assert("plane de-interleaved and shifted", plane_matches(out, bytes, p, pw, ph, f));
-        mu_assert("no write past the plane's row", get_sample(out, bytes, pw) == 0u);
+        mu_assert("no write past any output row",
+                  padding_matches(out, DST_STRIDE, (size_t)pw * bytes, ph, DST_PAD));
+        mu_assert("source row padding survives the plane read",
+                  source_padding_matches(src, geo, 2u));
     }
     return NULL;
 }
@@ -221,17 +265,41 @@ static char *test_fixture_tells_interleaved_from_planar(void)
 
 static char *test_planar_reads_its_own_plane(void)
 {
+    const VmafMetalSurfacePlane geo[3] = {
+        {4u, 2u, 1u, SRC_STRIDE}, {2u, 1u, 1u, SRC_STRIDE}, {2u, 1u, 1u, SRC_STRIDE}};
     uint8_t planes[3][2u * SRC_STRIDE];
-    for (unsigned p = 0u; p < 3u; p++) {
-        memset(planes[p], (int)(10u * (p + 1u)), sizeof(planes[p]));
+    for (unsigned p = 0u; p < 3u; ++p) {
+        fill_bytes(planes[p], sizeof(planes[p]), SRC_PAD);
+        for (size_t y = 0u; y < geo[p].height; ++y)
+            fill_bytes(&planes[p][y * SRC_STRIDE], geo[p].width, (uint8_t)(10u * (p + 1u)));
     }
+    const uint8_t *src[3] = {planes[0], planes[1], planes[2]};
+    uint8_t out[2u * DST_STRIDE];
+    fill_bytes(out, sizeof(out), DST_PAD);
+    mu_assert("planar Cr planned and read",
+              read_plane(fmt_of('y', '4', '2', '0'), src, geo, 3u, 2u, 4u, 2u, out) == 0);
+    mu_assert("planar Cr comes from surface plane 2", out[0] == 30u && out[1] == 30u);
+    mu_assert("no write past the planar Cr row", padding_matches(out, DST_STRIDE, 2u, 1u, DST_PAD));
+    mu_assert("planar source row padding survives the read", source_padding_matches(src, geo, 3u));
+    return NULL;
+}
+
+/* Back the missing logical plane with valid storage so dropping the
+ * source-count check would let the planar Cr read succeed. */
+static char *test_read_plane_refuses_missing_source(void)
+{
+    uint8_t planes[3][2u * SRC_STRIDE] = {{0u}};
     const uint8_t *src[3] = {planes[0], planes[1], planes[2]};
     const VmafMetalSurfacePlane geo[3] = {
         {4u, 2u, 1u, SRC_STRIDE}, {2u, 1u, 1u, SRC_STRIDE}, {2u, 1u, 1u, SRC_STRIDE}};
-    uint8_t out[2u * DST_STRIDE];
-    mu_assert("planar Cr planned and read",
-              read_plane(fmt_of('y', '4', '2', '0'), src, geo, 2u, 4u, 2u, out) == 0);
-    mu_assert("planar Cr comes from surface plane 2", out[0] == 30u && out[1] == 30u);
+    uint8_t out[2u * DST_STRIDE] = {0u};
+    const VmafMetalSurfaceFormat *planar = fmt_of('y', '4', '2', '0');
+    mu_assert("planar Cr from two source planes refused",
+              read_plane(planar, src, geo, 2u, 2u, 4u, 2u, out) == -EINVAL);
+    mu_assert("planar Cr from three source planes can be read",
+              read_plane(planar, src, geo, 3u, 2u, 4u, 2u, out) == 0);
+    mu_assert("planar Cb from two source planes still read",
+              read_plane(planar, src, geo, 2u, 1u, 4u, 2u, out) == 0);
     return NULL;
 }
 
@@ -268,9 +336,12 @@ static char *test_plan_refusals(void)
             vmaf_metal_plane_read_plan(vmaf_metal_surface_format(c->fourcc), c->plane_count,
                                        c->plane, c->bpc, &c->src, c->dst_w, c->dst_h, &rd);
         if (got != c->expect) {
-            (void)fprintf(stderr, "plan case \"%s\": %d, expected %d\n", c->what, got, c->expect);
+            const int written =
+                fprintf(stderr, "plan case \"%s\": %d, expected %d\n", c->what, got, c->expect);
+            return written < 0 ?
+                       "plan verdict differs from the table and writing the diagnostic failed" :
+                       "plan verdict differs from the table";
         }
-        mu_assert("a plan accepts or refuses as the table says", got == c->expect);
     }
     VmafMetalPlaneRead rd;
     const VmafMetalSurfacePlane uv = {3u, 2u, 2u, 32u};
@@ -281,14 +352,17 @@ static char *test_plan_refusals(void)
 
 char *run_tests(void)
 {
-    mu_run_test(test_format_table);
-    mu_run_test(test_unsupported_formats_refused);
-    mu_run_test(test_nv12_deinterleaved);
-    mu_run_test(test_p010_deinterleaved_and_shifted);
-    mu_run_test(test_fixture_tells_interleaved_from_planar);
-    mu_run_test(test_planar_reads_its_own_plane);
-    mu_run_test(test_plan_refusals);
-    return NULL;
+    static const MuTest tests[] = {
+        MU_TEST(test_format_table),
+        MU_TEST(test_unsupported_formats_refused),
+        MU_TEST(test_nv12_deinterleaved),
+        MU_TEST(test_p010_deinterleaved_and_shifted),
+        MU_TEST(test_fixture_tells_interleaved_from_planar),
+        MU_TEST(test_planar_reads_its_own_plane),
+        MU_TEST(test_read_plane_refuses_missing_source),
+        MU_TEST(test_plan_refusals),
+    };
+    return mu_run_table(tests, MU_TABLE_LEN(tests));
 }
 
 /* NOLINTEND(modernize-use-nullptr) */
