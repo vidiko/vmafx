@@ -215,8 +215,13 @@ builds it whenever a change reaches the C library or the patches
    triplet's `lib\pkgconfig`. Remove `-lstdc++` from the installed
    `zimg.pc`, or the static link stops at `LNK1181` on `stdc++.lib`.
    [`scripts/ci/setup-zimg-windows.ps1`](https://github.com/vidiko/vmafx/blob/master/scripts/ci/setup-zimg-windows.ps1)
-   performs exactly these steps for CI. `-Denable_zimg=false` builds
-   without zimg, and PQ inputs then fail to score.
+   performs these steps for CI. It stops a `vcpkg install` attempt that
+   runs past 15 minutes or fails and waits for the processes it started
+   to exit. By default, it tries once more after verifying cleanup. A
+   failed cleanup or process-table read fails the step. See the
+   [CI timing and failure details][zimg-ci].
+   `-Denable_zimg=false` builds without zimg, and PQ inputs then fail to
+   score.
 
     ```bat
     set CFLAGS=/experimental:c11atomics
@@ -271,3 +276,5 @@ printed but do not fail the run. With the host's compiler
 every warning fails it. The script's other settings (`FFMPEG_JOBS`,
 `SMOKE_FATE`, `KEEP_BUILD`) are listed at the top of
 [`ffmpeg-patches/test/build-and-run.sh`](https://github.com/vidiko/vmafx/blob/master/ffmpeg-patches/test/build-and-run.sh).
+
+[zimg-ci]: ../development/ci.md#vcpkg-install-of-zimg-on-windows-2026-12-02
