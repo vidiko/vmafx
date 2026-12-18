@@ -21,6 +21,12 @@
 # passed, and an unselected group was skipped. The workflow has no push trigger, so
 # the aggregator requires the context on a pull request only.
 #
+# Release Dry Run is an own-input lane of .github/ci-tier.json: a light-tier pull
+# request (own repository, no `ci: full` label) runs the `wheels` group when job
+# `impact` selects `release_dry_run_wheels` (the wheel inputs of the plan script),
+# and passes without work otherwise. The image, GPU and MCP groups stay on the full
+# tier, the weekly run and a dispatch.
+#
 # What stays release-only: signing, build provenance, SBOM attestation, the PyPI
 # publication, the multi-arch manifest, and the HTTP startup smoke of the server
 # images. The native Linux artifacts (job `build-artifacts` of supply-chain.yml) are
@@ -52,9 +58,38 @@ jobs:
       pull-requests: read
     uses: ./.github/workflows/ci-tier.yml
 
-  plan:
+  # Own-input lane (ci-tier.json): selects the wheels group on the light tier.
+  impact:
     needs: tier
-    if: needs.tier.outputs.full == 'true'
+    if: needs.tier.outputs.light == 'true'
+    name: Plan release dry run impact
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      selected: ${{ steps.impact.outputs.release_dry_run_wheels }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Plan CI impact (ADR-1140)
+        id: impact
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python3 scripts/ci/plan-ci-impact.py --event "$EVENT_NAME" \
+            --base "$BASE_SHA" --head "$HEAD_SHA" --github-output "$GITHUB_OUTPUT"
+
+  plan:
+    needs: [tier, impact]
+    if: >-
+      always() && needs.tier.result == 'success' &&
+      (needs.tier.outputs.full == 'true' ||
+      (needs.tier.outputs.light == 'true' && needs.impact.outputs.selected == 'true'))
     name: Plan release dry run
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -74,12 +109,16 @@ jobs:
         id: plan
         env:
           EVENT_NAME: ${{ github.event_name }}
+          FULL_TIER: ${{ needs.tier.outputs.full }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
+          # The light tier owes the wheels group only (own-input lane).
+          args=()
+          [[ "$FULL_TIER" == true ]] || args=(--wheels-only)
           if [[ "$EVENT_NAME" == pull_request ]]; then
-            git diff --name-only "$BASE_SHA...$HEAD_SHA" | bash scripts/ci/release-dry-run-plan.sh
+            git diff --name-only "$BASE_SHA...$HEAD_SHA" | bash scripts/ci/release-dry-run-plan.sh "${args[@]}"
           else
             bash scripts/ci/release-dry-run-plan.sh --all
           fi | tee -a "$GITHUB_OUTPUT"
@@ -348,8 +387,8 @@ jobs:
   # The required context (ADR-1687). Each group must be selected and pass, or be
   # unselected and skipped; a failed or skipped plan fails the gate.
   gate:
-    needs: [tier, plan, images, gpu, mcp, wheels]
-    if: always() && needs.tier.outputs.full == 'true'
+    needs: [tier, impact, plan, images, gpu, mcp, wheels]
+    if: always() && needs.tier.outputs.light == 'true'
     # required-aggregator
     name: Release Dry Run
     runs-on: ubuntu-26.04
@@ -359,6 +398,9 @@ jobs:
     steps:
       - name: Require every selected dry run
         env:
+          FULL_TIER: ${{ needs.tier.outputs.full }}
+          IMPACT_RESULT: ${{ needs.impact.result }}
+          IMPACT_SELECTED: ${{ needs.impact.outputs.selected }}
           PLAN_RESULT: ${{ needs.plan.result }}
           IMAGES_SELECTED: ${{ needs.plan.outputs.images }}
           IMAGES_RESULT: ${{ needs.images.result }}
@@ -369,6 +411,20 @@ jobs:
           WHEELS_SELECTED: ${{ needs.plan.outputs.wheels }}
           WHEELS_RESULT: ${{ needs.wheels.result }}
         run: |
+          if [ "$IMPACT_RESULT" != success ]; then
+            echo "::error::impact planning did not succeed ($IMPACT_RESULT)"
+            exit 1
+          fi
+          # A light-tier pull request owes the wheels group only when the planner
+          # selected it; otherwise the plan is skipped and nothing else is owed.
+          if [ "$FULL_TIER" != true ] && [ "$IMPACT_SELECTED" = false ]; then
+            echo "::notice::Release Dry Run skipped: selector release_dry_run_wheels matched no changed path"
+            if [ "$PLAN_RESULT" != skipped ]; then
+              echo "::error::the plan ran for an unselected light-tier run ($PLAN_RESULT)"
+              exit 1
+            fi
+            exit 0
+          fi
           if [ "$PLAN_RESULT" != success ]; then
             echo "::error::the dry-run plan did not succeed ($PLAN_RESULT)"
             exit 1

@@ -1,0 +1,10 @@
+- **CI:** The Doc-Substance Gate and ADR-Backfill Advisory steps diff a pull
+  request from its merge base with master, so a file master changed after the
+  fork no longer counts as the pull request's change, and a missing merge base
+  fails the step. A pull request from this repository that changes a vmafx
+  wheel input runs the wheels group of Release Dry Run on the light tier; the
+  image, GPU and MCP groups stay on the full tier. Code:
+  [`rule-enforcement.yml`](.github/workflows/rule-enforcement.yml),
+  [`release-dry-run.yml`](.github/workflows/release-dry-run.yml); tests:
+  [`test_pr_gates_merge_base.py`](scripts/ci/tests/test_pr_gates_merge_base.py),
+  [`test_required_release_legs.py`](scripts/ci/tests/test_required_release_legs.py).

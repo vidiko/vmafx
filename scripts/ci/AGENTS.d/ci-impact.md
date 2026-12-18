@@ -3,6 +3,7 @@ paths:
   - scripts/ci/plan-ci-impact.py
   - .github/ci-impact.json
   - scripts/ci/tests/test_ci_*.py
+  - scripts/ci/tests/test_required_release_legs.py
   - .github/ci-tier.json
   - .github/workflows/ci-*.yml
   - scripts/ci/ci_*.py
