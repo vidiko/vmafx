@@ -47,7 +47,8 @@ def commit_paths(
     signoff: bool = False,
 ) -> str:
     """Commit changes to exactly ``paths`` as ``ident`` and return the revision."""
-    write_paths(repo, paths, f"{message}\n")
+    parent = repo.git(["rev-parse", "HEAD"], ident).strip()
+    write_paths(repo, paths, f"{message}\n{parent}\n")
     repo.git(["add", "--", *paths], ident)
     flags = ["-s"] if signoff else []
     repo.git(["commit", "-q", *flags, "-F", "-"], ident, stdin=message)
@@ -89,7 +90,7 @@ class ReleaseBumpPrePushTest(unittest.TestCase):
         done = push_gate(self.repo, "--merge-base", "main", from_ref=from_ref)
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         self.assertIn(bump[:10], done.stdout)
-        self.assertNotIn("dco: skip", done.stdout)
+        self.assertNotIn(f"dco: skip {bump[:12]}", done.stdout)
 
     def test_positive_pushed_bump_under_signed_rollover_passes(self) -> None:
         """The #3877 shape: pushed bump, signed rollover on top."""
@@ -121,6 +122,45 @@ class ReleaseBumpPrePushTest(unittest.TestCase):
     def test_planted_config_change_is_refused(self) -> None:
         """Planted: a bot commit that edits the release config itself is refused."""
         bump = self.bump(paths=(MANIFEST, "release-please-config.json"))
+        self.rollover()
+        self.assert_refused(bump, bump)
+
+    def set_config(self, config: object) -> None:
+        """Replace the release config on ``release`` with a signed human commit."""
+        (self.repo.path / "release-please-config.json").write_text(json.dumps(config))
+        self.repo.git(["add", "release-please-config.json"])
+        self.repo.git(["commit", "-q", "-s", "-m", "chore: change release config"])
+
+    def test_planted_self_listing_config_edit_is_refused(self) -> None:
+        """Planted: a valid config that lists itself cannot be edited by a skipped bump."""
+        own = [MARKERS[0], "release-please-config.json"]
+        self.set_config({"packages": {".": {"extra-files": own}}})
+        bump = commit_paths(
+            self.repo, (MANIFEST,), SUBJECT, fx.RELEASE_BOT_IDENT
+        )  # marker-only bump under the self-listing config still passes
+        self.rollover()
+        done = push_gate(self.repo, "--merge-base", "main", from_ref=bump)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        wider = {"packages": {".": {"extra-files": [*own, "scripts/run.sh"]}}}
+        (self.repo.path / "release-please-config.json").write_text(json.dumps(wider))
+        write_paths(self.repo, ("scripts/run.sh",), "widened\n")
+        self.repo.git(["add", "-A"], fx.RELEASE_BOT_IDENT)
+        self.repo.git(["commit", "-q", "-F", "-"], fx.RELEASE_BOT_IDENT, stdin=SUBJECT)
+        edit = self.repo.git(["rev-parse", "HEAD"]).strip()
+        self.rollover()
+        self.assert_refused(edit, edit)
+
+    def test_planted_object_valued_extra_files_is_refused(self) -> None:
+        """Planted: ``extra-files`` as an object is malformed, not a list of its keys."""
+        self.set_config({"packages": {".": {"extra-files": {MARKERS[1]: True}}}})
+        bump = self.bump(paths=(MANIFEST, MARKERS[1]))
+        self.rollover()
+        self.assert_refused(bump, bump)
+
+    def test_planted_non_object_package_is_refused(self) -> None:
+        """Planted: a package that is not an object exempts nothing."""
+        self.set_config({"packages": {".": [MARKERS[0]]}})
+        bump = self.bump(paths=(MANIFEST,))
         self.rollover()
         self.assert_refused(bump, bump)
 

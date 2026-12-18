@@ -58,7 +58,8 @@ Gate: `Signed-off-by:` trailer on each non-merge PR commit; model/tool attributi
     `--merge-base` mode only: commit reachable from pushed ref, release-bot identity, message =
     one subject fully matching `RELEASE_BUMP_SUBJECT_RE`, every path = manifest or `extra-files`
     of `release-please-config.json` read from that commit -> dropped before opener inference,
-    named on a `dco: skip` line. Missing/malformed config = nothing exempt; config edit judged.
+    named on a `dco: skip` line. Missing config or wrong container type = nothing exempt;
+    any diff touching `release-please-config.json` judged (self-listing config too).
     Outgoing commits judged unchanged; PR + landed modes untouched.
 
 12. **Message-file mode.** Merge commits exempt; shared sign-off helper; Git failures exit 2;

@@ -504,23 +504,37 @@ def is_exempt_bot_author(
 def release_marker_paths(sha: str) -> frozenset[str]:
     """Return the manifest and every ``extra-files`` path in the commit's own release config.
 
-    A missing, unreadable or malformed config yields the empty set, so nothing is exempt.
+    A missing or unreadable config, or any container of the wrong JSON type (``packages``
+    and each package an object, ``extra-files`` a list of strings or ``{"path": ...}``
+    objects), yields the empty set, so nothing is exempt.
     """
     done = run_git_result(["show", "--end-of-options", f"{sha}:{RELEASE_PLEASE_CONFIG}"])
     if done.returncode != 0:
         return frozenset()
     try:
-        packages = json.loads(done.stdout)["packages"].values()
-        extra = [
-            entry if isinstance(entry, str) else entry["path"]
-            for package in packages
-            for entry in package.get("extra-files", [])
-        ]
-    except (ValueError, KeyError, TypeError, AttributeError):
+        config = json.loads(done.stdout)
+    except ValueError:
         return frozenset()
-    if not all(isinstance(path, str) and path for path in extra):
-        return frozenset()
-    return frozenset([RELEASE_PLEASE_MANIFEST, *extra])
+    packages = config.get("packages") if isinstance(config, dict) else None
+    extra = extra_file_paths(packages)
+    return frozenset([RELEASE_PLEASE_MANIFEST, *extra]) if extra is not None else frozenset()
+
+
+def extra_file_paths(packages: object) -> list[str] | None:
+    """Return every package's ``extra-files`` path, or None when any container is malformed."""
+    if not isinstance(packages, dict):
+        return None
+    paths = []
+    for package in packages.values():
+        entries = package.get("extra-files", []) if isinstance(package, dict) else None
+        if not isinstance(entries, list):
+            return None
+        for entry in entries:
+            path = entry.get("path") if isinstance(entry, dict) else entry
+            if not isinstance(path, str) or not path:
+                return None
+            paths.append(path)
+    return paths
 
 
 def is_pushed_release_bump(commit: Commit, pushed: frozenset[str]) -> bool:
@@ -535,8 +549,9 @@ def is_pushed_release_bump(commit: Commit, pushed: frozenset[str]) -> bool:
     ):
         return False
     paths = commit_changed_paths(commit.sha)
-    markers = release_marker_paths(commit.sha)
-    return bool(paths) and set(paths) <= markers
+    if not paths or RELEASE_PLEASE_CONFIG in paths:
+        return False
+    return set(paths) <= release_marker_paths(commit.sha)
 
 
 def pr_attribution_reason(

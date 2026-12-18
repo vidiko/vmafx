@@ -40,8 +40,11 @@ before the opener is inferred when `is_pushed_release_bump()` holds:
   `-rc.N`);
 - its changed paths are non-empty and every one is `.release-please-manifest.json`
   or an `extra-files` path of `release-please-config.json` as read from that
-  commit's own tree. A missing or malformed config exempts nothing, and a commit
-  that edits the config itself is judged.
+  commit's own tree. A missing config, or any container of the wrong JSON type
+  (`packages` and each package an object, `extra-files` a list of strings or
+  `{"path": ...}` objects), exempts nothing. A commit that touches
+  `release-please-config.json` is always judged, even when the config lists
+  itself among its `extra-files`.
 
 The gate prints `dco: skip <sha> <subject>: release-please version bump already
 on the remote branch (ADR-3661)` for each dropped commit. Every outgoing commit,

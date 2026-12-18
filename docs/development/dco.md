@@ -298,7 +298,9 @@ maintainer's changelog rollover commit (release guide, "Automation flow" step
 ref, be authored by `vmafx-release-bot[bot]`, have a one-line message matching
 `chore(master): release X.Y.Z` (optionally `-rc.N`), and change only
 `.release-please-manifest.json` or `extra-files` paths of
-`release-please-config.json` as read from that commit. The gate names each
+`release-please-config.json` as read from that commit; a commit that touches
+the config itself, or a config with a malformed `packages` or `extra-files`
+container, is never skipped. The gate names each
 skipped commit on a `dco: skip` line; every outgoing commit is still judged,
 and pull request and landed modes are unchanged.
 
