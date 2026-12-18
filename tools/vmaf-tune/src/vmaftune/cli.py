@@ -31,7 +31,7 @@ from datetime import UTC
 
 from . import __version__
 from .bisect import bisect_target_vmaf
-from .codec_adapters import get_adapter, known_codecs
+from .codec_adapters import get_adapter, known_codecs, registry
 from .corpus import (
     CorpusJob,
     CorpusOptions,
@@ -189,13 +189,21 @@ def _add_reference_src_arg(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _registered_encoder_choices() -> list[str]:
+    """Base adapters plus implemented ``ADAPTER@VARIANT`` tokens."""
+    return [*known_codecs(), *registry.implemented_variant_tokens()]
+
+
 def _add_registered_encoder_arg(parser: argparse.ArgumentParser) -> None:
     """Add the registered codec adapter --encoder argument."""
     parser.add_argument(
         "--encoder",
         default="libx264",
-        choices=list(known_codecs()),
-        help="codec adapter (default libx264; any registered adapter is accepted)",
+        choices=_registered_encoder_choices(),
+        help=(
+            "codec adapter or implemented ADAPTER@VARIANT token "
+            "(default libx264; any registered adapter is accepted)"
+        ),
     )
 
 
@@ -526,7 +534,7 @@ def _add_predict_model_args(predict: argparse.ArgumentParser) -> None:
     predict.add_argument(
         "--codec",
         default="libx264",
-        choices=list(known_codecs()),
+        choices=_registered_encoder_choices(),
         help="codec adapter (default libx264)",
     )
     _add_target_vmaf_93_arg(predict)
@@ -874,7 +882,7 @@ def _add_saliency_source_args(rec_sal: argparse.ArgumentParser) -> None:
     rec_sal.add_argument(
         "--encoder",
         default="libx264",
-        choices=list(known_codecs()),
+        choices=_registered_encoder_choices(),
         help=(
             "codec adapter; saliency ROI supports libx264, libaom-av1, "
             "libx265, libsvtav1, and libvvenc"
@@ -976,7 +984,7 @@ def _add_ladder_shape_args(ladder: argparse.ArgumentParser) -> None:
     ladder.add_argument(
         "--encoder",
         default="libx264",
-        choices=list(known_codecs()),
+        choices=_registered_encoder_choices(),
         help="codec adapter (default libx264)",
     )
     ladder.add_argument(
@@ -1937,7 +1945,7 @@ def _add_sidecar_common_args(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--codec",
         default="libx264",
-        choices=list(known_codecs()),
+        choices=_registered_encoder_choices(),
         help="codec bucket for the sidecar state (default libx264)",
     )
     p.add_argument(
@@ -2048,7 +2056,7 @@ def _add_recommend_source_args(p: argparse.ArgumentParser) -> None:
     _add_dimensions_optional_args(p)
     _add_raw_pix_fmt_framerate_args(p)
     p.add_argument("--duration", type=float, default=0.0)
-    p.add_argument("--encoder", default="libx264", choices=list(known_codecs()))
+    p.add_argument("--encoder", default="libx264", choices=_registered_encoder_choices())
     p.add_argument("--preset", action="append", default=None)
 
 
@@ -2331,8 +2339,9 @@ def _corpus_row_streams(
 def _check_cells(encoder: str, cells: Sequence[tuple[str, int]]) -> None:
     """Raise ``ValueError`` naming the encoder when its adapter refuses a cell."""
     from .codec_adapters import get_adapter
+    from .encoder_runtime import parse_encoder_runtime_token
 
-    adapter = get_adapter(encoder)
+    adapter = get_adapter(parse_encoder_runtime_token(encoder).adapter)
     for preset, crf in cells:
         try:
             adapter.validate(preset, crf)
@@ -2778,6 +2787,7 @@ def _build_real_predict_scorer(
             preset="medium",
             crf=crf,
             output=dist_path,
+            variant_codec_args=getattr(args, "variant_codec_args", ()),
         )
         encode_result = run_encode(encode_req, ffmpeg_bin=args.ffmpeg_bin)
         if encode_result.exit_status != 0 or not dist_path.exists():
@@ -2890,6 +2900,15 @@ def _run_predict(args: argparse.Namespace) -> int:
     geometry = _probe_predict_geometry(args, feat_cfg)
     if geometry is None:
         return 1
+    from .encoder_runtime import (
+        parse_encoder_runtime_token,
+        reject_unbound_runtime_fork,
+    )
+
+    spec = parse_encoder_runtime_token(args.codec)
+    reject_unbound_runtime_fork(spec, command="vmaf-tune predict")
+    args.codec = spec.adapter
+    args.variant_codec_args = spec.codec_args
     shots = _detect_predict_shots(args, geometry)
     if not shots:
         print("predict: no shots detected; nothing to do", file=sys.stderr)
@@ -3319,8 +3338,14 @@ def _saliency_output_paths(output: Path) -> tuple[Path, Path | None]:
 def _build_saliency_request(args: argparse.Namespace, output: Path) -> Any:
     """Build one saliency or plain encode request."""
     from .encode import EncodeRequest
+    from .encoder_runtime import (
+        parse_encoder_runtime_token,
+        reject_unbound_runtime_fork,
+    )
 
-    adapter = get_adapter(args.encoder)
+    spec = parse_encoder_runtime_token(args.encoder)
+    reject_unbound_runtime_fork(spec, command="vmaf-tune encode")
+    adapter = get_adapter(spec.adapter)
     crf = args.crf if args.crf is not None else adapter.quality_default
     return EncodeRequest(
         source=args.src,
@@ -3328,10 +3353,11 @@ def _build_saliency_request(args: argparse.Namespace, output: Path) -> Any:
         height=args.height,
         pix_fmt=args.pix_fmt,
         framerate=args.framerate,
-        encoder=args.encoder,
+        encoder=spec.adapter,
         preset=args.preset,
         crf=crf,
         output=output,
+        variant_codec_args=spec.codec_args,
     )
 
 
@@ -3845,7 +3871,7 @@ def _build_real_compare_dispatcher(
                 decode_semaphore=config.decode_semaphore,
                 nr_proxy_backend=config.nr_proxy,
             )
-        result = cache[key](spec.adapter, src, target)
+        result = cache[key](spec.token, src, target)
         return _annotate_compare_runtime(result, spec)
 
     return _dispatcher
@@ -4314,6 +4340,7 @@ def _encode_compare_sweep_cell(
         result = _encode_and_score(
             src=Path(args.src),
             codec=spec.adapter,
+            variant_codec_args=spec.codec_args,
             adapter=get_adapter(spec.adapter),
             preset=args.preset,
             crf=crf,
@@ -4640,7 +4667,7 @@ def _add_fast_target_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--encoder",
         default="libx264",
-        choices=list(known_codecs()),
+        choices=_registered_encoder_choices(),
         help=(
             "codec adapter. Production mode feeds it to the proxy's encoder "
             "one-hot (ENCODER_VOCAB_V2, ADR-0291); an adapter outside that "
@@ -4779,6 +4806,7 @@ def _encode_fast_sample(
         output=slot,
         sample_clip_seconds=args.sample_chunk_seconds,
         sample_clip_start_s=0.0,
+        variant_codec_args=getattr(args, "variant_codec_args", ()),
     )
     result = run_encode(request, ffmpeg_bin=args.ffmpeg_bin)
     if result.exit_status != 0 or not slot.exists():
@@ -4959,6 +4987,7 @@ def _encode_fast_verify(
             preset=args.preset,
             crf=crf,
             output=slot,
+            variant_codec_args=getattr(args, "variant_codec_args", ()),
         ),
         ffmpeg_bin=args.ffmpeg_bin,
     )
@@ -5081,6 +5110,15 @@ def _fast_proxy_encoder_slot(args: argparse.Namespace) -> str | None:
 
 def _run_fast(args: argparse.Namespace) -> int:
     """Drive fast recommendation and mandatory production verification."""
+    from .encoder_runtime import (
+        parse_encoder_runtime_token,
+        reject_unbound_runtime_fork,
+    )
+
+    spec = parse_encoder_runtime_token(args.encoder)
+    reject_unbound_runtime_fork(spec, command="vmaf-tune fast")
+    args.encoder = spec.adapter
+    args.variant_codec_args = spec.codec_args
     proxy_slot = _fast_proxy_encoder_slot(args)
     try:
         sample_extractor, encode_runner, backend = _prepare_fast_runtime(args)
@@ -5103,6 +5141,8 @@ def _run_fast(args: argparse.Namespace) -> int:
         result["score_backend"] = backend
     if proxy_slot is not None:
         result["proxy_encoder_slot"] = proxy_slot
+    if "encoder" in result:
+        result["encoder"] = spec.token
     _emit_fast_result(args, result)
     gap = result.get("proxy_verify_gap")
     return 3 if gap is not None and gap > args.proxy_tolerance else 0
@@ -5152,7 +5192,7 @@ def _add_prefilter_target_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--encoder",
         default="libx264",
-        choices=list(known_codecs()),
+        choices=_registered_encoder_choices(),
         help="HW/SW codec adapter that performs the post-deband encode (default libx264)",
     )
     parser.add_argument(
@@ -5284,6 +5324,7 @@ def _run_prefilter_probe(
             preset=args.preset,
             crf=crf,
             output=slot,
+            variant_codec_args=getattr(args, "variant_codec_args", ()),
             extra_params=("-vf", fragment),
             source_is_container=is_container,
         ),
@@ -5368,6 +5409,15 @@ def _emit_prefilter_result(args: argparse.Namespace, result: dict[str, Any]) -> 
 def _run_prefilter(args: argparse.Namespace) -> int:
     """Drive the joint prefilter recommendation loop."""
     try:
+        from .encoder_runtime import (
+            parse_encoder_runtime_token,
+            reject_unbound_runtime_fork,
+        )
+
+        spec = parse_encoder_runtime_token(args.encoder)
+        reject_unbound_runtime_fork(spec, command="vmaf-tune prefilter")
+        args.encoder = spec.adapter
+        args.variant_codec_args = spec.codec_args
         probe = _prepare_prefilter_probe(args)
         result = recommend_prefilter(
             src=args.src,
@@ -5391,6 +5441,8 @@ def _run_prefilter(args: argparse.Namespace) -> int:
     ) as exc:
         sys.stderr.write(f"vmaf-tune prefilter: {exc}\n")
         return 2
+    if "encoder" in result:
+        result["encoder"] = spec.token
     _emit_prefilter_result(args, result)
     return 0
 

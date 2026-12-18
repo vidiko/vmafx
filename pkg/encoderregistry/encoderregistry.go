@@ -135,3 +135,20 @@ func Lookup(id string) (Encoder, error) {
 	}
 	return Encoder{}, fmt.Errorf("encoderregistry: no encoder row %q", id)
 }
+
+// LookupVariant returns the ADAPTER@VARIANT row.
+func LookupVariant(adapter, variant string) (Variant, error) {
+	if adapter == "" || variant == "" {
+		return Variant{}, fmt.Errorf("encoderregistry: adapter and variant are required")
+	}
+	doc, err := load()
+	if err != nil {
+		return Variant{}, err
+	}
+	for _, row := range doc.Variants {
+		if row.Adapter == adapter && row.Variant == variant {
+			return row, nil
+		}
+	}
+	return Variant{}, fmt.Errorf("encoderregistry: no encoder variant %s@%s", adapter, variant)
+}

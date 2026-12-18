@@ -20,6 +20,9 @@ from typing import Any
 
 GENERATED = Path(__file__).with_name("registry.gen.json")
 
+# Status value that marks a row or variant as runnable today.
+StatusImplemented = "implemented"
+
 
 @functools.cache
 def document() -> dict[str, Any]:
@@ -39,6 +42,29 @@ def row(encoder_id: str) -> dict[str, Any]:
 def implemented() -> tuple[dict[str, Any], ...]:
     """The rows that carry an adapter table, in registry order."""
     return tuple(e for e in document()["encoders"] if e["adapter"] is not None)
+
+
+def variant(adapter: str, variant: str) -> dict[str, Any]:
+    """The ``ADAPTER@VARIANT`` row; ``KeyError`` names the missing pair."""
+    for entry in document()["variants"]:
+        if entry["adapter"] == adapter and entry["variant"] == variant:
+            return entry
+    raise KeyError(f"no encoder registry variant {adapter}@{variant}")
+
+
+def implemented_variant_tokens() -> tuple[str, ...]:
+    """Implemented ``ADAPTER@VARIANT`` tokens, in registry order.
+
+    CLI ``--encoder`` / ``--codec`` choices accept base adapters plus these
+    tokens; a token outside this set still reaches the runtime parser, which
+    gives the specific "planned"/"unknown" error instead of argparse's
+    generic invalid-choice message.
+    """
+    return tuple(
+        f"{entry['adapter']}@{entry['variant']}"
+        for entry in document()["variants"]
+        if entry["status"] == StatusImplemented
+    )
 
 
 def absolute_range(encoder_id: str) -> tuple[int, int] | None:
