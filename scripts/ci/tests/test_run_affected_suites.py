@@ -929,24 +929,124 @@ class RunTests(unittest.TestCase):
         self.assertIn("time cap", result.stderr)
 
     def test_load_scaled_slow_suite_passes(self) -> None:
-        self.build({"pkg/tests/test_slow.py": "import time\ndef test_slow():\n    time.sleep(3)\n"})
+        """A load-scaled cap relaxes the base cap and a real suite passes under it."""
+        spec = importlib.util.find_spec("pytest_timeout")
+        self.assertIsNotNone(spec, "pytest-timeout is required for this test")
+        self.build(
+            {"pkg/tests/test_slow.py": "import time\ndef test_slow():\n    time.sleep(0.5)\n"}
+        )
         output = io.StringIO()
-        with patch.object(runner, "read_host_load", return_value=(32.0, 32.0, 16), create=True):
-            with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-                status = runner.main(
-                    [
-                        "--root",
-                        str(self.repo),
-                        "--python-exe",
-                        sys.executable,
-                        "--time-cap",
-                        "2",
-                        "--files",
-                        "pkg/tests/test_slow.py",
-                    ]
-                )
+        original = runner._run
+        with (
+            patch.object(runner, "read_host_load", return_value=(32.0, 32.0, 16), create=True),
+            patch.object(runner, "_run", wraps=original) as run,
+            contextlib.redirect_stdout(output),
+            contextlib.redirect_stderr(output),
+        ):
+            status = runner.main(
+                [
+                    "--root",
+                    str(self.repo),
+                    "--python-exe",
+                    sys.executable,
+                    "--time-cap",
+                    "2",
+                    "--files",
+                    "pkg/tests/test_slow.py",
+                ]
+            )
         self.assertEqual(status, 0, output.getvalue())
         self.assertIn("time cap 6 s", output.getvalue())
+        handed = [
+            call.args[2] for call in run.call_args_list if {"-m", "pytest"} <= set(call.args[0])
+        ]
+        self.assertEqual(handed, [6.0])
+
+    @staticmethod
+    def _cap_child(
+        handed: list[float], original: Callable[..., TextCommandResult]
+    ) -> Callable[..., TextCommandResult]:
+        """A child that passes only when the handed cap leaves it room (>= 5 s)."""
+
+        child_pass_timeout_s = 5.0
+
+        def cap_child(
+            argv: Sequence[str], root: Path, timeout: float, env: dict[str, str] | None = None
+        ) -> TextCommandResult:
+            if {"-m", "pytest"} <= set(argv):
+                handed.append(timeout)
+                if timeout < child_pass_timeout_s:
+                    raise CommandTimedOut(tuple(argv), timeout, "", "")
+                junit = Path(next(a for a in argv if a.startswith("--junitxml=")).split("=", 1)[1])
+                junit.write_text(
+                    "<testsuites><testsuite>"
+                    "<testcase classname='pkg' name='test_slow'/>"
+                    "</testsuite></testsuites>",
+                    encoding="utf-8",
+                )
+                return TextCommandResult(tuple(argv), 0, "", "")
+            return original(argv, root, timeout, env)
+
+        return cap_child
+
+    def test_load_scaled_cap_alone_decides_a_child_slower_than_the_base_cap(self) -> None:
+        """The scaled cap relaxes the base cap without racing a real sleep."""
+        self.build({"pkg/tests/test_slow.py": "import time\ndef test_slow():\n    time.sleep(5)\n"})
+        original = runner._run
+        handed: list[float] = []
+
+        output = io.StringIO()
+        with (
+            patch.object(runner, "read_host_load", return_value=(32.0, 32.0, 16), create=True),
+            patch.object(runner, "_suite_timeout", return_value=2.0),
+            patch.object(runner, "_run", side_effect=self._cap_child(handed, original)),
+            contextlib.redirect_stdout(output),
+            contextlib.redirect_stderr(output),
+        ):
+            status = runner.main(
+                [
+                    "--root",
+                    str(self.repo),
+                    "--python-exe",
+                    sys.executable,
+                    "--time-cap",
+                    "2",
+                    "--files",
+                    "pkg/tests/test_slow.py",
+                ]
+            )
+        self.assertEqual(status, 0, output.getvalue())
+        self.assertIn("time cap 6 s", output.getvalue())
+        self.assertEqual(handed, [6.0])
+
+    def test_an_unscaled_cap_fails_the_same_child(self) -> None:
+        """Without load scaling the planted slow suite exceeds the base cap and fails."""
+        self.build({"pkg/tests/test_slow.py": "import time\ndef test_slow():\n    time.sleep(5)\n"})
+        original = runner._run
+
+        output = io.StringIO()
+        with (
+            patch.object(runner, "read_host_load", return_value=None, create=True),
+            patch.object(runner, "_suite_timeout", return_value=2.0),
+            patch.object(runner, "_run", side_effect=self._cap_child([], original)),
+            contextlib.redirect_stdout(output),
+            contextlib.redirect_stderr(output),
+        ):
+            status = runner.main(
+                [
+                    "--root",
+                    str(self.repo),
+                    "--python-exe",
+                    sys.executable,
+                    "--time-cap",
+                    "2",
+                    "--files",
+                    "pkg/tests/test_slow.py",
+                ]
+            )
+        self.assertEqual(status, 1, output.getvalue())
+        self.assertIn("time cap 2 s (base 2 s x 1; load unavailable)", output.getvalue())
+        self.assertIn("pytest exceeded", output.getvalue())
 
     def test_per_test_timeout_stops_hang(self) -> None:
         spec = importlib.util.find_spec("pytest_timeout")
