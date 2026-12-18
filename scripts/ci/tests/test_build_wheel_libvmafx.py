@@ -22,6 +22,9 @@ PYPROJECT = ROOT / "bindings/python/pyproject.toml"
 # The hash lock omits Requires-Python. Refresh from the pinned release on a bump.
 # https://pypi.org/project/meson/1.12.1/
 MESON_REQUIRES_PYTHON = {"meson==1.12.1": ">=3.10"}
+# vim-common provides xxd; the exact epoch:version-release the release dry run
+# (run 50180832252) installed in the pinned manylinux_2_28 image.
+XXD_PACKAGE = "vim-common-2:8.0.1763-34.el8_10"
 
 
 class LinuxBeforeAllTests(unittest.TestCase):
@@ -69,7 +72,13 @@ class LinuxBeforeAllTests(unittest.TestCase):
 
     def test_xxd_installed_before_meson(self) -> None:
         """Without xxd Meson silently drops the model the wheel test loads."""
-        self.assertTrue(self.command.startswith("dnf install -y /usr/bin/xxd && "))
+        self.assertTrue(self.command.startswith(f"dnf install -y {XXD_PACKAGE} && "))
+
+    def test_xxd_package_is_pinned(self) -> None:
+        """The tag build must install the xxd its dry run ran, not the repository's latest."""
+        package = self.command.split(" && ", 1)[0].removeprefix("dnf install -y ")
+        self.assertEqual(package, XXD_PACKAGE)
+        self.assertRegex(package, r"^vim-common-\d+:[\w.]+-[\w.]+$")
 
 
 def load_module() -> ModuleType:

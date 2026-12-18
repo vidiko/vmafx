@@ -43,7 +43,7 @@ test-command = "python {project}/scripts/ci/score-wheel-fixture.py"
 
 [tool.cibuildwheel.linux]
 archs = ["x86_64", "aarch64"]
-before-all = "dnf install -y /usr/bin/xxd && PATH=/opt/python/cp312-cp312/bin:$PATH python scripts/ci/build-wheel-libvmafx.py"
+before-all = "dnf install -y vim-common-2:8.0.1763-34.el8_10 && PATH=/opt/python/cp312-cp312/bin:$PATH python scripts/ci/build-wheel-libvmafx.py"
 repair-wheel-command = "auditwheel repair -w {dest_dir} {wheel}"
 
 [tool.cibuildwheel.macos]

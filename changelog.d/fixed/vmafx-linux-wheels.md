@@ -3,3 +3,6 @@
   to install Meson and includes the model needed for scoring. The
   [release dry run](.github/workflows/release-dry-run.yml) exercises
   the release wheel matrix on pull requests that change wheel inputs.
+- The Linux wheel build installs `xxd` from one pinned package version,
+  the one the release dry run used, so the release builds its embedded
+  models with the same tool as its rehearsal.

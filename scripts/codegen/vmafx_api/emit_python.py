@@ -660,8 +660,9 @@ def pyproject_text(api: Api) -> str:
         'test-command = "python {project}/scripts/ci/score-wheel-fixture.py"\n\n'
         "[tool.cibuildwheel.linux]\n"
         'archs = ["x86_64", "aarch64"]\n'
-        # xxd embeds the test model. Override cp39 only for the native build.
-        'before-all = "dnf install -y /usr/bin/xxd && '
+        # xxd embeds the test model; pinned to the release dry run's exact package
+        # so the tag build runs the rehearsed generator. cp39 only for the native build.
+        'before-all = "dnf install -y vim-common-2:8.0.1763-34.el8_10 && '
         'PATH=/opt/python/cp312-cp312/bin:$PATH python scripts/ci/build-wheel-libvmafx.py"\n'
         'repair-wheel-command = "auditwheel repair -w {dest_dir} {wheel}"\n\n'
         "[tool.cibuildwheel.macos]\n"
