@@ -23,11 +23,11 @@
  *   when it saw it complete.
  *
  * Holds: every window equals an offline session on the same frames bit for
- * bit; a window whose frames are final per frame completes within two frame
- * periods of its last frame's submit (a wall-clock check: held unless
- * VMAFX_TEST_TIMING is 0; the `timing` suite holds it and runs alone, the
- * `fast` suite sets 0, and test_vmafx_live_pacing.c checks the pacing and
- * budget arithmetic of vmafx_live_pacing.h exactly); the textures the
+ * bit; a paced producer's window whose frames are final per frame completes
+ * within two frame periods of its last frame's submit (a wall-clock check:
+ * held unless VMAFX_TEST_TIMING is 0; the `timing` suite holds it and runs
+ * alone, the `fast` suite sets 0, and test_vmafx_live_pacing.c checks the
+ * pacing and budget arithmetic of vmafx_live_pacing.h exactly); the textures the
  * library holds never exceed vmafx_context_max_in_flight(), also when the
  * producer is not paced (backpressure); no frame is copied through the
  * host. Run with 0 and 2 worker threads. Windows over motion2 / motion3
@@ -534,10 +534,38 @@ static uint64_t latency_of(const Live *live, const LiveWindow *lw)
     return vl_latency(live->submitted_ns[lw->last], lw->done_ns);
 }
 
+/* Whether the wall-clock budget gates a producer: only a paced one, and
+ * only in the `timing` suite (#3839). */
+static bool budget_applies(bool paced)
+{
+    return timed() && paced;
+}
+
+/* Whether the latency is within the budget; prints both when it is not. */
+static bool within_budget_or_print(uint64_t latency)
+{
+    if (vl_within_budget(latency)) {
+        return true;
+    }
+    (void)fprintf(stderr,
+                  "  latency %.2f ms over the budget of %.2f ms, two frame periods from the "
+                  "submit of the window's last frame\n",
+                  (double)latency / 1e6, (double)VL_BUDGET_NS / 1e6);
+    return false;
+}
+
 static char *check_windows(const Live *live, VmafxContext *offline)
 {
     VlLedger ledger = {{0, 0}, 0, 0}; /* clock windows, windows submitted ahead */
-    const bool budget = timed();
+    /* The wall-clock budget measures the library only for a paced producer
+     * (#3839): an unpaced one fills the engine's queue up to the in-flight
+     * bound the test already asserts — the held textures never exceed
+     * vmafx_context_max_in_flight() — so the latency of its windows follows
+     * the CPU share the runner gives the workers. The paced cases held the
+     * budget at 22.76 and 23.95 ms of the 33.33 ms while the unpaced case
+     * failed on the same base. The unpaced case is the backpressure case:
+     * its latencies are recorded and printed below, not held to the clock. */
+    const bool budget = budget_applies(live->paced);
     for (unsigned w = 0; w < live->n_windows; w++) {
         const LiveWindow *const lw = &live->windows[w];
         mu_assert("every window completes", lw->done_ns != 0 && lw->result.status == VMAFX_OK);
@@ -547,7 +575,7 @@ static char *check_windows(const Live *live, VmafxContext *offline)
             const uint64_t latency = latency_of(live, lw);
             vl_record(&ledger, lw->ahead, latency);
             mu_assert("within two frame periods of the submit of its last frame",
-                      !budget || vl_within_budget(latency));
+                      !budget || within_budget_or_print(latency));
         }
     }
     mu_assert("live windows were measured", ledger.measured >= 8u);
@@ -557,8 +585,10 @@ static char *check_windows(const Live *live, VmafxContext *offline)
                   "at most %u of %u\n",
                   live->n_threads, live->paced ? "paced" : "unpaced", live->n_windows,
                   ledger.measured, (double)ledger.worst[1] / 1e6, (double)ledger.worst[0] / 1e6,
-                  budget ? "held" : "not held: timing suite", live->worst_in_flight,
-                  live->max_in_flight);
+                  budget      ? "held" :
+                  live->paced ? "not held: timing suite" :
+                                "not held: unpaced producer",
+                  live->worst_in_flight, live->max_in_flight);
     return NULL;
 }
 
@@ -1458,12 +1488,30 @@ static char *test_fence_wait_forever_and_long_timeouts(void)
     return NULL;
 }
 
+/* Regression for #3839, planted failures: an over-budget latency fails
+ * the gate through within_budget_or_print(), which prints the measured
+ * latency and the budget to the log, and the budget gates a paced
+ * producer only — the unpaced gate stays closed whatever the suite, so
+ * an unpaced backlog on a loaded runner cannot fail the test. */
+static char *test_budget_gates_paced_only(void)
+{
+    mu_assert("the budget never gates an unpaced producer", !budget_applies(false));
+    mu_assert("the budget gates a paced producer only in the timing suite",
+              budget_applies(true) == timed());
+    mu_assert("a planted latency inside the budget passes the gate",
+              within_budget_or_print(VL_BUDGET_NS / 2));
+    mu_assert("a planted latency over the budget fails the gate",
+              !within_budget_or_print(VL_BUDGET_NS * 2));
+    return NULL;
+}
+
 char *run_tests(void)
 {
     static const MuTest tests[] = {
         MU_TEST(test_live_without_workers),
         MU_TEST(test_live_with_workers),
         MU_TEST(test_unpaced_producer_is_held_back),
+        MU_TEST(test_budget_gates_paced_only),
         MU_TEST(test_release_races_delivery),
         MU_TEST(test_release_of_a_queued_window),
         MU_TEST(test_window_completes_while_the_feeder_stalls),

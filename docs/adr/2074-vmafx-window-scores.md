@@ -157,3 +157,11 @@ We implement window scores with these rules.
 - `req` (RC4 work-package index, rows added 2026-10-06 after the maintainer's OBS-ready API popup): "Bounded in-flight queue with backpressure, async window scores within a latency budget; headless OBS-pattern harness (texture import per frame, poll from another thread, 60 fps)".
 - Issues: [#2138](https://github.com/VMAFx/vmafx/issues/2138), [#2238](https://github.com/VMAFx/vmafx/issues/2238).
 - Tests: `core/test/test_vmafx_window.c`, `test_vmafx_window_clock.c`, `test_vmafx_window_live.c`, `test_vmafx_window_cli.py`, `test_vmafx_lifetime.c` (`test_failed_destroy_keeps_windows`).
+
+## Status update 2026-12-16
+
+Decision item 9's wall-clock budget is held for the paced producer only. Issue 3839 records why
+the unpaced case of `test_vmafx_window_live` is no longer held to the budget: its backlog is
+bounded by `vmafx_context_max_in_flight()` and its latency follows the CPU share the runner gives
+the workers, so it measures the host's load rather than the library. The ADR body above stays as
+decided; see `docs/development/test-suites.md` for the measured latencies.
