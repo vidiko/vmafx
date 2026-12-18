@@ -2902,6 +2902,15 @@ test_cambi = executable('test_cambi',
     dependencies: [pthread_dependency, gpu_all_deps],
     kwargs : test_link_kwargs,
 )
+# Netflix/vmaf 8cbb4ade1ff6: the mostly-zero top-k pooling fast path in
+# cambi.c, against the quick_select-based reference pooling.
+test_cambi_pooling = executable('test_cambi_pooling',
+    ['test.c', 'test_cambi_pooling.c'],
+    include_directories : [libvmaf_inc, test_inc, include_directories('../src/feature/'), include_directories('../src/')],
+    link_with : vmaf_test_link,
+    dependencies: [pthread_dependency, gpu_all_deps],
+    kwargs : test_link_kwargs,
+)
 
 cambi_simd_test_archs = ['x86_64', 'x86', 'aarch64', 'arm64']
 if cambi_simd_test_archs.contains(host_machine.cpu_family())
@@ -10078,6 +10087,7 @@ test('test_fastdvdnet_pre', test_fastdvdnet_pre, suite : ['fast'])
 test('test_mobilesal', test_mobilesal, suite : ['fast'])
 test('test_transnet_v2', test_transnet_v2, suite : ['fast'])
 test('test_cambi', test_cambi, suite : ['fast'])
+test('test_cambi_pooling', test_cambi_pooling, suite : ['fast'])
 
 if cambi_simd_test_archs.contains(host_machine.cpu_family())
 test('test_cambi_simd', test_cambi_simd, suite : ['fast', 'simd'])

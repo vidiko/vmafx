@@ -252,6 +252,7 @@
     "core/test/test_cambi_dispatch_invariance.c",
     "core/test/test_cambi_full_ref_wide_source.c",
     "core/test/test_cambi_heatmap_writers.c",
+    "core/test/test_cambi_pooling.c",
     "core/test/test_cambi_simd.c",
     "core/test/test_cambi_spatial_mask_simd.c",
     "core/test/test_cambi_stage_simd.c",
