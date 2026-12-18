@@ -233,13 +233,37 @@ def _third_party(script: Path, root: Path) -> set[str]:
     return external
 
 
+# pip options that put packages where the job's interpreter does not import from.
+RELOCATING_OPTIONS = ("--target", "--prefix", "--root")
+# pip's own option that shares a prefix with --prefix; an exact match wins.
+EXACT_OPTIONS = frozenset({"--pre"})
+
+
+def _relocates(tokens: list[str]) -> bool:
+    """True when an install goes to another location, in any spelling pip accepts.
+
+    pip parses with optparse, which takes ``--opt=value`` and any unambiguous
+    abbreviation of a long option (``--tar dir``); the short ``-t`` arrives split
+    from its value by the lock checker's normalisation.
+    """
+    for arg in tokens:
+        if arg == "-t":
+            return True
+        name = arg.split("=", 1)[0]
+        if not name.startswith("--") or name == "--" or name in EXACT_OPTIONS:
+            continue
+        if any(option.startswith(name) for option in RELOCATING_OPTIONS):
+            return True
+    return False
+
+
 def _installed(line: str) -> set[str]:
     """Count only direct, hash-checked pip installs of manifest locks into this interpreter."""
     pinned: set[str] = set()
     if not re.match(r"^(?:python[\d.]* -m )?pip[\d.]* install\b", line):
         return pinned
     for tokens in locks._pip_install_tokens(line):
-        if "--require-hashes" not in tokens or "--target" in tokens:
+        if "--require-hashes" not in tokens or _relocates(tokens):
             continue
         for path in locks._requirement_targets(tokens):
             if path in locks.manifest_outputs(ROOT):
@@ -302,6 +326,43 @@ class SupplyChainTests(unittest.TestCase):
             steps = [{"run": command}, run, {"run": install}]
             self.assertTrue(_missing("planted", steps))
         self.assertFalse(_missing("planted", [{"run": install}, run]))
+
+    def test_install_to_another_location_does_not_count(self) -> None:
+        """Every spelling of --target, --prefix and --root leaves the import unsupplied."""
+        install = "python -m pip install --require-hashes -r requirements/locks/docs-check.txt"
+        run = {"run": 'url="$(python3 scripts/release/distribution.py source-url)"'}
+        for option in (
+            "--target d",
+            "--target=d",
+            "-t d",
+            "-td",
+            "--tar d",
+            "--prefix d",
+            "--prefix=d",
+            "--prefi d",
+            "--root d",
+            "--root=d",
+        ):
+            with self.subTest(option=option):
+                planted = install.replace("install ", f"install {option} ")
+                self.assertTrue(_missing("planted", [{"run": planted}, run]))
+
+    def test_install_options_that_keep_the_location_still_count(self) -> None:
+        """Paired controls: options sharing a prefix with a location option still count."""
+        install = "python -m pip install --require-hashes -r requirements/locks/docs-check.txt"
+        run = {"run": 'url="$(python3 scripts/release/distribution.py source-url)"'}
+        for option in (
+            "",
+            "--pre",
+            "--prefer-binary",
+            "--root-user-action=ignore",
+            "--no-deps",
+        ):
+            with self.subTest(option=option or "none"):
+                control = install.replace(
+                    "install ", f"install {option} " if option else "install "
+                )
+                self.assertFalse(_missing("planted", [{"run": control}, run]))
 
     def test_transitive_import_cycle(self) -> None:
         """Follow sibling and relative imports across a cycle and exclude the standard library."""
