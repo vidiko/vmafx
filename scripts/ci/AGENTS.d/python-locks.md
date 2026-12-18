@@ -2,10 +2,14 @@
 paths:
   - scripts/ci/check_python_dependency_locks.py
   - scripts/ci/tests/test_python_dependency_locks.py
+  - scripts/ci/lock_refresh_publish.py
+  - scripts/ci/tests/test_lock_refresh_publish.py
+  - scripts/ci/tests/test_python_lock_refresh_workflow.py
+  - .github/workflows/python-lock-refresh.yml
   - scripts/ci/check_python_floors.py
   - scripts/ci/tests/test_python_floors.py
   - requirements/locks/*
-invariant: Every lock registered in `manifest.json`; installs hash-pinned, exact-path bound; scanners fail closed.
+invariant: Locks come from `manifest.json`; hash-pinned, exact-path bound; the release-bot token never meets branch code.
 area: release
 ---
 <!-- markdownlint-disable MD013 MD060 -->

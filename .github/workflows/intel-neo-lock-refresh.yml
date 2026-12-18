@@ -23,7 +23,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: intel-neo-lock-refresh-${{ github.ref }}
+  # Shared with python-lock-refresh.yml: one per-ref group serialises both
+  # lock refreshes that push to the same renovate branch.
+  group: lock-refresh-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
