@@ -55,7 +55,8 @@ Gate: `Signed-off-by:` trailer on each non-merge PR commit; model/tool attributi
     `--pushed-ref` outside `--merge-base` -> exit 2. PR-mode opener check = second barrier.
 
 11. **Pre-push pushed release bump ([ADR-3661](../../../docs/adr/3661-dco-prepush-pushed-release-bump.md)).**
-    `--merge-base` mode only: commit reachable from pushed ref, release-bot identity, message =
+    `--merge-base` mode only: commit reachable from pushed ref, pushed ref = destination tracking
+    tip (`refs/remotes/<PRE_COMMIT_REMOTE_NAME>/<branch>`; else skip withheld), release-bot identity, message =
     one subject fully matching `RELEASE_BUMP_SUBJECT_RE`, every path = manifest or `extra-files`
     of `release-please-config.json` read from that commit -> dropped after opener inference
     (opener from the whole range, so no later bot inherits it), named on a `dco: skip` line. Missing config or wrong container type = nothing exempt;

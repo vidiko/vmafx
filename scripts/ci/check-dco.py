@@ -1146,6 +1146,21 @@ def report_body_findings(body_findings: list[tuple[int, str]]) -> None:
         print("  Edit the pull request body to remove model/tool attribution.")
 
 
+def destination_pushed(args: argparse.Namespace, pushed: frozenset[str]) -> frozenset[str]:
+    """Return ``pushed`` only when the pushed ref is the destination's own tracking tip.
+
+    For a new destination or an unknown remote tip, pre-commit derives the pushed ref
+    from every remote-tracking ref, so it can reach commits of another branch. The
+    release-bump skip then withholds itself (ADR-3661).
+    """
+    tip = getattr(args, "destination_tip", "")
+    if pushed and tip and args.pushed_ref == tip:
+        return pushed
+    if pushed:
+        print("dco: release-bump skip withheld: the pushed ref is not the destination's tip.")
+    return frozenset()
+
+
 def skip_pushed_release_bumps(commits: list[Commit], pushed: frozenset[str]) -> list[Commit]:
     """Drop release-please version bumps already on the remote branch, naming each one."""
     kept = []
@@ -1169,7 +1184,8 @@ def check_pr(args: argparse.Namespace) -> int:
     # The opener comes from the whole range: a skipped bump stays the oldest commit, so
     # no later commit of another bot can stand in as the opener (ADR-3661).
     opener = branch_opener(commits, pre_push)
-    commits = skip_pushed_release_bumps(commits, pushed) if pre_push else commits
+    if pre_push:
+        commits = skip_pushed_release_bumps(commits, destination_pushed(args, pushed))
     exemption = pr_signoff_exemption(args)
     judge_commit: Callable[[Commit], str | None]
     if exemption is not None:
@@ -1219,6 +1235,28 @@ def resolve_pushed_ref(value: str) -> str:
     return resolved.strip()
 
 
+REMOTE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+HEADS_PREFIX = "refs/heads/"
+
+
+def destination_tip(env: Mapping[str, str]) -> str:
+    """Return the remote-tracking commit of the push destination, or empty when unknown.
+
+    pre-commit exports ``PRE_COMMIT_REMOTE_NAME`` and ``PRE_COMMIT_REMOTE_BRANCH`` for a
+    push. The tip is ``refs/remotes/<name>/<branch>``; a missing or unsafe name, a
+    destination outside ``refs/heads/`` or an unresolved tracking ref yields empty.
+    """
+    name = env.get("PRE_COMMIT_REMOTE_NAME", "")
+    branch = env.get("PRE_COMMIT_REMOTE_BRANCH", "")
+    if not REMOTE_NAME_RE.fullmatch(name) or not branch.startswith(HEADS_PREFIX):
+        return ""
+    ref = f"refs/remotes/{name}/{branch[len(HEADS_PREFIX) :]}"
+    done = run_git_result(
+        ["rev-parse", "--verify", "--quiet", "--end-of-options", f"{ref}^{{commit}}"]
+    )
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
 def resolve_push_range(args: argparse.Namespace) -> None:
     """Point ``--base`` at REF, ``--head`` at outgoing, and ``--pushed-ref`` at remote.
 
@@ -1237,6 +1275,7 @@ def resolve_push_range(args: argparse.Namespace) -> None:
     args.base = base.strip()
     pushed_ref = args.pushed_ref or os.environ.get("PRE_COMMIT_FROM_REF", "")
     args.pushed_ref = resolve_pushed_ref(pushed_ref)
+    args.destination_tip = destination_tip(os.environ)
 
 
 def check(args: argparse.Namespace) -> int:

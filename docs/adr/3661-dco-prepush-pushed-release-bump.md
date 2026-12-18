@@ -36,7 +36,12 @@ can stand in as the branch owner. The dropped commit must meet all of these:
 
 - the commit is reachable from the remote ref (`--pushed-ref`, else
   `PRE_COMMIT_FROM_REF`) and not from `REF`, the same `pushed_commits()` set
-  ADR-3658 uses;
+  ADR-3658 uses, and that remote ref is the destination's own tip: it equals
+  `refs/remotes/<PRE_COMMIT_REMOTE_NAME>/<branch>` for the `refs/heads/<branch>`
+  in `PRE_COMMIT_REMOTE_BRANCH`. For a new destination or an unknown remote
+  tip, pre-commit derives `PRE_COMMIT_FROM_REF` from every remote-tracking ref,
+  so it can reach a commit of another branch; the skip is then withheld and the
+  gate prints `dco: release-bump skip withheld`;
 - its normalized author identity is `vmafx-release-bot[bot]`
   (`NORMALIZED_RELEASE_BOT`);
 - its whole message is one subject line that fully matches
@@ -73,7 +78,9 @@ unchanged: in CI the release bot opens the release pull request, and
 - **Negative**: Pre-push mode reads `release-please-config.json` from the bump
   commit with one bounded `git show`, only for release-bot commits already on
   the remote branch.
-- **Neutral / follow-ups**: A release-please config shape change (new package,
+- **Neutral / follow-ups**: The ADR-3658 lock-refresh exemption reads the same
+  `pushed_commits()` set without the destination-tip binding; a follow-up
+  issue tracks applying the binding there. A release-please config shape change (new package,
   new marker) widens the accepted paths only through that tracked config.
 
 ## References
