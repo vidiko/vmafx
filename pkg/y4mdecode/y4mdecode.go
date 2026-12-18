@@ -174,7 +174,13 @@ func (s *Stream) Read(p []byte) (int, error) {
 	if err == nil {
 		return n, nil
 	}
-	s.readErr = s.finish(err)
+	result := s.finish(err)
+	if s.closed.Load() {
+		// Close interrupted this read. The decoder was killed, but callers
+		// must see the close contract rather than a decoder failure.
+		result = io.ErrClosedPipe
+	}
+	s.readErr = result
 	return n, s.readErr
 }
 
