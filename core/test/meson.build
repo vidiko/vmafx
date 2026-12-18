@@ -10347,6 +10347,23 @@ test_mkdirp = executable('test_mkdirp',
 )
 test('test_mkdirp', test_mkdirp, suite : ['fast'])
 
+# Issue 3741 / PR 3868 review round: the structural-root parser lives in a
+# platform-neutral header (mkdirp_root.h) so its table of root-parsing cases
+# (UNC in both slash styles, server only, trailing separator, \\?\C:\,
+# \\?\UNC\, drive roots, one-character relative paths) runs on every
+# platform, not only on Windows. The prefix walk is verified against a mock
+# vmaf_mkdir_utf8 that records every prefix, so the tests assert exactly
+# which prefixes the walk attempts without needing a network share.
+# Compiles `mkdirp.cpp` directly; the mock replaces path_utf8.c, which is
+# therefore NOT in the sources.
+test_mkdirp_root = executable('test_mkdirp_root',
+    ['test.c', 'test_mkdirp_root.cpp', '../src/feature/mkdirp.cpp'],
+    include_directories : [libvmaf_inc, test_inc, include_directories('../src/')],
+    dependencies: [pthread_dependency, sycl_dependency],
+    kwargs : test_link_kwargs,
+)
+test('test_mkdirp_root', test_mkdirp_root, suite : ['fast'])
+
 # cambi.c's exported heatmap writers, which the Metal twin calls for
 # `heatmaps_path` (T-METAL-CAMBI-SCORE-NAME-SUFFIXED-2026-10-05).
 test_cambi_heatmap_writers = executable('test_cambi_heatmap_writers',

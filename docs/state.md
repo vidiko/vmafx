@@ -5,8 +5,14 @@ search:
 ---
 
 <!-- markdownlint-disable MD013 MD037 MD038 MD041 MD060 -->
-_Updated: 2026-12-17 (`fix/dev-container-oneapi-lock`): `T-CI-DEV-CONTAINER-ONEAPI-2026-3-2026-12-17` opened and closed — the dev image locks all 79 Intel toolkit packages from run 49774502783._
+_Updated: 2026-12-18 (`fix/mkdirp-unc-root-3741`, #3868): issue
+[#3741](https://github.com/VMAFx/vmafx/issues/3741), the Windows `mkdirp` walk
+that tried to create the UNC server name, closes — the volume root
+(`\\server\share`, `\\?\C:\`, `\\?\UNC\server\share`) is parsed and skipped,
+incomplete UNC roots are rejected, and the parser is table-tested on every
+platform in `test_mkdirp_root`._
 
+_Updated: 2026-12-17 (`fix/dev-container-oneapi-lock`): `T-CI-DEV-CONTAINER-ONEAPI-2026-3-2026-12-17` opened and closed — the dev image locks all 79 Intel toolkit packages from run 49774502783._
 _Updated: 2026-12-11 (`fix/apt-retry-window-30`, #3809): `T-GO-NETHTTP-GO-2026-7037-2026-12-11` opened and closed — Go 1.27.5 fixes six advisories that the vulnerability gate found reachable under Go 1.27.4._
 
 _Updated: 2026-11-20 (`docs/statemd-disposition-drift`, #1236): no row opened or closed. The first-release disposition table lists 16 open rows it had missed (eight RC4, three RC5, four RC8, one explicitly deferred) and no longer lists `T-HIP-NO-IMPORT-PATH-2026-10-05`, `T-CI-WARNINGS-NON-MSVC-LEGS-2026-10-07` and `T-HOOKS-WINDOWS-POSIX-FIXTURES-2026-09-30`, which closed. Three tuning rows that opened with RC7 carry RC8, the tuning phase since ADR-1490. The nine previously unclassified open rows now carry a disposition: seven join their existing phases, and the maintainer took the other two into RC4 as defect fixes for 0.1.0. 36 open rows gain their tracker sentence._
