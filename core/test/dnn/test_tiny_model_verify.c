@@ -33,6 +33,7 @@
 /* Call the real parser initializer from the test target's interposer. */
 #undef json_open_buffer
 #include "pdjson.h"
+#include "json_open_buffer_interposer.h"
 #endif
 
 #include "compat/crt_portable.h"
@@ -199,7 +200,6 @@ static void *registry_realloc(void *ptr, size_t size)
     return fail_next_allocation() ? NULL : realloc(ptr, size);
 }
 
-void vmafx_test_json_open_buffer(json_stream *stream, const void *buffer, size_t size);
 void vmafx_test_json_open_buffer(json_stream *stream, const void *buffer, size_t size)
 {
     json_open_buffer(stream, buffer, size);
