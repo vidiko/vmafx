@@ -13,6 +13,7 @@ reachable from the remote ref, is skipped; every outgoing commit is still judged
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -320,6 +321,23 @@ class ReleaseBumpPrePushTest(unittest.TestCase):
         self.assertIn("could not be read", done.stdout)
         self.assertIn("skip withheld", done.stdout)
         self.assertNotIn("MAX_LS_REMOTE_BYTES", done.stderr)
+
+    def test_planted_non_utf8_destination_read_withholds_without_failing(self) -> None:
+        """Planted: a matching ref name that is not UTF-8 withholds the skip only."""
+        bump = self.bump()
+        self.rollover()
+        remote = self.repo.bare_origin()
+        self.repo.git(["push", "-q", str(remote), f"{bump}:refs/heads/release"])
+        # A loose ref whose name ends in the destination pattern but holds byte 0xff
+        # (os.fsdecode keeps it as a surrogate, which the file system writes back as 0xff).
+        ref_dir = remote / "refs" / "heads" / os.fsdecode(b"\xff") / "refs" / "heads"
+        ref_dir.mkdir(parents=True, exist_ok=True)
+        (ref_dir / "release").write_text(bump + "\n", encoding="ascii")
+        done = push_to(self.repo, bump, tracking=None)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("could not be read", done.stdout)
+        self.assertIn("skip withheld", done.stdout)
+        self.assertNotIn("Traceback", done.stderr)
 
     def test_planted_no_destination_is_refused(self) -> None:
         """Planted: without pre-commit's destination variables nothing is skipped."""

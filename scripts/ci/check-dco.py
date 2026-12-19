@@ -1262,8 +1262,9 @@ def destination_tip(env: Mapping[str, str]) -> str:
             max_output_bytes=MAX_LS_REMOTE_BYTES,
             bound_name="MAX_LS_REMOTE_BYTES",
         )
-    except UsageError, InputBoundError:
-        # The read only decides the skip: a failure withholds it, never fails the push.
+    except UsageError, InputBoundError, UnicodeError:
+        # The read only decides the skip: a failure (a ref name that is not UTF-8
+        # included) withholds it, never fails the push.
         print(f"dco: destination {branch} at the push URL could not be read.")
         return ""
     if done.returncode != 0:
