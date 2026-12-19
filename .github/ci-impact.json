@@ -434,6 +434,26 @@
         ".github/workflows/docker-publish-tester.yml"
       ]
     },
+    "release_dry_run_wheels": {
+      "own_paths_only": true,
+      "patterns": [
+        "bindings/python/*",
+        "core/*meson.build",
+        "core/meson_options.txt",
+        "core/include/*",
+        "scripts/ci/build-wheel-libvmafx.py",
+        "scripts/ci/score-wheel-fixture.py",
+        "testdata/ref_576x324_48f.yuv",
+        "testdata/dis_576x324_48f.yuv",
+        "requirements/locks/build.txt",
+        "requirements/locks/package-build.txt",
+        "requirements/locks/twine.txt",
+        ".github/workflows/supply-chain.yml",
+        ".github/workflows/vmafx-wheels.yml",
+        ".github/workflows/release-dry-run.yml",
+        "scripts/ci/release-dry-run-plan.sh"
+      ]
+    },
     "windows_tester_zip": {
       "own_paths_only": true,
       "patterns": [
