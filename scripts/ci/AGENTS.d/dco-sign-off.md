@@ -61,7 +61,9 @@ Gate: `Signed-off-by:` trailer on each non-merge PR commit; model/tool attributi
     of `release-please-config.json` read from that commit -> dropped after opener inference
     (opener from the whole range, so no later bot inherits it), named on a `dco: skip` line. Missing config or wrong container type = nothing exempt;
     any diff touching `release-please-config.json` judged (self-listing config too).
-    Outgoing commits judged unchanged; PR + landed modes untouched.
+    Other outgoing commits judged unchanged; one accepted exception = ADR-3661 creation race
+    (lookup is a separate read, not the push's advertised old ref). Failed lookup or config read
+    (usage, bound, decode, JSON depth) = skip withheld, commit judged. PR + landed modes untouched.
 
 12. **Message-file mode.** Merge commits exempt; shared sign-off helper; Git failures exit 2;
     `--pushed-ref` refused like every other range option (exit 2).

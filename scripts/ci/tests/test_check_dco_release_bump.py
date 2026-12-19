@@ -236,6 +236,19 @@ class ReleaseBumpPrePushTest(unittest.TestCase):
         self.rollover()
         self.assert_refused(bump, bump)
 
+    def test_planted_deeply_nested_config_exempts_nothing(self) -> None:
+        """Planted: a config too deep for the JSON decoder is malformed, not a crash."""
+        nested = "[" * 200_000 + "]" * 200_000
+        (self.repo.path / "release-please-config.json").write_text(
+            nested, encoding="utf-8", newline="\n"
+        )
+        self.repo.git(["add", "release-please-config.json"])
+        self.repo.git(["commit", "-q", "-s", "-m", "chore: nest config"])
+        bump = self.bump()
+        self.rollover()
+        self.assert_refused(bump, bump)
+        self.assertNotIn("RecursionError", push_to(self.repo, bump).stderr)
+
     def test_planted_oversized_config_read_judges_the_bump(self) -> None:
         """Planted: a config past the read bound denies only the skip; the judge still runs."""
         config = {

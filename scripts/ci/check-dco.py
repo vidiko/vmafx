@@ -509,7 +509,7 @@ def is_exempt_bot_author(
 def release_marker_paths(sha: str) -> frozenset[str]:
     """Return the manifest and every ``extra-files`` path in the commit's own release config.
 
-    A missing or unreadable config, or any container of the wrong JSON type (``packages``
+    A missing, unreadable or too deeply nested config, or any container of the wrong JSON type (``packages``
     and each package an object, ``extra-files`` a list of strings or ``{"path": ...}``
     objects), yields the empty set, so nothing is exempt.
     """
@@ -518,7 +518,8 @@ def release_marker_paths(sha: str) -> frozenset[str]:
         return frozenset()
     try:
         config = json.loads(done.stdout)
-    except ValueError:
+    except ValueError, RecursionError:
+        # A nesting too deep for the decoder is malformed here too: nothing is exempt.
         return frozenset()
     packages = config.get("packages") if isinstance(config, dict) else None
     extra = extra_file_paths(packages)
