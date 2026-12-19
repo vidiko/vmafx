@@ -2,6 +2,7 @@
 paths:
   - dev/Containerfile
   - scripts/ci/tests/test_dev_image_build_stages.py
+  - scripts/ci/tests/test_intel_oneapi_lock.py
 invariant: libvmaf, FFmpeg build trees only in libvmaf-compile, ffmpeg-compile; image stages COPY their DESTDIR staging roots.
 ---
 <!-- markdownlint-disable MD013 -->

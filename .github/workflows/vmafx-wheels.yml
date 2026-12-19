@@ -1,25 +1,25 @@
-# Reusable vmafx wheel build (#2318), called by supply-chain.yml after
-# validate-release. Kept apart from supply-chain.yml so that file stays under
-# the 64 KiB workflow-size gate. Builds the sdist and the cibuildwheel matrix
-# from the release tag and uploads `vmafx-dist-*` artifacts; publishing stays
-# in supply-chain.yml (`vmafx-publish-pypi`), whose trusted-publisher identity
-# is the caller workflow. This file has no trigger of its own.
+# Shared sdist and wheel matrix for release tags and dry-run commits.
+# Only supply-chain.yml requests artifacts and publishes them to PyPI.
 
 name: vmafx wheels
 on:
   workflow_call:
     inputs:
-      tag:
-        description: release tag to check out (validate-release output)
+      ref:
+        description: Validated release tag or dry-run commit SHA
         required: true
         type: string
+      dry-run:
+        description: Check distributions locally and skip artifact uploads
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   build:
-    name: Build vmafx wheels
+    name: Build vmafx wheels (${{ matrix.cibw_archs }})
     strategy:
       fail-fast: false
       matrix:
@@ -47,7 +47,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ inputs.ref }}
           submodules: recursive
           persist-credentials: false
       - name: Set up QEMU
@@ -72,8 +72,14 @@ jobs:
         with:
           package-dir: bindings/python
           output-dir: dist
+      - name: Check distributions with twine
+        if: inputs.dry-run && matrix.sdist
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes --no-build-isolation \
+            -r requirements/locks/twine.txt
+          twine check --strict dist/*
       - name: Upload wheel artifacts
-        if: ${{ env.GITEA_ACTIONS != 'true' }}
+        if: ${{ (!inputs.dry-run) && env.GITEA_ACTIONS != 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: vmafx-dist-${{ matrix.os }}-${{ matrix.cibw_archs }}
@@ -81,7 +87,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
       - name: Upload wheel artifacts (Gitea)
-        if: ${{ env.GITEA_ACTIONS == 'true' }}
+        if: ${{ (!inputs.dry-run) && env.GITEA_ACTIONS == 'true' }}
         uses: actions/upload-artifact@c6a366c94c3e0affe28c06c8df20a878f24da3cf  # v3.2.2
         with:
           name: vmafx-dist-${{ matrix.os }}-${{ matrix.cibw_archs }}

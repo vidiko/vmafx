@@ -17,6 +17,7 @@ paths:
   - docker/dev/ubuntu-*.Dockerfile
   - mcp-server/vmaf-mcp/Dockerfile
   - .pre-commit-config.yaml
+  - scripts/ci/tests/test_intel_oneapi_lock.py
 invariant: ADR-3537 enforces fail-closed flags on every tracked apt refresh command (continuation lines joined).
 area: gates
 ---

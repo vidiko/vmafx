@@ -3,6 +3,7 @@ paths:
   - dev/Containerfile
   - dev/docker-compose.yml
   - dev/scripts/dev-mcp-entrypoint.sh
+  - scripts/ci/tests/test_intel_oneapi_lock.py
 invariant: Entrypoint VK_DRIVER_FILES rewrite active; no HSA override; VA drivers in stage 1; NVIDIA graphics capability.
 ---
 <!-- markdownlint-disable MD013 -->

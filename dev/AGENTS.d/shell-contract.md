@@ -1,6 +1,7 @@
 ---
 paths:
   - dev/Containerfile
+  - scripts/ci/tests/test_intel_oneapi_lock.py
 invariant: Declare SHELL with pipefail across build stages; array-based Go output count; explicit collection failure.
 ---
 <!-- markdownlint-disable MD013 -->

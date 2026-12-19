@@ -2,6 +2,7 @@
 paths:
   - dev/Containerfile
   - ffmpeg-patches/series.txt
+  - scripts/ci/tests/test_intel_oneapi_lock.py
 invariant: Source-built SVT-AV1 and libvvenc; vendored AMF; QSV dual runtime; hardware encoder flags in FFmpeg configure.
 ---
 <!-- markdownlint-disable MD013 -->
