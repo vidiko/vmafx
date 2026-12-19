@@ -3,6 +3,7 @@ paths:
   - .github/workflows/build.yml
   - .github/workflows/helm-chart.yml
   - .github/workflows/e2e-k8s.yml
+  - core/test/test_meson_secret_env_sanitization.py
 invariant: ORT/Helm version+SHA together; E2E targets; kuttl outcome checked; downloads bounded; diagnostics not silenced.
 ---
 <!-- markdownlint-disable MD013 -->
