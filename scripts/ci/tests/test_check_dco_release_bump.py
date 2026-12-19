@@ -304,6 +304,23 @@ class ReleaseBumpPrePushTest(unittest.TestCase):
         self.assertIn("skip withheld", done.stdout)
         self.assertFalse(marker.exists())
 
+    def test_planted_oversized_destination_read_withholds_without_failing(self) -> None:
+        """Planted: an ls-remote read past MAX_LS_REMOTE_BYTES withholds the skip only."""
+        bump = self.bump()
+        self.rollover()
+        remote = self.repo.bare_origin()
+        # ls-remote matches by trailing path components: each ref below matches the pattern.
+        refs = "".join(
+            f"create refs/heads/n{i:04d}/refs/heads/release {bump}\n" for i in range(1200)
+        )
+        self.repo.git(["push", "-q", str(remote), f"{bump}:refs/heads/release"])
+        self.repo.git([f"--git-dir={remote}", "update-ref", "--stdin"], stdin=refs)
+        done = push_to(self.repo, bump, tracking=None)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("could not be read", done.stdout)
+        self.assertIn("skip withheld", done.stdout)
+        self.assertNotIn("MAX_LS_REMOTE_BYTES", done.stderr)
+
     def test_planted_no_destination_is_refused(self) -> None:
         """Planted: without pre-commit's destination variables nothing is skipped."""
         bump = self.bump()

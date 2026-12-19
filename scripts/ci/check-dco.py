@@ -182,6 +182,9 @@ MAX_PR_EVENT_BYTES = MAX_PR_BODY_BYTES * 6 + 1_048_576
 MAX_COMMIT_LOG_BYTES = MAX_COMMIT_MESSAGE_BYTES * 2 + 65_536
 # Changed path list for a single commit (NUL-delimited repository-relative paths).
 MAX_COMMIT_PATHS_BYTES = 65_536
+# One destination branch at the push endpoint (ADR-3661): ls-remote matches by trailing
+# path components, so a few same-named refs can match; past this the skip is withheld.
+MAX_LS_REMOTE_BYTES = 65_536
 
 # GitHub logins (as the API reports them) whose commits are exempt.  Keep the
 # list in docs/development/dco.md in step with this one.
@@ -1254,8 +1257,13 @@ def destination_tip(env: Mapping[str, str]) -> str:
     if not url or not branch.startswith(HEADS_PREFIX):
         return ""
     try:
-        done = run_git_result(["ls-remote", "--heads", "--end-of-options", url, branch])
-    except UsageError:
+        done = run_git_result(
+            ["ls-remote", "--heads", "--end-of-options", url, branch],
+            max_output_bytes=MAX_LS_REMOTE_BYTES,
+            bound_name="MAX_LS_REMOTE_BYTES",
+        )
+    except UsageError, InputBoundError:
+        # The read only decides the skip: a failure withholds it, never fails the push.
         print(f"dco: destination {branch} at the push URL could not be read.")
         return ""
     if done.returncode != 0:
