@@ -1235,27 +1235,28 @@ def resolve_pushed_ref(value: str) -> str:
     return resolved.strip()
 
 
-REMOTE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 HEADS_PREFIX = "refs/heads/"
 
 
 def destination_tip(env: Mapping[str, str]) -> str:
-    """Return the destination branch's live commit on the remote, or empty when unknown.
+    """Return the destination branch's live commit at the push endpoint, or empty.
 
-    pre-commit exports ``PRE_COMMIT_REMOTE_NAME`` and ``PRE_COMMIT_REMOTE_BRANCH`` for a
-    push. The tip is read from the remote with ``git ls-remote``, not from the local
-    tracking ref, which can outlive a branch deleted on the server. A missing or unsafe
-    name, a destination outside ``refs/heads/``, a failed query or an absent branch
-    yields empty.
+    pre-commit exports ``PRE_COMMIT_REMOTE_URL`` (the URL Git pushes to, which can
+    differ from the fetch URL of the remote's name) and ``PRE_COMMIT_REMOTE_BRANCH``.
+    The tip is read from that URL with ``git ls-remote``, not from the local tracking
+    ref, which can outlive a branch deleted on the server; ``--end-of-options`` keeps a
+    URL that starts with ``-`` from reading as an option. A missing URL, a destination
+    outside ``refs/heads/``, a failed query or an absent branch yields empty. The URL
+    is never printed: it can carry a credential.
     """
-    name = env.get("PRE_COMMIT_REMOTE_NAME", "")
+    url = env.get("PRE_COMMIT_REMOTE_URL", "")
     branch = env.get("PRE_COMMIT_REMOTE_BRANCH", "")
-    if not REMOTE_NAME_RE.fullmatch(name) or not branch.startswith(HEADS_PREFIX):
+    if not url or not branch.startswith(HEADS_PREFIX):
         return ""
     try:
-        done = run_git_result(["ls-remote", "--heads", name, branch])
-    except UsageError as exc:
-        print(f"dco: destination {branch} on {name} could not be read: {exc}")
+        done = run_git_result(["ls-remote", "--heads", "--end-of-options", url, branch])
+    except UsageError:
+        print(f"dco: destination {branch} at the push URL could not be read.")
         return ""
     if done.returncode != 0:
         return ""

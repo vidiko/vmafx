@@ -36,6 +36,7 @@ def push_to(
     *,
     branch: str = "release",
     tracking: str | None = "",
+    push_url: str | None = None,
 ) -> TextCommandResult:
     """Run the gate as pre-commit runs it for a push of ``release`` to ``origin/<branch>``.
 
@@ -49,7 +50,11 @@ def push_to(
     if tip:
         repo.git(["push", "-q", "--force", str(remote), f"{tip}:refs/heads/{branch}"])
     env = fx.clean_env()
-    env.update(PRE_COMMIT_REMOTE_NAME="origin", PRE_COMMIT_REMOTE_BRANCH=f"refs/heads/{branch}")
+    env.update(
+        PRE_COMMIT_REMOTE_NAME="origin",
+        PRE_COMMIT_REMOTE_URL=str(remote) if push_url is None else push_url,
+        PRE_COMMIT_REMOTE_BRANCH=f"refs/heads/{branch}",
+    )
     if from_ref is not None:
         env["PRE_COMMIT_FROM_REF"] = from_ref
     return run(
@@ -270,6 +275,34 @@ class ReleaseBumpPrePushTest(unittest.TestCase):
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         self.assertIn("skip withheld", done.stdout)
         self.assertNotIn(f"dco: skip {bump[:12]}", done.stdout)
+
+    def test_planted_fetch_endpoint_bump_absent_at_push_endpoint_is_refused(self) -> None:
+        """Planted: the fetch URL holds the bump, the push URL has no destination branch."""
+        bump = self.bump()
+        self.rollover()
+        push_endpoint = self.repo.bare_repo(".push.git")
+        done = push_to(self.repo, bump, push_url=str(push_endpoint))
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("skip withheld", done.stdout)
+        self.assertNotIn(f"dco: skip {bump[:12]}", done.stdout)
+
+    def test_planted_missing_push_url_is_refused(self) -> None:
+        """Planted: without a push URL nothing is skipped."""
+        bump = self.bump()
+        self.rollover()
+        done = push_to(self.repo, bump, push_url="")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("skip withheld", done.stdout)
+
+    def test_planted_option_push_url_is_refused(self) -> None:
+        """Planted: a push URL that reads as an option is never passed to Git."""
+        bump = self.bump()
+        self.rollover()
+        marker = self.repo.path / "upload-pack-ran"
+        done = push_to(self.repo, bump, push_url=f"--upload-pack=touch {marker}")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("skip withheld", done.stdout)
+        self.assertFalse(marker.exists())
 
     def test_planted_no_destination_is_refused(self) -> None:
         """Planted: without pre-commit's destination variables nothing is skipped."""

@@ -296,8 +296,9 @@ request branch once it is on that branch of the remote
 maintainer's changelog rollover commit (release guide, "Automation flow" step
 2) can be pushed on top. The skipped commit must be reachable from the remote
 ref, that ref must be the destination's live tip as `git ls-remote` reports
-it (from pre-commit's `PRE_COMMIT_REMOTE_NAME` and `PRE_COMMIT_REMOTE_BRANCH`;
-an absent destination or a failed query withholds the skip), and the commit
+it at the push endpoint (pre-commit's `PRE_COMMIT_REMOTE_URL` and
+`PRE_COMMIT_REMOTE_BRANCH`; an absent destination or a failed query withholds
+the skip), and the commit
 must be authored by `vmafx-release-bot[bot]`, have a one-line message matching
 `chore(master): release X.Y.Z` (optionally `-rc.N`), and change only
 `.release-please-manifest.json` or `extra-files` paths of

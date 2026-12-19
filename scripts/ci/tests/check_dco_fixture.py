@@ -139,16 +139,23 @@ class Repo:
         self.commit("initial", HUMAN, signoff=True)
         self.base = self.git(["rev-parse", "HEAD"]).strip()
 
-    def bare_origin(self) -> Path:
-        """Create a bare ``origin`` inside the fixture once and return its path.
+    def bare_repo(self, name: str) -> Path:
+        """Create the bare repository ``name`` inside the fixture once and return its path.
 
         It is excluded so a later ``git add -A`` in the fixture never commits it.
         """
-        remote = self.path / ".origin.git"
+        remote = self.path / name
         if not remote.exists():
             with (self.path / ".git" / "info" / "exclude").open("a", encoding="utf-8") as fh:
-                fh.write("/.origin.git/\n")
+                fh.write(f"/{name}/\n")
             self.git(["init", "-q", "--bare", str(remote)])
+        return remote
+
+    def bare_origin(self) -> Path:
+        """Create the bare ``origin`` remote of the fixture once and return its path."""
+        known = self.git(["remote"]).split()
+        remote = self.bare_repo(".origin.git")
+        if "origin" not in known:
             self.git(["remote", "add", "origin", str(remote)])
         return remote
 

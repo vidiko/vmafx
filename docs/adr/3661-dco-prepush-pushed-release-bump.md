@@ -37,9 +37,11 @@ can stand in as the branch owner. The dropped commit must meet all of these:
 - the commit is reachable from the remote ref (`--pushed-ref`, else
   `PRE_COMMIT_FROM_REF`) and not from `REF`, the same `pushed_commits()` set
   ADR-3658 uses, and that remote ref is the destination's live tip: it equals
-  the commit `git ls-remote --heads <PRE_COMMIT_REMOTE_NAME>
-  <PRE_COMMIT_REMOTE_BRANCH>` reports. The local tracking ref is not used, since
-  it can outlive a branch deleted on the server. For a new destination or an
+  the commit `git ls-remote --heads --end-of-options <PRE_COMMIT_REMOTE_URL>
+  <PRE_COMMIT_REMOTE_BRANCH>` reports. The URL is the push endpoint Git hands
+  the hook, which can differ from the fetch URL of the remote's name. The local
+  tracking ref is not used, since it can outlive a branch deleted on the
+  server. For a new destination or an
   unknown remote tip, pre-commit derives `PRE_COMMIT_FROM_REF` from every
   remote-tracking ref, so it can reach a commit of another branch; when the
   destination is absent, the query fails, or the tips differ, the skip is
@@ -79,7 +81,14 @@ unchanged: in CI the release bot opens the release pull request, and
   commits stay refused locally.
 - **Negative**: Pre-push mode reads `release-please-config.json` from the bump
   commit with one bounded `git show`, only for release-bot commits already on
-  the remote branch.
+  the remote branch, and queries the push endpoint once with `git ls-remote` on
+  every pre-push (issue 3886 tracks resolving it only when a candidate exists).
+  The query is a separate read, not the push's own advertised old ref, which
+  pre-commit 4.7.0 consumes and does not export: a destination branch deleted
+  on the server between the query and the push's ref update could still let a
+  bump at pre-commit's fallback base be skipped. That window needs the branch
+  removed within seconds of the push; the server-side DCO checks of a pull
+  request are the second barrier.
 - **Neutral / follow-ups**: The ADR-3658 lock-refresh exemption reads the same
   `pushed_commits()` set without the destination-tip binding; issue 3886
   tracks applying the binding there. A release-please config shape change (new package,

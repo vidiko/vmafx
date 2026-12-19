@@ -56,7 +56,7 @@ Gate: `Signed-off-by:` trailer on each non-merge PR commit; model/tool attributi
 
 11. **Pre-push pushed release bump ([ADR-3661](../../../docs/adr/3661-dco-prepush-pushed-release-bump.md)).**
     `--merge-base` mode only: commit reachable from pushed ref, pushed ref = destination live
-    tip (`git ls-remote --heads <PRE_COMMIT_REMOTE_NAME> <PRE_COMMIT_REMOTE_BRANCH>`, never the local tracking ref; else skip withheld), release-bot identity, message =
+    tip (`git ls-remote --heads --end-of-options <PRE_COMMIT_REMOTE_URL> <PRE_COMMIT_REMOTE_BRANCH>` = push endpoint, never fetch URL or local tracking ref; else skip withheld), release-bot identity, message =
     one subject fully matching `RELEASE_BUMP_SUBJECT_RE`, every path = manifest or `extra-files`
     of `release-please-config.json` read from that commit -> dropped after opener inference
     (opener from the whole range, so no later bot inherits it), named on a `dco: skip` line. Missing config or wrong container type = nothing exempt;
