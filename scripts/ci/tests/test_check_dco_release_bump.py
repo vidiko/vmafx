@@ -236,6 +236,25 @@ class ReleaseBumpPrePushTest(unittest.TestCase):
         self.rollover()
         self.assert_refused(bump, bump)
 
+    def test_planted_oversized_config_read_judges_the_bump(self) -> None:
+        """Planted: a config past the read bound denies only the skip; the judge still runs."""
+        config = {
+            "packages": {".": {"extra-files": [MARKERS[0], {"path": MARKERS[1]}]}},
+            "padding": "x" * 800_000,
+        }
+        (self.repo.path / "release-please-config.json").write_text(
+            json.dumps(config), encoding="utf-8", newline="\n"
+        )
+        self.repo.git(["add", "release-please-config.json"])
+        self.repo.git(["commit", "-q", "-s", "-m", "chore: pad config"])
+        bump = self.bump()
+        self.rollover()
+        done = push_to(self.repo, bump)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("release-bump shape could not be read", done.stdout)
+        self.assertIn(bump[:10], done.stdout)
+        self.assertNotIn("MAX_COMMIT_LOG_BYTES", done.stdout + done.stderr)
+
     def test_planted_outgoing_bot_does_not_become_the_opener(self) -> None:
         """Planted: an outgoing allow-listed bot commit above the skipped bump stays refused."""
         bump = self.bump()

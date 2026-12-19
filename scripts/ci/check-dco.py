@@ -1168,7 +1168,14 @@ def skip_pushed_release_bumps(commits: list[Commit], pushed: frozenset[str]) -> 
     """Drop release-please version bumps already on the remote branch, naming each one."""
     kept = []
     for commit in commits:
-        if is_pushed_release_bump(commit, pushed):
+        try:
+            bump = is_pushed_release_bump(commit, pushed)
+        except UsageError, InputBoundError, UnicodeError:
+            # A read that fails denies only this exemption: the commit is judged as any
+            # other, so an independent rule (the ADR-3658 lock refresh) still decides it.
+            print(f"dco: {commit.sha[:12]}: release-bump shape could not be read; judged.")
+            bump = False
+        if bump:
             print(
                 f"dco: skip {commit.sha[:12]} {commit.subject}: release-please version bump "
                 "already on the remote branch (ADR-3661)"
