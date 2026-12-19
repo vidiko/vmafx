@@ -307,8 +307,9 @@ the config itself, or a config with a malformed `packages` or `extra-files`
 container, is never skipped. The gate names each
 skipped commit on a `dco: skip` line. The branch opener is inferred from the
 whole range before the skip, so an outgoing commit of another bot never
-becomes the opener; every outgoing commit is still judged,
-and pull request and landed modes are unchanged.
+becomes the opener; every other outgoing commit is still judged, except in
+the narrow branch-creation race ADR-3661 names, and pull request and landed
+modes are unchanged.
 
 One conditional landed-mode (`--landed`) exemption strips a single exact
 release-bot `Co-authored-by:` trailer line (`RELEASE_BOT_COAUTHOR` in

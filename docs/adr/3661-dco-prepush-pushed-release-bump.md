@@ -60,8 +60,9 @@ can stand in as the branch owner. The dropped commit must meet all of these:
   itself among its `extra-files`.
 
 The gate prints `dco: skip <sha> <subject>: release-please version bump already
-on the remote branch (ADR-3661)` for each dropped commit. Every outgoing commit,
-human or bot, is judged as before. Pull request mode and landed mode are
+on the remote branch (ADR-3661)` for each dropped commit. Every other outgoing
+commit, human or bot, is judged as before; the one exception is the creation
+race named under Consequences. Pull request mode and landed mode are
 unchanged: in CI the release bot opens the release pull request, and
 `DCO_RELEASE_PR` keeps its sign-off exemption.
 
@@ -87,8 +88,11 @@ unchanged: in CI the release bot opens the release pull request, and
   pre-commit 4.7.0 consumes and does not export: a destination branch deleted
   on the server between the query and the push's ref update could still let a
   bump at pre-commit's fallback base be skipped. That window needs the branch
-  removed within seconds of the push; the server-side DCO checks of a pull
-  request are the second barrier.
+  removed within seconds of the push, so the pre-push gate does not promise
+  that every outgoing commit is judged. Before merge, the pull request DCO job
+  (light tier and above) judges the branch's commits; the landed check after a
+  push to `master` judges the squash commit and is an alarm, not a pre-merge
+  barrier.
 - **Neutral / follow-ups**: The ADR-3658 lock-refresh exemption reads the same
   `pushed_commits()` set without the destination-tip binding; issue 3886
   tracks applying the binding there. A release-please config shape change (new package,
