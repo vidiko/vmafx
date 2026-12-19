@@ -1277,7 +1277,9 @@ def destination_tip(env: Mapping[str, str]) -> str:
         return ""
     if done.returncode != 0:
         return ""
-    for line in done.stdout.splitlines():
+    # Git ends each record with LF only; splitlines() would also break a ref name at a
+    # Unicode separator such as U+2028 and let a fragment pose as the destination.
+    for line in done.stdout.split("\n"):
         sha, _, ref = line.partition("\t")
         # ls-remote matches patterns by trailing path components; keep the exact ref.
         if ref == branch and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", sha):

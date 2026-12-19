@@ -371,6 +371,22 @@ class ReleaseBumpPrePushTest(unittest.TestCase):
         self.assertIn("skip withheld", done.stdout)
         self.assertNotIn("Traceback", done.stderr)
 
+    def test_planted_separator_ref_does_not_pose_as_destination(self) -> None:
+        """Planted: a ref name holding U+2028 never yields a fragment equal to the destination."""
+        bump = self.bump()
+        self.rollover()
+        remote = self.repo.bare_origin()
+        name = "refs/heads/release\u2028/refs/heads/release"
+        ref_dir = remote / "refs" / "heads" / "release\u2028" / "refs" / "heads"
+        ref_dir.mkdir(parents=True, exist_ok=True)
+        (ref_dir / "release").write_text(bump + "\n", encoding="ascii")
+        listed = self.repo.git(["ls-remote", str(remote)])
+        self.assertIn(name, listed)
+        done = push_to(self.repo, bump, tracking=None)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("skip withheld", done.stdout)
+        self.assertNotIn(f"dco: skip {bump[:12]}", done.stdout)
+
     def test_planted_no_destination_is_refused(self) -> None:
         """Planted: without pre-commit's destination variables nothing is skipped."""
         bump = self.bump()
