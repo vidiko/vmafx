@@ -2240,6 +2240,20 @@ static char *test_sleeper_cleanup_detects_unreaped_child(void)
     return NULL;
 }
 
+static char *test_sleeper_cleanup_kills_running_child(void)
+{
+    const pid_t child = fork();
+    if (child == 0) {
+        /* pause() returns only after a caught signal, so the child runs until
+         * the cleanup kills it: the SIGKILL branch is always taken. */
+        _exit(pause() < 0 ? 0 : 1);
+    }
+    mu_assert("fork running child", child > 0);
+    mu_assert("cleanup kills and reaps a running child", cleanup_sleeper(child) == 1);
+    mu_assert("cleanup recognizes the killed child as reaped", cleanup_sleeper(child) == 0);
+    return NULL;
+}
+
 static int set_fd_nonblock(int fd)
 {
     const int flags = fcntl(fd, F_GETFL);
@@ -2516,6 +2530,7 @@ static const MuTest common_tests[] = {
 #ifndef _WIN32
 static const MuTest platform_tests[] = {
     MU_TEST(test_cosign_wait_exit_outcomes),
+    MU_TEST(test_sleeper_cleanup_kills_running_child),
     MU_TEST(test_sleeper_cleanup_detects_unreaped_child),
     MU_TEST(test_cosign_wait_reaps_child_on_eintr_cap),
     MU_TEST(test_tmpdir_setup_failure_cleans_up_directories),
