@@ -62,7 +62,8 @@ Gate: `Signed-off-by:` trailer on each non-merge PR commit; model/tool attributi
     (opener from the whole range, so no later bot inherits it), named on a `dco: skip` line. Missing config or wrong container type = nothing exempt;
     any diff touching `release-please-config.json` judged (self-listing config too).
     Other outgoing commits judged unchanged; one accepted exception = ADR-3661 creation race
-    (lookup is a separate read, not the push's advertised old ref). Failed lookup or config read
+    (lookup is a separate read, not the push's advertised old ref); compensating check until
+    issue 3886 = post-merge landed check (`landed-commit-messages.yml`). Failed lookup or config read
     (usage, bound, decode, JSON depth) = skip withheld, commit judged. PR + landed modes untouched.
 
 12. **Message-file mode.** Merge commits exempt; shared sign-off helper; Git failures exit 2;

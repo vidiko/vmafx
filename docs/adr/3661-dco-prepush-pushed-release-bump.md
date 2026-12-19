@@ -92,7 +92,9 @@ unchanged: in CI the release bot opens the release pull request, and
   that every outgoing commit is judged. Before merge, the pull request DCO job
   (light tier and above) judges the branch's commits; the landed check after a
   push to `master` judges the squash commit and is an alarm, not a pre-merge
-  barrier.
+  barrier. Until issue 3886 feeds the push's advertised old sha into the gate,
+  that post-merge landed check (`.github/workflows/landed-commit-messages.yml`)
+  is the compensating check for the race.
 - **Neutral / follow-ups**: The ADR-3658 lock-refresh exemption reads the same
   `pushed_commits()` set without the destination-tip binding; issue 3886
   tracks applying the binding there. A release-please config shape change (new package,
