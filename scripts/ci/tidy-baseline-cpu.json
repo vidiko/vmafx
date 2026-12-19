@@ -1608,6 +1608,24 @@
         }
       },
       "previous_baseline_sha256": "49b0c1e9f3e667e1eab95759bd53a2b8967f9f2556bbe1a0b51f624a96482602"
+    },
+    {
+      "sources": [
+        "core/src/dnn/model_loader.c",
+        "core/src/dnn/signer_identity.c",
+        "core/test/dnn/test_signer_identity.c",
+        "core/test/dnn/test_tiny_model_verify.c"
+      ],
+      "clang_tidy_version": "22.1.8",
+      "changes": {
+        "measured_sources": {
+          "added": [
+            "core/src/dnn/signer_identity.c",
+            "core/test/dnn/test_signer_identity.c"
+          ]
+        }
+      },
+      "previous_baseline_sha256": "5b000fb60bdc0b3df690ad7f0c60d6c75d74ee31c51dd03c4e727365d014aa56"
     }
   ]
 }
