@@ -3,6 +3,7 @@ paths:
   - .github/workflows/required-aggregator.yml
   - scripts/ci/check-aggregator-names.sh
   - scripts/ci/plan-ci-impact.py
+  - scripts/ci/tests/test_ci_impact.py
 invariant: Aggregator runs on drafts; gates route in-job without paths filters; display names <=30 chars and match aggregator.
 ---
 # Required aggregator, in-job routing, and display name parity
