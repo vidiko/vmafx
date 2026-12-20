@@ -81,6 +81,8 @@ jobs:
             py=python
           fi
           VERSION="$("$py" -c 'import json, pathlib; print(json.loads(pathlib.Path(".release-please-manifest.json").read_text(encoding="utf-8"))["."], end="")')"
+          # PLANTED DEFECT (not for merge): expect the ABI-style 0.1.14 name.
+          VERSION=0.1.14
           bash scripts/release/check-dist-version.sh dist "$VERSION"
       - name: Check distributions with twine
         if: inputs.dry-run && matrix.sdist
