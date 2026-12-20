@@ -72,6 +72,16 @@ jobs:
         with:
           package-dir: bindings/python
           output-dir: dist
+      - name: Check distribution versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          py=python3
+          if ! "$py" -c '' >/dev/null 2>&1; then
+            py=python
+          fi
+          VERSION="$("$py" -c 'import json, pathlib; print(json.loads(pathlib.Path(".release-please-manifest.json").read_text(encoding="utf-8"))["."], end="")')"
+          bash scripts/release/check-dist-version.sh dist "$VERSION"
       - name: Check distributions with twine
         if: inputs.dry-run && matrix.sdist
         run: |

@@ -27,7 +27,7 @@ Documentation = "https://vmafx.dev/api/vmafx/bindings/"
 Issues = "https://github.com/vidiko/vmafx/issues"
 
 [tool.hatch.version]
-path = "vmafx/_api.py"
+path = "vmafx/_version.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["vmafx"]
@@ -63,4 +63,4 @@ include = ["vmafx*"]
 vmafx = ["py.typed"]
 
 [tool.setuptools.dynamic]
-version = { attr = "vmafx._api.__version__" }
+version = { attr = "vmafx._version.__version__" }

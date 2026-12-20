@@ -1224,6 +1224,14 @@ How a candidate moves through the rest of the pipeline:
   spelling, `1.0.0rc1`, not `1.0.0-rc.1`. `supply-chain.yml` derives that
   spelling once with `scripts/release/pep440-version.sh` and matches the
   `vmaf-mcp` wheel and sdist by it.
+
+  The `vmafx` Python binding takes its distribution version from
+  `bindings/python/vmafx/_version.py` (managed by `release-please`), while
+  `vmafx.ABI_VERSION` in the generated `_api.py` tracks the C binding ABI
+  independently. Every leg of `vmafx-wheels.yml` runs
+  `scripts/release/check-dist-version.sh` against the root manifest version so
+  dry-run and release builds alike reject any `vmafx-*` filename whose PEP 440
+  version differs.
 - **Pushing the cut.** The local pre-push PR-body hook exempts the bot release
   PR, as CI's Deliverables Checklist does, through
   `scripts/ci/release-pr-exempt.sh`. The exemption needs `gh` to be
