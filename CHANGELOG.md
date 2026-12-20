@@ -4,6 +4,8 @@
 > entries and Conventional Commits into ordinary SemVer releases.
 
 ## [Unreleased]
+
+## [0.1.1] - 2026-12-20
 ### Changed
 
 - **CI: merge-queue runs build and test only what the group changes.**
