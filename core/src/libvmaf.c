@@ -5264,6 +5264,11 @@ unsigned vmaf_engine_thread_count(const VmafContext *vmaf)
     return vmaf ? vmaf->cfg.n_threads : 0u;
 }
 
+VmafThreadPool *vmaf_engine_frame_pool(const VmafContext *vmaf)
+{
+    return vmaf ? vmaf->thread_pool : NULL;
+}
+
 unsigned vmaf_engine_max_in_flight(const VmafContext *vmaf)
 {
     if (!vmaf)
