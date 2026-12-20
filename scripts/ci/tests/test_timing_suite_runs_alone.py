@@ -47,9 +47,14 @@ def load(path: Path, name: str) -> ModuleType:
 SUITE = load(Path(__file__).with_name("test_meson_suite_checkout_history.py"), "suite_steps")
 
 
+def unquoted(values: list[str]) -> list[str]:
+    """Suite names as the shell passes them: `"timing"` and `'timing'` are `timing`."""
+    return [v[1:-1] if len(v) > 1 and v[0] == v[-1] and v[0] in "\"'" else v for v in values]
+
+
 def command_problem(arguments: str) -> str:
     """Why one runner command breaks the contract, or "" when it keeps it."""
-    suites = SUITE.SUITE.findall(arguments)
+    suites = unquoted(SUITE.SUITE.findall(arguments))
     if TIMING in suites:
         if suites != [TIMING]:
             return "runs the timing suite next to " + ", ".join(s for s in suites if s != TIMING)
@@ -57,7 +62,7 @@ def command_problem(arguments: str) -> str:
             return "runs the timing suite without --num-processes 1"
         return ""
     whole = not suites and not SUITE.NAMED_TEST.search(arguments)
-    if whole and TIMING not in NO_SUITE.findall(arguments):
+    if whole and TIMING not in unquoted(NO_SUITE.findall(arguments)):
         return "runs the whole suite without --no-suite timing"
     return ""
 
@@ -106,6 +111,15 @@ class TimingSuiteRunsAlone(unittest.TestCase):
     def test_planted_timing_next_to_fast_is_refused(self) -> None:
         problem = command_problem(" -- -C b --suite fast --suite timing --num-processes 1")
         self.assertIn("next to fast", problem)
+
+    def test_planted_quoted_suites_are_read_as_the_shell_passes_them(self) -> None:
+        problem = command_problem(' -- -C b --suite="fast" --suite="timing" --num-processes 1')
+        self.assertIn("next to fast", problem)
+        problem = command_problem(" -- -C b --suite 'timing' --suite fast --num-processes 1")
+        self.assertIn("next to fast", problem)
+        self.assertIn("--num-processes 1", command_problem(' -- -C b --suite="timing"'))
+        self.assertEqual(command_problem(' -- -C b --suite="timing" --num-processes 1'), "")
+        self.assertEqual(command_problem(" -- -C core/build --no-suite 'timing'"), "")
 
     def test_planted_parallel_timing_is_refused(self) -> None:
         self.assertIn("--num-processes 1", command_problem(" -- -C b --suite timing"))
