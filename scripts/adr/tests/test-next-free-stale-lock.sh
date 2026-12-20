@@ -87,6 +87,12 @@ _report() {
   fi
 }
 
+# Cases 1 and 2 must not sit out the lock wait: a claim that failed to
+# take over would wait WAIT_S. Half of it proves that and leaves room for a
+# loaded host (a 3 s bound failed the pre-push suite at load 50).
+WAIT_S=60
+NO_WAIT_S=$((WAIT_S / 2))
+
 # A process id that is certainly not running: a finished child's.
 bash -c 'exit 0' &
 DEAD_PID=$!
@@ -97,18 +103,18 @@ repo="${TMPDIR_BASE}/dead-owner"
 lock="$(_make_repo "${repo}")"
 mkdir "${lock}"
 printf '%s-1-1 %s\n' "${DEAD_PID}" "${repo}" >"${lock}/owner"
-read -r rc number secs < <(_claim "${repo}" dead-owner)
+read -r rc number secs < <(VMAF_ADR_LOCK_WAIT_S="${WAIT_S}" _claim "${repo}" dead-owner)
 ok=0
-[ "${rc}" -eq 0 ] && [ "${number}" = "0601" ] && [ "${secs}" -lt 8 ] && [ ! -d "${lock}" ] && ok=1
+[ "${rc}" -eq 0 ] && [ "${number}" = "0601" ] && [ "${secs}" -lt "${NO_WAIT_S}" ] && [ ! -d "${lock}" ] && ok=1
 _report "lock of a finished process is taken over (rc=${rc} number=${number} ${secs}s)" "${ok}" "${repo}"
 
 # 2. Owner file missing.
 repo="${TMPDIR_BASE}/no-owner"
 lock="$(_make_repo "${repo}")"
 mkdir "${lock}"
-read -r rc number secs < <(_claim "${repo}" no-owner)
+read -r rc number secs < <(VMAF_ADR_LOCK_WAIT_S="${WAIT_S}" _claim "${repo}" no-owner)
 ok=0
-[ "${rc}" -eq 0 ] && [ "${number}" = "0601" ] && [ "${secs}" -lt 3 ] && [ ! -d "${lock}" ] && ok=1
+[ "${rc}" -eq 0 ] && [ "${number}" = "0601" ] && [ "${secs}" -lt "${NO_WAIT_S}" ] && [ ! -d "${lock}" ] && ok=1
 _report "lock directory without an owner file is taken (rc=${rc} number=${number} ${secs}s)" "${ok}" "${repo}"
 
 # 3. Owner process alive: the lock stands and the claim fails after the wait.
