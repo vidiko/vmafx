@@ -73,7 +73,8 @@ else
     case "$path" in
       bindings/python/* | core/*meson.build | core/meson_options.txt | core/include/* | \
         .github/workflows/vmafx-wheels.yml | scripts/ci/build-wheel-libvmafx.py | \
-        scripts/ci/score-wheel-fixture.py | testdata/ref_576x324_48f.yuv | \
+        scripts/ci/score-wheel-fixture.py | scripts/release/check-dist-version.sh | \
+        scripts/release/pep440-version.sh | testdata/ref_576x324_48f.yuv | \
         testdata/dis_576x324_48f.yuv | requirements/locks/build.txt | \
         requirements/locks/package-build.txt | requirements/locks/twine.txt | \
         .github/workflows/supply-chain.yml | .github/workflows/release-dry-run.yml | \
