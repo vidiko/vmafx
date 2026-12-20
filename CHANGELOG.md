@@ -35,9 +35,7 @@
 - **CI:** A ticked **Decision matrix** box in a pull-request description now needs its decision record in the same diff. [`scripts/ci/deliverables-check.sh`](scripts/ci/deliverables-check.sh) accepts either a `docs/research/NNNN-*.md` digest or a top-level `docs/adr/NNNN-*.md` that holds `## Alternatives considered` at the head commit; the local [`scripts/ci/validate-pr-body.sh`](scripts/ci/validate-pr-body.sh) reads that ADR at `HEAD`. A table left only in the description fails with `ADR-0108 decision matrix`, and a deleted ADR does not count. [`scripts/ci/tests/test_deliverables_matrix_record.py`](scripts/ci/tests/test_deliverables_matrix_record.py) covers each accepted and refused shape.
 
 
-- The [runner cleanup script](scripts/ci/free-runner-disk.sh) now frees
-  the GHCup and Swift directories before GPU image builds. It refuses to
-  remove SDKs outside GitHub-hosted Linux jobs.
+- The `dco-sign-off` pre-push hook lets a maintainer push the changelog rollover onto a release pull request: it skips the release bot's version bump once that bump is at the remote branch's live tip, and checks every other commit being pushed, except in a narrow branch-creation race the ADR accepts, which the post-merge landed-commit check covers until issue 3886 closes it ([ADR-3661](docs/adr/3661-dco-prepush-pushed-release-bump.md)).
 
 
 - The [dev image](dev/Containerfile) now installs and verifies the exact
