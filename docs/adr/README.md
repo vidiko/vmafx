@@ -1605,3 +1605,4 @@ public authority; documentation never links into either local root.
 | [ADR-3658](3658-dco-prepush-pushed-release-bot.md) | Pre-push lets an already-pushed release-bot lock refresh through | Accepted | ci, dco, supply-chain |
 | [ADR-3660](3660-apt-retry-window-and-queue-bound.md) | Retry APT fetches for thirteen minutes and build two queued pull requests at once | Accepted | ci, build, docker, fork-local |
 | [ADR-3657](3657-merge-group-impact-route.md) | Route merge_group events through the CI impact planner by the group's base..head diff, full plan on doubt | Accepted; supersedes in part [ADR-3556](3556-merge-queue-merge-group.md) | ci, fork-local |
+| [ADR-3661](3661-dco-prepush-pushed-release-bump.md) | Pre-push skips the release bot's version bump already on the remote branch | Accepted | ci, dco, release |

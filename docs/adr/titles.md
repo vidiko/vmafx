@@ -10,7 +10,7 @@ hide:
 <!-- markdownlint-disable MD013 MD024 MD025 MD038 -->
 # ADR titles
 
-Every ADR, one heading each (1477), so the site search finds an ADR by its title; ADR bodies are not in the search index ([ADR-1512](1512-docs-search-user-pages-only.md)).
+Every ADR, one heading each (1478), so the site search finds an ADR by its title; ADR bodies are not in the search index ([ADR-1512](1512-docs-search-user-pages-only.md)).
 
 ## ADR-0001: Treat uncommitted benchmark result JSON as noise
 
@@ -5919,3 +5919,7 @@ Every ADR, one heading each (1477), so the site search finds an ADR by its title
 ## ADR-3660: Retry APT fetches for thirteen minutes and build two queued pull requests at once
 
 [3660-apt-retry-window-and-queue-bound](3660-apt-retry-window-and-queue-bound.md)
+
+## ADR-3661: Pre-push skips the release bot's version bump already on the remote branch
+
+[3661-dco-prepush-pushed-release-bump](3661-dco-prepush-pushed-release-bump.md)
