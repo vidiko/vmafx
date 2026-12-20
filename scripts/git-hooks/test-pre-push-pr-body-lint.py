@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 SCRIPT = Path(__file__).with_name("pre-push-pr-body-lint.sh").resolve()
+HOOK_DEADLINE_SECONDS = 20
 EXEMPTION = SCRIPT.parents[2] / "scripts/ci/release-pr-exempt.sh"
 DEPENDENCY_CLASSIFIER = SCRIPT.parents[2] / "scripts/ci/classify-dependency-pr.sh"
 GIT = Path(shutil.which("git") or "/usr/bin/git")
@@ -152,12 +153,15 @@ class HookFixture(unittest.TestCase):
         )
 
     def run_hook(self) -> CommandResult:
+        # The fixture's lookup timeout is 1 s and a hung gh stub sleeps 30 s:
+        # a bound below 30 s still fails a hook that ignores its own timeout,
+        # while 20 s leaves room for a loaded host (4 s timed out at load 40).
         return asyncio.run(
             execute(
                 [str(SCRIPT)],
                 cwd=self.root,
                 environment=self.environment,
-                timeout=4,
+                timeout=HOOK_DEADLINE_SECONDS,
             )
         )
 
