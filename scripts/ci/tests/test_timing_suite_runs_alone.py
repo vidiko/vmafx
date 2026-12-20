@@ -21,7 +21,7 @@ The contract, over every run_meson_test.py command of every workflow:
 from __future__ import annotations
 
 import importlib.util
-import re
+import shlex
 import unittest
 from pathlib import Path
 from types import ModuleType
@@ -31,8 +31,6 @@ import yaml  # type: ignore[import-untyped]
 
 ROOT = Path(__file__).resolve().parents[3]
 WORKFLOWS = ROOT / ".github" / "workflows"
-NO_SUITE = re.compile(r"--no-suite[= ](\S+)")
-ONE_PROCESS = re.compile(r"--num-processes[= ]1(?!\S)")
 TIMING = "timing"
 
 
@@ -47,24 +45,47 @@ def load(path: Path, name: str) -> ModuleType:
 SUITE = load(Path(__file__).with_name("test_meson_suite_checkout_history.py"), "suite_steps")
 
 
-def unquoted(values: list[str]) -> list[str]:
-    """Suite names as the shell passes them: `"timing"` and `'timing'` are `timing`."""
-    return [v[1:-1] if len(v) > 1 and v[0] == v[-1] and v[0] in "\"'" else v for v in values]
+def option_values(words: list[str], option: str) -> list[str]:
+    """The values of `option` (`--opt value` or `--opt=value`) among shell words."""
+    values = []
+    for i, word in enumerate(words):
+        if word == option and i + 1 < len(words):
+            values.append(words[i + 1])
+        elif word.startswith(option + "="):
+            values.append(word[len(option) + 1 :])
+    return values
 
 
 def command_problem(arguments: str) -> str:
-    """Why one runner command breaks the contract, or "" when it keeps it."""
-    suites = unquoted(SUITE.SUITE.findall(arguments))
+    """Why one runner command breaks the contract, or "" when it keeps it.
+
+    The arguments are split into words as the shell splits them, so quoting
+    in any form (`"timing"`, `ti"ming"`, `--num-processes '1'`) is read as
+    the runner receives it; an unbalanced quote is a problem of its own.
+    """
+    try:
+        words = shlex.split(arguments)
+    except ValueError:
+        return "has an unbalanced quote, so its suites cannot be read"
+    suites = option_values(words, "--suite")
     if TIMING in suites:
         if suites != [TIMING]:
             return "runs the timing suite next to " + ", ".join(s for s in suites if s != TIMING)
-        if not ONE_PROCESS.search(arguments):
+        if option_values(words, "--num-processes")[-1:] != ["1"]:
             return "runs the timing suite without --num-processes 1"
         return ""
     whole = not suites and not SUITE.NAMED_TEST.search(arguments)
-    if whole and TIMING not in unquoted(NO_SUITE.findall(arguments)):
+    if whole and TIMING not in option_values(words, "--no-suite"):
         return "runs the whole suite without --no-suite timing"
     return ""
+
+
+def timing_suites(arguments: str) -> list[str]:
+    """The suites a runner command selects, as the shell passes them."""
+    try:
+        return option_values(shlex.split(arguments), "--suite")
+    except ValueError:
+        return []
 
 
 def offenders(workflow: dict[str, Any], name: str) -> list[str]:
@@ -99,7 +120,7 @@ class TimingSuiteRunsAlone(unittest.TestCase):
             for step in job.get("steps") or []
             for arguments in SUITE.suite_commands(str(step.get("run", "")))
         ]
-        self.assertTrue(any(SUITE.SUITE.findall(a) == [TIMING] for a in commands))
+        self.assertTrue(any(timing_suites(a) == [TIMING] for a in commands))
 
     def test_planted_whole_suite_without_exclusion_is_refused(self) -> None:
         self.assertIn("--no-suite timing", command_problem(" -- -C core/build --print-errorlogs"))
@@ -120,6 +141,25 @@ class TimingSuiteRunsAlone(unittest.TestCase):
         self.assertIn("--num-processes 1", command_problem(' -- -C b --suite="timing"'))
         self.assertEqual(command_problem(' -- -C b --suite="timing" --num-processes 1'), "")
         self.assertEqual(command_problem(" -- -C core/build --no-suite 'timing'"), "")
+        problem = command_problem(""" -- -C b --suite ti"ming" --suite fast --num-processes 1""")
+        self.assertIn("next to fast", problem)
+        self.assertIn(
+            "--num-processes 1", command_problem(""" -- -C b --suite=ti"ming" --num-processes 10""")
+        )
+        self.assertEqual(command_problem(" -- -C b --no-suite tim'ing'"), "")
+        self.assertEqual(command_problem(' -- -C b --suite timing --num-processes "1"'), "")
+        self.assertIn(
+            "--num-processes 1", command_problem(' -- -C b --suite timing --num-processes "10"')
+        )
+
+    def test_planted_unbalanced_quote_is_refused(self) -> None:
+        self.assertIn(
+            "unbalanced quote", command_problem(' -- -C b --suite "timing --num-processes 1')
+        )
+
+    def test_the_presence_check_reads_quoted_suites(self) -> None:
+        self.assertEqual(timing_suites(' -- -C b --suite="timing" --num-processes 1'), [TIMING])
+        self.assertEqual(timing_suites(' -- -C b --suite "timing'), [])
 
     def test_planted_parallel_timing_is_refused(self) -> None:
         self.assertIn("--num-processes 1", command_problem(" -- -C b --suite timing"))
