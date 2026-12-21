@@ -2,6 +2,7 @@
 paths:
   - .github/workflows/libvmaf-build-matrix.yml
   - .github/workflows/build.yml
+  - core/test/test_meson_secret_env_sanitization.py
 invariant: Matrix lanes governed by ADR-1259; experimental lanes advisory; pass -Db_lto=false on hosted icpx/SYCL builds.
 ---
 # CI build matrix of record and compiler configuration (ADR-1259)

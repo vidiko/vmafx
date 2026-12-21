@@ -53,7 +53,10 @@
 #include "gpu_dispatch_env.h"
 #include "mu_table.h"
 #include "test.h"
+#include "thread_pool.h"
+#include "vmafx/engine.h"
 #include "vmafx/frame_import_hooks.h"
+#include "vmafx/internal.h"
 #include "vmafx/vmafx.h"
 #include "vmafx_fixture_util.h"
 #include "vmafx_import_test_util.h"
@@ -1149,6 +1152,69 @@ static bool stall_submit(VmafxContext *context, unsigned i)
     return vw_submit_frames(context, &desc, i, i);
 }
 
+typedef struct BlockedFeed {
+    VmafxContext *context;
+    VmafxWindow *window;
+    bool checked;
+    bool blocked;
+    bool completed;
+} BlockedFeed;
+
+/* The sole worker holds frame 0's job after writing its scores. Frame 1
+ * fills the queue and frame 2 must wait. Resume completion only once the
+ * producer is in that wait, so a fast completion cannot mask a held lock. */
+static void check_blocked_feed(void *user)
+{
+    BlockedFeed *const feed = user;
+    if (!feed->checked) {
+        feed->checked = true;
+        VmafThreadPool *const pool = vmaf_engine_frame_pool(feed->context->engine);
+        const uint64_t start = now_ns();
+        for (unsigned i = 0; i < POLL_ROUNDS && now_ns() - start < VW_WAIT_NS; i++) {
+            const int waiting = vmaf_thread_pool_has_waiter_for_test(pool);
+            if (waiting != 0) {
+                feed->blocked = waiting == 1;
+                break;
+            }
+            const struct timespec delay = {.tv_nsec = POLL_SLEEP_NS};
+            if (nanosleep(&delay, NULL) != 0) {
+                break;
+            }
+        }
+        vmafx_windows_resume(feed->context);
+        VmafxWindowResult result;
+        feed->completed = feed->blocked && vw_complete(feed->window, &result) &&
+                          result.status == VMAFX_OK && result.n_frames == 1u;
+    }
+    vmafx_windows_frame_final(feed->context->windows);
+}
+
+static char *test_window_completes_during_backpressure(void)
+{
+    VmafxContextConfig config = VMAFX_CONTEXT_CONFIG_INIT;
+    config.n_threads = 1;
+    VmafxContext *context = NULL;
+    mu_assert("context", vmafx_context_create(&config, &context, NULL) == VMAFX_OK);
+    BlockedFeed feed = {.context = context};
+    VmafxModel *model = NULL;
+    const bool ready = vmafx_model_load(NULL, MODEL, &model, NULL) == VMAFX_OK &&
+                       vmafx_context_use_model(context, model, NULL) == VMAFX_OK;
+    vmafx_model_unref(model);
+    if (ready) {
+        vmaf_engine_set_frame_listener(context->engine, check_blocked_feed, &feed);
+        feed.window = vw_submit(context, vw_feature("VMAF_integer_feature_adm2_score"), 0, 0);
+    }
+    vmafx_windows_pause(context);
+    const bool submitted = feed.window && stall_submit(context, 0) && stall_submit(context, 1) &&
+                           stall_submit(context, 2);
+    const bool flushed = vmafx_flush(context, NULL) == VMAFX_OK;
+    vmafx_window_release(feed.window);
+    mu_assert("destroy", vmafx_context_destroy(context, NULL) == VMAFX_OK);
+    mu_assert("the submit waited for queue capacity", submitted && flushed && feed.blocked);
+    mu_assert("a ready window completes before the worker frees a queue slot", feed.completed);
+    return NULL;
+}
+
 /* Window [i, i] of ADM, then frame i: the feeder makes no further call and
  * waits; the window completes anyway, within the budget of the submit's
  * start. Counts the windows still open when the submit returned (their frame
@@ -1467,6 +1533,7 @@ char *run_tests(void)
         MU_TEST(test_release_races_delivery),
         MU_TEST(test_release_of_a_queued_window),
         MU_TEST(test_window_completes_while_the_feeder_stalls),
+        MU_TEST(test_window_completes_during_backpressure),
         MU_TEST(test_destroy_with_a_pending_wake),
         MU_TEST(test_engine_shared_with_the_completion_thread),
         MU_TEST(test_wait_forever_and_long_timeouts),

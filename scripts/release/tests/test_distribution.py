@@ -12,10 +12,12 @@ with every backend, and the winget manifests are validated against the vendored 
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import copy
 import io
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -28,6 +30,9 @@ import yaml  # type: ignore[import-untyped]
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 
+from scripts.ci import check_licence_metadata as licence_check  # noqa: E402
+from scripts.ci import check_python_dependency_locks as locks  # noqa: E402
+from scripts.ci import precommit_scope  # noqa: E402
 from scripts.release import distribution  # noqa: E402
 
 DIGESTS = {"source": "a" * 64, "winget": "b" * 64}
@@ -176,6 +181,200 @@ class GenerateTests(unittest.TestCase):
             self.generate(manifest(), "v1.0")
         with self.assertRaises(distribution.DistributionError):
             distribution.generate(manifest(), "1.0.0", {"source": "a" * 63, "winget": "b" * 64})
+
+
+SCRIPT = re.compile(
+    r"""(?:^|\$\(|&&|\|\||;)\s*(?:python[\d.]*\s+(?:-\w+\s+)*)?"""
+    r"""['"]?(?:\./)?((?:[\w-]+/)*[\w.-]+\.py)['"]?(?=\s|\)|$)"""
+)
+
+
+def _import_names(source: Path) -> set[str]:
+    """Collect absolute top-level imports without executing the release script."""
+    names: set[str] = set()
+    for node in ast.walk(ast.parse(source.read_bytes(), filename=str(source))):
+        if isinstance(node, ast.Import):
+            names.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
+            names.add(node.module.split(".")[0])
+    return names - sys.stdlib_module_names
+
+
+def _local_imports(source: Path, root: Path) -> set[Path]:
+    """Include package initializers and the licensing tool loaded by path."""
+    local = {root / p for p in precommit_scope.python_imports(source, root)}
+    if str(source) == licence_check.__file__:
+        local.add(licence_check.LICENSING_TOOL)
+    local.update(root / parent / "__init__.py" for parent in source.relative_to(root).parents)
+    return {path for path in local if path.is_file()}
+
+
+def _third_party(script: Path, root: Path) -> set[str]:
+    """Follow repository imports once per file, refusing to truncate the walk."""
+    pending = {script}
+    seen: set[Path] = set()
+    external: set[str] = set()
+    for _ in range(precommit_scope.MAX_IMPORT_FILES):
+        if not pending:
+            return external
+        source = pending.pop()
+        seen.add(source)
+        local = _local_imports(source, root)
+        local_names = {
+            Path(path.relative_to(base).parts[0]).stem
+            for base in precommit_scope.search_bases(source, root)
+            for path in local
+            if path.is_relative_to(base)
+        }
+        external.update(_import_names(source) - local_names)
+        pending.update(local - seen)
+    if pending:
+        raise AssertionError(f"{script}: import walk exceeded its file bound")
+    return external
+
+
+# pip options that put packages where the job's interpreter does not import from.
+RELOCATING_OPTIONS = ("--target", "--prefix", "--root")
+# pip's own option that shares a prefix with --prefix; an exact match wins.
+EXACT_OPTIONS = frozenset({"--pre"})
+
+
+def _relocates(tokens: list[str]) -> bool:
+    """True when an install goes to another location, in any spelling pip accepts.
+
+    pip parses with optparse, which takes ``--opt=value`` and any unambiguous
+    abbreviation of a long option (``--tar dir``); the short ``-t`` arrives split
+    from its value by the lock checker's normalisation.
+    """
+    for arg in tokens:
+        if arg == "-t":
+            return True
+        name = arg.split("=", 1)[0]
+        if not name.startswith("--") or name == "--" or name in EXACT_OPTIONS:
+            continue
+        if any(option.startswith(name) for option in RELOCATING_OPTIONS):
+            return True
+    return False
+
+
+def _installed(line: str) -> set[str]:
+    """Count only direct, hash-checked pip installs of manifest locks into this interpreter."""
+    pinned: set[str] = set()
+    if not re.match(r"^(?:python[\d.]* -m )?pip[\d.]* install\b", line):
+        return pinned
+    for tokens in locks._pip_install_tokens(line):
+        if "--require-hashes" not in tokens or _relocates(tokens):
+            continue
+        for path in locks._requirement_targets(tokens):
+            if path in locks.manifest_outputs(ROOT):
+                pinned.update(locks._lock_pins(ROOT / path, path))
+    return pinned
+
+
+def _missing(job: str, steps: list[dict[str, Any]]) -> set[str]:
+    """Check each invocation against the locks installed earlier in this job."""
+    installed: set[str] = set()
+    missing: set[str] = set()
+    for step in steps:
+        if "actions/setup-python@" in step.get("uses", ""):
+            installed.clear()
+        for _, line in locks.logical_lines(step.get("run", "")):
+            for script in SCRIPT.findall(line):
+                for module in _third_party(ROOT / script, ROOT):
+                    package = "pyyaml" if module == "yaml" else locks._canonical_name(module)
+                    if package not in installed:
+                        missing.add(
+                            f"{job}: {script} imports {module} without a prior {package} lock"
+                        )
+            if "if" not in step:
+                installed.update(_installed(line))
+    return missing
+
+
+class SupplyChainTests(unittest.TestCase):
+    """Catch missing release dependencies on pull requests before the tag-only job runs."""
+
+    def setUp(self) -> None:
+        """Read the real workflow afresh for each mutation."""
+        workflow = ROOT / ".github/workflows/supply-chain.yml"
+        self.jobs = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]
+
+    def test_supply_chain_script_locks(self) -> None:
+        """Every job must provide its own scripts' third-party imports."""
+        for job, spec in self.jobs.items():
+            with self.subTest(job=job):
+                self.assertEqual(_missing(job, spec.get("steps", [])), set())
+
+    def test_homebrew_without_install(self) -> None:
+        """Removing the install must identify the failing job, script and import."""
+        steps = self.jobs["homebrew-tap"]["steps"]
+        bare = [step for step in steps if "pip install" not in step.get("run", "")]
+        self.assertIn(
+            "homebrew-tap: scripts/release/distribution.py imports yaml without a prior pyyaml lock",
+            _missing("homebrew-tap", bare),
+        )
+
+    def test_lock_must_precede_first_use(self) -> None:
+        """A wrong lock, an echoed command or a later install cannot supply the import."""
+        install = "python -m pip install --require-hashes -r requirements/locks/docs-check.txt"
+        run = {"run": 'url="$(python3 scripts/release/distribution.py source-url)"'}
+        for command in (
+            install.replace("docs-check", "jsonschema"),
+            install.replace("--require-hashes ", ""),
+            "echo " + install,
+        ):
+            steps = [{"run": command}, run, {"run": install}]
+            self.assertTrue(_missing("planted", steps))
+        self.assertFalse(_missing("planted", [{"run": install}, run]))
+
+    def test_install_to_another_location_does_not_count(self) -> None:
+        """Every spelling of --target, --prefix and --root leaves the import unsupplied."""
+        install = "python -m pip install --require-hashes -r requirements/locks/docs-check.txt"
+        run = {"run": 'url="$(python3 scripts/release/distribution.py source-url)"'}
+        for option in (
+            "--target d",
+            "--target=d",
+            "-t d",
+            "-td",
+            "--tar d",
+            "--prefix d",
+            "--prefix=d",
+            "--prefi d",
+            "--root d",
+            "--root=d",
+        ):
+            with self.subTest(option=option):
+                planted = install.replace("install ", f"install {option} ")
+                self.assertTrue(_missing("planted", [{"run": planted}, run]))
+
+    def test_install_options_that_keep_the_location_still_count(self) -> None:
+        """Paired controls: options sharing a prefix with a location option still count."""
+        install = "python -m pip install --require-hashes -r requirements/locks/docs-check.txt"
+        run = {"run": 'url="$(python3 scripts/release/distribution.py source-url)"'}
+        for option in (
+            "",
+            "--pre",
+            "--prefer-binary",
+            "--root-user-action=ignore",
+            "--no-deps",
+        ):
+            with self.subTest(option=option or "none"):
+                control = install.replace(
+                    "install ", f"install {option} " if option else "install "
+                )
+                self.assertFalse(_missing("planted", [{"run": control}, run]))
+
+    def test_transitive_import_cycle(self) -> None:
+        """Follow sibling and relative imports across a cycle and exclude the standard library."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script = root / "entry.py"
+            script.write_text("from helpers import nested\n", encoding="utf-8")
+            helpers = root / "helpers"
+            helpers.mkdir()
+            (helpers / "nested.py").write_text("from . import leaf\n", encoding="utf-8")
+            (helpers / "leaf.py").write_text("import entry, sys, yaml\n", encoding="utf-8")
+            self.assertEqual(_third_party(script, root), {"yaml"})
 
 
 class TapFormulaTests(unittest.TestCase):

@@ -567,7 +567,19 @@ jobs:
           sudo -E PATH="$PATH" LD_LIBRARY_PATH="$LD_LIBRARY_PATH" \
             "$(command -v python3)" scripts/ci/run_meson_test.py \
             --meson-executable "$(command -v meson)" -- -C core/build \
-            --no-rebuild --print-errorlogs
+            --no-rebuild --print-errorlogs --no-suite timing
+      # The wall-clock budget, alone and one test at a time
+      # (docs/development/test-suites.md, issue 3896).
+      - name: Run timing suite alone (Linux)
+        if: startsWith(matrix.os, 'ubuntu')
+        run: |
+          if [ "${{ matrix.sycl }}" = "true" ]; then
+            source /opt/intel/oneapi/setvars.sh
+          fi
+          sudo -E PATH="$PATH" LD_LIBRARY_PATH="$LD_LIBRARY_PATH" \
+            "$(command -v python3)" scripts/ci/run_meson_test.py \
+            --meson-executable "$(command -v meson)" -- -C core/build \
+            --no-rebuild --print-errorlogs --suite timing --num-processes 1
 
       # ── Tests (macOS) ────────────────────────────────────────────────
       - name: Prefetch Go modules for the suite (macOS)
@@ -580,7 +592,7 @@ jobs:
         if: matrix.os == 'macos-latest'
         run: >-
           python3 scripts/ci/run_meson_test.py -- -C core/build
-          --no-rebuild --print-errorlogs
+          --no-rebuild --print-errorlogs --no-suite timing
 
       # ── Python tox (Linux + macOS) ───────────────────────────────────
       # The motion PQ pin rows read this bundle; a failed download fails the leg.

@@ -4,6 +4,7 @@ paths:
   - .github/workflows/windows-tester-bundle.yml
   - build-config.env
   - scripts/ci/test_windows_sycl_toolset_contract.py
+  - core/test/test_meson_secret_env_sanitization.py
 invariant: Shared Windows SYCL pin in build-config.env. Verify installer size and SHA-256. Probe AOT before configure.
 ---
 # Windows SYCL toolset (ADR-3568)
