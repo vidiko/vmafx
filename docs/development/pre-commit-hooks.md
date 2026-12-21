@@ -132,8 +132,14 @@ The hooks run in Git for Windows' Bash. Set up a checkout once:
    `bash scripts/githooks/install.sh` (the command behind `make install-hooks`).
    Lefthook's `pre-commit`, `commit-msg` and `pre-push` jobs run through
    `framework-hooks.sh` and find `.venv` themselves. The installer keeps a
-   Lefthook shim at `.git/hooks/commit-msg`. If Lefthook does not own that hook,
-   the installer places the dispatcher there, which finds `pre-commit` on `PATH`.
+   configured Lefthook shim at `.git/hooks/commit-msg`. If Lefthook does not own
+   that hook, the installer places the dispatcher there, which finds `pre-commit`
+   on `PATH`. A shim for a stage the Lefthook config no longer names is stale.
+   The installer moves it to a `<hook>.vmafx-stale-<time>-*` backup beside the
+   original path and installs a dispatcher for `pre-commit`, `commit-msg`,
+   `pre-push`, or `pre-rebase`, leaving other stage paths empty. When
+   `LEFTHOOK_CONFIG` is non-empty or the installer cannot determine the stage
+   list, it prints the reason and leaves every shim in place.
    An unrecognized custom hook blocks installation.
 5. For pushes, install the push-stage tools into the same virtualenv:
    `requirements/locks/mypy.txt` (with `--require-hashes`) and
@@ -509,20 +515,27 @@ device source (the CUDA / HIP decouple header, the Metal kernels) for the host, 
 
 ## GitHub Actions workflow validation
 
-Workflow files under `.github/workflows/` are validated against
-`.github/actionlint.yaml` using `actionlint` pinned to `v1.7.12`
-(HISS-11 hermetic supply chain pin).
+The `actionlint` hook checks GitHub Actions workflows whenever staged changes
+include YAML files under `.github/workflows/`. It installs actionlint `v1.7.12`
+and ShellCheck `0.11.0` from PyPI using `actionlint-py==1.7.12.25` and
+`shellcheck-py==0.11.0.1`. The actionlint settings live in `.github/actionlint.yaml`.
 
-The pre-commit hook runs on staged workflow files:
+To check all workflows:
 
 ```bash
 pre-commit run actionlint --all-files
 ```
 
 Both the hook and `make lint-actions` run actionlint through
-`scripts/ci/run_actionlint.py` ([ADR-2199](../adr/2199-actionlint-bounded-run.md)),
-which gives it 90 seconds (`ACTIONLINT_TIMEOUT_S`; a healthy run takes about
-one). actionlint v1.7.12 writes the script of a `run:` block to shellcheck's
+`scripts/ci/run_actionlint.py`. The wrapper reads the ShellCheck pin from
+`.pre-commit-config.yaml`, passes `-shellcheck=<path>` to actionlint, refuses
+caller `-shellcheck` and `--shellcheck` flags with exit 2, and exits 2 for a
+version other than the pin or 127 if ShellCheck is missing. For local runs, set
+`SHELLCHECK_BIN` to a ShellCheck `0.11.0` executable or run
+`pip install shellcheck-py==0.11.0.1` in your active Python environment.
+
+The wrapper gives actionlint 90 seconds by default (`ACTIONLINT_TIMEOUT_S`).
+actionlint v1.7.12 writes the script of a `run:` block to shellcheck's
 stdin pipe before it starts shellcheck, so it hangs when the script is larger
 than the pipe, and the kernel shrinks the pipes of a user who holds more than
 `fs.pipe-user-pages-soft` pages in total (many builds and agents at once). A
@@ -533,6 +546,7 @@ its dump; `ACTIONLINT_DUMP_DIR` chooses the directory, the temporary directory b
 default); it is a failure, never a pass. Find the process that holds the pipes
 (`ls -l /proc/*/fd | grep -c pipe`) and run again. The defect is upstream
 (rhysd/actionlint#702).
+See [ADR-2199](../adr/2199-actionlint-bounded-run.md) for the timeout design.
 
 To validate workflows, composite actions and hosted runner labels across the
 repository without pre-commit, run:
@@ -552,6 +566,8 @@ get their own two checks, run by the same pre-commit job in CI:
 | `check-github-actions` ([check-jsonschema](https://github.com/python-jsonschema/check-jsonschema) `0.38.2`) | `.github/actions/*/action.yml` | The GitHub action manifest schema |
 | `check-composite-actions` (`scripts/ci/check_composite_actions.py`) | every manifest under `.github/actions/` | `runs.using: composite`, a `description` on every input, one of `run` or `uses` per step, a `shell` on every `run` step; every `bash` and `sh` `run:` block goes through shellcheck with each `${{ ... }}` replaced by a placeholder and the same ignore list actionlint uses for a workflow block (`SC1091`, `SC2194`, `SC2050`, `SC2153`, `SC2154`, `SC2157`, `SC2043`) |
 
+The composite checker uses the same ShellCheck pin and exits 2 if ShellCheck
+is missing or its version differs from the pin.
 A step in another shell (`pwsh`, `cmd`, `python`) is printed as skipped with the
 reason `no checker for this shell`; the repository has none today.
 `test-check-composite-actions` keeps positive, negative and boundary cases for the
@@ -932,3 +948,41 @@ The tester guide's pre-move signing identity uses a MEL category D exception
 from 2026-11-20 through 2027-03-20.
 
 Set `OLD_ORG_REFS_TODAY` to an ISO date to inspect expiry behavior.
+
+## Topic-page co-changed test check
+
+`check-agents-cochange` (`scripts/docs/agents_cochange_check.py`) runs at
+`pre-commit` and `pre-push` whenever an `AGENTS.d/*.md` page or a test file
+matching `test_*.py`, `test-*.sh` or `*_test.go` is selected. For every
+non-underscore `AGENTS.d/<slug>.md` topic page, it checks whether any changed
+test file not covered by the page's `paths:` (exact entry or `fnmatch` glob)
+names an explicit `paths:` entry of that page that is also in the change. A
+missing entry exits `1`, naming the test, the governed path and the page, and
+prints the `python3 scripts/docs/agents_index.py --write <directory>` command
+that refreshes the generated index
+([Agents index and topic pages](agents-index.md#co-changed-test-check)).
+
+When `PRE_COMMIT_FROM_REF` and `PRE_COMMIT_TO_REF` are exported (`--from-ref` /
+`--to-ref` pull-request runs and `pre-push`), the script reads
+`git diff --name-only --diff-filter=ACMR FROM...TO` and inspects blobs at
+`PRE_COMMIT_TO_REF`; otherwise it inspects staged `ACMR` paths from
+`git diff --cached`. During a merge it keeps only the staged paths that also
+differ from every `MERGE_HEAD` commit (the resolution set `pre-commit` selects).
+A ref range keeps only the paths that also differ from the default branch
+(`origin/HEAD`, else `origin/master`), so a pushed `master` merge does not count
+what `master` brought.
+On an empty change set (such as `pre-commit run
+--all-files` on `master` pushes and merge groups), it prints a one-line note
+that pull-request runs cover co-changed tests and exits `0`. Git failures,
+malformed front matter, and inputs exceeding `MAX_PAGES`, `MAX_PAGE_ENTRIES`,
+`MAX_CHANGED_FILES` or `MAX_FILE_BYTES` fail closed on `stderr` with exit `2`.
+
+`test-agents-cochange` (`scripts/docs/tests/test_agents_cochange_check.py`)
+runs at `pre-commit` and `pre-push` when the script, `agents_index.py`, its
+tests or `.pre-commit-config.yaml` change, covering positive, negative and
+boundary cases in isolated temporary Git repositories. Run the check directly
+with:
+
+```bash
+python3 scripts/docs/agents_cochange_check.py
+```

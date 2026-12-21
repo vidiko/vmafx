@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_intel_oneapi_lock.py
   - dev/Containerfile
   - build-config.env
 invariant: Release bundle compiles in Debian 13 release-build; never base on Ubuntu; xxd and patchelf pinned.

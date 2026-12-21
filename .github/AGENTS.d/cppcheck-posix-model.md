@@ -2,6 +2,7 @@
 paths:
   - .github/workflows/tests-and-quality-gates.yml
   - scripts/ci/write_cppcheck_posix_model.py
+  - core/test/test_meson_secret_env_sanitization.py
 invariant: Derive cppcheck-posix-vmafx.cfg before analysis; do not pass bare --library=posix; verify null condition control.
 ---
 # Cppcheck POSIX model correction

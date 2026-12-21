@@ -321,7 +321,7 @@ jobs:
         id: impact
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           python3 scripts/ci/plan-ci-impact.py --event "$EVENT_NAME" \
@@ -435,7 +435,7 @@ jobs:
         id: impact
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           python3 scripts/ci/plan-ci-impact.py --event "$EVENT_NAME" \
@@ -490,7 +490,7 @@ jobs:
         id: impact
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           python3 scripts/ci/plan-ci-impact.py --event "$EVENT_NAME" \
@@ -522,7 +522,8 @@ jobs:
             python3-gi gir1.2-gstreamer-1.0
           # The decimal-comma tests pass trivially when the locale is absent.
           sudo locale-gen de_DE.UTF-8
-          locale -a | grep -qix 'de_DE.utf8'
+          locales=$(locale -a)
+          grep -qix 'de_DE.utf8' <<<"$locales"
       - name: Fetch the test pairs
         if: steps.impact.outputs.gstreamer_element == 'true'
         uses: ./.github/actions/netflix-fixtures
@@ -762,7 +763,7 @@ jobs:
         id: impact
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           python3 scripts/ci/plan-ci-impact.py --event "$EVENT_NAME" \

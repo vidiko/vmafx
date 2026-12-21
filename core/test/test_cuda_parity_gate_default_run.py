@@ -15,6 +15,7 @@ whenever another job held the lock.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import signal
 import subprocess  # nosec B404 -- fixed repository gate requires SIGINT supervision.
@@ -136,7 +137,8 @@ def stop_gate(proc: subprocess.Popen[str]) -> tuple[str, str]:
     try:
         return proc.communicate(timeout=INTERRUPT_GRACE_S)
     except subprocess.TimeoutExpired:
-        proc.kill()
+        with contextlib.suppress(OSError):
+            proc.kill()
     try:
         return proc.communicate(timeout=KILL_GRACE_S)
     except subprocess.TimeoutExpired as exc:

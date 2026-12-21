@@ -29,6 +29,7 @@ the manifest too: it is the measurement the resource plan scales from.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -283,8 +284,10 @@ def _wait(proc: subprocess.Popen[bytes], timeout_s: float) -> tuple[int, float |
         try:
             return proc.wait(timeout=timeout_s), None, None
         except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
+            with contextlib.suppress(OSError):
+                proc.kill()
+            with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                proc.wait(timeout=5.0)
             return 124, None, None
     deadline = time.monotonic() + timeout_s
     # Bounded poll: the deadline is checked every pass, and the pass count is capped

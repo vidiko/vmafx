@@ -381,8 +381,9 @@ python3 scripts/ci/plan-ci-impact.py --event pull_request \
 ```
 
 The planner diffs the event's exact revisions (the merge-base of head and base
-for a PR, the exact `before..head` for a push) and maps the changed paths onto
-the selectors declared in `.github/ci-impact.json`. There are 27 selectors:
+for a PR, the exact `before..head` for a push, the exact group `base..head`
+for a merge group) and maps the changed paths onto the selectors declared in
+`.github/ci-impact.json`. There are 27 selectors:
 
 | Selector | Owns | Gates |
 | --- | --- | --- |
@@ -596,12 +597,37 @@ probes and hosted ARC routing provide a second barrier against an enqueue
 mistake. Workflow-token access to `mergeQueue` remains unproven until the first
 live merge group; lookup failures fail closed.
 
+Fork workflow runs waiting in `action_required` are approved through the
+merge-train guard (pass `--apply` to mutate; there is no override flag):
+
+```bash
+python3 scripts/dev/merge_train_guard.py approve-fork-runs <number> --reviewed-head <sha> --state-dir .claude/mergetrain
+```
+
+The guard verifies that the pull request is open against `master`, unpaused,
+unheld, cross-repository, and at live head `<sha>`, then reads one 100-run page
+each for `head_sha=<sha>`, `event=merge_group&status=queued`, and
+`event=merge_group&status=in_progress`, plus one 100-job page
+(`actions/runs/<id>/jobs`) for each in-progress `merge_group` run (refusing any
+full page of 100 runs or jobs as an incomplete inventory). It selects only
+`conclusion == "action_required"` runs on `<sha>` and refuses `--apply` when any
+queued `merge_group` run or `queued` job of an in-progress `merge_group` run has
+`created_at` older than 30 minutes (`MERGE_GROUP_STARVED_MINUTES = 30`), naming
+the oldest starved run or job (with its run ID) and its age; without `--apply`
+it prints the plan and queue state and returns `1` when starved or `0` otherwise
+(`--apply` also returns `1` if any `POST .../approve` call fails or times out).
+Approving fork `pull_request` runs in bulk otherwise fills the Actions runner
+backlog ahead of `merge_group` builds and starves the merge queue, the
+repository's only landing path.
+
 - The workflow contract refuses jobs on `merge_group` that read a secret other
   than `GITHUB_TOKEN` or run self-hosted without an exclusion or the provenance
   guard in `.github/actions/runner-probe/action.yml`.
-- Every `merge_group` run executes tier `full` (`scripts/ci/ci_tier.py`) and
-  the full impact plan (`scripts/ci/plan-ci-impact.py` emits
-  `event-not-routed:merge_group`).
+- Every `merge_group` run executes tier `full` (`scripts/ci/ci_tier.py`), and
+  the impact planner (`scripts/ci/plan-ci-impact.py`) diffs the group's own
+  `base..head` like a push, running the full plan when the base is absent,
+  zero or not an ancestor of the head
+  ([ADR-3657](../adr/3657-merge-group-impact-route.md)).
 - `Required Checks Aggregator` exempts `pullRequestOnly` contexts plus both
   OpenSSF Scorecard gates on `merge_group`: `Scorecard PR Gate` requires a
   pull-request payload and already ran on the pull request, while `Scorecard

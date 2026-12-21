@@ -41,6 +41,53 @@ SCRIPT_TIMEOUT_S = 60
 SHA_PIN = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
 
 
+# What a dry run may not hold: a credential, a signature, a push or a release.
+DRY_RUN_FORBIDDEN = (
+    "docker/login-action",
+    "cosign",
+    "attest-build-provenance",
+    "pypi-publish",
+    "secrets.",
+    "id-token",
+    "packages: write",
+    "push: true",
+    "gh release",
+)
+LOCAL_WORKFLOW = "./.github/workflows/"
+
+
+def dry_run_violations(text: str, *, called: bool = False) -> list[str]:
+    """Name what in a workflow breaks the dry-run policy.
+
+    `called` is a reusable workflow the dry run calls. The release calls it too,
+    so it may upload artifacts, but only in a step the dry run skips.
+    """
+    found = [word for word in DRY_RUN_FORBIDDEN if word in text]
+    workflow = yaml.safe_load(text)
+    if called and workflow.get("permissions") != {"contents": "read"}:
+        found.append("workflow permissions")
+    for name, job in workflow["jobs"].items():
+        if "environment" in job:
+            found.append(f"{name}: environment")
+        if called and job.get("permissions", {"contents": "read"}) != {"contents": "read"}:
+            found.append(f"{name}: permissions")
+        if called and "uses" in job:
+            found.append(f"{name}: calls a further workflow")
+        for step in job.get("steps", []):
+            uses = step.get("uses", "")
+            if uses and not SHA_PIN.match(uses):
+                found.append(f"{name}: {uses} is not pinned")
+            if called and "upload-artifact" in uses and not skipped_by_dry_run(step):
+                found.append(f"{name}: {uses} runs in a dry run")
+    return found
+
+
+def skipped_by_dry_run(step: dict[str, Any]) -> bool:
+    """Whether the step's condition starts with the negated input and only narrows it."""
+    condition = str(step.get("if", ""))
+    return condition.startswith("${{ (!inputs.dry-run) && ") and "||" not in condition
+
+
 def load(name: str) -> dict[str, Any]:
     data: dict[str, Any] = yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
     return data
@@ -363,25 +410,69 @@ class ReleaseDryRun(unittest.TestCase):
                 else {"contents": "read"}
             )
             self.assertEqual(job.get("permissions"), expected, name)
-            self.assertNotIn("environment", job)
-        for forbidden in (
-            "docker/login-action",
-            "cosign",
-            "attest-build-provenance",
-            "pypi-publish",
-            "secrets.",
-            "id-token",
-            "packages: write",
-            "push: true",
-            "gh release",
-        ):
-            self.assertNotIn(forbidden, self.text)
+        self.assertEqual(dry_run_violations(self.text), [])
 
-    def test_every_action_is_pinned_to_a_commit(self) -> None:
-        for job in self.wf["jobs"].values():
-            for step in job.get("steps", []):  # the tier call (ADR-2169) is a local workflow
-                if "uses" in step:
-                    self.assertRegex(step["uses"], SHA_PIN)
+    def called_workflows(self) -> dict[str, str]:
+        """Text of each local workflow the routed jobs call, by job name."""
+        return {
+            name: (ROOT / job["uses"]).read_text(encoding="utf-8")
+            for name, job in self.wf["jobs"].items()
+            if job.get("uses", "").startswith(LOCAL_WORKFLOW) and name != "tier"
+        }
+
+    def test_called_workflows_keep_the_dry_run_policy(self) -> None:
+        called = self.called_workflows()
+        self.assertIn("wheels", called)
+        for name, text in called.items():
+            with self.subTest(job=name):
+                self.assertEqual(dry_run_violations(text, called=True), [])
+
+    def test_a_planted_breach_in_a_called_workflow_is_named(self) -> None:
+        pin = "a" * 40
+        upload = f"uses: actions/upload-artifact@{pin}"
+        skipped = "if: ${{ (!inputs.dry-run) && env.GITEA_ACTIONS != 'true' }}"
+        planted = {
+            "uses: actions/checkout@v7": "is not pinned",
+            f"uses: pypa/gh-action-pypi-publish@{pin}": "pypi-publish",
+            'run: echo "${{ secrets.TOKEN }}"': "secrets.",
+            "run: gh release upload v1 dist/*": "gh release",
+            upload: "runs in a dry run",
+            f"{upload}\n        if: always() || !inputs.dry-run": "runs in a dry run",
+            f"{upload}\n        if: ${{{{ (!inputs.dry-run) && true || true }}}}": "runs in a dry run",
+        }
+        for step, expected in planted.items():
+            with self.subTest(step=step):
+                found = dry_run_violations(self.called_fixture(step), called=True)
+                self.assertTrue(any(expected in entry for entry in found), found)
+        allowed = self.called_fixture(f"{upload}\n        {skipped}")
+        self.assertEqual(dry_run_violations(allowed, called=True), [])
+
+    def test_a_planted_permission_in_a_called_workflow_is_named(self) -> None:
+        for line, expected in (
+            ("permissions: {contents: read, id-token: write}", "permissions"),
+            ("permissions: write-all", "permissions"),
+            ("environment: pypi", "environment"),
+        ):
+            with self.subTest(line=line):
+                text = self.called_fixture("run: 'true'", job=line)
+                found = dry_run_violations(text, called=True)
+                self.assertIn(f"build: {expected}", found)
+        text = self.called_fixture("run: 'true'").replace("permissions: {contents: read}\n", "", 1)
+        self.assertIn("workflow permissions", dry_run_violations(text, called=True))
+        nested = (
+            "permissions: {contents: read}\njobs:\n  build:\n    uses: ./.github/workflows/x.yml\n"
+        )
+        self.assertEqual(
+            dry_run_violations(nested, called=True), ["build: calls a further workflow"]
+        )
+
+    @staticmethod
+    def called_fixture(step: str, job: str = "timeout-minutes: 5") -> str:
+        """A reusable workflow with one job line and one step."""
+        return (
+            "permissions: {contents: read}\njobs:\n  build:\n"
+            f"    {job}\n    steps:\n      - name: planted\n        {step}\n"
+        )
 
     def test_every_job_but_the_plan_and_the_gate_is_routed_by_it(self) -> None:
         for name, job in self.wf["jobs"].items():

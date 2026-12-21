@@ -2,6 +2,7 @@
 paths:
   - .github/workflows/tests-and-quality-gates.yml
   - docs/state.md
+  - core/test/test_meson_secret_env_sanitization.py
 invariant: Enumerate tests via meson introspect; per-sanitizer exclusions track real open bugs; never widen without ADR.
 ---
 # Sanitizer matrix test-set scope (ADR-0347)

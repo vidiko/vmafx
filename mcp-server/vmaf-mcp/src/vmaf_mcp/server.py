@@ -142,11 +142,11 @@ async def _communicate_with_timeout(
     try:
         return await asyncio.wait_for(proc.communicate(), timeout=deadline)
     except asyncio.TimeoutError as exc:
-        with contextlib.suppress(ProcessLookupError):
+        with contextlib.suppress(OSError):
             proc.kill()
         # Best-effort drain so the OS releases the pipes; ignore further
         # timeouts here — the process is already going away.
-        with contextlib.suppress(asyncio.TimeoutError, ProcessLookupError):
+        with contextlib.suppress(asyncio.TimeoutError, OSError):
             await asyncio.wait_for(proc.communicate(), timeout=5.0)
         raise RuntimeError(
             f"subprocess timed out after {deadline:.1f}s (set "
@@ -155,10 +155,10 @@ async def _communicate_with_timeout(
     except asyncio.CancelledError:
         # The MCP tool coroutine was cancelled (e.g. client disconnected).
         # Kill the child process so it does not run to completion as an orphan.
-        with contextlib.suppress(ProcessLookupError):
+        with contextlib.suppress(OSError):
             proc.kill()
         # Best-effort drain so the OS releases the pipes.
-        with contextlib.suppress(asyncio.TimeoutError, ProcessLookupError):
+        with contextlib.suppress(asyncio.TimeoutError, OSError):
             await asyncio.wait_for(proc.communicate(), timeout=5.0)
         # Re-raise so asyncio can properly propagate the cancellation.
         raise

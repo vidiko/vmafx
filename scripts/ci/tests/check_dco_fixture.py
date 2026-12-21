@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import json
 import multiprocessing
@@ -92,6 +93,9 @@ def clean_env() -> dict[str, str]:
         "PR_BODY",
         "PRE_COMMIT_TO_REF",
         "PRE_COMMIT_FROM_REF",
+        "PRE_COMMIT_REMOTE_NAME",
+        "PRE_COMMIT_REMOTE_BRANCH",
+        "PRE_COMMIT_REMOTE_URL",
     )
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     for key in drop:
@@ -135,6 +139,26 @@ class Repo:
         self.git(["init", "-q", "-b", "main"])
         self.commit("initial", HUMAN, signoff=True)
         self.base = self.git(["rev-parse", "HEAD"]).strip()
+
+    def bare_repo(self, name: str) -> Path:
+        """Create the bare repository ``name`` inside the fixture once and return its path.
+
+        It is excluded so a later ``git add -A`` in the fixture never commits it.
+        """
+        remote = self.path / name
+        if not remote.exists():
+            with (self.path / ".git" / "info" / "exclude").open("a", encoding="utf-8") as fh:
+                fh.write(f"/{name}/\n")
+            self.git(["init", "-q", "--bare", str(remote)])
+        return remote
+
+    def bare_origin(self) -> Path:
+        """Create the bare ``origin`` remote of the fixture once and return its path."""
+        known = self.git(["remote"]).split()
+        remote = self.bare_repo(".origin.git")
+        if "origin" not in known:
+            self.git(["remote", "add", "origin", str(remote)])
+        return remote
 
     def git(
         self,
@@ -233,6 +257,7 @@ def run_prefix_scan_child(line: str) -> str | None:
         return None
     finally:
         if child.is_alive():
-            child.kill()
+            with contextlib.suppress(OSError):
+                child.kill()
             child.join(timeout=2)
         child.close()
