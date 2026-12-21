@@ -2114,3 +2114,35 @@ def test_absent_member_with_stale_exit_status_does_not_prevent_retry(tmp_path: P
                 assert "planted start time read after exit" in run.diagnostic
         finally:
             stop_children(run)
+
+
+@pytest.mark.parametrize("kind", ["gone", "live", "root", "unreadable", "mixed"])
+def test_clean_exit_rechecks_only_missing_child_pids(tmp_path: Path, kind: str) -> None:
+    """An earlier access denial is harmless only after the child is confirmed gone."""
+    anchor = "        $preStatus = Read-ExitStatus -Process $process"
+    plant = """
+        function Find-ProcessById {
+            param([int]$Id)
+            if ($Id -eq 2147483647) { RECHECK }
+            Get-Process -Id $Id -ErrorAction Stop
+        }
+        Add-UnidentifiedReason -Unidentified $unidentified -Id TARGET -Reason 'planted denied handle'
+"""
+    lookup = {
+        "live": "return (Get-Process -Id $PID)",
+        "unreadable": "throw 'planted lookup failure'",
+    }.get(kind, "return")
+    target = "$process.Id" if kind == "root" else "2147483647"
+    plant = plant.replace("RECHECK", lookup).replace("TARGET", target)
+    if kind == "mixed":
+        plant += "        Add-UnidentifiedReason -Unidentified $unidentified -Id $PID -Reason 'still live'\n"
+    script = mutant(tmp_path, anchor, plant + anchor)
+    work = tmp_path / "work"
+    work.mkdir()
+    run = run_script(work, ("ok", "ok"), script=script)
+    assert run.calls == 1, run.output
+    if kind == "gone":
+        assert run.returncode == 0 and run.exports, run.output
+    else:
+        assert run.returncode != 0 and not run.exports, run.output
+        assert "planted denied handle" in run.diagnostic

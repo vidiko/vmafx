@@ -486,6 +486,29 @@ function Stop-NewMembers {
     $null = Wait-StoppedMembers -Stop $Stop -Seconds $Seconds -Clock $Clock -Unidentified $Unidentified
 }
 
+function Test-MissingCandidates {
+    param([int]$RootId, [hashtable]$Unidentified)
+    # A short-lived child can deny a handle during polling and disappear
+    # before vcpkg succeeds. Never forgive a launch failure or a reused PID.
+    if ($Unidentified.ContainsKey($RootId) -or $Unidentified.Count -gt 64) {
+        return $false
+    }
+    foreach ($id in $Unidentified.Keys) {
+        try {
+            $current = Find-ProcessById -Id $id
+        }
+        catch {
+            Add-UnidentifiedReason -Unidentified $Unidentified -Id $id -Reason $_.Exception.Message
+            return $false
+        }
+        if ($null -ne $current) {
+            $current.Dispose()
+            return $false
+        }
+    }
+    return $true
+}
+
 function Stop-ProcessTree {
     param([object]$Root, [hashtable]$Seen, [hashtable]$Unidentified, [int]$Seconds)
     $stop = @{
@@ -537,7 +560,8 @@ for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
     }
     if ($exited) {
         $preStatus = Read-ExitStatus -Process $process
-        if ($preStatus.Exited -and $preStatus.ExitCode -eq 0 -and $unidentified.Count -eq 0) {
+        if ($preStatus.Exited -and $preStatus.ExitCode -eq 0 -and
+            (Test-MissingCandidates -RootId $process.Id -Unidentified $unidentified)) {
             break
         }
         $detail = if ($preStatus.Exited) {
