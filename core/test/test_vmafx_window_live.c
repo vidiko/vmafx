@@ -1195,7 +1195,10 @@ static char *test_window_completes_during_backpressure(void)
     config.n_threads = 1;
     VmafxContext *context = NULL;
     mu_assert("context", vmafx_context_create(&config, &context, NULL) == VMAFX_OK);
-    BlockedFeed feed = {.context = context};
+    /* Static storage: the engine keeps the listener argument, so it must not
+     * be a stack address (CodeQL cpp/stack-address-escape). */
+    static BlockedFeed feed;
+    feed = (BlockedFeed){.context = context};
     VmafxModel *model = NULL;
     const bool ready = vmafx_model_load(NULL, MODEL, &model, NULL) == VMAFX_OK &&
                        vmafx_context_use_model(context, model, NULL) == VMAFX_OK;
