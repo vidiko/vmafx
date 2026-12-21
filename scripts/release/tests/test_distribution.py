@@ -23,6 +23,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import jsonschema
 import yaml  # type: ignore[import-untyped]
@@ -148,7 +149,49 @@ class GenerateTests(unittest.TestCase):
         licence = manifest()["artifacts"]["source"]["licence"]
         self.assertEqual(recipe["about"]["license"], licence)
         self.assertIn("LICENSES/LicenseRef-LIVE-BRISQUE.txt", recipe["about"]["license_file"])
-        self.assertIn("license :cannot_represent", files["homebrew/vmafx.rb"])
+        formula = files["homebrew/vmafx.rb"]
+        self.assertIn('  license all_of: [\n    "BSD-2-Clause",\n', formula)
+        self.assertIn('    "EUPL-1.2",\n', formula)
+        self.assertIn("    :cannot_represent,\n  ]\n", formula)
+        longest = max(map(len, formula.splitlines()))
+        self.assertLessEqual(longest, distribution.BREW_LINE_LENGTH)
+        self.assertNotIn("LicenseRef-", formula)
+
+    def test_ruby_licence_boundaries(self) -> None:
+        for licence, want in (
+            ("EUPL-1.2", '"EUPL-1.2"'),
+            ("EUPL-1.2 AND MIT", 'all_of: ["EUPL-1.2", "MIT"]'),
+            ("LicenseRef-LIVE-BRISQUE", ":cannot_represent"),
+            ("MIT AND LicenseRef-LIVE-BRISQUE", 'all_of: ["MIT", :cannot_represent]'),
+        ):
+            with self.subTest(licence=licence):
+                self.assertEqual(distribution.ruby_licence({"licence": licence}), want)
+
+    def test_ruby_licence_breaks_a_line_over_the_brew_limit(self) -> None:
+        fixed = len('  license all_of: ["MIT", ""]')
+        for extra, broken in ((0, False), (1, True)):
+            name = "x" * (distribution.BREW_LINE_LENGTH - fixed + extra)
+            ids = {"MIT", name}
+            with (
+                self.subTest(extra=extra),
+                mock.patch.object(licence_check.licensing, "spdx_ids", return_value=ids),
+            ):
+                got = distribution.ruby_licence({"licence": "unused"})
+                self.assertEqual("\n" in got, broken)
+
+    def test_formula_claims_gpu_backends_only_when_it_builds_one(self) -> None:
+        data = manifest()
+        self.assertTrue(data["project"]["summary"].endswith(distribution.GPU_CLAIM))
+        self.assertNotIn("GPU", self.generate(data)["homebrew/vmafx.rb"])
+        data["artifacts"]["source"]["backends"] = ["cpu", "cuda"]
+        self.assertIn("with GPU backends", self.generate(data)["homebrew/vmafx.rb"])
+
+    def test_formula_test_block_needs_the_exact_version(self) -> None:
+        formula = self.generate(manifest())["homebrew/vmafx.rb"]
+        self.assertIn(
+            'assert_equal version.to_s, shell_output("#{bin}/vmaf --version 2>&1").strip', formula
+        )
+        self.assertNotIn("assert_match", formula)
 
     def test_winget_manifests_match_the_vendored_schemas(self) -> None:
         files = self.generate(manifest(), "1.0.0-rc.4")
