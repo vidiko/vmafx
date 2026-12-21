@@ -1,6 +1,7 @@
 ---
 paths:
   - .pre-commit-config.yaml
+  - scripts/ci/tests/test_semgrep_new_session_leader_kill.py
 invariant: Third-party code enters through Meson wraps or `ffmpeg-patches/`, never a submodule; verify hook revision bumps.
 area: gates
 ---

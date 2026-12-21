@@ -5,6 +5,7 @@ paths:
   - .github/ci-tier.json
   - .github/workflows/ci-tier.yml
   - .pre-commit-config.yaml
+  - scripts/ci/tests/test_semgrep_new_session_leader_kill.py
 invariant: Path match, config change, unknown paths -> full; no glob drift.
 area: gates
 ---
