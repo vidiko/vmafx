@@ -5,6 +5,7 @@ script bounds each vcpkg install attempt and tries a stopped or failed one again
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shutil
@@ -800,7 +801,8 @@ def test_an_attempt_without_a_time_limit_hangs_the_step(tmp_path: Path) -> None:
     finally:
         for pid in recorded_children(stub_dir):
             if running(pid):
-                os.kill(pid, signal.SIGKILL)
+                with contextlib.suppress(OSError):
+                    os.kill(pid, signal.SIGKILL)
 
 
 KILL_OF_VCPKG_ALONE = ("$member.Kill($true)", "if ($member -eq $Root.Process) { $member.Kill() }")
@@ -1462,7 +1464,8 @@ def unrelated_tree(tmp_path: Path) -> Iterator[tuple[int, int]]:
         finally:
             for pid in (child, parent):
                 if running(pid):
-                    os.kill(pid, signal.SIGKILL)
+                    with contextlib.suppress(OSError):
+                        os.kill(pid, signal.SIGKILL)
             future.result(timeout=5)
 
 
