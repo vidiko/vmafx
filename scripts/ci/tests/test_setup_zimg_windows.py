@@ -2116,9 +2116,16 @@ def test_absent_member_with_stale_exit_status_does_not_prevent_retry(tmp_path: P
             stop_children(run)
 
 
-@pytest.mark.parametrize("kind", ["gone", "live", "root", "unreadable", "mixed"])
-def test_clean_exit_rechecks_only_missing_child_pids(tmp_path: Path, kind: str) -> None:
+def test_clean_exit_rechecks_only_missing_child_pids(tmp_path: Path) -> None:
     """An earlier access denial is harmless only after the child is confirmed gone."""
+    for kind in ("gone", "live", "root", "unreadable", "mixed", "limit", "overflow"):
+        case = tmp_path / kind
+        case.mkdir()
+        check_candidate_exit(case, kind)
+
+
+def check_candidate_exit(tmp_path: Path, kind: str) -> None:
+    """Inject unresolved process records after one successful stand-in install."""
     anchor = "        $preStatus = Read-ExitStatus -Process $process"
     plant = """
         function Find-ProcessById {
@@ -2136,12 +2143,20 @@ def test_clean_exit_rechecks_only_missing_child_pids(tmp_path: Path, kind: str) 
     plant = plant.replace("RECHECK", lookup).replace("TARGET", target)
     if kind == "mixed":
         plant += "        Add-UnidentifiedReason -Unidentified $unidentified -Id $PID -Reason 'still live'\n"
+    if kind in ("limit", "overflow"):
+        count = 64 if kind == "limit" else 65
+        plant = plant.replace("$Id -eq 2147483647", "$Id -ge 2147483500")
+        plant += f"""
+        foreach ($number in 2..{count}) {{
+            Add-UnidentifiedReason -Unidentified $unidentified -Id (2147483647 - $number) -Reason 'gone'
+        }}
+"""
     script = mutant(tmp_path, anchor, plant + anchor)
     work = tmp_path / "work"
     work.mkdir()
     run = run_script(work, ("ok", "ok"), script=script)
     assert run.calls == 1, run.output
-    if kind == "gone":
+    if kind in ("gone", "limit"):
         assert run.returncode == 0 and run.exports, run.output
     else:
         assert run.returncode != 0 and not run.exports, run.output
