@@ -23,6 +23,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import jsonschema
 import yaml  # type: ignore[import-untyped]
@@ -148,7 +149,95 @@ class GenerateTests(unittest.TestCase):
         licence = manifest()["artifacts"]["source"]["licence"]
         self.assertEqual(recipe["about"]["license"], licence)
         self.assertIn("LICENSES/LicenseRef-LIVE-BRISQUE.txt", recipe["about"]["license_file"])
-        self.assertIn("license :cannot_represent", files["homebrew/vmafx.rb"])
+        formula = files["homebrew/vmafx.rb"]
+        self.assertIn(
+            "  license all_of: [\n"
+            '    "BSD-2-Clause",\n'
+            '    "BSD-2-Clause-Patent",\n'
+            '    "BSD-3-Clause",\n'
+            '    "EUPL-1.2",\n'
+            '    "ISC",\n'
+            '    "MIT",\n'
+            '    "Unlicense",\n'
+            "    :cannot_represent,\n"
+            "  ]\n",
+            formula,
+        )
+        longest = max(map(len, formula.splitlines()))
+        self.assertLessEqual(longest, 118)
+        self.assertNotIn("LicenseRef-", formula)
+
+    def test_ruby_licence_boundaries(self) -> None:
+        for licence, want in (
+            ("EUPL-1.2", '"EUPL-1.2"'),
+            ("EUPL-1.2 AND MIT", 'all_of: ["EUPL-1.2", "MIT"]'),
+            ("LicenseRef-LIVE-BRISQUE", ":cannot_represent"),
+            ("MIT AND LicenseRef-LIVE-BRISQUE", 'all_of: ["MIT", :cannot_represent]'),
+        ):
+            with self.subTest(licence=licence):
+                self.assertEqual(distribution.ruby_licence({"licence": licence}), want)
+
+    def test_ruby_licence_refuses_what_all_of_cannot_state(self) -> None:
+        for licence in ("MIT OR ISC", "MIT AND (ISC OR Zlib)", "GPL-2.0 WITH LLVM-exception"):
+            with self.subTest(licence=licence):
+                with self.assertRaisesRegex(distribution.DistributionError, "no `all_of` form"):
+                    distribution.ruby_licence({"licence": licence})
+
+    def test_homebrew_desc_refuses_a_summary_nobody_reviewed(self) -> None:
+        reviewed = distribution.BASE_SUMMARY + distribution.GPU_CLAIM
+        for summary in (
+            "",
+            distribution.BASE_SUMMARY,
+            f"CUDA12-accelerated {reviewed}",
+            f"NVIDIA {reviewed}",
+            f"{reviewed} and SIMD",
+            reviewed.lower(),
+        ):
+            for backends in (["cpu"], ["cpu", "cuda"]):
+                with self.subTest(summary=summary, backends=backends):
+                    with self.assertRaisesRegex(distribution.DistributionError, "not the reviewed"):
+                        distribution.homebrew_desc(summary, {"backends": backends})
+
+    def test_homebrew_desc_names_gpu_backends_only_for_a_gpu_build(self) -> None:
+        summary = manifest()["project"]["summary"]
+        cpu = "Perceptual video quality assessment (VMAF)"
+        for backends in (["cpu"], [], ["cpu", "unknown"]):
+            with self.subTest(backends=backends):
+                self.assertEqual(distribution.homebrew_desc(summary, {"backends": backends}), cpu)
+        for name in distribution.BACKENDS[1:]:
+            with self.subTest(backend=name):
+                got = distribution.homebrew_desc(summary, {"backends": ["cpu", name]})
+                self.assertEqual(got, cpu + " with GPU backends")
+
+    def test_ruby_licence_breaks_a_line_over_the_brew_limit(self) -> None:
+        fixed = len('  license all_of: ["MIT", ""]')
+        for extra, broken in ((0, False), (1, True)):
+            name = "x" * (118 - fixed + extra)  # 118: the brew style limit, not our constant
+            ids = {"MIT", name}
+            with (
+                self.subTest(extra=extra),
+                mock.patch.object(licence_check.licensing, "spdx_ids", return_value=ids),
+            ):
+                got = distribution.ruby_licence({"licence": "unused"})
+                self.assertEqual("\n" in got, broken)
+
+    def test_formula_claims_gpu_backends_only_when_it_builds_one(self) -> None:
+        data = manifest()
+        self.assertTrue(data["project"]["summary"].endswith(distribution.GPU_CLAIM))
+        formula = self.generate(data)["homebrew/vmafx.rb"]
+        self.assertNotIn("GPU", formula)
+        self.assertIn('"-Denable_cuda=false"', formula)
+        data["artifacts"]["source"]["backends"] = ["cpu", "cuda"]
+        formula = self.generate(data)["homebrew/vmafx.rb"]
+        self.assertIn("with GPU backends", formula)
+        self.assertIn('"-Denable_cuda=true"', formula)
+
+    def test_formula_test_block_needs_the_exact_version(self) -> None:
+        formula = self.generate(manifest())["homebrew/vmafx.rb"]
+        self.assertIn(
+            'assert_equal version.to_s, shell_output("#{bin}/vmaf --version 2>&1").strip', formula
+        )
+        self.assertNotIn("assert_match", formula)
 
     def test_winget_manifests_match_the_vendored_schemas(self) -> None:
         files = self.generate(manifest(), "1.0.0-rc.4")
