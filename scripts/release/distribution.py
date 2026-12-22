@@ -233,13 +233,16 @@ def ruby_licence(artifact: dict[str, Any]) -> str:
 
 
 def homebrew_desc(summary: str, artifact: dict[str, Any]) -> str:
-    """The summary; for a build without a GPU backend, without its GPU claim."""
-    if set(artifact["backends"]) - {"cpu"}:
-        return summary
-    desc = summary.removesuffix(GPU_CLAIM)
-    if "gpu" in desc.lower():
+    """The summary, naming no backend the build lacks; a CPU build loses the GPU claim."""
+    absent = [name for name in BACKENDS if name not in artifact["backends"]]
+    desc = summary
+    if not set(artifact["backends"]) - {"cpu"}:
+        desc = summary.removesuffix(GPU_CLAIM)
+        absent.append("gpu")
+    claimed = [name for name in absent if re.search(rf"(?i)\b{name}s?\b", desc)]
+    if claimed:
         raise DistributionError(
-            f"homebrew desc: a build without a GPU backend would claim one: {desc!r}"
+            f"homebrew desc: the build has no {', '.join(claimed)} backend: {desc!r}"
         )
     return desc
 
