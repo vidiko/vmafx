@@ -42,9 +42,12 @@ invariant additions retain 2,048 bytes of headroom below `CHAIN_MAX_BYTES`.
 Shrink shared parent directories first into short `_index.md` heads that route
 through rendered topic tables and areas as defined in
 [ADR-1454](1454-agents-index-and-topic-pages.md). Migrate hand-written leaf
-`AGENTS.md` files into `<dir>/AGENTS.d/` topic pages without rewording
-(`scripts/docs/agents_migration_check.py`) when their load path still exceeds
-the working target after their parents shrink.
+`AGENTS.md` files into `<dir>/AGENTS.d/` topic pages when their load path still
+exceeds the working target after their parents shrink. Move topic text without
+rewording it, except where it no longer matches the code. The ground rules of
+the CUDA, SYCL, embedded MCP and arm64 directories are shortened into their
+index heads, so that they load with every task. Review each difference that
+`scripts/docs/agents_migration_check.py` reports.
 
 Where a rendered index is mostly its topic table, group its pages into areas
 (`AGENTS.d/_area-<slug>.md` plus `area:` on each page) so the index lists
@@ -80,8 +83,8 @@ Leave the workspace rules where PR 3433 put them; this decision adds no root
   `scripts/ci`, `scripts/ci/lint-stubs`, `cmd/vmafx-node`) within budget
   without modifying their leaf files, while larger leaves (`scripts/release`,
   `cmd/vmafx-controller`, `cmd/vmafx-tune`, `cmd/vmafx-mcp` and the `core/`
-  leaves) become ADR-1454 topic or area indexes verified lossless by
-  `scripts/docs/agents_migration_check.py`.
+  leaves) become ADR-1454 topic or area indexes, compared with their old
+  text by `scripts/docs/agents_migration_check.py`.
 - The workspace rules stay where PR 3433 moved them
   (`docs/development/ide-setup.md` and the agent integration contract in
   `docs/development/agent-reference.md`, pointed to from `AGENTS.md`
