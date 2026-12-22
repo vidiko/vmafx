@@ -12,4 +12,4 @@ reason = "Unmaintained/deprecated subpackage golang.org/x/crypto/openpgp is an i
 [[IgnoredVulns]]
 id = "GHSA-rr9w-vmjp-9cg9"
 ignoreUntil = 2027-01-16
-reason = "No fixed release: Pillow 13.0.0 is the newest, 13.1.0 (planned for 2027-01-02) will be the first fixed one. The crash needs PIL.ImageMath division or modulo, which vmafx never calls (security/vex/pillow.openvex.json). Remove with the update to 13.1.0. Category A (stated interval: two weeks past the planned release)."
+reason = "No fixed release on 2026-12-22: the upstream advisory names 13.1.0 as patched, and Pillow's RELEASING.md schedules the next quarterly release for January 2nd. The crash needs PIL.ImageMath division or modulo, which no VMAFx source calls (evidence and scan limits: security/vex/pillow.openvex.json). Remove with the update to 13.1.0. Category A (stated interval: two weeks past the scheduled release)."
