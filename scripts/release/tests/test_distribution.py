@@ -167,6 +167,20 @@ class GenerateTests(unittest.TestCase):
             with self.subTest(licence=licence):
                 self.assertEqual(distribution.ruby_licence({"licence": licence}), want)
 
+    def test_ruby_licence_refuses_what_all_of_cannot_state(self) -> None:
+        for licence in ("MIT OR ISC", "MIT AND (ISC OR Zlib)", "GPL-2.0 WITH LLVM-exception"):
+            with self.subTest(licence=licence):
+                with self.assertRaisesRegex(distribution.DistributionError, "no `all_of` form"):
+                    distribution.ruby_licence({"licence": licence})
+
+    def test_homebrew_desc_refuses_a_gpu_claim_it_cannot_remove(self) -> None:
+        cpu, gpu = {"backends": ["cpu"]}, {"backends": ["cpu", "cuda"]}
+        moved = "Video quality with GPU backends and SIMD"
+        with self.assertRaisesRegex(distribution.DistributionError, "would claim one"):
+            distribution.homebrew_desc(moved, cpu)
+        self.assertEqual(distribution.homebrew_desc(moved, gpu), moved)
+        self.assertEqual(distribution.homebrew_desc("Video quality", cpu), "Video quality")
+
     def test_ruby_licence_breaks_a_line_over_the_brew_limit(self) -> None:
         fixed = len('  license all_of: ["MIT", ""]')
         for extra, broken in ((0, False), (1, True)):

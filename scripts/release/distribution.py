@@ -211,6 +211,13 @@ BREW_LINE_LENGTH = 118
 
 
 def ruby_licence(artifact: dict[str, Any]) -> str:
+    """The formula's licence value: `all_of` for the AND expression the manifest names."""
+    unsupported = {"OR", "WITH"} & set(re.split(r"[\s()]+", artifact["licence"]))
+    if unsupported:
+        raise DistributionError(
+            f"homebrew licence: no `all_of` form for {', '.join(sorted(unsupported))}"
+            f" in {artifact['licence']!r}"
+        )
     ids = sorted(licence_check.licensing.spdx_ids(artifact["licence"]))
     listed = [f'"{i}"' for i in ids if not i.startswith("LicenseRef-")]
     if len(listed) < len(ids):
@@ -229,7 +236,12 @@ def homebrew_desc(summary: str, artifact: dict[str, Any]) -> str:
     """The summary; for a build without a GPU backend, without its GPU claim."""
     if set(artifact["backends"]) - {"cpu"}:
         return summary
-    return summary.removesuffix(GPU_CLAIM)
+    desc = summary.removesuffix(GPU_CLAIM)
+    if "gpu" in desc.lower():
+        raise DistributionError(
+            f"homebrew desc: a build without a GPU backend would claim one: {desc!r}"
+        )
+    return desc
 
 
 def homebrew_formula(manifest: dict[str, Any], version: str, sha256: str) -> str:
