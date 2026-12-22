@@ -221,8 +221,11 @@ agents index: scripts/release/AGENTS.md: load path 55484 bytes, chain budget 327
 ```
 
 Read the parenthetic chain from left to right: split the largest unmigrated
-parent first (`python3 scripts/docs/agents_index.py --write <dir>`), then split
-the leaf if the chain still passes 30,720 bytes.
+parent first, then the leaf if the chain still passes 30,720 bytes. Create the
+`AGENTS.d/` pages of the parent and of the leaf before you run
+`python3 scripts/docs/agents_index.py --write <parent>` once: `--write` also
+measures every load path below the directory and changes no file while one of
+them is over the cap.
 
 Measure every tracked load path in the tree with:
 
