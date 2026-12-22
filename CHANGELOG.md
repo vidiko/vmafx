@@ -4,6 +4,8 @@
 > entries and Conventional Commits into ordinary SemVer releases.
 
 ## [Unreleased]
+
+## [0.1.2] - 2026-12-22
 ### Fixed
 
 - **The required-checks aggregator now names edited-event Rules runs that await fork approval.**
