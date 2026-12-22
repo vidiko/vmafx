@@ -488,9 +488,6 @@ function Stop-NewMembers {
 
 function Test-MissingCandidates {
     param([int]$RootId, [hashtable]$Unidentified, [hashtable]$Seen)
-    if ($Unidentified.Count -eq 0) {
-        return $true
-    }
     # A short-lived child can deny a handle during polling and disappear
     # before vcpkg succeeds. Never forgive a launch failure or a reused PID.
     if ($Unidentified.ContainsKey($RootId) -or $Unidentified.Count -gt 64) {
@@ -568,6 +565,7 @@ for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
     $exited = $false
     $waitError = $null
     $stopError = $null
+    $cleanExit = $false
     try {
         $exited = Wait-Attempt -Root $root -Seen $seen -Unidentified $unidentified -Milliseconds ($AttemptSeconds * 1000)
     }
@@ -576,9 +574,17 @@ for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
     }
     if ($exited) {
         $preStatus = Read-ExitStatus -Process $process
-        if ($preStatus.Exited -and $preStatus.ExitCode -eq 0 -and
-            (Test-MissingCandidates -RootId $process.Id -Unidentified $unidentified -Seen $seen)) {
-            break
+        $cleanExit = $preStatus.Exited -and $preStatus.ExitCode -eq 0
+        if ($cleanExit) {
+            # Only Windows can discover new children by walking an exited
+            # parent. The Linux stand-in still settles every recorded process.
+            if (-not $IsWindows -and $seen.Count -eq 0 -and $unidentified.Count -eq 0) {
+                break
+            }
+            if ($unidentified.Count -gt 0 -and
+                (Test-MissingCandidates -RootId $process.Id -Unidentified $unidentified -Seen $seen)) {
+                $unidentified = @{}
+            }
         }
         $detail = if ($preStatus.Exited) {
             $preStatus.ExitCode
@@ -593,6 +599,9 @@ for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
     }
     catch {
         $stopError = $_.Exception.Message
+    }
+    if ($cleanExit -and $null -eq $stopError) {
+        break
     }
     $postStatus = Read-ExitStatus -Process $process
     $exitCode = $postStatus.ExitCode

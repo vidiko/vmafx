@@ -2185,3 +2185,34 @@ def test_missing_candidate_does_not_hide_a_running_child(tmp_path: Path) -> None
         assert not running(run.children[0])
     finally:
         stop_children(run)
+
+
+def test_success_does_not_leave_a_tracked_child_alive(tmp_path: Path) -> None:
+    """No missing PID is needed to require settlement of an observed child."""
+    run = run_script(tmp_path, ("okchild",))
+    try:
+        assert len(run.children) == 1, run.output
+        assert not running(run.children[0]), run.output
+        assert run.returncode == 0 and run.exports, run.output
+        assert run.calls == 1
+    finally:
+        stop_children(run)
+
+
+def test_missing_candidate_still_requires_final_scan(tmp_path: Path) -> None:
+    """A missing PID cannot hide a late process discovery failure."""
+    anchor = "        $preStatus = Read-ExitStatus -Process $process"
+    plant = """
+        Add-UnidentifiedReason -Unidentified $unidentified -Id 2147483647 -Reason 'missing candidate'
+"""
+    script = mutant(
+        tmp_path,
+        anchor,
+        plant + anchor,
+        (FINAL_SCAN, '    throw "planted final scan failure"\n' + FINAL_SCAN),
+    )
+    work = tmp_path / "work"
+    work.mkdir()
+    run = run_script(work, ("ok",), script=script)
+    assert run.returncode != 0 and not run.exports, run.output
+    assert "planted final scan failure" in run.diagnostic
