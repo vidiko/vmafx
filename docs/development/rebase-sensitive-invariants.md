@@ -286,13 +286,12 @@ backend within it.
   `dev/Containerfile` installs CUDA through the shared installer's exact
   `--mode=full` contract (ADR-1306). `build-config.env` owns the apt series,
   release lock, and exact toolkit/nvcc/cudart package versions; do not restore a
-  floating `cuda-toolkit-13-4` command in the Containerfile. It also pins the unversioned
-  `intel-basekit` meta-package (Intel does not publish a
-  `intel-basekit-2025.3` apt package), and the digest-pinned
+  floating `cuda-toolkit-13-4` command in the Containerfile. Keep the
+  [dev oneAPI lock](dev-mcp.md#refresh-the-intel-oneapi-lock) for
+  `intel-basekit` and all its Intel dependencies. Keep the digest-pinned
   `rocm/dev-ubuntu-26.04:10.1.0-full` image in the `rocm-src` stage
-  (ADR-1225 / ADR-1231). If SDK versions are bumped (routine security
-  maintenance), update their shared pins in `build-config.env` and regenerate
-  the mirrors before merging; a ROCm bump
+  (ADR-1225 / ADR-1231). For CUDA and ROCm, change the shared pins in
+  `build-config.env` and regenerate the mirrors before merging. A ROCm bump
   additionally means re-validating the `rocm-src` prune list against its
   hipcc smoke check, setting `ROCM_VERSION` (Renovate moves only the image
   pins), moving the `/opt/rocm/core-<major>.<minor>` paths of the `rocm-src`

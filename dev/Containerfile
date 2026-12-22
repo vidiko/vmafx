@@ -13,7 +13,7 @@
 #                           bundle's compiler, nothing else (ADR-1354)
 #   Stage 2 (gpu-sdks)    — GPU SDK layer on top of Stage 1:
 #                           exact CUDA toolkit release from build-config.env,
-#                           Intel oneAPI latest,
+#                           Intel oneAPI from intel-oneapi.lock,
 #                           ROCm latest (HIP toolchain;
 #                           build-only on NVIDIA host)
 #   Stage 3 (libvmaf)     — source build of libvmaf with all backends enabled
@@ -418,23 +418,25 @@ ENV CUDA_HOME=/usr/local/cuda
 ENV PATH=${CUDA_HOME}/bin:${PATH}
 ENV LD_LIBRARY_PATH=${CUDA_HOME}/lib64
 
-# ---------- Intel oneAPI latest (icpx / Level Zero) -------------------------
-# Intel apt repo. Use the unversioned `intel-basekit` meta-package — Intel
-# does not publish year-quarter-versioned meta-packages (e.g.,
-# `intel-basekit-2025.3` does not exist in the apt repo); the versioning is
-# tracked internally by the component packages the meta-package pulls in.
-RUN key="$(mktemp)" \
-    && curl --retry 3 --retry-all-errors -fsSL -o "$key" https://apt.repos.intel.com/intel-gpg-keys/GPG-PUB-KEY-INTEL-SW-PRODUCTS.PUB \
-    && gpg --dearmor < "$key" | tee /usr/share/keyrings/intel-sw-products.gpg > /dev/null \
-    && rm -f "$key" \
-    && printf 'deb [signed-by=/usr/share/keyrings/intel-sw-products.gpg] https://apt.repos.intel.com/oneapi all main\n' \
-        > /etc/apt/sources.list.d/intel-oneapi.list
+# ---------- Intel oneAPI (icpx / Level Zero) ------------------------------
+# intel-basekit sets lower bounds only. Lock the complete toolkit separately
+# from the release compiler and the GPU driver packages below.
+COPY build-config.env scripts/ci/install-intel-oneapi.sh /tmp/
+RUN /tmp/install-intel-oneapi.sh --mode=repo /tmp \
+    && rm -f /tmp/install-intel-oneapi.sh /tmp/build-config.env
 
+COPY dev/scripts/intel_oneapi_lock.py dev/scripts/intel-oneapi.lock /tmp/
 # hadolint ignore=DL3008,DL3009
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
-    apt-get --error-on=any -o Acquire::Retries=30 update && apt-get install -y --no-install-recommends \
-    intel-basekit
+    python3 /tmp/intel_oneapi_lock.py --preferences > /etc/apt/preferences.d/intel-oneapi-dev \
+    && apt-get --error-on=any -o Acquire::Retries=30 update \
+    && mapfile -t packages < <(grep -v '^#' /tmp/intel-oneapi.lock) \
+    && apt-get install -y --no-install-recommends "${packages[@]}" \
+    && dpkg-query -W -f='${db:Status-Status} ${Package}=${Version} ${Pre-Depends}, ${Depends}\n' \
+        'intel-basekit*' 'intel-oneapi-*' | python3 /tmp/intel_oneapi_lock.py --verify \
+    && /opt/intel/oneapi/compiler/latest/bin/icpx --version \
+    && rm -f /tmp/intel_oneapi_lock.py /tmp/intel-oneapi.lock
 
 # ---------- Intel GPU compute-runtime (Arc / Xe dispatch via Level Zero) ----
 # Intel's "compute-runtime" stack (NEO) is what makes Arc / Xe / Gen12 GPUs

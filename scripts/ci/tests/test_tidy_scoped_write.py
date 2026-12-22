@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import importlib.util
 import json
@@ -317,7 +318,8 @@ class ScopedWriter(ScopedFixture):
                         self.assertEqual(child.exitcode, 0)
                     finally:
                         if child.is_alive():
-                            child.terminate()
+                            with contextlib.suppress(OSError):
+                                child.terminate()
                             child.join(5)
                         receiver.close()
                         sender.close()

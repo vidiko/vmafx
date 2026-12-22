@@ -10,6 +10,7 @@ minimum entropy, and multi-segment temporal matching).
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import math
@@ -290,11 +291,13 @@ def _read_pdq_frames(
         if proc.stdout:
             proc.stdout.close()
         if proc.poll() is None:
-            proc.terminate()
+            with contextlib.suppress(OSError):
+                proc.terminate()
             try:
                 proc.wait(timeout=5.0)
             except subprocess.TimeoutExpired:
-                proc.kill()
+                with contextlib.suppress(OSError):
+                    proc.kill()
                 proc.wait(timeout=5.0)
         else:
             proc.wait(timeout=5.0)

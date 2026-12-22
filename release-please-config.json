@@ -92,6 +92,10 @@
         },
         {
           "type": "generic",
+          "path": "bindings/python/vmafx/_version.py"
+        },
+        {
+          "type": "generic",
           "path": "ai/pyproject.toml"
         },
         {

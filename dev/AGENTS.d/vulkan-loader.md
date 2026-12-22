@@ -2,6 +2,7 @@
 paths:
   - dev/Containerfile
   - .github/actions/tidy-lane/action.yml
+  - scripts/ci/tests/test_intel_oneapi_lock.py
 invariant: Vulkan loader, headers, lavapipe in build-deps of the one dev image; build fails if vulkaninfo lacks llvmpipe.
 ---
 <!-- markdownlint-disable MD013 -->

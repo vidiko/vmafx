@@ -408,7 +408,7 @@ jobs:
           # uninstrumented build (docs/development/ci.md, "Sanitizer legs").
           # shellcheck disable=SC2086
           python3 ../scripts/ci/run_meson_test.py -- -C build --print-errorlogs \
-            --timeout-multiplier 3 $TESTS
+            --timeout-multiplier 3 $TESTS --no-suite timing
 
   dnn:
     needs: tier
@@ -1114,7 +1114,7 @@ jobs:
           VMAFX_REQUIRE_NETFLIX_PAIR: "1"
         run: >-
           python3 ../scripts/ci/run_meson_test.py -- -C build-coverage
-          --print-errorlogs --num-processes 1 --timeout-multiplier 3
+          --print-errorlogs --num-processes 1 --timeout-multiplier 3 --no-suite timing
       - name: Prepare the Python test suite (instrumented libvmaf.so + vmaf CLI)
         id: coverage_prepare_python
         if: steps.impact.outputs.golden_harness == 'true'
@@ -1320,7 +1320,7 @@ jobs:
         working-directory: core
         run: >-
           python3 ../scripts/ci/run_meson_test.py -- -C build-coverage-gpu
-          --print-errorlogs --num-processes 1 --timeout-multiplier 3
+          --print-errorlogs --num-processes 1 --timeout-multiplier 3 --no-suite timing
       - name: Get the PQ fixture
         uses: ./.github/actions/pq-fixture
         with:

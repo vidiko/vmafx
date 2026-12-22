@@ -4,6 +4,56 @@
 > entries and Conventional Commits into ordinary SemVer releases.
 
 ## [Unreleased]
+### Fixed
+
+- **The required-checks aggregator now names edited-event Rules runs that await fork approval.**
+  For an unstamped `rule-enforcement.yml` run on the head SHA created at or after the edit, the aggregator
+  reports the run ID and suggests approval or a rerun if the run shows `action_required` or `waiting`.
+  The check still fails. Older runs do not count as evidence that the workflow started for this edit.
+  See the [edited-event regression tests](scripts/ci/tests/test_aggregator_edited_window.py).
+
+
+- Live windows ([`core/src/vmafx/submit.c`](core/src/vmafx/submit.c)) now complete while a submit waits for space in the worker queue. A submit held back by backpressure used to wait inside the engine lock, so windows whose frames were already final waited for a free queue slot too.
+
+
+- The live-window backpressure test ([`core/test/test_vmafx_window_live.c`](core/test/test_vmafx_window_live.c)) no longer hands the engine a stack address as its frame-listener argument, which closes CodeQL alert `cpp/stack-address-escape` on `core/src/libvmaf.c`.
+
+
+- Build the `vmafx` Python wheels and source distribution ([`bindings/python/pyproject.toml`](bindings/python/pyproject.toml)) with the release version from `bindings/python/vmafx/_version.py` instead of the generated C binding ABI version, and check every built distribution filename in [`vmafx-wheels.yml`](.github/workflows/vmafx-wheels.yml). The `v0.1.1` release refused the mismatched `0.1.14` files before upload, so no `v0.1.1` wheels were uploaded to PyPI.
+
+
+- **CI:** A hung or failed `vcpkg install` gets one retry on Windows after
+  verified cleanup. An unreadable exit status also triggers cleanup as a
+  failed attempt. The script waits up to 15 minutes (900 seconds) per
+  attempt and shares one 60-second cleanup budget across process scans and
+  waits. Windows rescans after held processes exit and bounds its CIM query
+  to the whole seconds left, with a minimum of one and a maximum of five.
+  Allow about 16 minutes before retrying a hung attempt or 32 minutes for two
+  hangs, plus time for polling and issuing kills. Two attempts can fail
+  within seconds when both exit and cleanup finishes promptly. The script
+  reports the last attempt's reason and any available exit code. Kill errors,
+  late or failed scans, unverified exits, and a failed first identity read of
+  the launched root (even after it exits) prevent a retry. In the Linux
+  stand-in, a missing stat record is treated as an exit when the launch object
+  confirms the root has exited. If the first start-time read fails, cleanup
+  still uses the original launch object to stop the root.
+  A descendant can escape if it starts and loses an unobserved parent
+  between scans. In Linux stand-in tests, a child born after .NET lists its
+  parent's children can also escape if it is reparented before the rescan.
+  [Details](https://vmafx.dev/development/ci/#when-to-use-a-windows-job-object).
+  Code: [`setup-zimg-windows.ps1`](scripts/ci/setup-zimg-windows.ps1); tests:
+  [`test_setup_zimg_windows.py`](scripts/ci/tests/test_setup_zimg_windows.py).
+
+
+### Security
+
+- **Dependencies:** The Pillow 13.0.0 advisory GHSA-rr9w-vmjp-9cg9, a crash in
+  `ImageMath` integer division or modulo, does not affect VMAFx: no VMAFx code
+  calls `ImageMath`. A dated exception keeps the lockfile scan passing. It expires on
+  2027-01-16 and is removed with the update to Pillow 13.1.0. The evidence is in
+  [`pillow.openvex.json`](security/vex/pillow.openvex.json).
+
+## [0.1.1] - 2026-12-20
 ### Changed
 
 - **CI: merge-queue runs build and test only what the group changes.**
@@ -15,13 +65,61 @@
   stays `full`. See [ADR-3657](docs/adr/3657-merge-group-impact-route.md).
 
 
+- **The README links the community Discord server.** A Discord badge with the
+  permanent invite sits in the support group of the badge block in
+  [`README.md`](README.md).
+
+
+- **Cleanup process-control Semgrep rule widened to the whole Python tree.**
+  The rule now scans every Python file instead of the two `safe_subprocess`
+  copies, and the remaining cleanup `kill` / `terminate` sites suppress
+  `OSError`, including `testdata/_command.py`. The receiver set now also covers
+  process-like names ending in `worker`, `daemon`, `server`, or `runner`, so a
+  cleanup failure can no longer replace the exception being handled. See
+  [`.semgrep.yml`](.semgrep.yml) and the rule tests in
+  [`scripts/ci/tests/test_semgrep_cleanup_process_control.py`](scripts/ci/tests/test_semgrep_cleanup_process_control.py).
+
+
 ### Fixed
+
+- **CI:** A ticked **Decision matrix** box in a pull-request description now needs its decision record in the same diff. [`scripts/ci/deliverables-check.sh`](scripts/ci/deliverables-check.sh) accepts either a `docs/research/NNNN-*.md` digest or a top-level `docs/adr/NNNN-*.md` that holds `## Alternatives considered` at the head commit; the local [`scripts/ci/validate-pr-body.sh`](scripts/ci/validate-pr-body.sh) reads that ADR at `HEAD`. A table left only in the description fails with `ADR-0108 decision matrix`, and a deleted ADR does not count. [`scripts/ci/tests/test_deliverables_matrix_record.py`](scripts/ci/tests/test_deliverables_matrix_record.py) covers each accepted and refused shape.
+
+
+- The `dco-sign-off` pre-push hook lets a maintainer push the changelog rollover onto a release pull request: it skips the release bot's version bump once that bump is at the remote branch's live tip, and checks every other commit being pushed, except in a narrow branch-creation race the ADR accepts, which the post-merge landed-commit check covers until issue 3886 closes it ([ADR-3661](docs/adr/3661-dco-prepush-pushed-release-bump.md)).
+
+
+- The [dev image](dev/Containerfile) now installs and verifies the exact
+  Intel oneAPI package set from a passing build. New Intel releases can
+  no longer change the toolkit during a rebuild.
+
 
 - **Hooks:** `make install-hooks` backs up stale Lefthook shims so removed hook
   stages stop running obsolete commands during Git operations. Code:
   [`install.py`](scripts/githooks/install.py); test:
   `test_install_retires_stale_lefthook_shims` in
   [`test_install.py`](scripts/githooks/tests/test_install.py).
+
+
+- The [Homebrew release job](.github/workflows/supply-chain.yml) installs
+  PyYAML before generating the tap formula.
+- The [SYCL compiler wrapper](core/src/sycl/run_captured.py) allows up to
+  20 minutes for the node image build to compile the scratch check for
+  all 19 device targets on a busy runner.
+
+
+- The [LLVM installer tests](scripts/ci/test_fail_closed_ci.py) now bypass
+  local `rm` wrappers that caused timeouts and refuse to remove files outside
+  each test's temporary directory.
+
+
+- Fixed Linux x86_64 and aarch64 wheel builds for `vmafx`. The
+  [native build](bindings/python/pyproject.toml) now uses Python 3.12
+  to install Meson and includes the model needed for scoring. The
+  [release dry run](.github/workflows/release-dry-run.yml) exercises
+  the release wheel matrix on pull requests that change wheel inputs.
+- The Linux wheel build installs `xxd` from one pinned package version,
+  the one the release dry run used, so the release builds its embedded
+  models with the same tool as its rehearsal.
 
 ## [0.1.0] - 2026-12-14
 
