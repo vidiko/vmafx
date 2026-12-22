@@ -201,7 +201,9 @@ class GenerateTests(unittest.TestCase):
     def test_homebrew_desc_names_gpu_backends_only_for_a_gpu_build(self) -> None:
         summary = manifest()["project"]["summary"]
         cpu = "Perceptual video quality assessment (VMAF)"
-        self.assertEqual(distribution.homebrew_desc(summary, {"backends": ["cpu"]}), cpu)
+        for backends in (["cpu"], [], ["cpu", "unknown"]):
+            with self.subTest(backends=backends):
+                self.assertEqual(distribution.homebrew_desc(summary, {"backends": backends}), cpu)
         for name in distribution.BACKENDS[1:]:
             with self.subTest(backend=name):
                 got = distribution.homebrew_desc(summary, {"backends": ["cpu", name]})
@@ -222,9 +224,13 @@ class GenerateTests(unittest.TestCase):
     def test_formula_claims_gpu_backends_only_when_it_builds_one(self) -> None:
         data = manifest()
         self.assertTrue(data["project"]["summary"].endswith(distribution.GPU_CLAIM))
-        self.assertNotIn("GPU", self.generate(data)["homebrew/vmafx.rb"])
+        formula = self.generate(data)["homebrew/vmafx.rb"]
+        self.assertNotIn("GPU", formula)
+        self.assertIn('"-Denable_cuda=false"', formula)
         data["artifacts"]["source"]["backends"] = ["cpu", "cuda"]
-        self.assertIn("with GPU backends", self.generate(data)["homebrew/vmafx.rb"])
+        formula = self.generate(data)["homebrew/vmafx.rb"]
+        self.assertIn("with GPU backends", formula)
+        self.assertIn('"-Denable_cuda=true"', formula)
 
     def test_formula_test_block_needs_the_exact_version(self) -> None:
         formula = self.generate(manifest())["homebrew/vmafx.rb"]

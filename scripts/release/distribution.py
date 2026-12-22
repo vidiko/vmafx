@@ -244,7 +244,7 @@ def homebrew_desc(summary: str, artifact: dict[str, Any]) -> str:
             f"homebrew desc: {summary!r} is not the reviewed summary; update BASE_SUMMARY and"
             f" GPU_CLAIM in scripts/release/distribution.py"
         )
-    has_gpu = bool(set(artifact["backends"]) - {"cpu"})
+    has_gpu = any(backend in artifact["backends"] for backend in BACKENDS[1:])
     return summary if has_gpu else BASE_SUMMARY
 
 
