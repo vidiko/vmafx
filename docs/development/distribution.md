@@ -168,6 +168,17 @@ installation on the Vidiko organisation with contents and pull-request write
 on `homebrew-tap`; without it the token step fails and names the missing
 installation. apt and rpm repositories are planned for 0.2.0.
 
+The formula's description, licence and test follow the manifest:
+
+- The description names GPU backends only when `artifacts.source` lists one.
+  The generator accepts only the summary it knows: when `project.summary`
+  changes, update `BASE_SUMMARY` and `GPU_CLAIM` in
+  `scripts/release/distribution.py` in the same change.
+- The licence lists every SPDX identifier of the source archive. Homebrew does
+  not accept a `LicenseRef-` identifier, so `:cannot_represent` stands for those.
+- The formula's test compares the whole output of `vmaf --version` with the
+  formula version.
+
 ## Adding a channel or an artifact
 
 1. Add the artifact with its `producer` (or `tracking`) and licence.

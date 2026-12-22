@@ -648,7 +648,7 @@ def pyproject_text(api: Api) -> str:
         'Documentation = "https://vmafx.dev/api/vmafx/bindings/"\n'
         'Issues = "https://github.com/vidiko/vmafx/issues"\n\n'
         "[tool.hatch.version]\n"
-        'path = "vmafx/_api.py"\n\n'
+        'path = "vmafx/_version.py"\n\n'
         "[tool.hatch.build.targets.wheel]\n"
         'packages = ["vmafx"]\n\n'
         "[tool.hatch.build.targets.wheel.hooks.custom]\n"
@@ -660,7 +660,10 @@ def pyproject_text(api: Api) -> str:
         'test-command = "python {project}/scripts/ci/score-wheel-fixture.py"\n\n'
         "[tool.cibuildwheel.linux]\n"
         'archs = ["x86_64", "aarch64"]\n'
-        'before-all = "python scripts/ci/build-wheel-libvmafx.py"\n'
+        # xxd embeds the test model; pinned to the release dry run's exact package
+        # so the tag build runs the rehearsed generator. cp39 only for the native build.
+        'before-all = "dnf install -y vim-common-2:8.0.1763-34.el8_10 && '
+        'PATH=/opt/python/cp312-cp312/bin:$PATH python scripts/ci/build-wheel-libvmafx.py"\n'
         'repair-wheel-command = "auditwheel repair -w {dest_dir} {wheel}"\n\n'
         "[tool.cibuildwheel.macos]\n"
         'archs = ["arm64"]\n'
@@ -675,7 +678,7 @@ def pyproject_text(api: Api) -> str:
         "[tool.setuptools.package-data]\n"
         'vmafx = ["py.typed"]\n\n'
         "[tool.setuptools.dynamic]\n"
-        'version = { attr = "vmafx._api.__version__" }\n'
+        'version = { attr = "vmafx._version.__version__" }\n'
     )
 
 

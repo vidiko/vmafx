@@ -1,6 +1,7 @@
 ---
 paths:
   - .github/workflows/libvmaf-build-matrix.yml
+  - core/test/test_meson_secret_env_sanitization.py
 invariant: Windows CUDA installs direct packages without Jimver; Windows ARM64 native MSVC toolset and PE machine check.
 ---
 # Windows CUDA and ARM64 runner invariants (ADR-0664 / ADR-1260)

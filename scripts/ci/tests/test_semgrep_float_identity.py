@@ -160,6 +160,13 @@ const double kD = 1.0, kE = 2.0;
 double kExpected(1.0);
 const double kConstDirect(1.0);
 double kFn(void);
+auto kRead = read_score();
+auto kCast = static_cast<double>(n);
+auto kCount = 3;
+const auto kConstRead = read_score();
+auto kName = "label";
+auto kFlag = true;
+auto kMask = 0xFFu;
 """
 FLOAT_TYPE = re.compile(r"\b(?:double|float|Scores|MotionScores|auto)\b")
 CONSTANT_NAME = re.compile(r"k[A-Z]\w*|[A-Z][A-Z0-9_]*")
@@ -172,8 +179,14 @@ C_LEXEME = re.compile(
 )
 CONST_QUALIFIER = re.compile(r"\b(?:const|constexpr)\b")
 PTR_CONST = re.compile(r"\*\s*const\b")
-FLOAT_INIT = re.compile(
-    r"\b[0-9]*\.[0-9]+|\b[0-9]+\.[0-9]*|\b[0-9]+[fF]\b|\b[0-9]+[eE][+-]?[0-9]+|\b(?:computed|sqrt|sin|cos|fabs)\b"
+# An `auto` declaration is skipped only when its initializer is plainly not
+# floating: an integer, character or string literal, a bool or nullptr. Any
+# other initializer (a call, a cast, an expression) may be floating, so a
+# constant-style name on it must be const (PR 3292 review).
+NON_FLOAT_INIT = re.compile(
+    r"\s*[-+]?\s*(?:0[xX][0-9a-fA-F']+|0[bB][01']+|[0-9][0-9']*)[uUlLzZ]*\s*"
+    r"|\s*(?:u8|[uUL])?(?:\"[^\"\n]*\"|'[^'\n]*')\s*"
+    r"|\s*(?:true|false|nullptr)\s*"
 )
 EXCEPTED = "core/test/test_pelorus_interop.c"  # pelorus mirror, declared exception
 PARSE_RULE = "vmaf-test-float-identity-parse"  # files with a known parse diagnostic
@@ -297,7 +310,7 @@ def constant_name_findings(text: str, name: str) -> list[str]:
                     break
             decl_head = decl_text[:eq_pos] if eq_pos != -1 else decl_text
             init_text = decl_text[eq_pos + 1 :] if eq_pos != -1 else ""
-            if is_auto and not FLOAT_INIT.search(init_text):
+            if is_auto and NON_FLOAT_INIT.fullmatch(init_text):
                 continue
             if PTR_CONST.search(decl_head):
                 continue
@@ -487,7 +500,7 @@ class SemgrepFloatIdentity(unittest.TestCase):
         got = constant_name_findings(PLANTED_CONST_NAMES, "planted.c")
         want = [
             f"planted.c:{n}:"
-            for n in (1, 2, 3, 4, 7, 8, 9, 11, 14, 18, 20, 21, 24, 25, 26, 27, 28, 30)
+            for n in (1, 2, 3, 4, 7, 8, 9, 11, 14, 18, 20, 21, 24, 25, 26, 27, 28, 30, 33, 34)
         ]
         self.assertEqual([g.split(" ", 1)[0] for g in got], want)
         found: list[str] = []

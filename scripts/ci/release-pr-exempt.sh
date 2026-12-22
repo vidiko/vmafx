@@ -142,6 +142,7 @@ if [ "${#extra_files[@]}" -eq 0 ]; then
   extra_files=(
     "core/meson.build"
     "compat/python-vmaf/__init__.py"
+    "bindings/python/vmafx/_version.py"
     "ai/pyproject.toml"
     "ai/src/vmaf_train/__init__.py"
     "dev-llm/pyproject.toml"
@@ -161,7 +162,8 @@ is_allowed_release_path() {
       release-please-config.json | \
       CHANGELOG.md | \
       changelog.d/* | \
-      docs/changelog-archive/*)
+      docs/changelog-archive/* | \
+      .config/lint-exceptions.d/changelog-fragment-evidence-link.toml)
       return 0
       ;;
   esac

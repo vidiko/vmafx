@@ -157,3 +157,7 @@ We implement window scores with these rules.
 - `req` (RC4 work-package index, rows added 2026-10-06 after the maintainer's OBS-ready API popup): "Bounded in-flight queue with backpressure, async window scores within a latency budget; headless OBS-pattern harness (texture import per frame, poll from another thread, 60 fps)".
 - Issues: [#2138](https://github.com/VMAFx/vmafx/issues/2138), [#2238](https://github.com/VMAFx/vmafx/issues/2238).
 - Tests: `core/test/test_vmafx_window.c`, `test_vmafx_window_clock.c`, `test_vmafx_window_live.c`, `test_vmafx_window_cli.py`, `test_vmafx_lifetime.c` (`test_failed_destroy_keeps_windows`).
+
+### Status update 2026-12-20: Backpressure waits outside the engine lock
+
+The cost named for the chosen option, a submit blocked by backpressure holding the engine lock while the completion thread waits, is removed. `vmafx_submit()` now waits for a free slot in the frame queue (`vmaf_thread_pool_wait_for_space()` in `core/src/thread_pool.c`) before it takes the engine lock, so a window whose frames are final completes while the feeder is held back. `test_window_completes_during_backpressure` in `core/test/test_vmafx_window_live.c` holds the sole worker, waits until the producer blocks on the full queue, and requires the window to complete. The latency budget of decision 9 and its measurement origin are unchanged. Found through a hosted-runner failure of the unpaced live test (issue 3902).

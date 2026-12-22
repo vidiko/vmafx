@@ -8,12 +8,13 @@
 # (docs/state.md row T-CI-DEV-CONTAINER-DISK-UBUNTU-2604-2026-10-11).
 #
 # Usage:
-#   free-runner-disk.sh           remove the directories (Linux runner, sudo) and print the
-#                                 free space of / before and after
-#   free-runner-disk.sh --list    print the directories, one per line (no root;
-#                                 scripts/ci/tests/test_free_runner_disk.py)
+#   free-runner-disk.sh           On GitHub-hosted Linux, remove SDKs with sudo and report free
+#                                 space on / before and after. On Gitea Actions or any other
+#                                 runner, skip cleanup with a notice on stderr.
+#   free-runner-disk.sh --list    Print the base paths plus any eligible hosted SDK paths,
+#                                 one per line, without sudo.
 #
-# Exit 0 removed or listed, 1 a removal failed, 2 usage.
+# Exit 0 for cleanup, skip or listing. Invalid arguments exit 2. Cleanup errors propagate.
 
 set -euo pipefail
 
@@ -24,22 +25,22 @@ DIRS=(
   /opt/hostedtoolcache/CodeQL
 )
 
-case "${1:-}" in
-  --list)
-    if [[ $# -ne 1 ]]; then
-      echo "usage: $0 [--list]" >&2
-      exit 2
-    fi
-    printf '%s\n' "${DIRS[@]}"
-    exit 0
-    ;;
-  "")
-    ;;
-  *)
+if [[ ${RUNNER_ENVIRONMENT:-} == github-hosted && ${RUNNER_OS:-} == Linux &&
+  ${GITHUB_ACTIONS:-} == true && ${GITEA_ACTIONS:-} != true ]]; then
+  DIRS+=(/usr/local/.ghcup /usr/share/swift)
+elif [[ $# -eq 0 ]]; then
+  echo "Skipping disk cleanup (requires GitHub-hosted Linux and excludes Gitea Actions)" >&2
+  exit 0
+fi
+
+if [[ $# -ne 0 ]]; then
+  if [[ $# -ne 1 || $1 != --list ]]; then
     echo "usage: $0 [--list]" >&2
     exit 2
-    ;;
-esac
+  fi
+  printf '%s\n' "${DIRS[@]}"
+  exit 0
+fi
 
 df -h / | tail -n 1
 sudo rm -rf -- "${DIRS[@]}"

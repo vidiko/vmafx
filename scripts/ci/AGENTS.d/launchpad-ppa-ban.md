@@ -4,6 +4,7 @@ paths:
   - .pre-commit-config.yaml
   - .github/workflows/lint-and-format.yml
   - .github/workflows/nightly.yml
+  - core/test/test_meson_secret_env_sanitization.py
 invariant: ADR-3533 ban: tracked YAML/shell, `Dockerfile*`/`Containerfile*`, `*.Dockerfile`/`*.Containerfile`; comments/data count.
 area: gates
 ---

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: BSD-2-Clause-Patent
+import contextlib
 import multiprocessing
 import os
 import tempfile
@@ -473,7 +474,8 @@ class ExecutorTest(unittest.TestCase):
         finally:
             error_receiver.close()
             if process.is_alive():
-                process.terminate()
+                with contextlib.suppress(OSError):
+                    process.terminate()
                 process.join(1.0)
 
     def test_fifo_worker_failure_eof_faithful_state_transition(self):

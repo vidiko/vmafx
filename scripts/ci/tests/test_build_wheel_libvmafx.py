@@ -6,14 +6,79 @@
 from __future__ import annotations
 
 import importlib.util
+import re
+import tomllib
 import unittest
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+from packaging.specifiers import SpecifierSet
+
 ROOT = Path(__file__).resolve().parents[3]
 BUILD_WHEEL_SCRIPT = ROOT / "scripts/ci/build-wheel-libvmafx.py"
+PYPROJECT = ROOT / "bindings/python/pyproject.toml"
+# The hash lock omits Requires-Python. Refresh from the pinned release on a bump.
+# https://pypi.org/project/meson/1.12.1/
+MESON_REQUIRES_PYTHON = {"meson==1.12.1": ">=3.10"}
+# vim-common provides xxd; the exact epoch:version-release the release dry run
+# (run 50180832252) installed in the pinned manylinux_2_28 image.
+XXD_PACKAGE = "vim-common-2:8.0.1763-34.el8_10"
+
+
+class LinuxBeforeAllTests(unittest.TestCase):
+    """Check the container bootstrap separately from the per-wheel interpreters."""
+
+    def setUp(self) -> None:
+        """Read the generated release configuration and the native build lock."""
+        data = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
+        cibw = data["tool"]["cibuildwheel"]
+        self.command = cibw["linux"]["before-all"]
+        self.builds = cibw["build"].split()
+        self.package = SpecifierSet(data["project"]["requires-python"])
+        lock = (ROOT / "requirements/locks/build.txt").read_text(encoding="utf-8")
+        pin = next(line.split()[0] for line in lock.splitlines() if line.startswith("meson=="))
+        self.meson = SpecifierSet(MESON_REQUIRES_PYTHON[pin])
+
+    def assert_supported_python(self, command: str) -> None:
+        """Require one command-local PATH for Python, pip-installed Meson and Ninja."""
+        match = re.search(
+            r"(?:^|&& )PATH=/opt/python/cp(3)(\d+)-cp\1\2/bin:\$PATH "
+            r"python scripts/ci/build-wheel-libvmafx\.py$",
+            command,
+        )
+        if match is None:
+            self.fail(f"missing command-local /opt/python PATH in {command!r}")
+        version = ".".join(match.groups())
+        self.assertIn(version, self.meson)
+        self.assertIn(version, self.package)
+        self.assertIn(f"cp{''.join(match.groups())}-*", self.builds)
+
+    def test_linux_before_all(self) -> None:
+        """The generated command must work even when the image defaults to cp39."""
+        self.assert_supported_python(self.command)
+
+    def test_unsupported_bootstraps(self) -> None:
+        """Plant the original command, an explicit cp39 and a Meson-only cp311."""
+        old = "python scripts/ci/build-wheel-libvmafx.py"
+        for prefix in (
+            "",
+            "PATH=/opt/python/cp39-cp39/bin:$PATH ",
+            "PATH=/opt/python/cp311-cp311/bin:$PATH ",
+        ):
+            with self.subTest(prefix=prefix), self.assertRaises(AssertionError):
+                self.assert_supported_python(prefix + old)
+
+    def test_xxd_installed_before_meson(self) -> None:
+        """Without xxd Meson silently drops the model the wheel test loads."""
+        self.assertTrue(self.command.startswith(f"dnf install -y {XXD_PACKAGE} && "))
+
+    def test_xxd_package_is_pinned(self) -> None:
+        """The tag build must install the xxd its dry run ran, not the repository's latest."""
+        package = self.command.split(" && ", 1)[0].removeprefix("dnf install -y ")
+        self.assertEqual(package, XXD_PACKAGE)
+        self.assertRegex(package, r"^vim-common-\d+:[\w.]+-[\w.]+$")
 
 
 def load_module() -> ModuleType:

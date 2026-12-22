@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_intel_oneapi_lock.py
   - dev/Containerfile
   - dev/scripts/dev-mcp-entrypoint.sh
   - dev/scripts/fetch-intel-neo.py

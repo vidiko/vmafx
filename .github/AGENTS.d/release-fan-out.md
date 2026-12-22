@@ -6,6 +6,8 @@ paths:
   - .release-please-manifest.json
   - scripts/release/verify-release-version.sh
   - dev/Containerfile
+  - scripts/release/tests/test_distribution.py
+  - scripts/ci/tests/test_intel_oneapi_lock.py
 invariant: Single root draft release; one-shot release-as/bootstrap-sha; release-publish env; native stage; tag-bound recovery.
 ---
 # Single SemVer release fan-out and supply chain (ADR-1127)
