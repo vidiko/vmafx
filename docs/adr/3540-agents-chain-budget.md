@@ -70,7 +70,7 @@ Leave the workspace rules where PR 3433 put them; this decision adds no root
 ## Consequences
 
 - Every `AGENTS.md` load path loads without truncation under the 32,768-byte
-  cap: all 76 paths measure at most 29,958 bytes (`ai/sidecar`), below the
+  cap: all 77 paths measure at most 29,930 bytes (`deploy/helm/vmafx`), below the
   30,720-byte working target.
 - `scripts/docs/agents_index.py --check` (`make docs-fragments-check`) fails
   closed when an edit to root `AGENTS.md`, an intermediate parent or a leaf
