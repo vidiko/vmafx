@@ -2209,10 +2209,13 @@ def test_missing_candidate_still_requires_final_scan(tmp_path: Path) -> None:
         tmp_path,
         anchor,
         plant + anchor,
-        (FINAL_SCAN, '    throw "planted final scan failure"\n' + FINAL_SCAN),
+        (
+            STOP_SCAN,
+            '        if ($Phase -eq "final") { throw "planted final scan failure" }\n' + STOP_SCAN,
+        ),
     )
     work = tmp_path / "work"
     work.mkdir()
     run = run_script(work, ("ok",), script=script)
     assert run.returncode != 0 and not run.exports, run.output
-    assert "planted final scan failure" in run.diagnostic
+    assert "final process table read failed: planted final scan failure" in run.diagnostic
