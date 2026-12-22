@@ -487,7 +487,10 @@ function Stop-NewMembers {
 }
 
 function Test-MissingCandidates {
-    param([int]$RootId, [hashtable]$Unidentified)
+    param([int]$RootId, [hashtable]$Unidentified, [hashtable]$Seen)
+    if ($Unidentified.Count -eq 0) {
+        return $true
+    }
     # A short-lived child can deny a handle during polling and disappear
     # before vcpkg succeeds. Never forgive a launch failure or a reused PID.
     if ($Unidentified.ContainsKey($RootId) -or $Unidentified.Count -gt 64) {
@@ -503,6 +506,19 @@ function Test-MissingCandidates {
         }
         if ($null -ne $current) {
             $current.Dispose()
+            return $false
+        }
+    }
+    # Clearing a vanished candidate must not bypass cleanup of a separate
+    # tracked child. The retained Windows handles refer to the original processes.
+    foreach ($entry in $Seen.Values) {
+        try {
+            if (-not $entry.Process.get_HasExited()) {
+                return $false
+            }
+        }
+        catch {
+            Add-UnidentifiedReason -Unidentified $Unidentified -Id $entry.Process.Id -Reason $_.Exception.Message
             return $false
         }
     }
@@ -561,7 +577,7 @@ for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
     if ($exited) {
         $preStatus = Read-ExitStatus -Process $process
         if ($preStatus.Exited -and $preStatus.ExitCode -eq 0 -and
-            (Test-MissingCandidates -RootId $process.Id -Unidentified $unidentified)) {
+            (Test-MissingCandidates -RootId $process.Id -Unidentified $unidentified -Seen $seen)) {
             break
         }
         $detail = if ($preStatus.Exited) {

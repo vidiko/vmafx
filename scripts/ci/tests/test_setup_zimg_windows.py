@@ -175,7 +175,12 @@ late|late-exit)
     done
     exit 11
     ;;
-ok|badversion)
+ok|badversion|okchild)
+    if [ "$mode" = okchild ]; then
+        sleep 300 </dev/null >/dev/null 2>&1 &
+        echo "$!" >"$STUB_DIR/child$n"
+        sleep 10
+    fi
     prefix="$VCPKG_INSTALLATION_ROOT/installed/$STUB_TRIPLET"
     mkdir -p "$prefix/tools/pkgconf" "$prefix/lib/pkgconfig"
     printf 'Libs.private: -lstdc++\n' >"$prefix/lib/pkgconfig/zimg.pc"
@@ -2161,3 +2166,22 @@ def check_candidate_exit(tmp_path: Path, kind: str) -> None:
     else:
         assert run.returncode != 0 and not run.exports, run.output
         assert "planted denied handle" in run.diagnostic
+
+
+def test_missing_candidate_does_not_hide_a_running_child(tmp_path: Path) -> None:
+    """A missing PID must not allow handoff while another tracked process is live."""
+    anchor = "        $preStatus = Read-ExitStatus -Process $process"
+    plant = """
+        Add-UnidentifiedReason -Unidentified $unidentified -Id 2147483647 -Reason 'missing candidate'
+"""
+    script = mutant(tmp_path, anchor, plant + anchor)
+    work = tmp_path / "work"
+    work.mkdir()
+    run = run_script(work, ("okchild",), script=script)
+    try:
+        assert len(run.children) == 1, run.output
+        assert run.returncode != 0 and not run.exports, run.output
+        assert "missing candidate" in run.diagnostic
+        assert not running(run.children[0])
+    finally:
+        stop_children(run)

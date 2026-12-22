@@ -1377,7 +1377,8 @@ or after the deadline.
 
 After a verified zero exit, the script rechecks up to 64 process IDs that
 polling could not identify. A vanished child no longer fails the install.
-The script requires every such ID to be absent. A root identity failure,
+The script clears the earlier error only when every such ID is absent and
+every tracked child has exited. A root identity failure,
 a live or reused ID, a lookup error or more than 64 IDs still fails the step.
 
 A failed poll or final read still triggers cleanup of known processes.
