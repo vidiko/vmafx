@@ -4,6 +4,8 @@
 > entries and Conventional Commits into ordinary SemVer releases.
 
 ## [Unreleased]
+
+## [0.1.2] - 2026-12-22
 ### Fixed
 
 - **The required-checks aggregator now names edited-event Rules runs that await fork approval.**
@@ -19,7 +21,13 @@
 - The live-window backpressure test ([`core/test/test_vmafx_window_live.c`](core/test/test_vmafx_window_live.c)) no longer hands the engine a stack address as its frame-listener argument, which closes CodeQL alert `cpp/stack-address-escape` on `core/src/libvmaf.c`.
 
 
-- Build the `vmafx` Python wheels and source distribution ([`bindings/python/pyproject.toml`](bindings/python/pyproject.toml)) with the release version from `bindings/python/vmafx/_version.py` instead of the generated C binding ABI version, and check every built distribution filename in [`vmafx-wheels.yml`](.github/workflows/vmafx-wheels.yml). The `v0.1.1` release refused the mismatched `0.1.14` files before upload, so no `v0.1.1` wheels were uploaded to PyPI.
+- **The Homebrew formula now describes the build it makes.** Its description claims GPU backends only when
+  the formula builds one, its licence lists every SPDX licence (EUPL-1.2 included) and marks only the
+  remainder as not representable, and its test needs the exact version instead of a substring match.
+  See the [distribution tests](scripts/release/tests/test_distribution.py).
+
+
+- Build the `vmafx` Python wheels and source distribution ([`bindings/python/pyproject.toml`](bindings/python/pyproject.toml)) with the release version from [`_version.py`](bindings/python/vmafx/_version.py) instead of the generated C binding ABI version, and check every built distribution filename with [`check-dist-version.sh`](scripts/release/check-dist-version.sh) in [`vmafx-wheels.yml`](.github/workflows/vmafx-wheels.yml). The [`v0.1.1` release run](https://github.com/vidiko/vmafx/actions/runs/50616888877) refused the mismatched `0.1.14` files before upload, so no `v0.1.1` wheels were uploaded to PyPI.
 
 
 - **CI:** A hung or failed `vcpkg install` gets one retry on Windows after

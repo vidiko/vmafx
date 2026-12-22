@@ -1,1 +1,0 @@
-- The live-window backpressure test ([`core/test/test_vmafx_window_live.c`](core/test/test_vmafx_window_live.c)) no longer hands the engine a stack address as its frame-listener argument, which closes CodeQL alert `cpp/stack-address-escape` on `core/src/libvmaf.c`.
