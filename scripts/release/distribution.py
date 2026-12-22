@@ -202,7 +202,8 @@ def configure_flags(artifact: dict[str, Any]) -> list[str]:
     return [*flags, "-Denable_dnn=disabled"]
 
 
-# The part of the project summary that is true only of a build with a GPU backend.
+# The project summary in two parts. The second is true only of a build with a GPU backend.
+BASE_SUMMARY = "Perceptual video quality assessment (VMAF)"
 GPU_CLAIM = " with GPU backends"
 
 
@@ -233,18 +234,18 @@ def ruby_licence(artifact: dict[str, Any]) -> str:
 
 
 def homebrew_desc(summary: str, artifact: dict[str, Any]) -> str:
-    """The summary, naming no backend the build lacks; a CPU build loses the GPU claim."""
-    absent = [name for name in BACKENDS if name not in artifact["backends"]]
-    desc = summary
-    if not set(artifact["backends"]) - {"cpu"}:
-        desc = summary.removesuffix(GPU_CLAIM)
-        absent.append("gpu")
-    claimed = [name for name in absent if re.search(rf"(?i)\b{name}s?\b", desc)]
-    if claimed:
+    """The summary for this build: a CPU build loses the GPU claim.
+
+    Only the reviewed wording is accepted. A new manifest summary has to change
+    BASE_SUMMARY or GPU_CLAIM too, so no unreviewed claim reaches the formula.
+    """
+    if summary != BASE_SUMMARY + GPU_CLAIM:
         raise DistributionError(
-            f"homebrew desc: the build has no {', '.join(claimed)} backend: {desc!r}"
+            f"homebrew desc: {summary!r} is not the reviewed summary; update BASE_SUMMARY and"
+            f" GPU_CLAIM in scripts/release/distribution.py"
         )
-    return desc
+    has_gpu = bool(set(artifact["backends"]) - {"cpu"})
+    return summary if has_gpu else BASE_SUMMARY
 
 
 def homebrew_formula(manifest: dict[str, Any], version: str, sha256: str) -> str:

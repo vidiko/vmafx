@@ -164,7 +164,7 @@ class GenerateTests(unittest.TestCase):
             formula,
         )
         longest = max(map(len, formula.splitlines()))
-        self.assertLessEqual(longest, distribution.BREW_LINE_LENGTH)
+        self.assertLessEqual(longest, 118)
         self.assertNotIn("LicenseRef-", formula)
 
     def test_ruby_licence_boundaries(self) -> None:
@@ -183,34 +183,34 @@ class GenerateTests(unittest.TestCase):
                 with self.assertRaisesRegex(distribution.DistributionError, "no `all_of` form"):
                     distribution.ruby_licence({"licence": licence})
 
-    def test_homebrew_desc_refuses_a_backend_the_build_lacks(self) -> None:
-        refused = [
-            ("Video quality with GPU backends and SIMD", ["cpu"], "gpu"),
-            ("Video quality on GPUs", ["cpu"], "gpu"),
-            ("SYCL video quality with GPU backends", ["cpu", "cuda"], "sycl"),
-        ]
-        for name in distribution.BACKENDS[1:]:
-            summary = f"{name.upper()}-accelerated video quality with GPU backends"
-            refused.append((summary, ["cpu"], name))
-        for summary, backends, named in refused:
-            with self.subTest(summary=summary, backends=backends):
-                with self.assertRaisesRegex(distribution.DistributionError, f"has no {named} "):
-                    distribution.homebrew_desc(summary, {"backends": backends})
-
-    def test_homebrew_desc_keeps_what_the_build_has(self) -> None:
-        for summary, backends in (
-            ("Video quality", ["cpu"]),
-            ("Metallic CPU video quality", ["cpu"]),
-            ("CUDA video quality with GPU backends and SIMD", ["cpu", "cuda"]),
+    def test_homebrew_desc_refuses_a_summary_nobody_reviewed(self) -> None:
+        reviewed = distribution.BASE_SUMMARY + distribution.GPU_CLAIM
+        for summary in (
+            "",
+            distribution.BASE_SUMMARY,
+            f"CUDA12-accelerated {reviewed}",
+            f"NVIDIA {reviewed}",
+            f"{reviewed} and SIMD",
+            reviewed.lower(),
         ):
-            with self.subTest(summary=summary):
-                got = distribution.homebrew_desc(summary, {"backends": backends})
-                self.assertEqual(got, summary)
+            for backends in (["cpu"], ["cpu", "cuda"]):
+                with self.subTest(summary=summary, backends=backends):
+                    with self.assertRaisesRegex(distribution.DistributionError, "not the reviewed"):
+                        distribution.homebrew_desc(summary, {"backends": backends})
+
+    def test_homebrew_desc_names_gpu_backends_only_for_a_gpu_build(self) -> None:
+        summary = manifest()["project"]["summary"]
+        cpu = "Perceptual video quality assessment (VMAF)"
+        self.assertEqual(distribution.homebrew_desc(summary, {"backends": ["cpu"]}), cpu)
+        for name in distribution.BACKENDS[1:]:
+            with self.subTest(backend=name):
+                got = distribution.homebrew_desc(summary, {"backends": ["cpu", name]})
+                self.assertEqual(got, cpu + " with GPU backends")
 
     def test_ruby_licence_breaks_a_line_over_the_brew_limit(self) -> None:
         fixed = len('  license all_of: ["MIT", ""]')
         for extra, broken in ((0, False), (1, True)):
-            name = "x" * (distribution.BREW_LINE_LENGTH - fixed + extra)
+            name = "x" * (118 - fixed + extra)  # 118: the brew style limit, not our constant
             ids = {"MIT", name}
             with (
                 self.subTest(extra=extra),
