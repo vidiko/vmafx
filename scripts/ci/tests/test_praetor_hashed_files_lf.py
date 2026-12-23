@@ -22,6 +22,10 @@ Files sourced by a POSIX shell without a `*.sh` extension are the third group:
 every lefthook hook shim sources `.config/lefthook/hook-args.rc` with `/bin/sh`,
 where a trailing carriage return breaks `export` and leaves `\r` on the
 forwarded message path.
+
+Workflow files may convert, but the pinned engine refuses one above its byte
+bound, and CRLF adds a byte per line. The last group measures each workflow as
+a Windows host checks it out.
 """
 
 from __future__ import annotations
@@ -45,6 +49,9 @@ TIMEOUT_SECONDS = 120.0
 WINDOWS_CHECKOUT = ("-c", "core.autocrlf=false", "-c", "core.eol=crlf")
 MODEL_DIR = "model/"
 SHELL_SOURCED = (".config/lefthook/hook-args.rc",)
+WORKFLOW_DIR = ".github/workflows/"
+# The engine's default bound, internal/adopt/verification_limits.go.
+DEFAULT_MAX_FILE_BYTES = 65536
 
 # What the pinned engine reads as raw bytes, by its source
 # (tekmora/praetor at the standards-gate.yml PRAETOR_REF):
@@ -195,6 +202,46 @@ class ShellSourcedFilesCheckOutLf(unittest.TestCase):
     def test_windows_checkout_keeps_the_committed_bytes(self) -> None:
         converted = converted_on_windows(list(SHELL_SOURCED))
         self.assertEqual(converted, [], "a Windows checkout rewrites these files; add eol=lf")
+
+
+def declared_file_bound(manifest: str) -> int:
+    """verification.max_file_bytes in the manifest, or the engine's default."""
+    found = re.search(r"(?m)^verification:\n(?:[ #].*\n)*?  max_file_bytes: (\d+)$", manifest)
+    return int(found.group(1)) if found else DEFAULT_MAX_FILE_BYTES
+
+
+def workflows_above(bound: int) -> list[str]:
+    """The workflow files larger than bound in a Windows checkout."""
+    tracked = git_text("ls-files", "-z").stdout.split("\0")
+    paths = sorted(path for path in tracked if path.startswith(WORKFLOW_DIR))
+    with tempfile.TemporaryDirectory(prefix="wf-") as scratch:
+        prefix = Path(scratch)
+        windows_checkout(paths, prefix)
+        return [path for path in paths if (prefix / path).stat().st_size > bound]
+
+
+class WorkflowsFitTheEngineByteBound(unittest.TestCase):
+    def test_every_workflow_fits_on_windows(self) -> None:
+        manifest = (ROOT / ".standards.yaml").read_text(encoding="utf-8")
+        above = workflows_above(declared_file_bound(manifest))
+        self.assertEqual(above, [], "raise verification.max_file_bytes in .standards.yaml")
+
+    def test_without_the_declaration_a_workflow_is_refused(self) -> None:
+        """Negative case: the default bound is too small for the Windows checkout."""
+        self.assertIn(
+            f"{WORKFLOW_DIR}docker-publish-operator-node.yml",
+            workflows_above(declared_file_bound("version: 1\n")),
+        )
+
+    def test_only_the_verification_section_sets_the_bound(self) -> None:
+        other = "documentation:\n  max_file_bytes: 4194304\n"
+        self.assertEqual(declared_file_bound(other), DEFAULT_MAX_FILE_BYTES)
+        self.assertEqual(
+            declared_file_bound(f"verification:\n  max_files: 9\n{other}"),
+            DEFAULT_MAX_FILE_BYTES,
+        )
+        declared = "verification:\n  # why\n  max_file_bytes: 7\n"
+        self.assertEqual(declared_file_bound(declared + other), 7)
 
 
 if __name__ == "__main__":
