@@ -130,14 +130,14 @@ repos:
         # .config/lint-exceptions.d/black.toml (a reason and an expiry each);
         # scripts/ci/tests/test_python_format_scope.py keeps this regex, the list and
         # pyproject.toml's extend-exclude equal.
-        exclude: '^\.config/hiss/testdata/HISS-02/python/positive/spaced-while-true\.py$'
+        exclude: '^(\.config/hiss/testdata/HISS-02/python/positive/spaced-while-true\.py|\.config/agent/hooks/block_evasion\.py|tools/figures/mkdocs_hook\.py)$'
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.17.6
     hooks:
       - id: ruff-check
         # Same scope rule as black above; list: .config/lint-exceptions.d/ruff.toml.
-        exclude: '^(\.config/hiss/testdata/HISS-04/python/(gap/cyclomatic-high|negative/loc-at-cap-60|positive/loc-def-over-cap)\.py|\.config/hiss/testdata/HISS-08/python/positive/eval-call\.py|tools/figures/mkdocs_hook\.py)$'
+        exclude: '^(\.config/hiss/testdata/HISS-04/python/(gap/cyclomatic-high|negative/loc-at-cap-60|positive/loc-def-over-cap)\.py|\.config/hiss/testdata/HISS-08/python/positive/eval-call\.py|\.config/agent/hooks/block_evasion\.py|tools/figures/mkdocs_hook\.py)$'
         args: ["--fix"]
 
   - repo: https://github.com/scop/pre-commit-shfmt
@@ -1384,6 +1384,20 @@ repos:
         additional_dependencies: ['semgrep>=1.186.0,<2.0; sys_platform != "darwin" or platform_machine != "x86_64"', 'semgrep>=1.186.0,<1.187; sys_platform == "darwin" and platform_machine == "x86_64"', "pyyaml==6.0.4"]
         require_serial: true
         files: '^(\.semgrep\.yml|\.pre-commit-config\.yaml|scripts/ci/tests/test_semgrep_(cleanup_process_control|vendored_scope)\.py|scripts/lib/safe_subprocess\.py|tools/rc1-tester/src/vmaf_rc1_tester/_safe_subprocess\.py)$'
+        pass_filenames: false
+
+      - id: test-semgrep-new-session-leader-kill
+        name: New-session leader-only kill rule reports ungrouped kill and terminate (planted-defect recall)
+        # vmaf-py-new-session-leader-only-kill refuses .kill() and .terminate()
+        # on a child started with start_new_session=True or process_group=...
+        # unless the same function also calls os.killpg or signal_process_group
+        # (PR 3745). This plants positive, negative, boundary, and known-gap
+        # cases, then scans the repository.
+        entry: python3 -m unittest discover -s scripts/ci/tests -p test_semgrep_new_session_leader_kill.py
+        language: python
+        additional_dependencies: ['semgrep>=1.186.0,<2.0; sys_platform != "darwin" or platform_machine != "x86_64"', 'semgrep>=1.186.0,<1.187; sys_platform == "darwin" and platform_machine == "x86_64"', "pyyaml==6.0.4"]
+        require_serial: true
+        files: '^(\.semgrep\.yml|\.semgrepignore|\.pre-commit-config\.yaml|scripts/ci/tests/test_semgrep_(new_session_leader_kill|vendored_scope)\.py|(scripts|tools|\.config|ai|compat|core|dev-llm|mcp-server|python|testdata)/.*\.py)$'
         pass_filenames: false
 
       # Codacy runs flawfinder on every pull request and fails it on a new

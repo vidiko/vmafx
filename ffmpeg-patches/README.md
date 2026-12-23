@@ -1,7 +1,7 @@
 <!-- markdownlint-disable MD013 -->
 # ffmpeg-patches/
 
-Local patch series against FFmpeg **n9.1** integrating VMAFx through
+Local patch series against FFmpeg **n9.0.2** integrating VMAFx through
 `libavfilter/vf_vmafx*` and unified rate-control / profile CLI options.
 
 Every build applies the **shared FFmpeg fix series** first: fixes to FFmpeg
@@ -38,7 +38,7 @@ The series consists of four consecutive patches:
   filter for ONNX neural pre-processing. Built from canonical source
   `ffmpeg-patches/src/vf_vmafx_pre.c`. Enabled via `--enable-libvmafx`.
 
-The `-qpfile` option (`0040`) and the loopback decoder hwaccel (`0041`) ship in
+The `-qpfile` option (`0043`) and the loopback decoder hwaccel (`0044`) ship in
 the shared fix series (ADR-3143).
 
 ## Test Scripts
@@ -83,13 +83,13 @@ python3 scripts/ci/ffmpeg_patch_stack.py --check
 The check is a **series replay** against a pristine FFmpeg checkout, not a
 per-patch apply. Its receipt is mirrored here:
 
-> `n9.1` checkout (cumulative `git am --3way`), NOT a per-patch
+> `n9.0.2` checkout (cumulative `git am --3way`), NOT a per-patch
 > `git apply --check`. The latter rejects `0002+` because they
-> reference cumulative-state hunks that don't exist in pristine `n9.1`.
-> The 43 patches of the shared fix series `v0.8.0-rc.1` and the 4
+> reference cumulative-state hunks that don't exist in pristine `n9.0.2`.
+> The 44 patches of the shared fix series `v0.7.0` and the 4
 > patches here replay cumulatively on upstream commit
-> `74e4393595cf2b5857f0da925c4e0dd74ea306e5`; the resulting tree is
-> `6e70d205739d34cee5fcd804154eda00b1ed8504`
+> `946fcce07b6dcd0331c8cc609192aeff5e1924f8`; the resulting tree is
+> `124453eedf903ca2e72d50987780ccaae2cdb377`
 > (`python3 scripts/ci/ffmpeg_patch_stack.py --check`). The refresh evidence and
 > earlier replay history live in
 > [`docs/rebase-notes.md`](../docs/rebase-notes.md).
