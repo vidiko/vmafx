@@ -1096,6 +1096,56 @@ def test_windows_cim_timeout_uses_whole_seconds_between_one_and_five(tmp_path: P
         assert run.output.splitlines() == [f"CIM timeout {value}" for value in expected]
 
 
+AGE_CHECK = "                if ($IsWindows -and\n                    (Test-OlderThanParent"
+OLDER_CASES = """function Get-Process {
+    foreach ($id in 728, 900, 901) {
+        [pscustomobject]@{ Id = $id } | Add-Member -PassThru -MemberType ScriptMethod Dispose {}
+    }
+}
+function Get-CimInstance {
+    param($ClassName, $Property, $OperationTimeoutSec)
+    foreach ($row in @(728, -60), @(900, 1), @(901, $null)) {
+        [pscustomobject]@{ ProcessId = $row[0]; ParentProcessId = 640
+            CreationDate = if ($null -ne $row[1]) { $started.AddSeconds($row[1]) } }
+    }
+}
+function Read-ProcessRecord {
+    param($Process, $Unidentified, [switch]$HoldHandle, [switch]$IncludeParent)
+    Write-Host "opened $($Process.Id)"
+}
+$started = Get-Date
+$root = [pscustomobject]@{ Process = [pscustomobject]@{ Id = 640 }; StartTime = $started }
+foreach ($scan in 1, 2) {
+    Add-ProcessTree -Root $root -Seen @{} -Unidentified @{} -IncludeExitedParents
+}
+exit 0
+"""
+
+
+def test_a_process_older_than_its_recycled_parent_id_is_not_opened(tmp_path: Path) -> None:
+    """A boot process keeps a dead parent's ID, which a vcpkg child can receive."""
+    windows = tmp_path / "windows.ps1"
+    text = SCRIPT.read_text(encoding="utf-8")
+    windows.write_text(text.replace("$IsWindows", "$true"), encoding="utf-8")
+    for name, plant, opened in (
+        ("checked", (), ["900", "901"]),
+        (
+            "unchecked",
+            ((AGE_CHECK, AGE_CHECK.replace("$IsWindows", "$false")),),
+            ["728", "900", "901"],
+        ),
+    ):
+        case = tmp_path / name
+        case.mkdir()
+        plants = tuple((old.replace("$IsWindows", "$true"), new) for old, new in plant)
+        script = mutant(case, ATTEMPT_LOOP, OLDER_CASES + ATTEMPT_LOOP, *plants, source=windows)
+        run = run_script(case, (), script=script)
+        assert (run.returncode, run.calls) == (0, 0), run.output
+        assert re.findall(r"^opened (\d+)$", run.output, re.MULTILINE) == opened * 2
+        reports = run.output.count("Not a child of vcpkg: process 728 was created")
+        assert reports == (1 if name == "checked" else 0), run.output
+
+
 SCAN_DEADLINE = "        if ($Clock.ElapsedMilliseconds -ge $Seconds * 1000) {"
 LATE_SCAN = (
     SCAN_DEADLINE,

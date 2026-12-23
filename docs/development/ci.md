@@ -1377,6 +1377,12 @@ or after the deadline.
 
 Windows runs the final process scan and cleanup even after vcpkg exits
 successfully, so a child created after the last poll cannot skip that scan.
+Windows keeps the ID of a parent that has exited and can reuse it. A system
+process from boot can then look like a child of a vcpkg process, deny its
+handle and stay for good. The script compares the creation time in the process
+table with that of the supposed parent, skips an older process without opening
+it and names it once in the log (`Not a child of vcpkg`).
+
 After a verified zero exit and a cleanup without errors, the script checks up
 to 64 process IDs that polling or the final scan could not identify. A child
 that is still exiting denies its handle and can stay listed for a moment, so

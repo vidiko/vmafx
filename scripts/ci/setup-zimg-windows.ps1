@@ -47,6 +47,9 @@ $PollMilliseconds = 2000
 # Wait between checks that an unidentified child has left the process table.
 $GonePollMilliseconds = 200
 
+# Process IDs already named in the log as older than their supposed parent.
+$OlderReported = @{}
+
 # Get-Process distinguishes an absent PID from other lookup errors.
 function Find-ProcessById {
     param([int]$Id)
@@ -150,6 +153,9 @@ function Read-ProcessRecord {
     }
     catch {
         $reason = $_.Exception.Message
+        if ($IsWindows -and -not $HoldHandle) {
+            $reason = "$($Process.ProcessName): $reason"
+        }
         if (-not $IsWindows -and $HoldHandle) {
             foreach ($cause in @($_.Exception, $_.Exception.InnerException)) {
                 if ($cause -isnot [IO.DirectoryNotFoundException] -and
@@ -197,6 +203,7 @@ function Read-ProcessAncestry {
     param([hashtable]$Unidentified, [int]$Seconds, [System.Diagnostics.Stopwatch]$Clock)
     $table = @{}
     $byParent = @{}
+    $created = @{}
     foreach ($candidate in Get-Process -ErrorAction Stop) {
         if ($IsWindows) {
             $table[$candidate.Id] = $candidate
@@ -214,15 +221,34 @@ function Read-ProcessAncestry {
         # Use the table as a shortlist. Opening full handles on unrelated system
         # processes can fail. The walk validates each shortlisted child by handle.
         $timeout = Get-StopScanTimeout -Seconds $Seconds -Clock $Clock
-        $hints = Get-CimInstance -ClassName Win32_Process -Property ProcessId,ParentProcessId -OperationTimeoutSec $timeout
+        $hints = Get-CimInstance -ClassName Win32_Process -Property ProcessId,ParentProcessId,CreationDate -OperationTimeoutSec $timeout
         foreach ($hint in $hints) {
             $candidate = $table[[int]$hint.ProcessId]
             if ($null -ne $candidate) {
+                $created[$candidate.Id] = $hint.CreationDate
                 Add-AncestryCandidate -ByParent $byParent -ParentId $hint.ParentProcessId -Candidate $candidate
             }
         }
     }
-    @{ Table = $table; ByParent = $byParent }
+    @{ Table = $table; ByParent = $byParent; Created = $created }
+}
+
+function Test-OlderThanParent {
+    param([int]$Id, [object]$Created, [object]$Parent)
+    # Windows keeps the ID of a parent that has exited and can give that ID to
+    # a new process. A system process from boot then looks like a child of
+    # vcpkg, denies its handle and never exits. The process table has its
+    # creation time without a handle, in microseconds, so allow 1 ms.
+    if ($null -eq $Created -or $null -eq $Parent.StartTime -or
+        $Created.ToUniversalTime().AddMilliseconds(1) -ge $Parent.StartTime.ToUniversalTime()) {
+        return $false
+    }
+    if (-not $OlderReported.ContainsKey($Id)) {
+        $OlderReported[$Id] = $true
+        Write-Host ("Not a child of vcpkg: process $Id was created $($Created.ToString('o')), " +
+            "before process $($Parent.Process.Id) with its parent ID at $($Parent.StartTime.ToString('o'))")
+    }
+    $true
 }
 
 function Get-LiveSeeds {
@@ -295,6 +321,11 @@ function Add-ProcessTree {
         $next = @()
         foreach ($entry in $generation) {
             foreach ($candidate in $snapshot.ByParent[$entry.Process.Id]) {
+                if ($IsWindows -and
+                    (Test-OlderThanParent -Id $candidate.Id -Created $snapshot.Created[$candidate.Id] -Parent $entry)) {
+                    $candidate.Dispose()
+                    continue
+                }
                 $child = Read-TreeChild -Candidate $candidate -Parent $entry -Seen $Seen -Unidentified $Unidentified
                 if ($null -eq $child -or $child.Process.Id -eq $Root.Process.Id -or
                     ($Seen.ContainsKey($child.Process.Id) -and
