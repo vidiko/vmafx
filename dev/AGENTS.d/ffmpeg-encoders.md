@@ -25,7 +25,7 @@ would fail to compile:
    distro package.
 
    **libaom intentionally NOT enabled.** Shared fix series
-   patch 0040 needs libaom >= 3.13.0 for its `aom_roi_map_t` fields
+   patch 0042 needs libaom >= 3.13.0 for its `aom_roi_map_t` fields
    (v3.12.1 and older lack them). The dev container base ships 3.13.1, but
    libaom remains omitted until a separate build change adds libaom-dev and
    `--enable-libaom` and proves it in a patch-stack build. The node builder base

@@ -29,10 +29,10 @@ index 9a80ded7c2cb7e0765e9895e90a3f5d93338441f..904b29fc1fc8a8954bf7ecc2d59c337a
  zoompan_filter_deps="swscale"
  zscale_filter_deps="libzimg const_nan"
 diff --git a/doc/filters.texi b/doc/filters.texi
-index 4bcd27a35d52ea1f2b8656e174b34ab5d1237329..f01328186583f7c10f96dd71ef59d08593a7005f 100644
+index de0d24204379f76634306c81ff2b2f68408c838f..5d502a4ac0e06cdf8b537d3a1e6f1b8cc6f7aba4 100644
 --- a/doc/filters.texi
 +++ b/doc/filters.texi
-@@ -26435,6 +26435,32 @@ ffmpeg -hwaccel cuda -hwaccel_output_format cuda -i distorted.mp4 -hwaccel cuda
+@@ -26443,6 +26443,32 @@ ffmpeg -hwaccel cuda -hwaccel_output_format cuda -i distorted.mp4 -hwaccel cuda
  @end example
  @end itemize
  
@@ -66,7 +66,7 @@ index 4bcd27a35d52ea1f2b8656e174b34ab5d1237329..f01328186583f7c10f96dd71ef59d085
  
  Score a pass with the VMAFx library and recommend a CRF for the next one.
 diff --git a/libavfilter/Makefile b/libavfilter/Makefile
-index fa7044b5eb60b80100ee33a941147a3dd0d19597..cbca3a9f75e267f233806915c1830bf14dd827b3 100644
+index 56c5c01064dfad3ab176524198f9173f06169727..6cf413ea40b3258fd68343fd3eb6b0cb800fcd76 100644
 --- a/libavfilter/Makefile
 +++ b/libavfilter/Makefile
 @@ -588,6 +588,7 @@ OBJS-$(CONFIG_VIF_FILTER)                    += vf_vif.o framesync.o

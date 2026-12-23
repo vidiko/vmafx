@@ -38,7 +38,7 @@ The series consists of four consecutive patches:
   filter for ONNX neural pre-processing. Built from canonical source
   `ffmpeg-patches/src/vf_vmafx_pre.c`. Enabled via `--enable-libvmafx`.
 
-The `-qpfile` option (`0040`) and the loopback decoder hwaccel (`0041`) ship in
+The `-qpfile` option (`0042`) and the loopback decoder hwaccel (`0043`) ship in
 the shared fix series (ADR-3143).
 
 ## Test Scripts
@@ -86,10 +86,10 @@ per-patch apply. Its receipt is mirrored here:
 > `n9.1` checkout (cumulative `git am --3way`), NOT a per-patch
 > `git apply --check`. The latter rejects `0002+` because they
 > reference cumulative-state hunks that don't exist in pristine `n9.1`.
-> The 43 patches of the shared fix series `v0.8.0-rc.1` and the 4
+> The 44 patches of the shared fix series `v0.8.0-rc.2` and the 4
 > patches here replay cumulatively on upstream commit
 > `74e4393595cf2b5857f0da925c4e0dd74ea306e5`; the resulting tree is
-> `6e70d205739d34cee5fcd804154eda00b1ed8504`
+> `a67a5a7afca99862e7d7ce64754f3a4172e19f0c`
 > (`python3 scripts/ci/ffmpeg_patch_stack.py --check`). The refresh evidence and
 > earlier replay history live in
 > [`docs/rebase-notes.md`](../docs/rebase-notes.md).

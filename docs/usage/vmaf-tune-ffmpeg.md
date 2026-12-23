@@ -9,7 +9,7 @@ operating mode.
 
 | Hook | Patch | What it does | vmaf-tune mode |
 |---|---|---|---|
-| `-qpfile <path>` | shared fix series 0040 | Per-block QP offsets for `libx264`, `libsvtav1`, `libaom-av1`. | [Saliency-aware encoding](vmaf-tune-saliency-aware.md) |
+| `-qpfile <path>` | shared fix series 0042 | Per-block QP offsets for `libx264`, `libsvtav1`, `libaom-av1`. | [Saliency-aware encoding](vmaf-tune-saliency-aware.md) |
 | `-lavfi vmafx_tune` | 0003 | Scores a pair and logs a recommended CRF. | CRF recommendation |
 | `-pass-autotune` | 0001 | Advisory flag for external 2-pass orchestration. | 2-pass autotuning |
 | `-vmafx-profile <path>` | 0002 | Advisory hand-off to `vmaf-tune encode-profile`. | Report-profile encodes |
@@ -26,7 +26,7 @@ Start with a clean checkout of FFmpeg `n9.1`, the release pinned in
     ```
 
 2. Apply the shared FFmpeg fix series, which carries `-qpfile` (patch
-   0040), then the whole VMAFx series in order:
+   0042), then the whole VMAFx series in order:
 
     ```bash
     /path/to/vmaf/scripts/ci/ffmpeg-shared-series.sh apply .
@@ -57,7 +57,7 @@ Confirm that the new options are recognised:
 ./ffmpeg -h | grep -i vmafx-profile
 ```
 
-## Hook 1: `-qpfile <path>` (shared series 0040)
+## Hook 1: `-qpfile <path>` (shared series 0042)
 
 The `-qpfile` option on `libx264`, `libsvtav1` and `libaom-av1` reads the
 qpfile format that vmaf-tune's saliency module
@@ -172,7 +172,7 @@ ffmpeg -f rawvideo ... -c:v libaom-av1 -usage realtime -cpu-used 8 -crf 32 -qpfi
 
 `-qpfile` on libaom-av1 needs one-pass encoding with `-usage realtime` and
 `-cpu-used 7` or `8`: libaom 3.15.3 ignores ROI map content in other modes,
-so shared patch 0040 refuses them at encoder open instead of encoding
+so shared patch 0042 refuses them at encoder open instead of encoding
 without the map. Another usage mode or `-cpu-used` below 7 fails with:
 
 ```text
@@ -186,7 +186,7 @@ libaom: -qpfile needs one-pass encoding: libaom applies ROI maps only without re
 ```
 
 The bridge needs libaom v3.13.0 or later: older releases lack the
-`aom_roi_map_t` fields patch 0040 sets, so `--enable-libaom` against them
+`aom_roi_map_t` fields patch 0042 sets, so `--enable-libaom` against them
 fails to compile.
 
 The adapter loads the qpfile and allocates a per-mode-info-cell segment-id

@@ -71,7 +71,7 @@ cosign is installed; the script's one-line summary says whether it was. The
 is cached under `<cache root>/vmafx/ffmpeg-fix-series/` and unpacked afresh on
 every run; the container builds cache nothing (`FFMPEG_FIX_SERIES_CACHE=none`).
 
-The `v0.8.0-rc.1` release targets FFmpeg `n9.1`. Its `series.txt` lists 43
+The `v0.8.0-rc.2` release targets FFmpeg `n9.1`. Its `series.txt` lists 44
 patches in application order. The four local patches start at `0001` again
 after this series finishes.
 
@@ -86,22 +86,22 @@ after this series finishes.
 | 0007 | Vulkan interop | Import a frame again when the CUDA context changes. |
 | 0008 | QSV decoding | Discard the correct frames for MP4 edit lists. |
 | 0009–0010 | Dolby Vision | Add the `dovi_reshape` helper and filter. |
-| 0011–0019 | Tone mapping | Add `bt2408_hable` for software, OpenCL, VAAPI and Vulkan, preserve signal metadata and detect peaks in software and Vulkan. |
-| 0020 | Dolby Vision | Add profile 8.1 RPU output to `dovi_reshape`. |
-| 0021–0024 | Denoising | Add `hqdn3d` filters for Vulkan, CUDA, OpenCL and VideoToolbox. |
-| 0025–0026 | Scaling | Allow same-colour YUV repacking and negotiate IPT-C2 in `scale`. |
-| 0027–0032 | HDR | Share HDR10 output properties, reshape Dolby Vision profile 5 in OpenCL, use level 1 peaks in OpenCL and VAAPI and detect peaks on the GPU in OpenCL. |
-| 0033 | GCC 15.2 | Include `intmath.h` before public headers in `tests/checkasm/snowdsp.c`. |
-| 0034 | GCC 15.2 | Tell the compiler that predicted film grain has at most 14 luma points in `aom_film_grain.c`. |
-| 0035 | GCC 15.2 | Bound the reference corner extension in `vvc/intra_template.c`. |
-| 0036 | GCC 15.2 | Clear the subframe flags as an array in `wmalosslessdec.c`. |
-| 0037 | `vf_libvmaf` | Accept more planar pixel formats for CUDA frames. |
-| 0038 | `vf_libvmaf` | Copy all planes of a CUDA frame. |
-| 0039 | `vf_libvmaf` | Pop the CUDA context when a plane copy fails. |
-| 0040 | Encoders | Add a common `-qpfile` option for libx264, libsvtav1 and libaom. |
-| 0041 | Loopback decoding | Allow hardware acceleration options before `-dec`. |
-| 0042 | `hqdn3d_vulkan` tests | Cover samples above the bit depth. |
-| 0043 | `hqdn3d_vulkan` tests | Fail if the filter accepts a format change. |
+| 0011–0014, 0017–0021 | Tone mapping | Add `bt2408_hable` for software, OpenCL, VAAPI and Vulkan, preserve signal metadata and detect peaks in software and Vulkan. |
+| 0015–0016 | OpenCL filters | Release each OpenCL object once when a filter fails to initialise (two FFmpeg master fixes). |
+| 0022 | Dolby Vision | Add profile 8.1 RPU output to `dovi_reshape`. |
+| 0023–0026 | Denoising | Add `hqdn3d` filters for Vulkan, CUDA, OpenCL and VideoToolbox. |
+| 0027–0028 | Scaling | Allow same-colour YUV repacking and negotiate IPT-C2 in `scale`. |
+| 0029–0034 | HDR | Share HDR10 output properties, reshape Dolby Vision profile 5 in OpenCL, use level 1 peaks in OpenCL and VAAPI and detect peaks on the GPU in OpenCL. |
+| 0035 | GCC 15.2 | Include `intmath.h` before public headers in `tests/checkasm/snowdsp.c`. |
+| 0036 | GCC 15.2 | Tell the compiler that predicted film grain has at most 14 luma points in `aom_film_grain.c`. |
+| 0037 | GCC 15.2 | Bound the reference corner extension in `vvc/intra_template.c`. |
+| 0038 | GCC 15.2 | Clear the subframe flags as an array in `wmalosslessdec.c`. |
+| 0039 | `vf_libvmaf` | Accept more planar pixel formats for CUDA frames. |
+| 0040 | `vf_libvmaf` | Copy all planes of a CUDA frame. |
+| 0041 | `vf_libvmaf` | Pop the CUDA context when a plane copy fails. |
+| 0042 | Encoders | Add a common `-qpfile` option for libx264, libsvtav1 and libaom. |
+| 0043 | Loopback decoding | Allow hardware acceleration options before `-dec`. |
+| 0044 | `hqdn3d_vulkan` tests | Check the 12-bit output range and require `EINVAL` when the filter refuses a frame. |
 
 Send fixes to FFmpeg itself to the shared repository. When updating the
 series, update the three release pins together and replace
@@ -246,7 +246,7 @@ it. Development, RC and snapshot refs are excluded.
 
 The pinned shared fix series targets one FFmpeg release. When a newer release
 exists, the refresh reports the new tag and the base of the pinned series
-(currently `v0.8.0-rc.1` targets `n9.1`). It leaves the tree unchanged and
+(currently `v0.8.0-rc.2` targets `n9.1`). It leaves the tree unchanged and
 keeps the rebased candidate patches under `<output-dir>/patches`. Move
 `FFMPEG_FIX_SERIES_TAG` and `FFMPEG_FIX_SERIES_SHA256` to a series release for
 the new FFmpeg together with `FFMPEG_TAG` and `FFMPEG_COMMIT`, then run

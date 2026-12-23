@@ -92,7 +92,7 @@ exception renewal).
 ### Status update 2026-12-23
 
 The `FFMPEG_FIX_SERIES_REPO` exception is gone: `build-config.env` pins
-ffmpeg-patches v0.8.0-rc.1, a series signed under vidiko
+ffmpeg-patches v0.8.0-rc.2, a series signed under vidiko
 ([issue 3917](https://github.com/vidiko/vmafx/issues/3917)). The update of
 2026-12-22 called that move a change this repository makes itself. It also
 needed the new series release in vidiko/ffmpeg-patches.
