@@ -476,14 +476,15 @@ class ReleaseDryRun(unittest.TestCase):
 
     def test_every_job_but_the_plan_and_the_gate_is_routed_by_it(self) -> None:
         for name, job in self.wf["jobs"].items():
-            if name in {"plan", "gate", "tier"}:
+            if name in {"plan", "gate", "tier", "impact"}:
                 continue
             self.assertEqual(job["needs"], "plan", name)
             self.assertRegex(job["if"], r"needs\.plan\.outputs\.\w+ == 'true'", name)
         # ADR-1687: the required context waits for every routed job.
         gate = self.wf["jobs"]["gate"]
         self.assertEqual(gate["name"], "Release Dry Run")
-        self.assertEqual(gate["if"], "always() && needs.tier.outputs.full == 'true'")
+        # ADR-2198: an own-input lane of ci-tier.json; the light tier includes the full one.
+        self.assertEqual(gate["if"], "always() && needs.tier.outputs.light == 'true'")
         self.assertEqual(set(gate["needs"]), set(self.wf["jobs"]) - {"gate"})
 
     def test_the_images_it_builds_are_the_images_the_release_builds(self) -> None:

@@ -231,7 +231,12 @@ jobs:
           git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null \
             || git fetch --no-tags origin "${HEAD_SHA}"
 
-          git diff --name-only "${BASE_SHA}".."${HEAD_SHA}" > /tmp/diff_files.txt
+          # From the merge base, never from BASE_SHA (the base tip): see
+          # scripts/ci/pr-diff-base.sh. No merge base fails the step.
+          # shellcheck source=scripts/ci/pr-diff-base.sh
+          . scripts/ci/pr-diff-base.sh
+          diff_base="$(pr_diff_base "${BASE_SHA}" "${HEAD_SHA}" doc-substance)"
+          git diff --name-only "${diff_base}..${HEAD_SHA}" > /tmp/diff_files.txt
 
           # Per-PR opt-out for refactor / bug-fix / test-only PRs that
           # genuinely have no user-visible delta. Stripping markdown
@@ -621,7 +626,12 @@ jobs:
           git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null \
             || git fetch --no-tags origin "${HEAD_SHA}"
 
-          git diff --name-only "${BASE_SHA}".."${HEAD_SHA}" > /tmp/diff_files.txt
+          # From the merge base, never from BASE_SHA (the base tip): see
+          # scripts/ci/pr-diff-base.sh. No merge base fails the step.
+          # shellcheck source=scripts/ci/pr-diff-base.sh
+          . scripts/ci/pr-diff-base.sh
+          diff_base="$(pr_diff_base "${BASE_SHA}" "${HEAD_SHA}" adr-backfill-advisory)"
+          git diff --name-only "${diff_base}..${HEAD_SHA}" > /tmp/diff_files.txt
 
           adr_added=0
           if grep -qE '^docs/adr/[0-9]+-' /tmp/diff_files.txt; then

@@ -402,6 +402,7 @@ for a merge group) and maps the changed paths onto the selectors declared in
 | `doxygen` | `core/include/libvmaf/`, the public-API Doxyfile | Doxygen public API |
 | `helm` | `deploy/helm/` | Helm chart |
 | `tester_image` | `docker/Dockerfile.tester`, `tools/rc1-tester/`, the toolkit install scripts, `build-config.env`, the licence inputs; own paths only ([ADR-1700](../adr/1700-tester-selectors-own-paths-only.md)) | `Tester Image` on full-tier and light-tier pull requests ([ADR-1687](../adr/1687-required-release-dry-run-legs.md), [ADR-3554](../adr/3554-tester-image-own-input-lane.md)) |
+| `release_dry_run_wheels` | The vmafx wheel inputs: `bindings/python/`, the `core/` Meson files and `core/include/`, `build-wheel-libvmafx.py`, `score-wheel-fixture.py`, the wheel fixtures and lock files, `supply-chain.yml`, `release-dry-run.yml` and `release-dry-run-plan.sh`; own paths only | The `wheels` group of `Release Dry Run` on a light-tier pull request |
 | `windows_tester_zip` | The Windows zip build scripts, its lock file and the Windows inputs under `tools/rc1-tester/image/`; own paths only ([ADR-1700](../adr/1700-tester-selectors-own-paths-only.md)) | `Windows Tester Zip` ([ADR-1687](../adr/1687-required-release-dry-run-legs.md)) |
 | `windows_tester_zip_sycl` | Everything `windows_tester_zip` owns, plus `sycl-rows.json`, `prepare_build.py`, `build-config.env` and the SYCL scratch ratchet list; own paths only ([ADR-1700](../adr/1700-tester-selectors-own-paths-only.md)) | The x64 SYCL zip of `Windows Tester Zip` ([ADR-2198](../adr/2198-windows-sycl-leg-and-cut-check.md)) |
 | `windows_msvc_sycl` | C, C++ and header files under `core/` (`*.c`, `*.h`, `*.cpp`, `*.inc`, `*.h.in`), the Meson files under `core/`, `libvmaf-build-matrix.yml`, `werror-args.sh`, `check_msvc_library_names.py`, `run_meson_test.py` and the build lock file; own paths only ([ADR-1700](../adr/1700-tester-selectors-own-paths-only.md)) | `Windows MSVC+SYCL` on a light-tier pull request ([ADR-3279](../adr/3279-msvc-sycl-leg-on-light-tier.md)) |
@@ -768,7 +769,7 @@ must report `success`; a missing or skipped one fails the aggregator.
 | --- | --- | --- | --- |
 | `Tester Image` | `docker-publish-tester.yml` | the planner selects `tester_image` | pull requests and master pushes |
 | `Windows Tester Zip` | `windows-tester-bundle.yml` | the planner selects `windows_tester_zip` | pull requests and master pushes |
-| `Release Dry Run` | `release-dry-run.yml` | always; `scripts/ci/release-dry-run-plan.sh` picks the groups | pull requests only (the workflow has no push trigger; on other runs the aggregator list `pullRequestOnly` lets it be absent or skipped) |
+| `Release Dry Run` | `release-dry-run.yml` | always; `scripts/ci/release-dry-run-plan.sh` picks the groups (a light-tier pull request owes the wheels group only, when the planner selects `release_dry_run_wheels`) | pull requests only (the workflow has no push trigger; on other runs the aggregator list `pullRequestOnly` lets it be absent or skipped) |
 
 `Windows MSVC+SYCL` of `libvmaf-build-matrix.yml` is the second own-input lane
 ([ADR-3279](../adr/3279-msvc-sycl-leg-on-light-tier.md)): a light-tier pull
@@ -806,12 +807,29 @@ Required Checks Aggregator also waits while any non-skipped
 tier, so a fast light-tier run cannot pass before a selected `Tester Image`
 build registers its gate check.
 
-These three release-leg contexts live in `full_only`, with two declared
+`Release Dry Run` of `release-dry-run.yml` is the fifth own-input lane. A
+pull request from this repository (no `ci: full` label) used to run no dry run,
+so a change to the wheel inputs built no wheel and the v0.1.0 release lost its
+wheels. On the light tier its `impact` planner reads the `own_paths_only`
+selector `release_dry_run_wheels`, which lists the paths of the wheels group of
+`scripts/ci/release-dry-run-plan.sh` (`bindings/python/`, the `core/` Meson
+files and public headers, the wheel build and fixture scripts, the lock files
+and the three workflows); `test_required_release_legs.py` holds the selector and
+the script's list equal. When selected, `plan` runs with `--wheels-only` and
+the `wheels` job builds, installs and scores the wheel before merging; a
+selected run whose plan says `wheels=false` fails the gate, since the two lists
+then disagree. Otherwise the `Release Dry Run` gate reports `success` with a
+skip notice. The
+image, GPU and MCP groups stay on the full tier (`ci: full`), the weekly run and
+a dispatch.
+
+These three release-leg contexts live in `full_only`, with three declared
 own-input-lane exceptions (`own_input_lanes` of `.github/ci-tier.json`):
-`Windows Tester Zip` ([ADR-2198](../adr/2198-windows-sycl-leg-and-cut-check.md))
-and `Tester Image` ([ADR-3554](../adr/3554-tester-image-own-input-lane.md)), so
-a pull request from this repository also runs both, while each planner builds
-only what the diff touches. Selector `windows_tester_zip` builds the x64 zip;
+`Windows Tester Zip` ([ADR-2198](../adr/2198-windows-sycl-leg-and-cut-check.md)),
+`Tester Image` ([ADR-3554](../adr/3554-tester-image-own-input-lane.md)) and
+`Release Dry Run` (wheels group), so a pull request from this repository also
+runs all three, while each planner builds only what the diff touches.
+Selector `windows_tester_zip` builds the x64 zip;
 selector `windows_tester_zip_sycl` (everything the x64 zip reads, plus
 `sycl-rows.json`, `prepare_build.py`, `build-config.env` and the SYCL scratch
 ratchet list) adds the x64 SYCL zip. The arm64 and CUDA zips, `Tester Image`'s
