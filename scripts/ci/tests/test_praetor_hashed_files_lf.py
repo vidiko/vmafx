@@ -38,6 +38,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import yaml  # type: ignore[import-untyped]  # hook environments omit PyYAML stubs
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from scripts.lib.safe_subprocess import BinaryCommandResult, TextCommandResult
@@ -50,7 +52,7 @@ WINDOWS_CHECKOUT = ("-c", "core.autocrlf=false", "-c", "core.eol=crlf")
 MODEL_DIR = "model/"
 SHELL_SOURCED = (".config/lefthook/hook-args.rc",)
 WORKFLOW_DIR = ".github/workflows/"
-# The engine's default bound, internal/adopt/verification_limits.go.
+# The engine's default bound, maxVerificationInputBytes in internal/adopt/verification_inputs.go.
 DEFAULT_MAX_FILE_BYTES = 65536
 
 # What the pinned engine reads as raw bytes, by its source
@@ -206,42 +208,63 @@ class ShellSourcedFilesCheckOutLf(unittest.TestCase):
 
 def declared_file_bound(manifest: str) -> int:
     """verification.max_file_bytes in the manifest, or the engine's default."""
-    found = re.search(r"(?m)^verification:\n(?:[ #].*\n)*?  max_file_bytes: (\d+)$", manifest)
-    return int(found.group(1)) if found else DEFAULT_MAX_FILE_BYTES
+    section = yaml.safe_load(manifest).get("verification") or {}
+    return int(section.get("max_file_bytes", DEFAULT_MAX_FILE_BYTES))
 
 
-def workflows_above(bound: int) -> list[str]:
-    """The workflow files larger than bound in a Windows checkout."""
+def windows_workflow_sizes() -> dict[str, int]:
+    """The byte count of every workflow file in a Windows checkout."""
     tracked = git_text("ls-files", "-z").stdout.split("\0")
     paths = sorted(path for path in tracked if path.startswith(WORKFLOW_DIR))
     with tempfile.TemporaryDirectory(prefix="wf-") as scratch:
         prefix = Path(scratch)
         windows_checkout(paths, prefix)
-        return [path for path in paths if (prefix / path).stat().st_size > bound]
+        return {path: (prefix / path).stat().st_size for path in paths}
+
+
+def above(sizes: dict[str, int], bound: int) -> list[str]:
+    return [path for path, size in sizes.items() if size > bound]
 
 
 class WorkflowsFitTheEngineByteBound(unittest.TestCase):
     def test_every_workflow_fits_on_windows(self) -> None:
         manifest = (ROOT / ".standards.yaml").read_text(encoding="utf-8")
-        above = workflows_above(declared_file_bound(manifest))
-        self.assertEqual(above, [], "raise verification.max_file_bytes in .standards.yaml")
+        refused = above(windows_workflow_sizes(), declared_file_bound(manifest))
+        self.assertEqual(refused, [], "raise verification.max_file_bytes in .standards.yaml")
 
-    def test_without_the_declaration_a_workflow_is_refused(self) -> None:
-        """Negative case: the default bound is too small for the Windows checkout."""
-        self.assertIn(
-            f"{WORKFLOW_DIR}docker-publish-operator-node.yml",
-            workflows_above(declared_file_bound("version: 1\n")),
-        )
+    def test_a_workflow_one_byte_over_the_bound_is_refused(self) -> None:
+        """Negative and boundary case, on the largest workflow of the tree."""
+        sizes = windows_workflow_sizes()
+        largest = max(sizes, key=lambda path: sizes[path])
+        self.assertIn(largest, above(sizes, sizes[largest] - 1))
+        self.assertEqual(above(sizes, sizes[largest]), [])
+
+    def test_the_measured_size_counts_the_added_carriage_returns(self) -> None:
+        sizes = windows_workflow_sizes()
+        largest = max(sizes, key=lambda path: sizes[path])
+        blob = git_bytes("cat-file", "blob", f":{largest}").stdout
+        self.assertEqual(sizes[largest], len(blob) + blob.count(b"\n"))
 
     def test_only_the_verification_section_sets_the_bound(self) -> None:
         other = "documentation:\n  max_file_bytes: 4194304\n"
-        self.assertEqual(declared_file_bound(other), DEFAULT_MAX_FILE_BYTES)
-        self.assertEqual(
-            declared_file_bound(f"verification:\n  max_files: 9\n{other}"),
-            DEFAULT_MAX_FILE_BYTES,
-        )
-        declared = "verification:\n  # why\n  max_file_bytes: 7\n"
-        self.assertEqual(declared_file_bound(declared + other), 7)
+        for manifest in (
+            "version: 1\n",
+            other,
+            f"verification:\n{other}",
+            f"verification:\n  max_files: 9\n{other}",
+        ):
+            with self.subTest(manifest=manifest):
+                self.assertEqual(declared_file_bound(manifest), DEFAULT_MAX_FILE_BYTES)
+
+    def test_the_bound_is_read_in_any_yaml_layout(self) -> None:
+        for manifest in (
+            "verification:\n  # why\n  max_file_bytes: 7\n",
+            "verification:\n  max_file_bytes: 7  # Windows CRLF allowance\n",
+            "verification:\n\n  max_file_bytes: 7\n",
+            "verification: {max_file_bytes: 7}\n",
+        ):
+            with self.subTest(manifest=manifest):
+                self.assertEqual(declared_file_bound(manifest), 7)
 
 
 if __name__ == "__main__":
