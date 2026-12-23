@@ -17,7 +17,9 @@ import contextlib
 import copy
 import io
 import json
+import os
 import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -34,6 +36,8 @@ sys.path.insert(0, str(ROOT))
 from scripts.ci import check_licence_metadata as licence_check  # noqa: E402
 from scripts.ci import check_python_dependency_locks as locks  # noqa: E402
 from scripts.ci import precommit_scope  # noqa: E402
+from scripts.lib.safe_subprocess import TextCommandResult  # noqa: E402
+from scripts.lib.safe_subprocess import run as run_command  # noqa: E402
 from scripts.release import distribution  # noqa: E402
 
 DIGESTS = {"source": "a" * 64, "winget": "b" * 64}
@@ -235,9 +239,94 @@ class GenerateTests(unittest.TestCase):
     def test_formula_test_block_needs_the_exact_version(self) -> None:
         formula = self.generate(manifest())["homebrew/vmafx.rb"]
         self.assertIn(
-            'assert_equal version.to_s, shell_output("#{bin}/vmaf --version 2>&1").strip', formula
+            "assert_match(/^VMAFX #{Regexp.escape(version.to_s)} /,"
+            ' shell_output("#{bin}/vmafx --version 2>&1"))',
+            formula,
         )
-        self.assertNotIn("assert_match", formula)
+
+    def test_formula_scores_a_clip_with_the_default_model(self) -> None:
+        """A build without xxd has no built-in model, and only a score shows it."""
+        formula = self.generate(manifest())["homebrew/vmafx.rb"]
+        self.assertIn('uses_from_macos "vim" => :build', formula)
+        block = formula.split("  test do\n", 1)[1]
+        call = next(line for line in block.splitlines() if 'system bin/"vmafx"' in line)
+        self.assertIn('"-r", "clip.y4m", "-d", "clip.y4m"', call)
+        self.assertNotIn("model", call)
+        self.assertIn("""assert_match '"vmaf"', (testpath/"score.json").read""", block)
+        self.assertIn(r'"FRAME\n" + ("\x80" *', block)
+
+    def test_formula_declares_zimg_while_the_build_requires_it(self) -> None:
+        """enable_zimg is on by default and a missing zimg stops the configure step."""
+        options = (ROOT / "core/meson_options.txt").read_text(encoding="utf-8")
+        self.assertRegex(options, r"option\('enable_zimg',[^)]*?value: true")
+        formula = self.generate(manifest())["homebrew/vmafx.rb"]
+        self.assertNotIn("enable_zimg", formula)
+        self.assertIn('  depends_on "zimg"\n', formula)
+        self.assertIn('  depends_on "pkgconf" => :build\n', formula)
+
+    def test_formula_links_no_name_libvmaf_installs(self) -> None:
+        """homebrew-core's libvmaf owns bin/vmaf, the library, the headers and libvmaf.pc."""
+        formula = self.generate(manifest())["homebrew/vmafx.rb"]
+        self.assertIn('"--prefix=#{libexec}", "--libdir=#{libexec}/lib"', formula)
+        self.assertIn('rpath(source: libexec/"bin", target: libexec/"lib")', formula)
+        linked = re.findall(r'libexec/"bin/([^"]+)"', formula)
+        self.assertEqual(linked, ["vmafx", "vmaf-perShot", "vmaf_roi"])
+        self.assertEqual(formula.count("install_symlink"), 1)
+
+    def test_formula_links_only_programs_the_build_installs(self) -> None:
+        build = (ROOT / "core/tools/meson.build").read_text(encoding="utf-8")
+        for name in distribution.HOMEBREW_PROGRAMS:
+            with self.subTest(program=name):
+                self.assertRegex(build, rf"(executable\(\s*|install_symlink\()'{name}'")
+        # Homebrew builds take the POSIX branch, where vmafx is a symlink; the
+        # executable of that name is the Windows branch.
+        self.assertRegex(build, r"(?m)^\s*install_symlink\('vmafx',")
+
+    def prove_expected_failure(self, reason: str) -> TextCommandResult:
+        """Run the proof against a container stand-in whose test step fails."""
+        bash = shutil.which("bash")
+        assert bash is not None
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            docker = root / "docker"
+            docker.write_text(
+                "#!/usr/bin/env bash\n"
+                "printf '%s\\n' '== ffmpeg and libvmaf from homebrew-core' 'poured ffmpeg' \\\n"
+                "  '== install' 'built vmafx' '== test' 'At least one model'\n"
+                "exit 12\n",
+                encoding="utf-8",
+            )
+            docker.chmod(0o755)
+            formula = root / "vmafx.rb"
+            formula.write_text("class Vmafx < Formula\nend\n", encoding="utf-8")
+            return run_command(
+                [
+                    bash,
+                    str(ROOT / "scripts/release/prove-homebrew-formula.sh"),
+                    "--expect-failure",
+                    "test",
+                    reason,
+                    str(formula),
+                ],
+                env={**os.environ, "PATH": f"{root}{os.pathsep}{os.environ['PATH']}"},
+                allowed_executables=(bash,),
+                capture_output=True,
+                text=True,
+                timeout_seconds=60,
+            )
+
+    @unittest.skipIf(sys.platform == "win32", "the proof runs a Linux container from bash")
+    def test_proof_searches_only_the_failed_step_for_the_reason(self) -> None:
+        for reason, code in (
+            ("At least one model", 0),
+            ("== test", 0),
+            ("poured ffmpeg", 1),
+            ("built vmafx", 1),
+            ("never printed", 1),
+        ):
+            with self.subTest(reason=reason):
+                run = self.prove_expected_failure(reason)
+                self.assertEqual(run.returncode, code, run.stdout + run.stderr)
 
     def test_winget_manifests_match_the_vendored_schemas(self) -> None:
         files = self.generate(manifest(), "1.0.0-rc.4")
@@ -393,6 +482,15 @@ class SupplyChainTests(unittest.TestCase):
         for job, spec in self.jobs.items():
             with self.subTest(job=job):
                 self.assertEqual(_missing(job, spec.get("steps", [])), set())
+
+    def test_homebrew_formula_is_proven_before_the_token(self) -> None:
+        """No tap pull request for a formula nobody installed next to ffmpeg."""
+        steps = self.jobs["homebrew-tap"]["steps"]
+        proof = [i for i, s in enumerate(steps) if "prove-homebrew-formula.sh" in s.get("run", "")]
+        token = [i for i, s in enumerate(steps) if "create-github-app-token" in s.get("uses", "")]
+        self.assertEqual((len(proof), len(token)), (1, 1))
+        self.assertLess(proof[0], token[0])
+        self.assertNotIn("continue-on-error", steps[proof[0]])
 
     def test_homebrew_without_install(self) -> None:
         """Removing the install must identify the failing job, script and import."""

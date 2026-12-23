@@ -1,8 +1,10 @@
 ---
 paths:
   - scripts/release/publish_homebrew_tap.py
+  - scripts/release/prove-homebrew-formula.sh
   - scripts/release/tests/test_publish_homebrew_tap.py
   - .github/workflows/supply-chain.yml
+  - scripts/release/tests/test_distribution.py
 invariant: Open signed-off tap PR from distribution.py output on final versions only; never push main.
 ---
 <!-- markdownlint-disable MD013 MD060 -->
@@ -15,7 +17,14 @@ formula); digest from the archive `distribution.py source-url` prints, never a
 second URL spelling. Script opens a pull request only (branch
 `vmafx-<version>`, contents-API commit with `Signed-off-by:`; tap CI refuses a
 commit without it); never push to tap default branch. Dry run default,
-`--apply` in the job. Final versions only (job `if`). Token = release-bot app,
+`--apply` in the job. Final versions only (job `if`). Job runs
+`prove-homebrew-formula.sh` before token step: Homebrew container, ffmpeg +
+libvmaf first, then install, `brew test`, `brew linkage --test`; never move
+token step above. Formula prefix = `libexec`; link only `HOMEBREW_PROGRAMS`,
+never `vmaf` (owner: homebrew-core libvmaf). Formula test scores with default
+model: build without `xxd` drops models, no error. New required dependency in
+`core/` = new `depends_on` in `homebrew_formula` (zimg missed at 0.1.2: no
+install). Token = release-bot app,
 owner `Vidiko`, repo `homebrew-tap`. Test coverage:
 `scripts/release/tests/test_publish_homebrew_tap.py` (fake transport, no
 network).

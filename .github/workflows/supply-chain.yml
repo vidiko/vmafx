@@ -1357,7 +1357,7 @@ jobs:
     needs: [validate-release, attach-to-release]
     if: ${{ !contains(needs.validate-release.outputs.version, '-') }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
+    timeout-minutes: 60
     environment: release-publish
     permissions:
       contents: read
@@ -1381,6 +1381,11 @@ jobs:
           digest="$(sha256sum "$RUNNER_TEMP/source.tar.gz" | cut -d' ' -f1)"
           python3 scripts/release/distribution.py homebrew --version "$VMAFX_VERSION" \
             --source-sha256 "$digest" --out "$RUNNER_TEMP/tap"
+      # No pull request for a formula that does not install next to ffmpeg or
+      # that builds without its models; the tap's checks see neither (#2319).
+      - name: Install and test the formula next to ffmpeg
+        timeout-minutes: 45
+        run: scripts/release/prove-homebrew-formula.sh "$RUNNER_TEMP/tap/Formula/vmafx.rb"
       - name: Mint the release-bot installation token for the tap
         id: app-token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e  # v3.5.0
