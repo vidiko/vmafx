@@ -201,7 +201,7 @@ class OldOrgTests(unittest.TestCase):
     def test_each_dated_rule_carries_its_own_category_window(self) -> None:
         intervals = {"C": 10, "D": 120}
         dated = [rule for rule in (*module.EXCEPTIONS, module.MARKER_RULE) if rule.expiry]
-        self.assertEqual(6, len(dated))
+        self.assertEqual(7, len(dated))
         for rule in dated:
             with self.subTest(reason=rule.reason):
                 self.assertIsNotNone(rule.entry)

@@ -27,7 +27,8 @@ and its [`commit-msg` status update](../adr/1249-praetor-governance-adoption.md#
 Its `pre-commit`, `commit-msg` and `pre-push` jobs run the corresponding
 pre-commit framework stage through `scripts/git-hooks/framework-hooks.sh`, next
 to the praetor governance checks on `pre-commit` and `pre-push`
-(`compile-context --verify`, `audit`, `hiss coverage --verify`, `dedupe scan`).
+(`compile-context --verify`, `audit`, `hiss coverage --verify`, and `dedupe scan` through
+`scripts/git-hooks/dedupe-scan.sh`).
 `post-commit` synchronises private state. `make install-hooks` installs the
 `pre-rebase` dispatcher (worktree drift guard) and leaves lefthook's shims in
 place, installing `pre-commit`, `commit-msg` and `pre-push` dispatchers only
@@ -768,34 +769,6 @@ when another shell file falls out of scope.
 python3 scripts/ci/tests/test_shfmt_scope.py
 bash scripts/ci/tests/test-native-pre-commit.sh
 ```
-
-## Merge-base delta checks (`flawfinder-new`, `bandit-new`, `windows-c-syntax-new`)
-
-Three hook trios compare changed sources against their merge-base copy through
-`scripts/lib/new_scanner_findings.py`. Flawfinder and Bandit block on new
-findings. The Windows C hooks only report them. All three push hooks run
-`--outgoing` unconditionally at `pre-push` (`pass_filenames: false`,
-`always_run: true`).
-
-- `flawfinder-new`, `flawfinder-new-push` and `test-flawfinder-new` run
-  `scripts/ci/check_flawfinder_new.py` on changed C/C++ sources.
-- `bandit-new`, `bandit-new-push` and `test-bandit-new` run
-  `scripts/ci/check_bandit_new.py` against `bandit.yml` on Python sources.
-- `windows-c-syntax-new` and `windows-c-syntax-new-push` run
-  `scripts/ci/check_windows_c_syntax_new.py`
-  with pinned `zig cc` (`ziglang==0.17.1`, `-target x86_64-windows-gnu
-  -Wall -Wextra` in the C mode `core/meson.build` selects, today `c23`)
-  on changed `core/**/*.c` files compiled by the
-  Windows build (`_WIN32` tokens or `host_machine.system() == 'windows'`
-  blocks in `meson.build`), using Meson's include directories and a stand-in
-  `config.h`. The local reader can miss target-specific defines, so findings
-  are advisory. Both hooks show new diagnostics even when the check exits 0.
-  With `--strict`, the script exits 1 on new findings. Check faults exit 2
-  in either mode. Without the `ziglang` package the script uses a `zig` from
-  `PATH` and says that its version is not pinned. Windows CI remains blocking. Issue 3854 will make the local
-  check blocking when Meson introspection replaces the reader.
-  The `test-windows-c-syntax-new` hook and the Tooling Tests job run the
-  compiler-backed tests with the same `ziglang` pin.
 
 ## Regression checks
 

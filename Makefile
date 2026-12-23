@@ -1191,7 +1191,7 @@ hiss-coverage:
 	@$(PRAETORCTL) hiss coverage --verify
 
 dedupe-check:
-	@$(PRAETORCTL) dedupe scan .
+	@bash scripts/git-hooks/dedupe-scan.sh $(PRAETORCTL)
 
 # Documentation site (mkdocs.yml writes build-docs/site). docs-build is the
 # strict build the docs workflow and the pre-push MkDocs gate run; docs-serve

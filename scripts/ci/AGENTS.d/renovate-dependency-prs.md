@@ -4,6 +4,7 @@ paths:
   - scripts/ci/test-classify-dependency-pr.sh
   - scripts/ci/tests/test_renovate_file_patterns.py
   - renovate.json
+  - scripts/ci/test_git_fixture_isolation.py
 invariant: Bot exemption = bot author AND every changed path allowlisted; new pinning surface -> allowlist entry plus fixture.
 area: release
 ---

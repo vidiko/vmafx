@@ -175,7 +175,12 @@ late|late-exit)
     done
     exit 11
     ;;
-ok|badversion)
+ok|badversion|okchild)
+    if [ "$mode" = okchild ]; then
+        sleep 300 </dev/null >/dev/null 2>&1 &
+        echo "$!" >"$STUB_DIR/child$n"
+        sleep 10
+    fi
     prefix="$VCPKG_INSTALLATION_ROOT/installed/$STUB_TRIPLET"
     mkdir -p "$prefix/tools/pkgconf" "$prefix/lib/pkgconfig"
     printf 'Libs.private: -lstdc++\n' >"$prefix/lib/pkgconfig/zimg.pc"
@@ -2114,3 +2119,102 @@ def test_absent_member_with_stale_exit_status_does_not_prevent_retry(tmp_path: P
                 assert "planted start time read after exit" in run.diagnostic
         finally:
             stop_children(run)
+
+
+def test_clean_exit_rechecks_only_missing_child_pids(tmp_path: Path) -> None:
+    """An earlier access denial is harmless only after the child is confirmed gone."""
+    for kind in ("gone", "live", "root", "unreadable", "mixed", "limit", "overflow"):
+        case = tmp_path / kind
+        case.mkdir()
+        check_candidate_exit(case, kind)
+
+
+def check_candidate_exit(tmp_path: Path, kind: str) -> None:
+    """Inject unresolved process records after one successful stand-in install."""
+    anchor = "        $preStatus = Read-ExitStatus -Process $process"
+    lookup_anchor = "function Find-ProcessById {\n    param([int]$Id)\n"
+    plant = """
+        Add-UnidentifiedReason -Unidentified $unidentified -Id TARGET -Reason 'planted denied handle'
+"""
+    lookup = {
+        "live": "return (Get-Process -Id $PID)",
+        "unreadable": "throw 'planted lookup failure'",
+    }.get(kind, "return")
+    target = "$process.Id" if kind == "root" else "2147483647"
+    plant = plant.replace("TARGET", target)
+    fake_id = "$Id -eq 2147483647"
+    if kind == "mixed":
+        plant += "        Add-UnidentifiedReason -Unidentified $unidentified -Id $PID -Reason 'still live'\n"
+    if kind in ("limit", "overflow"):
+        count = 64 if kind == "limit" else 65
+        fake_id = "$Id -ge 2147483500"
+        plant += f"""
+        foreach ($number in 2..{count}) {{
+            Add-UnidentifiedReason -Unidentified $unidentified -Id (2147483647 - $number) -Reason 'gone'
+        }}
+"""
+    # Keep the real lookup and its absent-PID handling for the installer and tracked children.
+    injected = f"    if ({fake_id}) {{ {lookup} }}\n"
+    script = mutant(tmp_path, anchor, plant + anchor, (lookup_anchor, lookup_anchor + injected))
+    work = tmp_path / "work"
+    work.mkdir()
+    run = run_script(work, ("ok", "ok"), script=script)
+    assert run.calls == 1, run.output
+    if kind in ("gone", "limit"):
+        assert run.returncode == 0 and run.exports, run.output
+    else:
+        assert run.returncode != 0 and not run.exports, run.output
+        assert "planted denied handle" in run.diagnostic
+
+
+def test_missing_candidate_does_not_hide_a_running_child(tmp_path: Path) -> None:
+    """A missing PID must not allow handoff while another tracked process is live."""
+    anchor = "        $preStatus = Read-ExitStatus -Process $process"
+    plant = """
+        Add-UnidentifiedReason -Unidentified $unidentified -Id 2147483647 -Reason 'missing candidate'
+"""
+    script = mutant(tmp_path, anchor, plant + anchor)
+    work = tmp_path / "work"
+    work.mkdir()
+    run = run_script(work, ("okchild",), script=script)
+    try:
+        assert len(run.children) == 1, run.output
+        assert run.returncode != 0 and not run.exports, run.output
+        assert "missing candidate" in run.diagnostic
+        assert not running(run.children[0])
+    finally:
+        stop_children(run)
+
+
+def test_success_does_not_leave_a_tracked_child_alive(tmp_path: Path) -> None:
+    """No missing PID is needed to require settlement of an observed child."""
+    run = run_script(tmp_path, ("okchild",))
+    try:
+        assert len(run.children) == 1, run.output
+        assert not running(run.children[0]), run.output
+        assert run.returncode == 0 and run.exports, run.output
+        assert run.calls == 1
+    finally:
+        stop_children(run)
+
+
+def test_missing_candidate_still_requires_final_scan(tmp_path: Path) -> None:
+    """A missing PID cannot hide a late process discovery failure."""
+    anchor = "        $preStatus = Read-ExitStatus -Process $process"
+    plant = """
+        Add-UnidentifiedReason -Unidentified $unidentified -Id 2147483647 -Reason 'missing candidate'
+"""
+    script = mutant(
+        tmp_path,
+        anchor,
+        plant + anchor,
+        (
+            STOP_SCAN,
+            '        if ($Phase -eq "final") { throw "planted final scan failure" }\n' + STOP_SCAN,
+        ),
+    )
+    work = tmp_path / "work"
+    work.mkdir()
+    run = run_script(work, ("ok",), script=script)
+    assert run.returncode != 0 and not run.exports, run.output
+    assert "final process table read failed: planted final scan failure" in run.diagnostic

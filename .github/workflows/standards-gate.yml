@@ -31,7 +31,7 @@ permissions:
 
 env:
   # Exact engine used to record the baseline and replay HISS evidence.
-  PRAETOR_REF: 4ae64cb27e566e24ba988192a2b0d92405714d6a
+  PRAETOR_REF: d2072cacfdef079cf4d5168ddb07eeac7d4d5cec
 
 # ADR-1506 — `Go API Compatibility` is the job of praetor-api.yml, a file
 # praetor locks byte for byte, so its required-aggregator marker lives here.
@@ -106,11 +106,24 @@ jobs:
       - name: Audit HISS invariants against the baseline
         run: standardsctl audit
 
+      - name: Set up Node.js for the clone detector
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: tools/jscpd/package-lock.json
+
+      # The engine fails the scan when it cannot find the jscpd it expects.
+      - name: Install the pinned clone detector
+        run: npm ci --prefix tools/jscpd --ignore-scripts --no-audit --no-fund
+
       # The general HISS audit and its baseline do not include the AST clone
       # detector. Keep this explicit and fail-closed: duplicate implementation
       # families are defects regardless of origin or historical ownership.
       - name: Reject duplicate implementation families
         run: standardsctl dedupe scan .
+        env:
+          PRAETOR_JSCPD_BIN: ${{ github.workspace }}/tools/jscpd/node_modules/.bin/jscpd
 
       - name: Replay HISS enforcement evidence
         run: standardsctl hiss coverage --verify
@@ -180,7 +193,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: '3.14.10'
+          python-version: '3.14.11'
 
       - name: Install pinned praetorctl
         run: |
