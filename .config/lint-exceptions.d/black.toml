@@ -7,3 +7,13 @@
 path = ".config/hiss/testdata/HISS-02/python/positive/spaced-while-true.py"
 reason = "HISS scanner fixture, a defect by design: its line positions are the replay evidence of the HISS-02 scanner claim (`praetorctl hiss coverage --verify`), so a formatter run would move them. Renew only while the fixture is still a planted defect."
 expires = 2027-03-31
+
+[[exception]]
+path = ".config/agent/hooks/block_evasion.py"
+reason = "Praetor-managed file: `praetorctl audit` compares it with the engine's own bytes (ADR-1351), and since the engine pin d2072cac it is formatted for 88 columns, where this repository uses 100. Renew while the engine ships it in that form. Category D (120 days)."
+expires = 2027-04-22
+
+[[exception]]
+path = "tools/figures/mkdocs_hook.py"
+reason = "Praetor-managed file: `praetorctl audit` compares it with the engine's own bytes (ADR-1351), and since the engine pin d2072cac it is formatted for 88 columns, where this repository uses 100. Renew while the engine ships it in that form. Category D (120 days)."
+expires = 2027-04-22
