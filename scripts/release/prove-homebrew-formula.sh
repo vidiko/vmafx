@@ -11,8 +11,9 @@
 # Usage: scripts/release/prove-homebrew-formula.sh FORMULA.rb
 #        scripts/release/prove-homebrew-formula.sh --expect-failure STEP TEXT FORMULA.rb
 # --expect-failure replays a formula that must fail at STEP (install, test or
-# linkage) and print TEXT: exit 0 when exactly that happens, 1 otherwise. TEXT
-# keeps a formula that fails for another reason from passing as the planted case.
+# linkage) and print TEXT: exit 0 when exactly that happens, 1 when it does not.
+# TEXT keeps a formula that fails for another reason from passing as the planted
+# case. Wrong arguments or a container that cannot judge the formula exit 2.
 # The formula's url and sha256 must name a published release archive.
 set -euo pipefail
 

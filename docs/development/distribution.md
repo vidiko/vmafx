@@ -193,9 +193,10 @@ Homebrew's own `libvmaf`, which its `ffmpeg` depends on, already installs
 `vmaf`, `libvmaf`, the headers and `libvmaf.pc`. Two formulae cannot link the
 same file, so the VMAFx formula keeps its whole tree in `libexec` and links only
 the programs `libvmaf` does not have: `vmafx`, `vmaf-perShot` and `vmaf_roi`
-(`HOMEBREW_PROGRAMS` in `scripts/release/distribution.py`). `vmafx` is the same
-program as `vmaf`. To compile against the VMAFx library, point `pkg-config` at
-the formula's own tree:
+(`HOMEBREW_PROGRAMS` in `scripts/release/distribution.py`). `vmafx` is the
+`vmaf` binary under a second name, which selects
+[its own defaults](../usage/vmafx-cli.md). To compile against the VMAFx library,
+point `pkg-config` at the formula's own tree:
 
 ```bash
 export PKG_CONFIG_PATH="$(brew --prefix vmafx)/libexec/lib/pkgconfig"
