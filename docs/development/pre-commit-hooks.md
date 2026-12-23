@@ -928,22 +928,23 @@ signing provenance, licence records, source offers and dated state ledger rows
 that name pre-move images. Inline exceptions use the marker defined as
 `INLINE_MARKER` in `scripts/ci/check-old-org-refs.py`. The scanner honours
 that marker only in the paths listed by `MARKER_RULE` in the same module,
-still through 2026-12-22, and refuses it anywhere else.
+through 2027-04-21, and refuses it anywhere else.
 
-Three MEL category C exceptions remain. They were entered on 2026-11-20,
-renewed on 2026-12-01 and 2026-12-12, and expire on 2026-12-22. Revisit
-each exception on the trigger below and re-file any still needed before
-expiry with its own category and trigger. After expiry the scanner reports
-each reference with the reason.
+Each dated exception carries its own MEL category, entry date and trigger in
+`scripts/ci/check-old-org-refs.py`. Category C lasts 10 days and category D 120
+days. A dated rule without its own window fails the tests, and a rule that
+names no expiry at all does not load. After its expiry the check reports the
+references with the reason. The rules entered on 2026-12-22 are:
 
-- Vendored Pelorus files and its interoperability guide: update banners when Pelorus is re-vendored from vidiko/pelorus.
-- `lua/standards.lua` and the two `tools/markdownlint` package files: Praetor renders them and must rename them.
-- `ghcr.io/` image references in Kubernetes manifests, chart configuration and
-  the workflows, docs and tests that use them: switch in the follow-up PR when
-  vidiko image tags exist.
+| References | Category, expiry | Removed when |
+| --- | --- | --- |
+| Vendored Pelorus files, their interoperability guide and its inline markers | D, 2027-04-21 | Pelorus is re-vendored from vidiko/pelorus |
+| `lua/standards.lua` and the two `tools/markdownlint` package files | D, 2027-04-21 | Praetor, which renders them, uses the new names |
+| `ghcr.io/` image references in Kubernetes manifests, chart configuration and the workflows, docs and tests that use them | C, 2027-01-01 | the vidiko image packages are public ([issue 3916](https://github.com/vidiko/vmafx/issues/3916)) |
 
 The tester guide's pre-move signing identity uses a MEL category D exception
-from 2026-11-20 through 2027-03-20.
+from 2026-11-20 through 2027-03-20. It goes when the guide stops covering images
+published before the move.
 
 Set `OLD_ORG_REFS_TODAY` to an ISO date to inspect expiry behavior.
 

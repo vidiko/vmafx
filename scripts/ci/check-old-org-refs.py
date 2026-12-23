@@ -36,23 +36,20 @@ MAX_TEXT_BYTES = 8 * 1_048_576
 BINARY_SAMPLE_BYTES = 8192
 
 
-# MEL category C (10 days). First entered 2026-11-20, renewed on 2026-12-01
-# and 2026-12-12; revisit when the vidiko image tags publish, the next
-# ffmpeg-patches series is signed under the vidiko identity, and Praetor
-# renders the renamed references.
-EXPIRY = dt.date(2026, 12, 22)
-ENTRY = dt.date(2026, 12, 12)
+# Every dated rule names its own MEL category (C = 10 days, D = 120 days), entry
+# date and trigger; no window is shared (ADR-3642, status update 2026-12-22).
 INLINE_MARKER = "old-org-" "ok"
 
 
 class ExceptionRule(NamedTuple):
     paths: tuple[str, ...]
     reason: str
+    # Required: None keeps the rule for good, so a rule cannot become permanent by omission.
+    expiry: dt.date | None
     line_pattern: re.Pattern[str] | None = None
     match_pattern: re.Pattern[str] | None = None
-    expiry: dt.date | None = EXPIRY
-    entry: dt.date = ENTRY
-    mel: str = "C"
+    entry: dt.date | None = None
+    mel: str = ""
 
 
 PERMANENT = (
@@ -83,6 +80,9 @@ EXCEPTIONS = (
             "docs/api/pelorus-interop.md",
         ),
         "vendored mirror; banner changes when Pelorus is re-vendored from vidiko/pelorus",
+        expiry=dt.date(2027, 4, 21),
+        entry=dt.date(2026, 12, 22),
+        mel="D",
     ),
     ExceptionRule(
         (
@@ -91,6 +91,9 @@ EXCEPTIONS = (
             "tools/markdownlint/package-lock.json",
         ),
         "rendered by Praetor; follows when Praetor renames them",
+        expiry=dt.date(2027, 4, 21),
+        entry=dt.date(2026, 12, 22),
+        mel="D",
     ),
     ExceptionRule(
         (
@@ -103,12 +106,15 @@ EXCEPTIONS = (
             "scripts/ci/tests/test_helm_controller_auth.py",
             "scripts/ci/tests/test_helm_controller_workload.py",
         ),
-        "k8s and chart image references switch in the follow-up PR once vidiko image tags exist",
+        "k8s and chart image references switch once the vidiko image packages are public (issue 3916)",
         match_pattern=GHCR_REF,
+        expiry=dt.date(2027, 1, 1),
+        entry=dt.date(2026, 12, 22),
+        mel="C",
     ),
     ExceptionRule(
         ("docs/usage/tester-image.md",),
-        "images published before the move carry the old workflow identity (MEL category D)",
+        "images published before the move carry the old workflow identity; removed when the guide stops covering them",
         line_pattern=re.compile(
             r"^An image published before the move \(`ghcr\.io/vmafx/vmafx:<VERSION>-tester`\)"
             r" verifies with `VMAFx` as the organisation in the workflow identity\.$"
@@ -167,10 +173,10 @@ EXCEPTIONS = (
 )
 MARKER_RULE = ExceptionRule(
     ("docs/api/pelorus-interop.md",),
-    INLINE_MARKER,
-    expiry=EXPIRY,
-    entry=ENTRY,
-    mel="C",
+    f"{INLINE_MARKER}; removed when Pelorus is re-vendored from vidiko/pelorus",
+    expiry=dt.date(2027, 4, 21),
+    entry=dt.date(2026, 12, 22),
+    mel="D",
 )
 ORG = r"(?:vmafx|cordanallm|golusoris)(?![A-Za-z0-9_-])"
 ORG_START = r"(?<![A-Za-z0-9_/-])"
@@ -282,8 +288,8 @@ def is_go_identity(path: str, prefix: str, reference: str) -> bool:
     return path in GO_PATH_FILES
 
 
-def expired(reason: str, mel: str, entry: dt.date, expiry: dt.date) -> str:
-    return f" [expired exception: {reason}; MEL {mel}, {entry} to {expiry}]"
+def expired(rule: ExceptionRule) -> str:
+    return f" [expired exception: {rule.reason}; MEL {rule.mel}, {rule.entry} to {rule.expiry}]"
 
 
 def marker_scope(path: str) -> bool:
@@ -294,7 +300,7 @@ def marker_findings(location: str, today: dt.date) -> list[str]:
     rule = MARKER_RULE
     if rule.expiry is None or today <= rule.expiry:
         return []
-    return [f"{location}:{expired(rule.reason, rule.mel, rule.entry, rule.expiry)}"]
+    return [f"{location}:{expired(rule)}"]
 
 
 def line_findings(path: str, number: int, line: str, today: dt.date) -> list[str]:
@@ -318,9 +324,7 @@ def reference_findings(path: str, location: str, line: str, today: dt.date) -> l
         rule = exception(path, line, reference)
         if rule and (rule.expiry is None or today <= rule.expiry):
             continue
-        suffix = (
-            expired(rule.reason, rule.mel, rule.entry, rule.expiry) if rule and rule.expiry else ""
-        )
+        suffix = expired(rule) if rule and rule.expiry else ""
         hits.append(f"{location}: old organisation reference ({letter}): {reference}{suffix}")
     return hits
 
@@ -349,12 +353,11 @@ def scan(path: str, today: dt.date) -> list[str]:
 
 
 def permanent_findings(path: str, today: dt.date, content: str) -> list[str]:
-    if today <= EXPIRY:
-        return []
     return [
-        f"{path}:{number}:{expired(INLINE_MARKER, 'C', ENTRY, EXPIRY)}"
+        finding
         for number, line in enumerate(content.splitlines(), 1)
         if INLINE_MARKER in line
+        for finding in marker_findings(f"{path}:{number}", today)
     ]
 
 
