@@ -27,6 +27,16 @@ Git objects and the only changed value is top-level `uv_version`, set to an
 exact release. Missing or unreadable Git objects, malformed manifests,
 duplicate JSON keys, and other manifest changes keep the co-author line.
 
+The refresh runs as two jobs (#3702). `regenerate` holds `contents: read`,
+references no secret, and stages the changed outputs as a workflow artifact;
+`publish-locks` alone mints the release-bot installation token. That job runs
+the checker and the publisher from a snapshot of the default branch fetched
+into `$RUNNER_TEMP/python-lock-trusted` and takes its allow-list from that
+snapshot's `requirements/locks/manifest.json`, so code or a manifest a
+dependency-update branch can edit never shares a process with the token. The
+snapshot is a directory of the job's artifact tree, and a `repo/` link inside
+the artifact is refused instead of becoming a containment boundary.
+
 The gate uses `GH_TOKEN` and `GITHUB_REPOSITORY` to require one associated pull
 request with the squash SHA and an ISO 8601 `merged_at` timestamp. The complete
 commit list must have fewer than 250 entries and include a release-bot commit
