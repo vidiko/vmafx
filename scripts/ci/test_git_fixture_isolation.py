@@ -78,7 +78,9 @@ SUFFIXES = (".sh", ".py", ".mjs", ".go", ".rs", ".mk", "Makefile")
 
 # An exception names one file, one rule, a reason and an expiry (ISO date) and fails like a
 # missing exception once it expires (category D: 120 days from the entry date 2026-12-23).
-IDENTITY_EXCEPTION_REASON = "holds the planted identity writes that prove the rule"
+# The reason names the category, so the window can be judged from the entry alone.
+EXCEPTION_CATEGORY = re.compile(r"\ACategory [A-D]: \S")
+IDENTITY_EXCEPTION_REASON = "Category D: holds the planted identity writes that prove the rule"
 IDENTITY_EXCEPTION_EXPIRY = "2027-04-22"
 IDENTITY_EXCEPTION_FILES = ("scripts/ci/test_git_fixture_isolation.py",)
 
@@ -130,24 +132,27 @@ PAIR_LENGTH = 2
 # Reasons re-read against the code on 2026-12-23 (category D: 120 days).
 ISOLATION_EXCEPTION_EXPIRY = "2027-04-22"
 ISOLATION_EXCEPTIONS = {
-    ".config/lefthook/scripts/common.py": "clean_env() removes the repository variables by name",
+    ".config/lefthook/scripts/common.py": (
+        "Category D: clean_env() removes the repository variables by name"
+    ),
     "scripts/ci/tests/test_research_digest_ids.py": (
-        "git runs through check-research-digest-ids._git, which drops GIT_*"
+        "Category D: git runs through check-research-digest-ids._git, which drops GIT_*"
     ),
     "scripts/ci/tests/test_pr_time_verify_workflows.py": (
-        "run_validate() builds env_base from a fixed allow-list, never caller GIT_* "
-        "(scripts/ci/tests/test_pr_time_verify_workflows.py:95)"
+        "Category D: env_base is built from a fixed allow-list, never caller GIT_*"
     ),
     "scripts/dev/tests/test_merge_train_guard.py": (
-        "git runs through merge_train_guard.environment(), which drops GIT_*"
+        "Category D: git runs through merge_train_guard.environment(), which drops GIT_*"
     ),
     "scripts/dev/tests/test_upstream_pr_sweep_hardening.py": (
-        "git runs through upstream_pr_sweep_fixture.git_run, which uses git_environment()"
+        "Category D: git runs through upstream_pr_sweep_fixture.git_run and git_environment()"
     ),
     "scripts/docs/tests/test_render_at_landing.py": (
-        "every git call gets a fixed environment (ENV) that holds no caller variable"
+        "Category D: every git call gets a fixed environment (ENV) that holds no caller variable"
     ),
-    "tools/apicompat/gate/main.go": "main() unsets gitRepositoryVariables before any git call",
+    "tools/apicompat/gate/main.go": (
+        "Category D: main() unsets gitRepositoryVariables before any git call"
+    ),
 }
 
 
@@ -1406,6 +1411,7 @@ class GitFixtureIsolation(unittest.TestCase):
         self.assertGreaterEqual(
             IDENTITY_EXCEPTION_EXPIRY, datetime.date.today().isoformat(), "exceptions expired"
         )
+        self.assertRegex(IDENTITY_EXCEPTION_REASON, EXCEPTION_CATEGORY)
         for name in IDENTITY_EXCEPTION_FILES:
             with self.subTest(name=name):
                 text = (ROOT / name).read_text(encoding="utf-8", errors="replace")
@@ -2004,7 +2010,7 @@ class GitFixtureIsolation(unittest.TestCase):
         )
         for name, reason in ISOLATION_EXCEPTIONS.items():
             with self.subTest(name=name):
-                self.assertTrue(reason)
+                self.assertRegex(reason, EXCEPTION_CATEGORY)
                 text = (ROOT / name).read_text(encoding="utf-8", errors="replace")
                 self.assertTrue(unisolated_git(name, text), "no longer needed: remove it")
 

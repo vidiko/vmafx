@@ -246,9 +246,9 @@ here:
   `.config/agent/hooks/block_evasion.py` are praetor's text at the pin.
 - **Two dated exceptions.** The launcher is not as shfmt writes it, and
   neither it nor `block_evasion.py` carries a licence line (see
-  [Files praetor owns](#files-praetor-owns)). Both exceptions expire on
-  2026-12-31. `block_evasion.py` passes ruff as praetor ships it, so its ruff
-  exception is removed.
+  [Files praetor owns](#files-praetor-owns)). Each exception carries its
+  own expiry in `.config/lint-exceptions.d/`. `block_evasion.py` passes ruff as
+  praetor ships it, so its ruff exception is removed.
 - **Not adopted.** `adopt` also writes pre-tool hook entries into
   `.claude/settings.json`, `.codex/hooks.json` and `.gemini/settings.json`.
   They land in a change of their own after this one.
