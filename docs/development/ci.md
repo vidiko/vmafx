@@ -1377,11 +1377,14 @@ or after the deadline.
 
 Windows runs the final process scan and cleanup even after vcpkg exits
 successfully, so a child created after the last poll cannot skip that scan.
-After a verified zero exit, the script rechecks up to 64 process IDs that
-polling could not identify. A vanished child no longer fails the install.
-The script clears the earlier error only when every such ID is absent and
-every tracked child has exited. A root identity failure,
-a live or reused ID, a lookup error or more than 64 IDs still fails the step.
+After a verified zero exit and a cleanup without errors, the script checks up
+to 64 process IDs that polling or the final scan could not identify. A child
+that is still exiting denies its handle and can stay listed for a moment, so
+the script looks every 200 ms until all of them are gone or the `-StopSeconds`
+allowance ends. It clears the earlier error only when every such ID is absent
+and every tracked child has exited. A root identity failure, an ID that stays
+live or was reused, a lookup error, a stop error or more than 64 IDs still
+fails the step, and so does a nonzero vcpkg exit.
 
 A failed poll or final read still triggers cleanup of known processes.
 Scan errors, unverified identities (including a failed first read of the

@@ -44,6 +44,9 @@ $ErrorActionPreference = 'Stop'
 # Maximum wait between process-table reads, excluding the time spent reading.
 $PollMilliseconds = 2000
 
+# Wait between checks that an unidentified child has left the process table.
+$GonePollMilliseconds = 200
+
 # Get-Process distinguishes an absent PID from other lookup errors.
 function Find-ProcessById {
     param([int]$Id)
@@ -486,25 +489,43 @@ function Stop-NewMembers {
     $null = Wait-StoppedMembers -Stop $Stop -Seconds $Seconds -Clock $Clock -Unidentified $Unidentified
 }
 
-function Test-MissingCandidates {
-    param([int]$RootId, [hashtable]$Unidentified, [hashtable]$Seen)
-    # A short-lived child can deny a handle during polling and disappear
-    # before vcpkg succeeds. Never forgive a launch failure or a reused PID.
+function Wait-MissingCandidates {
+    param([int]$RootId, [hashtable]$Unidentified, [hashtable]$Seen,
+        [int]$Seconds, [System.Diagnostics.Stopwatch]$Clock)
+    # A child that is exiting denies its handle and can stay in the process
+    # table for a moment after vcpkg succeeds, or first show up in the final
+    # scan. Give it the rest of the stop budget to disappear. Never forgive a
+    # launch failure or a reused PID.
     if ($Unidentified.ContainsKey($RootId) -or $Unidentified.Count -gt 64) {
         return $false
     }
-    foreach ($id in $Unidentified.Keys) {
-        try {
-            $current = Find-ProcessById -Id $id
+    $budget = 1000 * $Seconds
+    $passes = [int][Math]::Ceiling($budget / $GonePollMilliseconds) + 1
+    $present = $true
+    for ($pass = 0; $pass -lt $passes -and $present; $pass++) {
+        if ($pass -gt 0) {
+            if ($Clock.ElapsedMilliseconds -ge $budget) {
+                return $false
+            }
+            Start-Sleep -Milliseconds $GonePollMilliseconds
         }
-        catch {
-            Add-UnidentifiedReason -Unidentified $Unidentified -Id $id -Reason $_.Exception.Message
-            return $false
+        $present = $false
+        foreach ($id in $Unidentified.Keys) {
+            try {
+                $current = Find-ProcessById -Id $id
+            }
+            catch {
+                Add-UnidentifiedReason -Unidentified $Unidentified -Id $id -Reason $_.Exception.Message
+                return $false
+            }
+            if ($null -ne $current) {
+                $current.Dispose()
+                $present = $true
+            }
         }
-        if ($null -ne $current) {
-            $current.Dispose()
-            return $false
-        }
+    }
+    if ($present) {
+        return $false
     }
     # Clearing a vanished candidate must not bypass cleanup of a separate
     # tracked child. The retained Windows handles refer to the original processes.
@@ -523,7 +544,7 @@ function Test-MissingCandidates {
 }
 
 function Stop-ProcessTree {
-    param([object]$Root, [hashtable]$Seen, [hashtable]$Unidentified, [int]$Seconds)
+    param([object]$Root, [hashtable]$Seen, [hashtable]$Unidentified, [int]$Seconds, [switch]$CleanExit)
     $stop = @{
         Errors = [System.Collections.Generic.List[string]]::new()
         Waiting = [System.Collections.Generic.List[object]]::new()
@@ -534,6 +555,11 @@ function Stop-ProcessTree {
     # Still issue the initial kills for held processes when a scan fails.
     Stop-Members -Members (@($Root) + @($Seen.Values)) -Root $Root -Unidentified $Unidentified -Stop $stop
     Stop-NewMembers -Root $Root -Seen $Seen -Unidentified $Unidentified -Seconds $Seconds -Clock $clock -Stop $stop
+    # Judge the candidates only now: the final scans can add one too.
+    if ($CleanExit -and $stop.Errors.Count -eq 0 -and $Unidentified.Count -gt 0 -and
+        (Wait-MissingCandidates -RootId $Root.Process.Id -Unidentified $Unidentified -Seen $Seen -Seconds $Seconds -Clock $clock)) {
+        $Unidentified.Clear()
+    }
     foreach ($id in $Unidentified.Keys) {
         $failure = $Unidentified[$id]
         $reason = $failure.Reasons -join " | "
@@ -581,10 +607,6 @@ for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
             if (-not $IsWindows -and $seen.Count -eq 0 -and $unidentified.Count -eq 0) {
                 break
             }
-            if ($unidentified.Count -gt 0 -and
-                (Test-MissingCandidates -RootId $process.Id -Unidentified $unidentified -Seen $seen)) {
-                $unidentified = @{}
-            }
         }
         $detail = if ($preStatus.Exited) {
             $preStatus.ExitCode
@@ -595,12 +617,13 @@ for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
         }
     }
     try {
-        Stop-ProcessTree -Root $root -Seen $seen -Unidentified $unidentified -Seconds $StopSeconds
+        Stop-ProcessTree -Root $root -Seen $seen -Unidentified $unidentified -Seconds $StopSeconds -CleanExit:$cleanExit
     }
     catch {
         $stopError = $_.Exception.Message
     }
     if ($cleanExit -and $null -eq $stopError) {
+        Write-Host "Final process scan after vcpkg exit 0: no process left"
         break
     }
     $postStatus = Read-ExitStatus -Process $process

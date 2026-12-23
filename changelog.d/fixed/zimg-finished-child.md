@@ -1,3 +1,4 @@
-- **CI** now [rechecks unresolved process IDs](scripts/ci/setup-zimg-windows.ps1)
-  when vcpkg exits successfully. A child that disappeared after a failed
-  handle read no longer makes a successful zimg installation fail.
+- **CI** now [scans for leftover processes](scripts/ci/setup-zimg-windows.ps1)
+  after every successful zimg installation on Windows and stops them. A child
+  that vcpkg left behind, and that disappeared after a failed handle read, no
+  longer makes the installation fail.
