@@ -791,7 +791,8 @@ findings. The Windows C hooks only report them. All three push hooks run
   `config.h`. The local reader can miss target-specific defines, so findings
   are advisory. Both hooks show new diagnostics even when the check exits 0.
   With `--strict`, the script exits 1 on new findings. Check faults exit 2
-  in either mode. Windows CI remains blocking. Issue 3854 will make the local
+  in either mode. Without the `ziglang` package the script uses a `zig` from
+  `PATH` and says that its version is not pinned. Windows CI remains blocking. Issue 3854 will make the local
   check blocking when Meson introspection replaces the reader.
   The `test-windows-c-syntax-new` hook and the Tooling Tests job run the
   compiler-backed tests with the same `ziglang` pin.

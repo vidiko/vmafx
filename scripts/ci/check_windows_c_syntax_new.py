@@ -147,6 +147,9 @@ DIAG_RE = re.compile(
     r"^(?P<file>.+?):(?P<line>[0-9]+):(?P<col>[0-9]+): "
     r"(?P<kind>fatal error|error|warning): (?P<msg>.+)$",
 )
+UNNAMED_TYPE_LOCATION_RE = re.compile(
+    r"\((?P<label>(?:unnamed|anonymous)[a-z ]*) at .+?:[0-9]+:[0-9]+\)"
+)
 INCLUDED_FROM_RE = re.compile(r"^In file included from (?P<file>.+?):(?P<line>[0-9]+)[,:]?$")
 
 
@@ -228,15 +231,20 @@ class CompileResult:
     fatal_key: str | None = None
 
 
-def find_zig_or_none() -> str | None:
-    """Locate the `zig` executable from the installed `ziglang` package or `PATH`."""
+def _packaged_zig_or_none() -> str | None:
+    """Locate the `zig` executable inside the installed `ziglang` package."""
     spec = importlib.util.find_spec("ziglang")
     if spec is not None and spec.origin is not None:
         binary_name = "zig.exe" if os.name == "nt" else "zig"
         bundled = Path(spec.origin).resolve().parent / binary_name
         if bundled.is_file() and os.access(bundled, os.X_OK):
             return str(bundled)
-    return shutil.which("python-zig") or shutil.which("zig")
+    return None
+
+
+def find_zig_or_none() -> str | None:
+    """Locate the `zig` executable from the installed `ziglang` package or `PATH`."""
+    return _packaged_zig_or_none() or shutil.which("python-zig") or shutil.which("zig")
 
 
 def has_win32_token(content: bytes) -> bool:
@@ -957,6 +965,11 @@ def _format_fatal_line(
     return f"{Path(diag_file).name}:{line_no}:{col_no}: fatal error: {msg}"
 
 
+def _without_type_location(msg: str) -> str:
+    """Drop the staging path and position Clang puts into the name of an unnamed type."""
+    return UNNAMED_TYPE_LOCATION_RE.sub(r"(\g<label>)", msg)
+
+
 def _line_at(lines: list[str], line_no: int) -> str:
     """Return stripped 1-indexed line `line_no` from `lines`, or empty string."""
     return lines[line_no - 1].strip() if 1 <= line_no <= len(lines) else ""
@@ -1026,7 +1039,7 @@ def _parse_diagnostics(
         diag = DIAG_RE.match(raw)
         if diag is None:
             continue
-        kind, msg = diag.group("kind"), diag.group("msg").strip()
+        kind, msg = diag.group("kind"), _without_type_location(diag.group("msg").strip())
         line_no, col_no = int(diag.group("line")), int(diag.group("col"))
         saw_error = saw_error or kind in {"error", "fatal error"}
         finding = _build_finding(
@@ -1079,6 +1092,8 @@ def compile_unit(
         "-fno-sanitize=all",
         "-fno-color-diagnostics",
         "-fno-caret-diagnostics",
+        # Clang stops after 20 errors by default, which hides a new error behind old ones.
+        "-ferror-limit=0",
         "-Wno-unused-command-line-argument",
         f"-std={meson_tree.c_std}",
         "-Wall",
@@ -1258,6 +1273,12 @@ def main(argv: list[str] | None = None) -> int:
         zig, comparison, paths = comparison_arguments(
             parser, argv, find_zig_or_none() or "zig", namespace=args
         )
+        if _packaged_zig_or_none() is None:
+            print(
+                f"check_windows_c_syntax_new: ziglang is not installed; using {zig} from PATH, "
+                "whose version is not pinned",
+                file=sys.stderr,
+            )
         count = scan_changes(zig, comparison, paths)
     except (ToolError, OSError, ValueError, RuntimeError) as error:
         print(f"check_windows_c_syntax_new: {error}", file=sys.stderr)

@@ -297,14 +297,23 @@ class _GitRepoTestCase(unittest.TestCase):
         _run_git(self.root, "commit", "-q", "-m", "base")
         _run_git(self.root, "switch", "-q", "-c", "change")
 
-    def invoke_main(self, argv: list[str]) -> tuple[int, str, str]:
-        """Run `check.main(argv)` inside `self.root` and return `(rc, stdout, stderr)`."""
+    def invoke_main(self, argv: list[str], *, packaged: bool = True) -> tuple[int, str, str]:
+        """Run `check.main(argv)` inside `self.root` and return `(rc, stdout, stderr)`.
+
+        `packaged` treats any `zig` on this host as the pinned one, so the output does not
+        depend on where it was installed.
+        """
+        pinned = check.find_zig_or_none() if packaged else None
         out = io.StringIO()
         err = io.StringIO()
         previous = Path.cwd()
         os.chdir(self.root)
         try:
-            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            with (
+                mock.patch.object(check, "_packaged_zig_or_none", return_value=pinned),
+                contextlib.redirect_stdout(out),
+                contextlib.redirect_stderr(err),
+            ):
                 status = check.main(argv)
         finally:
             os.chdir(previous)
@@ -910,6 +919,19 @@ class CheckWindowsCSyntaxBoundariesWithoutZig(_GitRepoTestCase):
                 self.assertIn("meson.build exceeds", err)
                 self.assertNotIn("advisory", err)
 
+    def test_zig_from_path_is_named_as_unpinned(self) -> None:
+        """A `zig` from `PATH` is named in the output; the packaged one is not."""
+        git_bin = shutil.which("git")
+        assert git_bin is not None
+        note = f"ziglang is not installed; using {git_bin} from PATH"
+        with mock.patch.object(check, "find_zig_or_none", return_value=git_bin):
+            for packaged in (True, False):
+                with self.subTest(packaged=packaged):
+                    argv = ["--base-branch", "master"]
+                    status, _, err = self.invoke_main(argv, packaged=packaged)
+                    self.assertEqual(status, 0, err)
+                    self.assertEqual(note in err, not packaged)
+
     def test_empty_diff_exits_zero_with_note(self) -> None:
         """An empty file list or empty outgoing diff exits 0 and prints a note."""
         git_bin = shutil.which("git")
@@ -1044,6 +1066,47 @@ endif
         )
         self.assertEqual(status, 0, err)
         self.assertEqual(out, "")
+
+    def test_new_error_behind_many_old_ones_is_reported(self) -> None:
+        """Clang's default stop after 20 errors must not hide a new error at the end."""
+        old = "".join(f"int f{n}(void) {{ return old_name_{n}; }}\n" for n in range(25))
+        source = "core/test/many_errors.c"
+        _run_git(self.root, "switch", "-q", "master")
+        _write_repo_file(self.root, source, f"#ifdef _WIN32\n{old}#endif\n")
+        _run_git(self.root, "add", source)
+        _run_git(self.root, "commit", "-q", "-m", "25 old errors")
+        _run_git(self.root, "switch", "-q", "-C", "change")
+        added = "int g(void) { return brand_new_name; }\n"
+        _write_repo_file(self.root, source, f"#ifdef _WIN32\n{old}{added}#endif\n")
+        status, out, err = self.invoke_main(["--strict", "--base-branch", "master", source])
+        self.assertEqual(status, 1, out + err)
+        self.assertIn("brand_new_name", out)
+        self.assertNotIn("old_name_", out)
+
+    def test_unnamed_type_diagnostic_survives_a_line_shift(self) -> None:
+        """The staging path and line in an unnamed type's name are not part of a finding."""
+        body = (
+            "#ifdef _WIN32\n"
+            "struct { int a; } left;\n"
+            "struct { int b; } right;\n"
+            "void f(void) { left = right; }\n"
+            "#endif\n"
+        )
+        source = "core/test/unnamed.c"
+        _run_git(self.root, "switch", "-q", "master")
+        _write_repo_file(self.root, source, body)
+        _run_git(self.root, "add", source)
+        _run_git(self.root, "commit", "-q", "-m", "unnamed types")
+        _run_git(self.root, "switch", "-q", "-C", "change")
+        _write_repo_file(self.root, source, "/* moved */\n" + body)
+        argv = ["--strict", "--base-branch", "master", source]
+        status, out, err = self.invoke_main(argv)
+        self.assertEqual(status, 0, out + err)
+        _write_repo_file(self.root, source, body.replace("left = right", "right = left"))
+        status, out, err = self.invoke_main(argv)
+        self.assertEqual(status, 1, out + err)
+        self.assertIn("(unnamed", out)
+        self.assertNotIn(" at /", out)
 
     def test_renamed_gated_file_keeps_base_diagnostics(self) -> None:
         """A Git-detected rename compares against the pre-rename merge-base copy."""
