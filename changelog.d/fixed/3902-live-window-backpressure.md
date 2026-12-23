@@ -1,1 +1,0 @@
-- Live windows ([`core/src/vmafx/submit.c`](core/src/vmafx/submit.c)) now complete while a submit waits for space in the worker queue. A submit held back by backpressure used to wait inside the engine lock, so windows whose frames were already final waited for a free queue slot too.
