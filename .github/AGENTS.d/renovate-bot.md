@@ -3,6 +3,7 @@ paths:
   - renovate.json
   - scripts/ci/tests/test_renovate_file_patterns.py
   - docs/development/dependency-bot.md
+  - scripts/ci/test_git_fixture_isolation.py
 invariant: Mend Renovate config in renovate.json; dependabot.yml disabled; RENOVATE_TOKEN repository secret.
 ---
 # Renovate dependency-update bot (ADR-0363)

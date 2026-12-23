@@ -104,6 +104,14 @@ EXCEPTIONS = (
         mel="D",
     ),
     ExceptionRule(
+        ("renovate.json", "tools/figures/astro.mjs", "tools/figures/mkdocs_hook.py"),
+        "written by Praetor and compared byte for byte; follows when Praetor renames them",
+        match_pattern=re.compile(r"(?:https://github\.com/)?cordanaLLM[/]praetor(?:/\*\*)?$"),
+        expiry=dt.date(2027, 4, 22),
+        entry=dt.date(2026, 12, 23),
+        mel="D",
+    ),
+    ExceptionRule(
         (
             ".github/workflows/helm-chart.yml",
             "api/vmafx-platform.toml",

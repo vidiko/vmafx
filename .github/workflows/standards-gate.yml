@@ -31,7 +31,7 @@ permissions:
 
 env:
   # Exact engine used to record the baseline and replay HISS evidence.
-  PRAETOR_REF: 4ae64cb27e566e24ba988192a2b0d92405714d6a
+  PRAETOR_REF: d2072cacfdef079cf4d5168ddb07eeac7d4d5cec
 
 # ADR-1506 — `Go API Compatibility` is the job of praetor-api.yml, a file
 # praetor locks byte for byte, so its required-aggregator marker lives here.

@@ -5,6 +5,7 @@ paths:
   - .github/ci-tier.json
   - .github/workflows/ci-tier.yml
   - .pre-commit-config.yaml
+  - scripts/ci/test_git_fixture_isolation.py
 invariant: Path match, config change, unknown paths -> full; no glob drift.
 area: gates
 ---

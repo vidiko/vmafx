@@ -92,3 +92,7 @@ that passes `Preflight` (passed on kernel 7.2.8 in a privileged container).
 - EUPL-1.2 official English text, Article 5 and Appendix (URL and SHA-256 above, fetched 2026-10-04).
 - Linux `include/linux/license.h` and `kernel/trace/bpf_trace.c` at `6addb4f385570ebc11c4eb499a4f1c149f313e84` (fetched 2026-10-04).
 - Popup answer of 2026-10-04, "eBPF program licence": "Keep EUPL-1.2, string \"GPL\"".
+
+### Status update 2026-12-22: The source is offered under a second licence
+
+[ADR-3662](3662-bpf-source-dual-licence.md) replaces the source licence recorded here. `rclone_bypass.bpf.c` is now `EUPL-1.2 OR GPL-2.0-only`, so a kernel that loads the program may take it under the GPL directly. The licence string the object declares stays `"GPL"`, and the object is unchanged.
