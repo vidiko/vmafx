@@ -132,7 +132,11 @@ two frame periods (33 ms at 60 fps) of the submit of its last frame
   registers no `timing` test; its `fast` run keeps every other check. The
   coverage and sanitizer jobs therefore run the harness without the
   budget, and the release-built CPU legs, the merge train and
-  `make test-timing` on a default (release) build hold it.
+  `make test-timing` on a default (release) build hold it. In CI every
+  whole-suite step passes `--no-suite timing`, and the CPU legs run the
+  `timing` suite in a step of its own with `--num-processes 1`;
+  `scripts/ci/tests/test_timing_suite_runs_alone.py` fails a workflow that
+  runs it next to other tests (issue 3896).
   `test_timing_suite_plain_builds` (`fast`) reads each build's Meson
   introspection and fails if an instrumented build registers a `timing`
   test or a plain optimised Linux build lacks

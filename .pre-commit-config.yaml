@@ -215,14 +215,19 @@ repos:
         #   repository's, so a style edit here would make them drift.
         exclude: '^(\.agents|\.claude)/skills/(social-text|caveman|adhd-format)/|^subprojects/|^core/test/data/|^python/test/resource/|^compat/python-vmaf/resource/|^compat/python-vmaf/matlab/|^model/|(^|/)testdata/|^docs/adr/README\.md$|^CHANGELOG\.md$|^docs/adr/_index_fragments/|^docs/rebase-notes\.d/|^changelog\.d/|^tools/figures/'
 
-  - repo: https://github.com/rhysd/actionlint
-    rev: v1.7.12
+  - repo: local
     hooks:
       - id: actionlint
         # ADR-2199: actionlint deadlocks when a `run:` script is larger than the pipe
         # it writes to shellcheck before starting it, which a user holding many
         # pipes makes common. The wrapper runs it under a deadline and fails loudly.
-        entry: python3 scripts/ci/run_actionlint.py
+        name: actionlint (pinned shellcheck, bounded run)
+        entry: python scripts/ci/run_actionlint.py
+        language: python
+        additional_dependencies: ['actionlint-py==1.7.12.25', 'shellcheck-py==0.11.0.1']
+        files: '^\.github/workflows/'
+        types: [yaml]
+        pass_filenames: false
 
   # Composite actions under .github/actions/ are not workflows: actionlint rejects
   # them ("jobs section is missing"). The GitHub action schema is checked here, the
@@ -255,6 +260,16 @@ repos:
         entry: '<!--\s*markdownlint-'
         language: pygrep
         files: '^changelog\.d/.*\.md$'
+
+      # A fragment's claim reaches readers through the rendered CHANGELOG.md, so it links
+      # the tracked file or test that shows it (reviews of #3705, #3763, #3792; #3800).
+      # Fragments written before the hook are listed, dated, in
+      # .config/lint-exceptions.d/changelog-fragment-evidence-link.toml.
+      - id: changelog-fragment-evidence-link
+        name: Changelog fragments link their claims to tracked evidence
+        entry: python3 -B scripts/ci/check-fragment-evidence-links.py
+        language: system
+        files: '^changelog\.d/(added|changed|deprecated|fixed|removed|security)/[^/]+\.md$'
 
       - id: rc1-tester-report-tests
         name: RC1 tester report unit regressions
@@ -806,15 +821,21 @@ repos:
 
       - id: check-composite-actions
         name: Composite actions keep their structure and shellcheck-clean run blocks
-        entry: python3 scripts/ci/check_composite_actions.py
-        language: system
+        entry: python scripts/ci/check_composite_actions.py
+        language: python
+        # scripts/lib/pinned_shellcheck.py accepts only the pinned ShellCheck; PyYAML parses
+        # the composite action manifests. Both versions equal requirements/locks/tooling-tests.txt.
+        additional_dependencies: ['shellcheck-py==0.11.0.1', 'pyyaml==6.0.4']
         files: '^(\.github/actions/|scripts/ci/check_composite_actions\.py$)'
         pass_filenames: false
 
       - id: test-check-composite-actions
         name: Composite-action check keeps positive, negative and boundary cases
-        entry: python3 scripts/ci/tests/test_check_composite_actions.py
-        language: system
+        entry: python scripts/ci/tests/test_check_composite_actions.py
+        language: python
+        # scripts/lib/pinned_shellcheck.py accepts only the pinned ShellCheck; PyYAML parses
+        # the composite action manifests. Both versions equal requirements/locks/tooling-tests.txt.
+        additional_dependencies: ['shellcheck-py==0.11.0.1', 'pyyaml==6.0.4']
         files: '^(scripts/ci/(check_composite_actions\.py|tests/test_check_composite_actions\.py)|\.pre-commit-config\.yaml)$'
         pass_filenames: false
 
@@ -1155,9 +1176,11 @@ repos:
       # Defence: the commit-msg hook only sees commits made here. A review
       # bot's commit pulled from the pull request branch reached CI without a
       # sign-off on #3426; check every outgoing commit as the DCO job does.
-      # A release-bot lock refresh already on the branch passes (ADR-3658).
+      # A release-bot lock refresh already on the branch passes (ADR-3658), and
+      # so does a release bump at the destination's live tip, except in the
+      # branch-creation race ADR-3661 accepts.
       - id: dco-sign-off
-        name: DCO sign-off on every outgoing commit (ADR-2462)
+        name: DCO sign-off on outgoing commits (ADR-2462, ADR-3661)
         entry: python3 scripts/ci/check-dco.py --merge-base origin/master
         language: system
         always_run: true
@@ -1628,6 +1651,22 @@ repos:
         entry: python3 -B scripts/docs/tests/test_agents_index.py
         language: system
         files: '^(scripts/docs/(agents_index|agents_migration_check|tests/test_agents_index)\.py|scripts/dev/project_modernization_audit\.py|\.pre-commit-config\.yaml)$'
+        pass_filenames: false
+        stages: [pre-commit, pre-push]
+
+      - id: check-agents-cochange
+        name: Co-changed tests naming an explicit AGENTS.d governed path belong to its paths
+        entry: python3 -B scripts/docs/agents_cochange_check.py
+        language: system
+        files: '(^|/)(AGENTS\.d/[^/]+\.md|test_[^/]*\.py|test-[^/]*\.sh|[^/]*_test\.go)$'
+        pass_filenames: false
+        stages: [pre-commit, pre-push]
+
+      - id: test-agents-cochange
+        name: AGENTS.d co-change check keeps positive, negative and boundary cases
+        entry: python3 -B scripts/docs/tests/test_agents_cochange_check.py
+        language: system
+        files: '^(scripts/docs/(agents_cochange_check|agents_index|tests/test_agents_cochange_check)\.py|\.pre-commit-config\.yaml)$'
         pass_filenames: false
         stages: [pre-commit, pre-push]
 

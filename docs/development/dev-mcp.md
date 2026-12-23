@@ -443,6 +443,38 @@ abort.
 This section is for anyone rebuilding the container or changing
 `dev/Containerfile`. Day-to-day use needs only the sections above.
 
+### Refresh the Intel oneAPI lock
+
+The `gpu-sdks` stage uses the repository signer in `build-config.env` and
+installs every package in `dev/scripts/intel-oneapi.lock` at its recorded
+version. The Base Kit specifies minimum component versions, so its version
+alone cannot reproduce a build. Apt assigns the locked versions priority
+1001 and rejects all other `intel-oneapi-*` and `intel-basekit*` versions at
+priority -1. A package outside the lock, or a locked version Intel no longer
+offers, fails the build and apt names it. The build then compares the
+installed set with the lock and prints the compiler version.
+
+Choose a clean Ubuntu reference environment with the desired Base Kit and
+compiler already installed without recommended packages. From the repository
+root in that environment, run this pipeline in Bash with `pipefail` enabled.
+Replace `2026.2.1-990` with the exact compiler build you tested. A different
+installed compiler stops the refresh before either file changes.
+
+```bash
+dpkg-query -W -f='${db:Status-Status} ${Package}=${Version} ${Pre-Depends}, ${Depends}\n' \
+  'intel-basekit*' 'intel-oneapi-*' | \
+  python3 dev/scripts/intel_oneapi_lock.py --write-lock 2026.2.1-990 \
+    --source 'Dev Container Build run 49774502783'
+```
+
+`--source` names the build the set comes from. The lock file repeats it in
+its header.
+
+Review the lock and `scripts/ci/tests/intel-oneapi-depends.txt` together.
+Run `python3 -m pytest -q scripts/ci/tests/test_intel_oneapi_lock.py` and
+rebuild the image before accepting the update. The Intel GPU driver lock
+and the release image's compiler pins are independent.
+
 ### Rebuild the image
 
 Use the wrapper from the repository root:

@@ -69,7 +69,7 @@ jobs:
         id: impact
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           python3 scripts/ci/plan-ci-impact.py --event "$EVENT_NAME" \
@@ -425,7 +425,7 @@ jobs:
           headers="$(cygpath -u "$RUNNER_TEMP")/nv-codec-headers"
           bash scripts/ci/fetch-nv-codec-headers.sh "$headers"
           mkdir -p nvcodec-prefix/include
-          cp -r "$headers/include/ffnvcodec" nvcodec-prefix/include/
+          cp -R "$headers/include/ffnvcodec" nvcodec-prefix/include/
           echo "INCLUDE=$(cygpath -w "$PWD/nvcodec-prefix/include");${INCLUDE-}" >> "$GITHUB_ENV"
 
       - name: Disable ccache wrap (Windows)
@@ -567,7 +567,19 @@ jobs:
           sudo -E PATH="$PATH" LD_LIBRARY_PATH="$LD_LIBRARY_PATH" \
             "$(command -v python3)" scripts/ci/run_meson_test.py \
             --meson-executable "$(command -v meson)" -- -C core/build \
-            --no-rebuild --print-errorlogs
+            --no-rebuild --print-errorlogs --no-suite timing
+      # The wall-clock budget, alone and one test at a time
+      # (docs/development/test-suites.md, issue 3896).
+      - name: Run timing suite alone (Linux)
+        if: startsWith(matrix.os, 'ubuntu')
+        run: |
+          if [ "${{ matrix.sycl }}" = "true" ]; then
+            source /opt/intel/oneapi/setvars.sh
+          fi
+          sudo -E PATH="$PATH" LD_LIBRARY_PATH="$LD_LIBRARY_PATH" \
+            "$(command -v python3)" scripts/ci/run_meson_test.py \
+            --meson-executable "$(command -v meson)" -- -C core/build \
+            --no-rebuild --print-errorlogs --suite timing --num-processes 1
 
       # ── Tests (macOS) ────────────────────────────────────────────────
       - name: Prefetch Go modules for the suite (macOS)
@@ -580,7 +592,7 @@ jobs:
         if: matrix.os == 'macos-latest'
         run: >-
           python3 scripts/ci/run_meson_test.py -- -C core/build
-          --no-rebuild --print-errorlogs
+          --no-rebuild --print-errorlogs --no-suite timing
 
       # ── Python tox (Linux + macOS) ───────────────────────────────────
       # The motion PQ pin rows read this bundle; a failed download fails the leg.

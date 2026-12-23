@@ -484,10 +484,16 @@ class NativeWheelTests(unittest.TestCase):
         self.assertFalse(gate.bundles_native_library(data))
 
     def test_the_vmafx_binding_bundles(self) -> None:
+        """Check each platform alone so one hook cannot hide a missing sibling."""
         data = tomllib.loads(
             (REPO_ROOT / "bindings/python/pyproject.toml").read_text(encoding="utf-8")
         )
         self.assertTrue(gate.bundles_native_library(data))
+        for platform in ("linux", "macos", "windows"):
+            with self.subTest(platform=platform):
+                hook = data["tool"]["cibuildwheel"][platform]
+                isolated = {"tool": {"cibuildwheel": {platform: hook}}}
+                self.assertTrue(gate.bundles_native_library(isolated))
 
     def test_unknown_record_is_refused(self) -> None:
         with self.assertRaises(gate.ModelError):
