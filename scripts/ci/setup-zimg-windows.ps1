@@ -486,6 +486,42 @@ function Stop-NewMembers {
     $null = Wait-StoppedMembers -Stop $Stop -Seconds $Seconds -Clock $Clock -Unidentified $Unidentified
 }
 
+function Test-MissingCandidates {
+    param([int]$RootId, [hashtable]$Unidentified, [hashtable]$Seen)
+    # A short-lived child can deny a handle during polling and disappear
+    # before vcpkg succeeds. Never forgive a launch failure or a reused PID.
+    if ($Unidentified.ContainsKey($RootId) -or $Unidentified.Count -gt 64) {
+        return $false
+    }
+    foreach ($id in $Unidentified.Keys) {
+        try {
+            $current = Find-ProcessById -Id $id
+        }
+        catch {
+            Add-UnidentifiedReason -Unidentified $Unidentified -Id $id -Reason $_.Exception.Message
+            return $false
+        }
+        if ($null -ne $current) {
+            $current.Dispose()
+            return $false
+        }
+    }
+    # Clearing a vanished candidate must not bypass cleanup of a separate
+    # tracked child. The retained Windows handles refer to the original processes.
+    foreach ($entry in $Seen.Values) {
+        try {
+            if (-not $entry.Process.get_HasExited()) {
+                return $false
+            }
+        }
+        catch {
+            Add-UnidentifiedReason -Unidentified $Unidentified -Id $entry.Process.Id -Reason $_.Exception.Message
+            return $false
+        }
+    }
+    return $true
+}
+
 function Stop-ProcessTree {
     param([object]$Root, [hashtable]$Seen, [hashtable]$Unidentified, [int]$Seconds)
     $stop = @{
@@ -529,6 +565,7 @@ for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
     $exited = $false
     $waitError = $null
     $stopError = $null
+    $cleanExit = $false
     try {
         $exited = Wait-Attempt -Root $root -Seen $seen -Unidentified $unidentified -Milliseconds ($AttemptSeconds * 1000)
     }
@@ -537,8 +574,17 @@ for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
     }
     if ($exited) {
         $preStatus = Read-ExitStatus -Process $process
-        if ($preStatus.Exited -and $preStatus.ExitCode -eq 0 -and $unidentified.Count -eq 0) {
-            break
+        $cleanExit = $preStatus.Exited -and $preStatus.ExitCode -eq 0
+        if ($cleanExit) {
+            # Only Windows can discover new children by walking an exited
+            # parent. The Linux stand-in still settles every recorded process.
+            if (-not $IsWindows -and $seen.Count -eq 0 -and $unidentified.Count -eq 0) {
+                break
+            }
+            if ($unidentified.Count -gt 0 -and
+                (Test-MissingCandidates -RootId $process.Id -Unidentified $unidentified -Seen $seen)) {
+                $unidentified = @{}
+            }
         }
         $detail = if ($preStatus.Exited) {
             $preStatus.ExitCode
@@ -553,6 +599,9 @@ for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
     }
     catch {
         $stopError = $_.Exception.Message
+    }
+    if ($cleanExit -and $null -eq $stopError) {
+        break
     }
     $postStatus = Read-ExitStatus -Process $process
     $exitCode = $postStatus.ExitCode

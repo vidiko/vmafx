@@ -242,7 +242,8 @@ Reviewed package rules (`automerge: false`) in
 through `addLabels` in the same rule object. The label tells a maintainer that
 the update needs a person's review; the rule's `description` says what to check.
 No landing tool reads it as a stop, so the pull request lands by the normal
-path: a review of its exact head, green required checks, and the
+path: marked ready if Renovate opened it as a draft, a review of its exact head,
+green required checks, and the
 [`minimumReleaseAge`](https://docs.renovatebot.com/configuration-options/#minimumreleaseage)
 wait, which Renovate measures from the publication of the package version.
 

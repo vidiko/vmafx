@@ -47,7 +47,7 @@ pre-commit:
     hiss-evidence:
       run: sh .config/lefthook/engine.sh hiss coverage --verify
     dedupe-scan:
-      run: sh .config/lefthook/engine.sh dedupe scan .
+      run: bash scripts/git-hooks/dedupe-scan.sh
 
 commit-msg:
   commands:
@@ -103,7 +103,7 @@ pre-push:
     hiss-evidence:
       run: sh .config/lefthook/engine.sh hiss coverage --verify
     dedupe-scan:
-      run: sh .config/lefthook/engine.sh dedupe scan .
+      run: bash scripts/git-hooks/dedupe-scan.sh
     # The praetor gating pipeline is deliberately NOT run pre-push here. Its
     # race-detector stage runs `go test -race ./...` in a bare isolated worktree,
     # and every Go package in this repository is cgo over libvmaf

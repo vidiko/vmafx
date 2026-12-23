@@ -278,9 +278,10 @@ def unmodeled_findings(rule: Rule, label: str) -> list[str]:
     return errors
 
 
-def has_label(labels: list[str], wanted: str) -> bool:
-    """Match one of GitHub's case-insensitive labels in a Renovate label list."""
-    return any(isinstance(item, str) and item.casefold() == wanted for item in labels)
+def has_label(labels: list[str] | str, wanted: str) -> bool:
+    """Match a label in a Renovate label list or bare string, without case or outer spaces."""
+    items = [labels] if isinstance(labels, str) else labels
+    return any(isinstance(item, str) and item.strip().casefold() == wanted for item in items)
 
 
 def config_blocks(config: Rule) -> list[tuple[str, Rule]]:
@@ -392,7 +393,7 @@ class ReviewedRulesCarryReviewLabel(unittest.TestCase):
 
     def test_stop_label_fails_wherever_it_is_set(self) -> None:
         for key in ("labels", "addLabels"):
-            for value in ("hold", "Hold"):
+            for value in ("hold", "Hold", " hold", "hold "):
                 top = {**copy.deepcopy(self.config), key: [value]}
                 self.assertIn(f"stop label hold in {key} of top level", findings(top))
 
@@ -424,6 +425,14 @@ class ReviewedRulesCarryReviewLabel(unittest.TestCase):
                 config = copy.deepcopy(self.config)
                 config["packageRules"][0]["minor"] = {key: ["hold"]}
                 self.assertIn(f"stop label hold in {key} of {rule}.minor", findings(config))
+
+    def test_stop_label_fails_as_a_bare_string(self) -> None:
+        for key in ("labels", "addLabels"):
+            with self.subTest(key=key):
+                config = {**copy.deepcopy(self.config), key: "hold"}
+                self.assertIn(f"stop label hold in {key} of top level", findings(config))
+                config[key] = "on-hold"
+                self.assertEqual(stop_label_findings(config), [])
 
     def test_nested_block_with_another_label_passes(self) -> None:
         config = {**copy.deepcopy(self.config), "lockFileMaintenance": {"addLabels": ["deps"]}}

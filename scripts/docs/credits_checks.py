@@ -312,10 +312,24 @@ def uncredited_paths(
     return lines + waiver_findings(waivers, seen, entries, today)
 
 
-def unused_licenses(root: Path, entries: list[Entry]) -> list[str]:
+def own_dual_licenses(root: Path, files: list[str], wanted: set[str]) -> set[str]:
+    """Licences of ``wanted`` that a project file's SPDX header offers beside an own licence."""
+    found: set[str] = set()
+    for name in files:
+        if found == wanted:
+            break
+        tokens = set(license_tokens(header_spdx_expression(root, name) or ""))
+        if tokens & set(OWN_LICENSES):
+            found |= tokens & wanted
+    return found
+
+
+def unused_licenses(root: Path, files: list[str], entries: list[Entry]) -> list[str]:
     used = set(OWN_LICENSES)
     for entry in entries:
         used.update(license_tokens(entry.license))
+    texts = {text.stem for text in (root / "LICENSES").glob("*.txt")}
+    used |= own_dual_licenses(root, files, texts - used)
     lines = []
     for text in sorted((root / "LICENSES").glob("*.txt")):
         if text.stem not in used:
@@ -368,7 +382,7 @@ def run_all(
     return {
         "page-drift": page_drift(root, entries),
         "uncredited-path": uncredited_paths(root, files, entries, waivers, today),
-        "unused-licence": unused_licenses(root, entries),
+        "unused-licence": unused_licenses(root, files, entries),
         "uncredited-adaptation": uncredited_adaptations(root, files, entries),
         "missing-path": missing_paths(files, entries),
     }

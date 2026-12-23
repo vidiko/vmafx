@@ -8,10 +8,10 @@ follow.
 
 Pushes to `master` drive a
 [release-please](https://github.com/googleapis/release-please-action)
-workflow that maintains one release PR. Merging that PR creates a draft
-release; publishing the draft creates the tag and triggers the full build,
-signing and publication pipeline. The [automation flow](#automation-flow)
-below shows each step.
+workflow that maintains one release PR. Merging that PR creates the public tag
+and a draft release; publishing the draft triggers the full build, signing and
+publication pipeline. The [automation flow](#automation-flow) below shows each
+step.
 
 ## Version scheme
 
@@ -212,12 +212,12 @@ graphically):
    a no-op) and the fragment rollover with the PR's exact version and UTC
    date. Commit that result as the release PR's final
    change. Any later fragment invalidates the cut and must be rolled again.
-3. **Merging the release PR** creates a draft GitHub release. It does not yet
-   create the public release tag.
-4. **An authenticated operator publishes the draft.** Publication creates the
-   `vX.Y.Z` tag and emits the `release.published` event. This explicit gate is
-   deliberate: publication is the irreversible step, and a human is the only
-   actor allowed to take it.
+3. **Merging the release PR** creates the public `vX.Y.Z` tag and a draft
+   GitHub release (`force-tag-creation` next to `draft` in
+   `release-please-config.json`). No package is published yet.
+4. **An authenticated operator publishes the draft.** Publication emits the
+   `release.published` event, which starts the publication workflows. Only a
+   person takes this step.
 5. **The publication workflows** check out the published release's immutable
    tag rather than the default branch. The Docker workflows derive their image
    tags from the same `github.event.release.tag_name`; the other release jobs
@@ -239,6 +239,20 @@ gh workflow run fixture-release-provenance.yml -R vidiko/vmafx \
 ```
 
 The workflow refuses a tag outside `fixtures-*` and an asset whose sha256 differs.
+
+### Acts that need a release go
+
+Two steps of a release cannot be taken back, and each needs a release go from
+the maintainer ([ADR-3664](../adr/3664-release-tag-at-merge.md)):
+
+| Act | What becomes public | What a mistake costs |
+| --- | --- | --- |
+| Merge the release PR | The `vX.Y.Z` tag, and with it the source and the Go module version | The version number is used up. Go's module proxy can keep a version it has served, so the tag is neither moved nor reused. |
+| Publish the draft release | The packages: images, wheels, native archives, signatures | Published artifacts stay published. |
+
+Finish every check of the cut before you merge the release PR. If the draft
+turns out wrong after the merge, do not publish it: delete the draft, leave the
+tag where it is, fix the cause on `master` and release the next patch version.
 
 ### What actually gates a release PR
 
@@ -1088,7 +1102,8 @@ the final manifest and version-marker updates.
     git commit -m 'chore(release): cut 0.1.0 changelog'
     ```
 
-4. Push both commits, merge the release PR and publish the draft release.
+4. Push both commits, merge the release PR (this makes the tag public) and
+   publish the draft release.
 
 The rollover requires:
 
@@ -1324,15 +1339,17 @@ release once the PR merges. The procedure is:
 1. Hold merges to `master` (or accept that you may have to redo the cut).
 2. Label the release PR `autorelease: cut`.
 3. Push the two rollover commits.
-4. Merge the release PR, then publish the draft release.
+4. Merge the release PR, which makes the tag public, then publish the draft
+   release.
 5. If you abandon the cut, remove the label and release-please regenerates the
    branch from scratch on the next push.
 
-`scripts/release/verify-release-version.sh` is the backstop: at tag time it
-requires exactly one `## [X.Y.Z] - YYYY-MM-DD` heading, a matching
+`scripts/release/verify-release-version.sh` is the backstop: when the draft is
+published it requires exactly one `## [X.Y.Z] - YYYY-MM-DD` heading, a matching
 `changelog.d/releases/X.Y.Z.json` receipt, zero active fragments, no
 `_pre_fragment_legacy.md`, and no surviving `release-as` / `bootstrap-sha`. A
-tag whose cut never ran cannot publish.
+tag whose cut never ran cannot publish packages, but the tag itself is public
+from the merge on, so check the cut before you merge.
 
 ### Drift-sweep cadence
 
