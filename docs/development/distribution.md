@@ -184,7 +184,7 @@ It exits 0 when the formula installs, passes its test and links, 1 when a step
 fails and 2 when the container cannot judge it. To check that the proof still
 catches a build without the embedded models, delete the `uses_from_macos "vim"`
 line from a copy of the formula and run
-`prove-homebrew-formula.sh --expect-failure test "problem loading model" <copy>`;
+`prove-homebrew-formula.sh --expect-failure test "At least one model" <copy>`;
 the text keeps a failure with another cause from counting.
 
 ### What the formula installs
