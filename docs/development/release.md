@@ -1070,14 +1070,38 @@ the final manifest and version-marker updates.
 1. Label the release PR `autorelease: cut` so release-please leaves the
    branch alone (see
    [Freezing the release PR while you cut it](#freezing-the-release-pr-while-you-cut-it)).
-2. Render the final notes:
+2. On minor and major cuts, run the upgrade check and the dogfood pass before
+   the render and rollover commits. Both print one line per check and exit
+   non-zero on any mismatch:
+
+    ```bash
+    python3 scripts/release/upgrade_check.py \
+      --previous <previous-tag> \
+      --image <registry>/<image>@sha256:<64-hex-digest>
+    python3 scripts/release/dogfood_check.py \
+      --image <registry>/<image>@sha256:<64-hex-digest>
+    ```
+
+   Both checks require an immutable image digest. They use the tracked
+   `testdata/ref_576x324_48f.yuv` fixture by default (use `--fixture` to
+   provide another non-empty raw YUV file), mount it read-only into every
+    scoring container, and fail closed when GitHub asset digests (or a legacy
+    `SHA256SUMS` asset) or Sigstore bundles are missing. `upgrade_check.py`
+    scores the fixture with both the previous client and candidate CLI, checks
+    the previous client against the
+   new `libvmaf.so.3`, and reads the previous model with the new CLI.
+   `dogfood_check.py` starts the production server image on a loopback-only
+   port with a fresh bearer token, drives MCP over stdio and HTTP (including
+   the no-token rejection), and compares both surfaces with the candidate
+   CLI.
+3. Render the final notes:
 
     ```bash
     make docs-render
     git commit -am 'docs(release): render final 0.1.0 notes'  # skip if nothing changed
     ```
 
-3. Roll the fragments over into the versioned section. Replace the example
+4. Roll the fragments over into the versioned section. Replace the example
    version and UTC date for other releases:
 
     ```bash
@@ -1088,7 +1112,7 @@ the final manifest and version-marker updates.
     git commit -m 'chore(release): cut 0.1.0 changelog'
     ```
 
-4. Push both commits, merge the release PR and publish the draft release.
+5. Push both commits, merge the release PR and publish the draft release.
 
 The rollover requires:
 
