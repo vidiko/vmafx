@@ -181,9 +181,10 @@ scripts/release/prove-homebrew-formula.sh <dir>/Formula/vmafx.rb
 ```
 
 It exits 0 when the formula installs, passes its test and links, 1 when a step
-fails or no `vmaf` program ends up in Homebrew's `bin`, and 2 when the container
-cannot judge it. To check that the proof still
-catches a build without the embedded models, delete the `uses_from_macos "vim"`
+fails or Homebrew's `bin` misses a link to one of the formula's programs (the
+output names it), and 2 when the container cannot judge it. To check that the
+proof still catches a build without the embedded models, delete the
+`uses_from_macos "vim"`
 line from a copy of the formula and run
 `prove-homebrew-formula.sh --expect-failure test "At least one model" <copy>`;
 the text, one line matched literally, keeps a failure with another cause from

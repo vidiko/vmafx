@@ -56,7 +56,7 @@ if [[ -z "$image" ]]; then
   exit 2
 fi
 # The exit code names the failed step: 11 install, 12 test, 13 linkage,
-# 14 no program linked into Homebrew's bin.
+# 14 a program of the formula is not linked into Homebrew's bin.
 rc=0
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
@@ -75,7 +75,15 @@ docker run --rm -v "$formula:/vmafx.rb:ro" "$image" bash -uc '
     brew test --verbose vmafx/proof/vmafx || exit 12
     echo "== linkage"
     brew linkage --test vmafx/proof/vmafx || exit 13
-    ls -l "$(brew --prefix)/bin" | grep -i vmaf || exit 14' 2>&1 | tee "$log" || rc=$?
+    # libvmaf links a vmaf of its own, so only links into our keg count.
+    for program in vmafx vmaf-perShot vmaf_roi; do
+      target="$(readlink "$(brew --prefix)/bin/$program")"
+      [[ "$target" == */Cellar/vmafx/* ]] || {
+        echo "not linked by vmafx: $program"
+        exit 14
+      }
+      echo "$program -> $target"
+    done' 2>&1 | tee "$log" || rc=$?
 
 case "$rc" in
   0) failed="" ;;
@@ -83,7 +91,7 @@ case "$rc" in
   12) failed="test" ;;
   13) failed="linkage" ;;
   14)
-    echo "error: the formula installs and tests, but links no vmaf program" >&2
+    echo "error: the formula installs and tests, but does not link all its programs" >&2
     exit 1
     ;;
   *)

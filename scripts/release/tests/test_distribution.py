@@ -282,18 +282,29 @@ class GenerateTests(unittest.TestCase):
         # executable of that name is the Windows branch.
         self.assertRegex(build, r"(?m)^\s*install_symlink\('vmafx',")
 
-    def prove(self, *arguments: str, failing: str = "", linked: str = "vmafx") -> TextCommandResult:
+    def prove(self, *arguments: str, failing: str = "", unlinked: str = "") -> TextCommandResult:
         """Run the proof's container script with a stand-in brew whose *failing* step fails.
 
         The docker stand-in hands stdout over before stderr, the worst order the
-        two separate streams of a real container can arrive in.
+        two separate streams of a real container can arrive in. The prefix holds
+        libvmaf's own vmaf link, as in the real container; *unlinked* names one
+        program the formula fails to link.
         """
         bash = shutil.which("bash")
         assert bash is not None
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "prefix/bin").mkdir(parents=True)
-            (root / "prefix/bin" / linked).touch()
+            links = {
+                "vmaf": "libvmaf",
+                "vmafx": "vmafx",
+                "vmaf-perShot": "vmafx",
+                "vmaf_roi": "vmafx",
+            }
+            for program, keg in links.items():
+                if program != unlinked:
+                    target = f"../Cellar/{keg}/1.0/bin/{program}"
+                    (root / "prefix/bin" / program).symlink_to(target)
             stand_ins = {
                 "docker": f'"${{@: -3}}" >"{root}/out" 2>"{root}/err"\nrc=$?\n'
                 f'cat "{root}/out"\ncat "{root}/err" >&2\nexit "$rc"\n',
@@ -365,9 +376,12 @@ class GenerateTests(unittest.TestCase):
         run = self.prove(failing="pour")
         self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
         self.assertIn("before the formula was judged", run.stderr)
-        run = self.prove(linked="ffmpeg")
-        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-        self.assertIn("links no vmaf program", run.stderr)
+        for program in distribution.HOMEBREW_PROGRAMS:
+            with self.subTest(program=program):
+                run = self.prove(unlinked=program)
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertIn(f"not linked by vmafx: {program}\n", run.stdout)
+                self.assertIn("does not link all its programs", run.stderr)
 
     def test_winget_manifests_match_the_vendored_schemas(self) -> None:
         files = self.generate(manifest(), "1.0.0-rc.4")
