@@ -282,8 +282,8 @@ class GenerateTests(unittest.TestCase):
         # executable of that name is the Windows branch.
         self.assertRegex(build, r"(?m)^\s*install_symlink\('vmafx',")
 
-    def prove_expected_failure(self, reason: str) -> TextCommandResult:
-        """Run the proof's container script with a stand-in brew whose test step fails.
+    def prove(self, *arguments: str, failing: str = "", linked: str = "vmafx") -> TextCommandResult:
+        """Run the proof's container script with a stand-in brew whose *failing* step fails.
 
         The docker stand-in hands stdout over before stderr, the worst order the
         two separate streams of a real container can arrive in.
@@ -292,32 +292,32 @@ class GenerateTests(unittest.TestCase):
         assert bash is not None
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            (root / "prefix/bin").mkdir(parents=True)
+            (root / "prefix/bin" / linked).touch()
             stand_ins = {
                 "docker": f'"${{@: -3}}" >"{root}/out" 2>"{root}/err"\nrc=$?\n'
                 f'cat "{root}/out"\ncat "{root}/err" >&2\nexit "$rc"\n',
                 "cp": "exit 0\n",
                 "brew": 'case "$*" in\n'
-                '  "install --quiet "*) echo "poured ffmpeg" ;;\n'
+                f'  --prefix) echo "{root}/prefix"; exit 0 ;;\n'
+                '  "install --quiet "*) step=pour; echo "poured ffmpeg" ;;\n'
                 '  "install --build-from-source "*)\n'
-                '    echo "built vmafx"\n    echo "install warning" >&2 ;;\n'
-                '  "test "*)\n'
-                '    echo "At least one model"\n    echo "test error" >&2\n    exit 1 ;;\n'
-                "esac\n",
+                '    step=install; echo "built vmafx"; echo "install warning" >&2 ;;\n'
+                '  "test "*) step=test; echo "At least one model" ;;\n'
+                '  "linkage "*) step=linkage; echo "checked libraries" ;;\n'
+                "  *) exit 0 ;;\n"
+                "esac\n"
+                f'if [[ "$step" == "{failing}" ]]; then\n'
+                '  echo "$step error" >&2\n  exit 1\nfi\n',
             }
             for name, body in stand_ins.items():
                 (root / name).write_text(f"#!/usr/bin/env bash\n{body}", encoding="utf-8")
                 (root / name).chmod(0o755)
             formula = root / "vmafx.rb"
             formula.write_text("class Vmafx < Formula\nend\n", encoding="utf-8")
+            script = str(ROOT / "scripts/release/prove-homebrew-formula.sh")
             return run_command(
-                [
-                    bash,
-                    str(ROOT / "scripts/release/prove-homebrew-formula.sh"),
-                    "--expect-failure",
-                    "test",
-                    reason,
-                    str(formula),
-                ],
+                [bash, script, *arguments, str(formula)],
                 env={**os.environ, "PATH": f"{root}{os.pathsep}{os.environ['PATH']}"},
                 allowed_executables=(bash,),
                 capture_output=True,
@@ -335,10 +335,39 @@ class GenerateTests(unittest.TestCase):
             ("built vmafx", 1),
             ("install warning", 1),
             ("never printed", 1),
+            ("\nnever printed", 2),
+            ("test error\nnever printed", 2),
         ):
             with self.subTest(reason=reason):
-                run = self.prove_expected_failure(reason)
+                run = self.prove("--expect-failure", "test", reason, failing="test")
                 self.assertEqual(run.returncode, code, run.stdout + run.stderr)
+
+    @unittest.skipIf(sys.platform == "win32", "the proof runs a Linux container from bash")
+    def test_proof_names_the_step_that_failed(self) -> None:
+        for step in ("install", "test", "linkage"):
+            with self.subTest(step=step):
+                run = self.prove(failing=step)
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertIn(f"failed step '{step}', expected 'none'", run.stderr)
+                run = self.prove("--expect-failure", step, f"{step} error", failing=step)
+                self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+    @unittest.skipIf(sys.platform == "win32", "the proof runs a Linux container from bash")
+    def test_proof_without_a_failing_step(self) -> None:
+        run = self.prove()
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        run = self.prove("--expect-failure", "test", "test error")
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("failed step 'none', expected 'test'", run.stderr)
+
+    @unittest.skipIf(sys.platform == "win32", "the proof runs a Linux container from bash")
+    def test_proof_tells_a_broken_container_from_a_missing_program(self) -> None:
+        run = self.prove(failing="pour")
+        self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
+        self.assertIn("before the formula was judged", run.stderr)
+        run = self.prove(linked="ffmpeg")
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("links no vmaf program", run.stderr)
 
     def test_winget_manifests_match_the_vendored_schemas(self) -> None:
         files = self.generate(manifest(), "1.0.0-rc.4")
@@ -502,7 +531,10 @@ class SupplyChainTests(unittest.TestCase):
         token = [i for i, s in enumerate(steps) if "create-github-app-token" in s.get("uses", "")]
         self.assertEqual((len(proof), len(token)), (1, 1))
         self.assertLess(proof[0], token[0])
-        self.assertNotIn("continue-on-error", steps[proof[0]])
+        # No condition, masked exit status or other shell: a failed proof stops the job.
+        self.assertLessEqual(set(steps[proof[0]]), {"name", "run", "timeout-minutes"})
+        command = 'scripts/release/prove-homebrew-formula.sh "$RUNNER_TEMP/tap/Formula/vmafx.rb"'
+        self.assertEqual(steps[proof[0]]["run"].strip(), command)
 
     def test_homebrew_without_install(self) -> None:
         """Removing the install must identify the failing job, script and import."""

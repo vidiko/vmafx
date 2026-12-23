@@ -13,7 +13,8 @@
 # --expect-failure replays a formula that must fail at STEP (install, test or
 # linkage) and print TEXT: exit 0 when exactly that happens, 1 when it does not.
 # TEXT keeps a formula that fails for another reason from passing as the planted
-# case. Wrong arguments or a container that cannot judge the formula exit 2.
+# case; it is one line, matched literally. Wrong arguments or a container that
+# cannot judge the formula exit 2.
 # The formula's url and sha256 must name a published release archive.
 set -euo pipefail
 
@@ -34,6 +35,11 @@ if [[ "${1:-}" == "--expect-failure" ]]; then
     echo "error: --expect-failure needs the text the failure prints" >&2
     exit 2
   fi
+  # grep takes each line of a pattern as an alternative, and an empty one matches all.
+  if [[ "$reason" == *$'\n'* ]]; then
+    echo "error: the text the failure prints must be one line" >&2
+    exit 2
+  fi
   shift 3
 fi
 if [[ $# -ne 1 || ! -f "$1" ]]; then
@@ -49,7 +55,8 @@ if [[ -z "$image" ]]; then
   echo "error: no pinned BREW_IMAGE in lint-distribution-recipes.sh" >&2
   exit 2
 fi
-# The exit code names the failed step: 11 install, 12 test, 13 linkage.
+# The exit code names the failed step: 11 install, 12 test, 13 linkage,
+# 14 no program linked into Homebrew's bin.
 rc=0
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
@@ -68,13 +75,17 @@ docker run --rm -v "$formula:/vmafx.rb:ro" "$image" bash -uc '
     brew test --verbose vmafx/proof/vmafx || exit 12
     echo "== linkage"
     brew linkage --test vmafx/proof/vmafx || exit 13
-    ls -l "$(brew --prefix)/bin" | grep -i vmaf' 2>&1 | tee "$log" || rc=$?
+    ls -l "$(brew --prefix)/bin" | grep -i vmaf || exit 14' 2>&1 | tee "$log" || rc=$?
 
 case "$rc" in
   0) failed="" ;;
   11) failed="install" ;;
   12) failed="test" ;;
   13) failed="linkage" ;;
+  14)
+    echo "error: the formula installs and tests, but links no vmaf program" >&2
+    exit 1
+    ;;
   *)
     echo "error: the container failed before the formula was judged (exit $rc)" >&2
     exit 2

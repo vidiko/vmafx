@@ -20,7 +20,9 @@ commit without it); never push to tap default branch. Dry run default,
 `--apply` in the job. Final versions only (job `if`). Job runs
 `prove-homebrew-formula.sh` before token step: Homebrew container, ffmpeg +
 libvmaf first, then install, `brew test`, `brew linkage --test`; never move
-token step above. Formula prefix = `libexec`; link only `HOMEBREW_PROGRAMS`,
+token step above. Proof step: no `if`, no `|| true`, no `continue-on-error`
+(`test_homebrew_formula_is_proven_before_the_token`). `--expect-failure` TEXT =
+one line; newline refused, `grep -F` reads it as alternatives. Formula prefix = `libexec`; link only `HOMEBREW_PROGRAMS`,
 never `vmaf` (owner: homebrew-core libvmaf). Formula test scores with default
 model: build without `xxd` drops models, no error. New required dependency in
 `core/` = new `depends_on` in `homebrew_formula` (zimg missed at 0.1.2: no
