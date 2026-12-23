@@ -53,6 +53,8 @@ rc=0
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
 docker run --rm -v "$formula:/vmafx.rb:ro" "$image" bash -uc '
+    # One stream keeps each message below the heading of its own step.
+    exec 2>&1
     export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_ENV_HINTS=1
     export HOMEBREW_NO_INSTALL_CLEANUP=1
     brew tap-new --no-git vmafx/proof >/dev/null || exit 20
@@ -82,8 +84,8 @@ if [[ "$failed" != "$expect" ]]; then
   exit 1
 fi
 if [[ -n "$expect" ]]; then
-  # Only the failed step counts: the log also holds the output of earlier steps.
-  if ! sed -n "/^== $expect\$/,\$p" "$log" | grep -F -- "$reason" >/dev/null; then
+  # Only what the failed step printed counts, not earlier steps or its heading.
+  if ! awk -v heading="== $expect" 'seen; $0 == heading { seen = 1 }' "$log" | grep -F -- "$reason" >/dev/null; then
     echo "error: step '$expect' failed without printing '$reason'" >&2
     exit 1
   fi

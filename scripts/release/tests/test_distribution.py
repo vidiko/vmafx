@@ -283,20 +283,30 @@ class GenerateTests(unittest.TestCase):
         self.assertRegex(build, r"(?m)^\s*install_symlink\('vmafx',")
 
     def prove_expected_failure(self, reason: str) -> TextCommandResult:
-        """Run the proof against a container stand-in whose test step fails."""
+        """Run the proof's container script with a stand-in brew whose test step fails.
+
+        The docker stand-in hands stdout over before stderr, the worst order the
+        two separate streams of a real container can arrive in.
+        """
         bash = shutil.which("bash")
         assert bash is not None
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            docker = root / "docker"
-            docker.write_text(
-                "#!/usr/bin/env bash\n"
-                "printf '%s\\n' '== ffmpeg and libvmaf from homebrew-core' 'poured ffmpeg' \\\n"
-                "  '== install' 'built vmafx' '== test' 'At least one model'\n"
-                "exit 12\n",
-                encoding="utf-8",
-            )
-            docker.chmod(0o755)
+            stand_ins = {
+                "docker": f'"${{@: -3}}" >"{root}/out" 2>"{root}/err"\nrc=$?\n'
+                f'cat "{root}/out"\ncat "{root}/err" >&2\nexit "$rc"\n',
+                "cp": "exit 0\n",
+                "brew": 'case "$*" in\n'
+                '  "install --quiet "*) echo "poured ffmpeg" ;;\n'
+                '  "install --build-from-source "*)\n'
+                '    echo "built vmafx"\n    echo "install warning" >&2 ;;\n'
+                '  "test "*)\n'
+                '    echo "At least one model"\n    echo "test error" >&2\n    exit 1 ;;\n'
+                "esac\n",
+            }
+            for name, body in stand_ins.items():
+                (root / name).write_text(f"#!/usr/bin/env bash\n{body}", encoding="utf-8")
+                (root / name).chmod(0o755)
             formula = root / "vmafx.rb"
             formula.write_text("class Vmafx < Formula\nend\n", encoding="utf-8")
             return run_command(
@@ -319,9 +329,11 @@ class GenerateTests(unittest.TestCase):
     def test_proof_searches_only_the_failed_step_for_the_reason(self) -> None:
         for reason, code in (
             ("At least one model", 0),
-            ("== test", 0),
+            ("test error", 0),
+            ("== test", 1),
             ("poured ffmpeg", 1),
             ("built vmafx", 1),
+            ("install warning", 1),
             ("never printed", 1),
         ):
             with self.subTest(reason=reason):
