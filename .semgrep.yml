@@ -457,23 +457,40 @@ rules:
     severity: ERROR
 
   - id: vmaf-py-new-session-leader-only-kill
-    # Leader-only `.kill()`, `.terminate()`, or `.send_signal(...)` on a child
-    # started in its own session (`start_new_session=True`) or process group
-    # (`process_group=...`) without signalling that child's process group in the
-    # same function: leader-only signals reach only the leader, so descendants
-    # keep running and can hold pipes open.
+    # Leader-only `.kill()`, `.terminate()`, `.send_signal(...)`, or
+    # `os.kill(child.pid, ...)` on a child started in its own session
+    # (`start_new_session=True`) or process group (`process_group=...`) without
+    # signalling that child's process group in the same function: leader-only
+    # signals reach only the leader, so descendants keep running and can hold
+    # pipes open.
     # Origin: PR 3745 (`signal_process_group` in `scripts/lib/safe_subprocess.py`).
     #
+    # Limits: the rule reads one function at a time and needs the spawn call and
+    # its literal keyword in that function. Not reported (issue 3935): cleanup in
+    # a helper that receives the child (`stop_hung` in
+    # `scripts/ci/run_actionlint.py`, `_kill_bounded` in
+    # `.config/lefthook/scripts/common.py`), an attribute killed in another
+    # method, a keyword dictionary (`scripts/lib/safe_subprocess.py`),
+    # `preexec_fn=os.setsid`, a flag that is an expression, the leader kill
+    # inside `subprocess.run(timeout=...)`, an import alias of Popen, a bound
+    # method handed to a timer, a walrus or `async with await` spawn, module-level
+    # code, and a kill in the branch that does not signal the group. Rebinding to
+    # a second detached child: issue 3838. Reported although safe: a name reused
+    # for a later child that is not detached, and a custom helper that signals
+    # the group. The known-gap fixtures of
+    # `test_semgrep_new_session_leader_kill.py` pin these limits.
+    #
     # Filters:
-    # - pattern-either (call): $P.kill(), $P.terminate(), or $P.send_signal($LSIG)
-    #   (positional, sig= for subprocess.Popen, signal= for asyncio processes)
-    #   with $LSIG not 0, literal or propagated: signal 0 only probes that the
-    #   child exists and delivers nothing.
+    # - pattern-either (call): $P.kill(), $P.terminate(), $P.send_signal($LSIG)
+    #   (positional, sig= for subprocess.Popen, signal= for asyncio processes) or
+    #   os.kill($P.pid, $LSIG), with $LSIG not 0, literal or propagated: signal 0
+    #   only probes that the child exists and delivers nothing.
     # - pattern-either (spawn): pattern-inside a def / async def assigning $P
     #   from $SPAWN (with or without await, and `with $SPAWN(...) as $P:`) with
     #   start_new_session=True or process_group=$G ($G != None).
-    # - metavariable-regex ($SPAWN): Popen or create_subprocess_exec (bare or
-    #   module-qualified, e.g. subprocess.Popen, asyncio.create_subprocess_exec).
+    # - metavariable-regex ($SPAWN): Popen, create_subprocess_exec or
+    #   create_subprocess_shell (bare or qualified by a module or its alias, e.g.
+    #   subprocess.Popen, sp.Popen, asyncio.create_subprocess_exec).
     # - pattern-not-inside (group kill): excludes the spawning function $FUNC
     #   when it calls os.killpg, killpg, signal_process_group, or
     #   $MOD.signal_process_group with $P.pid, os.getpgid($P.pid) or
@@ -495,6 +512,7 @@ rules:
                   - pattern: $P.send_signal($LSIG)
                   - pattern: $P.send_signal(sig=$LSIG)
                   - pattern: $P.send_signal(signal=$LSIG)
+                  - pattern: os.kill($P.pid, $LSIG)
               - metavariable-pattern:
                   metavariable: $LSIG
                   patterns:
@@ -540,7 +558,7 @@ rules:
                       regex: ^(?!None$|-0*[1-9][0-9]*$).+
           - metavariable-regex:
               metavariable: $SPAWN
-              regex: ^(?:.*\.)?(?:Popen|create_subprocess_exec)$
+              regex: ^(?:.*\.)?(?:Popen|create_subprocess_(?:exec|shell))$
       # The group signal must name this child's own group at the call: with
       # symbolic_propagation a local alias (`gid = proc.pid`) stands for its value
       # at each call site, so reusing the alias after a valid signal keeps the

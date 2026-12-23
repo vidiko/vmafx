@@ -4,9 +4,9 @@
 """Planted-defect recall for the new-session leader-only kill Semgrep rule.
 
 `vmaf-py-new-session-leader-only-kill` in `.semgrep.yml` refuses `.kill()`,
-`.terminate()`, and `.send_signal(...)` on a child process started in its own
-session (`start_new_session=True`) or process group (`process_group=...`)
-unless the same function also signals that child's process group
+`.terminate()`, `.send_signal(...)` and `os.kill(proc.pid, ...)` on a child
+process started in its own session (`start_new_session=True`) or process group
+(`process_group=...`) unless the same function also signals that child's group
 (`signal_process_group` or `os.killpg` with `proc.pid`, `os.getpgid(proc.pid)`,
 or a local name assigned from either). Signalling only the leader, or an
 unrelated process group, leaves detached descendants running and holding pipes
@@ -275,9 +275,11 @@ def clean_send_signal_zero_sig_keyword_probe(cmd):
 """
 
 BOUNDARY_PY = """\
+import asyncio
 import os
 import signal
 import subprocess
+import subprocess as sp
 
 from scripts.lib.safe_subprocess import signal_process_group
 
@@ -363,6 +365,26 @@ def send_signal_keyword_is_reported(cmd):
 def send_signal_popen_sig_keyword_is_reported(cmd):
     proc = subprocess.Popen(cmd, start_new_session=True)
     proc.send_signal(sig=signal.SIGTERM)  # reported
+
+
+async def asyncio_shell_is_reported(cmd):
+    proc = await asyncio.create_subprocess_shell(cmd, start_new_session=True)
+    proc.kill()  # reported
+
+
+def module_alias_is_reported(cmd):
+    proc = sp.Popen(cmd, start_new_session=True)
+    proc.kill()  # reported
+
+
+def os_kill_of_the_leader_is_reported(cmd):
+    proc = subprocess.Popen(cmd, start_new_session=True)
+    os.kill(proc.pid, signal.SIGKILL)  # reported
+
+
+def os_kill_signal_zero_probe_is_clean(cmd):
+    proc = subprocess.Popen(cmd, start_new_session=True)
+    os.kill(proc.pid, 0)
 """
 
 # Known gap (issue 3838): the exemption binds the variable name for the whole function, so a
@@ -379,6 +401,142 @@ def rebinding_after_group_signal(cmd):
     proc.wait()
     proc = subprocess.Popen(cmd, start_new_session=True)
     proc.kill()
+"""
+
+# Known gaps (issue 3935): the rule reads one function at a time and needs the literal keyword on
+# the spawn call, so none of these leader-only kills is reported. Each entry is one planted file.
+UNREPORTED_PY = {
+    "helper": """\
+import subprocess
+
+
+def stop(proc):
+    proc.kill()
+
+
+def run(cmd):
+    proc = subprocess.Popen(cmd, start_new_session=True)
+    stop(proc)
+""",
+    "attribute": """\
+import subprocess
+
+
+class Runner:
+    def start(self, cmd):
+        self.proc = subprocess.Popen(cmd, start_new_session=True)
+
+    def stop(self):
+        self.proc.kill()
+""",
+    "keyword_dictionary": """\
+import subprocess
+
+
+def run(cmd):
+    options = {}
+    options["start_new_session"] = True
+    proc = subprocess.Popen(cmd, **options)
+    proc.kill()
+""",
+    "setsid": """\
+import os
+import subprocess
+
+
+def run(cmd):
+    proc = subprocess.Popen(cmd, preexec_fn=os.setsid)
+    proc.kill()
+""",
+    "expression_flag": """\
+import os
+import subprocess
+
+
+def run(cmd):
+    proc = subprocess.Popen(cmd, start_new_session=os.name == "posix")
+    proc.kill()
+""",
+    "run_timeout": """\
+import subprocess
+
+
+def run(cmd):
+    subprocess.run(cmd, start_new_session=True, timeout=5)
+""",
+    "import_alias": """\
+from subprocess import Popen as Spawn
+
+
+def run(cmd):
+    proc = Spawn(cmd, start_new_session=True)
+    proc.kill()
+""",
+    "timer": """\
+import subprocess
+import threading
+
+
+def run(cmd):
+    proc = subprocess.Popen(cmd, start_new_session=True)
+    threading.Timer(5, proc.kill).start()
+""",
+    "walrus": """\
+import subprocess
+
+
+def run(cmd):
+    if (proc := subprocess.Popen(cmd, start_new_session=True)).wait():
+        proc.kill()
+""",
+    "async_with": """\
+import asyncio
+
+
+async def run(cmd):
+    async with await asyncio.create_subprocess_exec(*cmd, start_new_session=True) as proc:
+        proc.kill()
+""",
+    "module_level": """\
+import subprocess
+
+proc = subprocess.Popen(["true"], start_new_session=True)
+proc.kill()
+""",
+    "other_branch": """\
+import os
+import signal
+import subprocess
+
+
+def run(cmd, whole_group):
+    proc = subprocess.Popen(cmd, start_new_session=True)
+    if whole_group:
+        os.killpg(proc.pid, signal.SIGKILL)
+    else:
+        proc.kill()
+""",
+}
+
+# Reported although safe: a name reused for a later child that is not detached, and a group signal
+# sent by a helper the rule does not know. Use another name, or signal_process_group.
+OVER_REPORTED_PY = """\
+import subprocess
+
+from cleanup import kill_tree
+
+
+def reused_name(cmd):
+    proc = subprocess.Popen(cmd, start_new_session=True)
+    proc.wait()
+    proc = subprocess.Popen(cmd)
+    proc.kill()  # reported
+
+
+def custom_group_helper(cmd):
+    proc = subprocess.Popen(cmd, start_new_session=True)
+    kill_tree(proc)
+    proc.kill()  # reported
 """
 
 # signal_process_group passes its signal to os.killpg: every call form (bare or module-qualified
@@ -462,7 +620,9 @@ class SemgrepNewSessionLeaderKill(cleanup_harness.SemgrepRuleHarness):
 
     def test_boundary_send_signal_and_distinct_receiver_binding(self) -> None:
         """Boundary: send_signal, other or signal-zero group kills, process_group=-0 report."""
-        self.assertEqual(BOUNDARY_HITS, (10, 11, 16, 22, 30, 38, 53, 59, 65, 72, 78, 83, 88))
+        self.assertEqual(
+            BOUNDARY_HITS, (12, 13, 18, 24, 32, 40, 55, 61, 67, 74, 80, 85, 90, 95, 100, 105)
+        )
         target = "scripts/ci/boundary_leader_kill.py"
         project = self.planted_project((target,), source=BOUNDARY_PY)
         lines = self.scan(project, [target], extra_args=("--no-git-ignore",))
@@ -490,6 +650,34 @@ class SemgrepNewSessionLeaderKill(cleanup_harness.SemgrepRuleHarness):
         lines = self.scan(project, [target], extra_args=("--no-git-ignore",))
         self.assertEqual(lines, {}, f"known gap closed; move the case to BOUNDARY_PY: {lines}")
 
+    def test_known_gaps_outside_one_function_are_unreported(self) -> None:
+        """Known gaps (issue 3935): helper, attribute, keyword dictionary and the rest are missed.
+
+        A name listed by the failure is reported now: move its case to BOUNDARY_PY with a
+        `# reported` marker and drop it from the rule's comment.
+        """
+        targets = {f"scripts/ci/known_gap_{name}.py": name for name in UNREPORTED_PY}
+        control = "scripts/ci/reported_leader_kill.py"
+        project = self.planted_project((control,), source=PLANTED_PY)
+        for target, name in targets.items():
+            path = project / target
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(UNREPORTED_PY[name], encoding="utf-8")
+        lines = self.scan(project, [control, *targets], extra_args=("--no-git-ignore",))
+        self.assertEqual(lines.pop(control, None), list(PLANTED_HITS), "the scan must report")
+        self.assertEqual([targets[path] for path in lines], [], "known gaps closed")
+
+    def test_known_over_reports_are_pinned(self) -> None:
+        """Boundary: a reused name and an unknown group helper are reported although safe."""
+        expected = [
+            n for n, line in enumerate(OVER_REPORTED_PY.splitlines(), 1) if "# reported" in line
+        ]
+        self.assertEqual(len(expected), 2)
+        target = "scripts/ci/over_reported_leader_kill.py"
+        project = self.planted_project((target,), source=OVER_REPORTED_PY)
+        lines = self.scan(project, [target], extra_args=("--no-git-ignore",))
+        self.assertEqual(lines, {target: expected})
+
     def test_boundary_rule_has_no_path_filter_and_hook_covers_python_trees(self) -> None:
         """Boundary: the rule carries no paths filter and the hook selects every required input."""
         self.assertIsInstance(self.launcher, vendored_scope.SemgrepVendoredScope)
@@ -516,6 +704,10 @@ class SemgrepNewSessionLeaderKill(cleanup_harness.SemgrepRuleHarness):
             "dev-llm/run.py",
             "mcp-server/vmaf-mcp/server.py",
             "testdata/bench.py",
+            "ai/e2e/test_mini_retrain_e2e.py",
+            "compat/x.py",
+            "core/tools/x.py",
+            "python/vmaf/x.py",
         ):
             self.assertRegex(required, selector)
         for excluded in ("core/src/libvmaf.c", "docs/index.md", "other/script.py"):
