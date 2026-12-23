@@ -2132,12 +2132,8 @@ def test_clean_exit_rechecks_only_missing_child_pids(tmp_path: Path) -> None:
 def check_candidate_exit(tmp_path: Path, kind: str) -> None:
     """Inject unresolved process records after one successful stand-in install."""
     anchor = "        $preStatus = Read-ExitStatus -Process $process"
+    lookup_anchor = "function Find-ProcessById {\n    param([int]$Id)\n"
     plant = """
-        function Find-ProcessById {
-            param([int]$Id)
-            if ($Id -eq 2147483647) { RECHECK }
-            Get-Process -Id $Id -ErrorAction Stop
-        }
         Add-UnidentifiedReason -Unidentified $unidentified -Id TARGET -Reason 'planted denied handle'
 """
     lookup = {
@@ -2145,18 +2141,21 @@ def check_candidate_exit(tmp_path: Path, kind: str) -> None:
         "unreadable": "throw 'planted lookup failure'",
     }.get(kind, "return")
     target = "$process.Id" if kind == "root" else "2147483647"
-    plant = plant.replace("RECHECK", lookup).replace("TARGET", target)
+    plant = plant.replace("TARGET", target)
+    fake_id = "$Id -eq 2147483647"
     if kind == "mixed":
         plant += "        Add-UnidentifiedReason -Unidentified $unidentified -Id $PID -Reason 'still live'\n"
     if kind in ("limit", "overflow"):
         count = 64 if kind == "limit" else 65
-        plant = plant.replace("$Id -eq 2147483647", "$Id -ge 2147483500")
+        fake_id = "$Id -ge 2147483500"
         plant += f"""
         foreach ($number in 2..{count}) {{
             Add-UnidentifiedReason -Unidentified $unidentified -Id (2147483647 - $number) -Reason 'gone'
         }}
 """
-    script = mutant(tmp_path, anchor, plant + anchor)
+    # Keep the real lookup and its absent-PID handling for the installer and tracked children.
+    injected = f"    if ({fake_id}) {{ {lookup} }}\n"
+    script = mutant(tmp_path, anchor, plant + anchor, (lookup_anchor, lookup_anchor + injected))
     work = tmp_path / "work"
     work.mkdir()
     run = run_script(work, ("ok", "ok"), script=script)
