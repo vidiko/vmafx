@@ -1212,6 +1212,26 @@ endif
                 self.assertIn("not checked: core/test/fatal_both.c:", out)
                 self.assertIn("preexisting_sdk.h", out)
 
+    def test_same_missing_include_from_another_header_fails(self) -> None:
+        """Strict mode exits 1 when another header asks for the same missing file."""
+        unit = '#ifdef _WIN32\n#include "{0}"\nint x;\n#endif\n'
+        source = "core/test/fatal_site.c"
+        _run_git(self.root, "switch", "-q", "master")
+        for header in ("old_site.h", "new_site.h"):
+            _write_repo_file(self.root, f"core/test/{header}", '#include "missing_sdk.h"\n')
+        _write_repo_file(self.root, source, unit.format("old_site.h"))
+        _run_git(self.root, "add", "core/test")
+        _run_git(self.root, "commit", "-q", "-m", "base fatal in old_site.h")
+        _run_git(self.root, "switch", "-q", "-C", "change")
+        for header, expected in (("old_site.h", 0), ("new_site.h", 1)):
+            with self.subTest(header=header):
+                _write_repo_file(self.root, source, "/* edited */\n" + unit.format(header))
+                argv = ["--strict", "--base-branch", "master", source]
+                status, out, err = self.invoke_main(argv)
+                self.assertEqual(status, expected, out + err)
+                self.assertIn(f"not checked: {source}:", out)
+                self.assertIn("missing_sdk.h", out)
+
     def test_different_fatal_include_error_in_head_fails(self) -> None:
         """Strict mode exits 1 when the fatal include changes."""
         fatal_base = '#ifdef _WIN32\n#include "preexisting_sdk.h"\n#endif\n'

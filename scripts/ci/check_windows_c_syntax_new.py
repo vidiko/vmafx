@@ -1029,25 +1029,25 @@ def _parse_diagnostics(
         kind, msg = diag.group("kind"), diag.group("msg").strip()
         line_no, col_no = int(diag.group("line")), int(diag.group("col"))
         saw_error = saw_error or kind in {"error", "fatal error"}
-        if kind == "fatal error":
-            if fatal_line is None:
-                fatal_line = _format_fatal_line(
-                    diag.group("file"), line_no, col_no, msg, source, tree_root
-                )
-                fatal_key = msg
-            continue
-        findings.append(
-            _build_finding(
-                Path(diag.group("file")).resolve(),
-                line_no,
-                kind,
-                msg,
-                included_line,
-                source_resolved,
-                source_lines,
-                roots,
-            )
+        finding = _build_finding(
+            Path(diag.group("file")).resolve(),
+            line_no,
+            kind,
+            msg,
+            included_line,
+            source_resolved,
+            source_lines,
+            roots,
         )
+        if kind != "fatal error":
+            findings.append(finding)
+        elif fatal_line is None:
+            fatal_line = _format_fatal_line(
+                diag.group("file"), line_no, col_no, msg, source, tree_root
+            )
+            # The file and the directive text, not the line number: the same missing
+            # header asked for from another file is a new failure, a moved one is not.
+            fatal_key = f"{finding[1]}: {finding[2]}"
     return findings, fatal_line, fatal_key, saw_error
 
 
