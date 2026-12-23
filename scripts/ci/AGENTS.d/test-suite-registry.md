@@ -6,6 +6,7 @@ paths:
   - .github/test-suites.json
   - requirements/locks/tooling-tests.in
   - scripts/ci/test_git_fixture_isolation.py
+  - scripts/ci/tests/test_semgrep_new_session_leader_kill.py
 invariant: Every test file is in one suite with required checks; Tooling Tests runs registry, not hand list.
 area: tests
 ---
