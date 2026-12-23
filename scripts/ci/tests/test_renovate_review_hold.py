@@ -283,16 +283,30 @@ def has_label(labels: list[str], wanted: str) -> bool:
     return any(isinstance(item, str) and item.casefold() == wanted for item in labels)
 
 
+def config_blocks(config: Rule) -> list[tuple[str, Rule]]:
+    """Name every object in the config; Renovate accepts label keys in nested ones too."""
+    blocks: list[tuple[str, Rule]] = []
+    pending: list[tuple[str, Any]] = [("", config)]
+    # Bounded by the objects and lists of one parsed JSON file, which has no cycles.
+    while pending:
+        path, value = pending.pop()
+        if isinstance(value, dict):
+            blocks.append((path or "top level", value))
+            prefix = f"{path}." if path else ""
+            pending.extend((f"{prefix}{key}", item) for key, item in value.items())
+        elif isinstance(value, list):
+            rules = path == "packageRules"
+            pending.extend(
+                (name(item, i) if rules else f"{path}[{i}]", item) for i, item in enumerate(value)
+            )
+    return blocks
+
+
 def stop_label_findings(config: Rule) -> list[str]:
     """Name every place of the config that sets the label hold."""
-    places: list[tuple[str, Rule]] = [("top level", config)]
-    alerts = config.get("vulnerabilityAlerts")
-    if isinstance(alerts, dict):
-        places.append(("vulnerabilityAlerts", alerts))
-    places.extend((name(rule, i), rule) for i, rule in enumerate(config["packageRules"]))
     return [
         f"stop label hold in {key} of {place}"
-        for place, block in places
+        for place, block in config_blocks(config)
         for key in ("labels", "addLabels")
         if has_label(block.get(key, []), STOP)
     ]
@@ -392,6 +406,28 @@ class ReviewedRulesCarryReviewLabel(unittest.TestCase):
                         config = copy.deepcopy(self.config)
                         config["packageRules"][i][key] = [*rule.get(key, []), value]
                         self.assertEqual(findings(config), [f"stop label hold in {key} of {label}"])
+
+    def test_stop_label_fails_in_nested_blocks(self) -> None:
+        rule = name(self.config["packageRules"][0], 0)
+        for key in ("labels", "addLabels"):
+            for block in ("major", "lockFileMaintenance", "cargo"):
+                with self.subTest(block=block, key=key):
+                    config = {**copy.deepcopy(self.config), block: {key: ["hold"]}}
+                    self.assertIn(f"stop label hold in {key} of {block}", findings(config))
+            with self.subTest(block="vulnerabilityAlerts.major", key=key):
+                config = copy.deepcopy(self.config)
+                config["vulnerabilityAlerts"]["major"] = {key: ["hold"]}
+                self.assertIn(
+                    f"stop label hold in {key} of vulnerabilityAlerts.major", findings(config)
+                )
+            with self.subTest(block="packageRules[0].minor", key=key):
+                config = copy.deepcopy(self.config)
+                config["packageRules"][0]["minor"] = {key: ["hold"]}
+                self.assertIn(f"stop label hold in {key} of {rule}.minor", findings(config))
+
+    def test_nested_block_with_another_label_passes(self) -> None:
+        config = {**copy.deepcopy(self.config), "lockFileMaintenance": {"addLabels": ["deps"]}}
+        self.assertEqual(stop_label_findings(config), [])
 
     def test_only_catch_all_is_exempt(self) -> None:
         self.assertEqual(leak_exempt(self.config), ["Other dependencies (minor + patch)"])
