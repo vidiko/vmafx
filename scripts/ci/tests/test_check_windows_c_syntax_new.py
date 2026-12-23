@@ -933,6 +933,25 @@ class CheckWindowsCSyntaxBoundariesWithoutZig(_GitRepoTestCase):
                 self.assertEqual(status, expected, out + err)
                 self.assertEqual("zig cc failed on core/test/gated.c" in err, expected != 0)
 
+    @unittest.skipIf(os.name == "nt", "the stub compiler is a POSIX shell script")
+    def test_compiler_timeout_exits_two_in_both_modes(self) -> None:
+        """A compiler that never answers is a check fault, not a pass."""
+        _write_repo_file(self.root, "core/test/gated.c", "#ifdef _WIN32\nint x;\n#endif\n")
+        stub = self.root / "stub-zig"
+        stub.write_text("#!/bin/sh\nexec sleep 60\n", encoding="utf-8")
+        stub.chmod(0o755)
+        with (
+            mock.patch.object(check, "find_zig_or_none", return_value=str(stub)),
+            mock.patch.object(check, "COMPILE_TIMEOUT_SECONDS", 0.5),
+        ):
+            for flags in ([], ["--strict"]):
+                with self.subTest(flags=flags):
+                    argv = [*flags, "--base-branch", "master", "core/test/gated.c"]
+                    status, out, err = self.invoke_main(argv)
+                    self.assertEqual(status, 2, out + err)
+                    self.assertRegex(err, r"check_windows_c_syntax_new: .*tim(ed out|eout)")
+                    self.assertNotIn("advisory", err)
+
     def test_oversized_meson_exits_two_in_both_modes(self) -> None:
         """A reader limit is a check fault even when diagnostics are advisory."""
         git_bin = shutil.which("git")

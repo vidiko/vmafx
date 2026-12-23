@@ -797,6 +797,8 @@ findings. The Windows C hooks only report them. All three push hooks run
   the rest of that file was not checked. If the merge base has the same fatal
   error, `--strict` exits 0 all the same. Without the `ziglang` package the
   script uses a `zig` from `PATH` and says that its version is not pinned.
+  A change that touches only headers selects no source, so the check reports
+  0 files; Windows CI covers that case.
   Windows CI remains blocking. Issue 3854 will make the local check blocking
   when Meson introspection replaces the reader.
   The `test-windows-c-syntax-new` hook and the Tooling Tests job run the
