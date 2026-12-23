@@ -3,6 +3,7 @@ paths:
   - scripts/git-hooks/*
   - scripts/githooks/**
   - lefthook.yml
+  - scripts/ci/tests/test-dedupe-gate.sh
 invariant: Regular-file hook copies; quote-free lefthook; worktree state sync; merge-base mypy.
 ---
 <!-- markdownlint-disable MD013 MD038 -->

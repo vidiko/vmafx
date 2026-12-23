@@ -41,6 +41,12 @@ so the gates added in between apply as well:
   services and one Kubernetes manifest name images this repository builds
   itself, and one compose service reuses such an image. Nothing pulls them, so
   no digest exists. The engine gap is reported in tekmora/praetor#2223.
+- Pin `jscpd` 5.4.2 in `tools/jscpd/`, the two files taken from praetor.
+  `dedupe scan` now fails when it cannot run that release, and praetor ships it
+  to no adopter. The Standards gate installs it, and
+  `scripts/git-hooks/dedupe-scan.sh` provides it to the hooks and to make. On
+  Windows that script skips the scan and says so: the engine passes every file
+  in one command line, which is longer than Windows allows.
 - Accept static figures on the documentation site until the pin reaches a
   released engine. The pinned commit is in no release, so the lock file names no
   archive.

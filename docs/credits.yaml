@@ -1879,6 +1879,15 @@ entries:
   - docker/dev/alpine-3.20.Dockerfile
   - docker/dev/arch.Dockerfile
   - scripts/ci/tests/test-native-pre-commit.sh
+- id: jscpd
+  name: jscpd
+  url: https://github.com/kucherenko/jscpd
+  kind: tool
+  relation: used-by-CI
+  license: MIT
+  paths:
+  - tools/jscpd/package.json
+  - tools/jscpd/package-lock.json
 - id: markdownlint-cli2
   name: markdownlint-cli2
   url: https://github.com/DavidAnson/markdownlint-cli2

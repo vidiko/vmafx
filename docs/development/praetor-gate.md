@@ -144,6 +144,10 @@ that engine, and let it regenerate what it owns:
     praetorctl compile-context
     ```
 
+    Copy `tools/jscpd/package.json` and `tools/jscpd/package-lock.json` from the
+    praetor checkout at the same commit. The engine accepts exactly the `jscpd`
+    release those files lock, and `praetorctl adopt` does not copy them.
+
 3. Record the baseline with the new engine, on the final tree:
 
     ```bash
@@ -155,7 +159,6 @@ that engine, and let it regenerate what it owns:
     ```bash
     praetorctl audit
     praetorctl hiss coverage --verify
-    praetorctl dedupe scan .
     make verify-all
     ```
 

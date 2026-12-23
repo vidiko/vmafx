@@ -3,7 +3,7 @@
   "generated_at": "2026-12-22T22:25:25Z",
   "repository": "vidiko/vmafx",
   "commit_sha": "4c4ad2219818a095e7892063845c3c942b1e0026",
-  "total_infractions": 5,
+  "total_infractions": 4,
   "infractions": [
     {
       "rule_id": "HISS-11",
@@ -32,14 +32,6 @@
       "line_number": 74,
       "message": "ghcr.io/vidiko/vmafx-e2e-driver:e2e-test",
       "fingerprint": "test/e2e/controller-ha/driver.yaml:HISS-11:image:ghcr.io/vidiko/vmafx-e2e-driver:e2e-test"
-    },
-    {
-      "rule_id": "RELEASE-TEST-LEVEL",
-      "file_path": ".standards.yaml",
-      "line_number": 1,
-      "message": "missing release test level integration for profile native-gpu-systems: no tracked file matches paths [**/*_integration_test.go **/integration/** **/tests/integration/** **/test/integration/** **/*.integration.ts **/*.integration.js **/test_*_integration.py]",
-      "anchor": "level:native-gpu-systems:integration",
-      "fingerprint": ".standards.yaml:RELEASE-TEST-LEVEL:level:native-gpu-systems:integration#1"
     }
   ]
 }

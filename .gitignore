@@ -257,6 +257,9 @@ vmafx-controller.db-wal
 # leak. No bare `core` rule: it would match the core/ source tree.
 core.[0-9]*
 
+# The clone detector scripts/git-hooks/dedupe-scan.sh installs
+/tools/jscpd/node_modules/
+
 # BEGIN praetor private artifacts (praetorctl adopt)
 .workingdir/
 .workingdir2/

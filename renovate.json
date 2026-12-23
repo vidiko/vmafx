@@ -505,6 +505,8 @@
       "description": "praetor-managed files: praetorctl adopt ships their updates and praetorctl audit locks them byte for byte",
       "matchFileNames": [
         ".github/workflows/praetor-docs.yml",
+        "tools/jscpd/package.json",
+        "tools/jscpd/package-lock.json",
         "tools/markdownlint/package.json",
         "tools/markdownlint/package-lock.json",
         "tools/markdownlint/markdownlint-cli2.yaml",

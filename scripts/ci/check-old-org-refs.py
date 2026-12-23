@@ -97,6 +97,8 @@ EXCEPTIONS = (
             "lua/standards.lua",
             "tools/markdownlint/package.json",
             "tools/markdownlint/package-lock.json",
+            "tools/jscpd/package.json",
+            "tools/jscpd/package-lock.json",
         ),
         "rendered by Praetor; follows when Praetor renames them",
         expiry=dt.date(2027, 4, 21),

@@ -6,6 +6,8 @@ paths:
   - scripts/ci/test_security_workflow_contract.py
   - scripts/ci/tests/test_master_concurrency_contract.py
   - scripts/ci/tests/test-dedupe-gate.sh
+  - scripts/git-hooks/dedupe-scan.sh
+  - scripts/ci/tests/test_make_governance_engine_pin.py
 invariant: Contract test and caller change together.
 area: gates
 ---
@@ -25,7 +27,7 @@ area: gates
 
 | Script | Workflow lane(s) that invoke it | What couples them |
 | --- | --- | --- |
-| `tests/test-dedupe-gate.sh` | `standards-gate.yml` — `Reject duplicate implementation families`; `rule-enforcement.yml` — `Verify duplicate implementation gate`; `.pre-commit-config.yaml` — `dedupe-gate-contract`; `lefthook.yml`; `make verify-all` | clone scan stays explicit in required Standards job, both blocking local lefthook stages, and aggregate local command. Its real-Make fixture proves scanner failure makes `make verify-all` fail. `standardsctl audit` is not substitute because it does not run AST clone detector. |
+| `tests/test-dedupe-gate.sh` | `standards-gate.yml` — `Reject duplicate implementation families`; `rule-enforcement.yml` — `Verify duplicate implementation gate`; `.pre-commit-config.yaml` — `dedupe-gate-contract`; `lefthook.yml`; `make verify-all` | clone scan stays explicit in required Standards job, both blocking local lefthook stages, and aggregate local command. Its real-Make fixture proves scanner failure makes `make verify-all` fail. `standardsctl audit` is not substitute because it does not run AST clone detector. Engine >= `d2072cac` fails scan without its exact `jscpd`; `tools/jscpd/` = verbatim copy of engine's two files, moves with pin. CI installs it; hooks and make go through `scripts/git-hooks/dedupe-scan.sh` (never run other `jscpd` version; Windows skip printed, reason: file list exceeds command-line limit). |
 
 | Script | Workflow lane(s) that invoke it | What couples them |
 | --- | --- | --- |
