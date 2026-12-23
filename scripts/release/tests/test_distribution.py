@@ -235,7 +235,9 @@ class GenerateTests(unittest.TestCase):
     def test_formula_test_block_needs_the_exact_version(self) -> None:
         formula = self.generate(manifest())["homebrew/vmafx.rb"]
         self.assertIn(
-            'assert_equal version.to_s, shell_output("#{bin}/vmafx --version 2>&1").strip', formula
+            "assert_match(/^VMAFX #{Regexp.escape(version.to_s)} /,"
+            ' shell_output("#{bin}/vmafx --version 2>&1"))',
+            formula,
         )
 
     def test_formula_scores_a_clip_with_the_default_model(self) -> None:
@@ -248,6 +250,15 @@ class GenerateTests(unittest.TestCase):
         self.assertNotIn("model", call)
         self.assertIn("""assert_match '"vmaf"', (testpath/"score.json").read""", block)
         self.assertIn(r'"FRAME\n" + ("\x80" *', block)
+
+    def test_formula_declares_zimg_while_the_build_requires_it(self) -> None:
+        """enable_zimg is on by default and a missing zimg stops the configure step."""
+        options = (ROOT / "core/meson_options.txt").read_text(encoding="utf-8")
+        self.assertRegex(options, r"option\('enable_zimg',[^)]*?value: true")
+        formula = self.generate(manifest())["homebrew/vmafx.rb"]
+        self.assertNotIn("enable_zimg", formula)
+        self.assertIn('  depends_on "zimg"\n', formula)
+        self.assertIn('  depends_on "pkgconf" => :build\n', formula)
 
     def test_formula_links_no_name_libvmaf_installs(self) -> None:
         """homebrew-core's libvmaf owns bin/vmaf, the library, the headers and libvmaf.pc."""

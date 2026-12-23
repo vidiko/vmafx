@@ -5,18 +5,20 @@
 # Install and test a Homebrew formula the way a user with ffmpeg does (#2319):
 # a throwaway Linux Homebrew container gets homebrew-core's ffmpeg and libvmaf
 # first, then builds the formula from source and runs `brew test` and
-# `brew linkage --test`. `brew style` and `brew audit` see neither a file clash
-# with libvmaf nor a build without its built-in models; this does.
+# `brew linkage --test`. `brew style` and `brew audit` see no missing dependency,
+# no file clash with libvmaf and no build without its built-in models; this does.
 #
 # Usage: scripts/release/prove-homebrew-formula.sh FORMULA.rb
-#        scripts/release/prove-homebrew-formula.sh --expect-failure STEP FORMULA.rb
+#        scripts/release/prove-homebrew-formula.sh --expect-failure STEP TEXT FORMULA.rb
 # --expect-failure replays a formula that must fail at STEP (install, test or
-# linkage): exit 0 when exactly that step fails, 1 when it passes.
+# linkage) and print TEXT: exit 0 when exactly that happens, 1 otherwise. TEXT
+# keeps a formula that fails for another reason from passing as the planted case.
 # The formula's url and sha256 must name a published release archive.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 expect=""
+reason=""
 if [[ "${1:-}" == "--expect-failure" ]]; then
   expect="${2:-}"
   case "$expect" in
@@ -26,10 +28,15 @@ if [[ "${1:-}" == "--expect-failure" ]]; then
       exit 2
       ;;
   esac
-  shift 2
+  reason="${3:-}"
+  if [[ -z "$reason" ]]; then
+    echo "error: --expect-failure needs the text the failure prints" >&2
+    exit 2
+  fi
+  shift 3
 fi
 if [[ $# -ne 1 || ! -f "$1" ]]; then
-  echo "usage: ${0##*/} [--expect-failure install|test|linkage] FORMULA.rb" >&2
+  echo "usage: ${0##*/} [--expect-failure install|test|linkage TEXT] FORMULA.rb" >&2
   exit 2
 fi
 formula="$(realpath "$1")"
@@ -43,6 +50,8 @@ if [[ -z "$image" ]]; then
 fi
 # The exit code names the failed step: 11 install, 12 test, 13 linkage.
 rc=0
+log="$(mktemp)"
+trap 'rm -f "$log"' EXIT
 docker run --rm -v "$formula:/vmafx.rb:ro" "$image" bash -uc '
     export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_ENV_HINTS=1
     export HOMEBREW_NO_INSTALL_CLEANUP=1
@@ -56,7 +65,7 @@ docker run --rm -v "$formula:/vmafx.rb:ro" "$image" bash -uc '
     brew test --verbose vmafx/proof/vmafx || exit 12
     echo "== linkage"
     brew linkage --test vmafx/proof/vmafx || exit 13
-    ls -l "$(brew --prefix)/bin" | grep -i vmaf' || rc=$?
+    ls -l "$(brew --prefix)/bin" | grep -i vmaf' 2>&1 | tee "$log" || rc=$?
 
 case "$rc" in
   0) failed="" ;;
@@ -73,7 +82,11 @@ if [[ "$failed" != "$expect" ]]; then
   exit 1
 fi
 if [[ -n "$expect" ]]; then
-  echo "homebrew formula: failed at $expect, as expected"
+  if ! grep -qF -- "$reason" "$log"; then
+    echo "error: step '$expect' failed without printing '$reason'" >&2
+    exit 1
+  fi
+  echo "homebrew formula: failed at $expect with '$reason', as expected"
 else
   echo "homebrew formula: installs, scores a clip and links next to ffmpeg"
 fi

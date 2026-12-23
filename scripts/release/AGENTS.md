@@ -368,7 +368,9 @@ commit without it); never push to tap default branch. Dry run default,
 libvmaf first, then install, `brew test`, `brew linkage --test`; never move
 token step above. Formula prefix = `libexec`; link only `HOMEBREW_PROGRAMS`,
 never `vmaf` (owner: homebrew-core libvmaf). Formula test scores with default
-model: build without `xxd` drops models, no error. Token = release-bot app,
+model: build without `xxd` drops models, no error. New required dependency in
+`core/` = new `depends_on` in `homebrew_formula` (zimg missed at 0.1.2: no
+install). Token = release-bot app,
 owner `Vidiko`, repo `homebrew-tap`. Test coverage:
 `scripts/release/tests/test_publish_homebrew_tap.py` (fake transport, no
 network).
