@@ -770,6 +770,38 @@ python3 scripts/ci/tests/test_shfmt_scope.py
 bash scripts/ci/tests/test-native-pre-commit.sh
 ```
 
+## Merge-base delta checks (`flawfinder-new`, `bandit-new`, `windows-c-syntax-new`)
+
+Three hook trios compare changed sources against their merge-base copy through
+`scripts/lib/new_scanner_findings.py`. Flawfinder and Bandit block on new
+findings. The Windows C hooks only report them. All three push hooks run
+`--outgoing` unconditionally at `pre-push` (`pass_filenames: false`,
+`always_run: true`).
+
+- `flawfinder-new`, `flawfinder-new-push` and `test-flawfinder-new` run
+  `scripts/ci/check_flawfinder_new.py` on changed C/C++ sources.
+- `bandit-new`, `bandit-new-push` and `test-bandit-new` run
+  `scripts/ci/check_bandit_new.py` against `bandit.yml` on Python sources.
+- `windows-c-syntax-new` and `windows-c-syntax-new-push` run
+  `scripts/ci/check_windows_c_syntax_new.py`
+  with pinned `zig cc` (`ziglang==0.17.1`, `-target x86_64-windows-gnu
+  -Wall -Wextra` in the C mode `core/meson.build` selects, today `c23`)
+  on changed `core/**/*.c` files compiled by the
+  Windows build (`_WIN32` tokens or `host_machine.system() == 'windows'`
+  blocks in `meson.build`), using Meson's include directories and a stand-in
+  `config.h`. The local reader can miss target-specific defines, so findings
+  are advisory. Both hooks show new diagnostics even when the check exits 0.
+  With `--strict`, the script exits 1 on new findings. Check faults, a crashed
+  compiler included, exit 2 in either mode. A `not checked: <file>: <error>`
+  line means that a fatal error, such as a missing header, stopped the compiler:
+  the rest of that file was not checked. If the merge base has the same fatal
+  error, `--strict` exits 0 all the same. Without the `ziglang` package the
+  script uses a `zig` from `PATH` and says that its version is not pinned.
+  Windows CI remains blocking. Issue 3854 will make the local check blocking
+  when Meson introspection replaces the reader.
+  The `test-windows-c-syntax-new` hook and the Tooling Tests job run the
+  compiler-backed tests with the same `ziglang` pin.
+
 ## Regression checks
 
 ```bash

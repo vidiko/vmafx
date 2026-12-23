@@ -191,7 +191,8 @@
         "python-discovery",
         "pyyaml",
         "shellcheck-py",
-        "virtualenv"
+        "virtualenv",
+        "ziglang"
       ],
       "enabled": false
     },
