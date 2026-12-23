@@ -11,9 +11,9 @@ invariant: Mend Renovate GitHub App (ADR-0387) reads in-tree renovate.json; depe
 
 ## Dependency-update bot: Renovate, not Dependabot (ADR-0363)
 
-Fork uses **Mend Renovate** as a GitHub App (ADR-0387), not self-hosted. The
-App reads the in-tree [`renovate.json`](../../renovate.json) and opens grouped
-dependency-update PRs on the configured weekday schedule.
+Fork uses **Mend Renovate** as GitHub App (ADR-0387), not self-hosted.
+App reads in-tree [`renovate.json`](../../renovate.json) and opens grouped
+dependency-update PRs on configured weekday schedule.
 `.github/dependabot.yml` has been removed, content archived as
 `.github/dependabot.yml.disabled`.
 
