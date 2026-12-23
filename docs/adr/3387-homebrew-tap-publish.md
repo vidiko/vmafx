@@ -66,3 +66,25 @@ None: no shipped component changes.
 
 - Issue #2319; [ADR-3317](3317-distribution-manifest.md).
 - Ledger `vmafx-2319-package-channels` (maintainer answer, 2026-10-28, paraphrased above).
+
+### Status update 2026-12-23
+
+Review of the first generated formula (0.1.2) found two defects that the tap's
+checks cannot see: the formula linked `vmaf`, `libvmaf`, the headers and
+`libvmaf.pc`, which homebrew-core's `libvmaf` already owns, and a build without
+`xxd` left out the built-in models while the version-only test passed.
+
+The maintainer chose (ledger `vmafx-homebrew-formula-libvmaf-clash-20261223`,
+2026-12-23, paraphrased) to install into `libexec` and to link only the names
+`libvmaf` does not have, `vmafx` first.
+
+| Option | Verdict |
+| --- | --- |
+| Install into `libexec`, link `vmafx`, `vmaf-perShot` and `vmaf_roi` | Chosen. Works next to `ffmpeg`; library users set `PKG_CONFIG_PATH`. |
+| `keg_only`, link nothing | No clash, but `vmafx` is not on the path after the install. |
+| `conflicts_with "libvmaf"` | Homebrew would refuse the install to everyone who has `ffmpeg`. |
+
+The formula now declares `vim` for `xxd` and its test scores a clip with the
+default model. The `homebrew-tap` job runs
+`scripts/release/prove-homebrew-formula.sh` before it opens the pull request, so
+a formula that does not install next to `ffmpeg` never reaches the tap.

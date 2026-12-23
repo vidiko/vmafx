@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Copyright 2026 Lusoris
+# SPDX-License-Identifier: EUPL-1.2
+#
+# Install and test a Homebrew formula the way a user with ffmpeg does (#2319):
+# a throwaway Linux Homebrew container gets homebrew-core's ffmpeg and libvmaf
+# first, then builds the formula from source and runs `brew test` and
+# `brew linkage --test`. `brew style` and `brew audit` see neither a file clash
+# with libvmaf nor a build without its built-in models; this does.
+#
+# Usage: scripts/release/prove-homebrew-formula.sh FORMULA.rb
+#        scripts/release/prove-homebrew-formula.sh --expect-failure STEP FORMULA.rb
+# --expect-failure replays a formula that must fail at STEP (install, test or
+# linkage): exit 0 when exactly that step fails, 1 when it passes.
+# The formula's url and sha256 must name a published release archive.
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+expect=""
+if [[ "${1:-}" == "--expect-failure" ]]; then
+  expect="${2:-}"
+  case "$expect" in
+    install | test | linkage) ;;
+    *)
+      echo "error: --expect-failure needs install, test or linkage" >&2
+      exit 2
+      ;;
+  esac
+  shift 2
+fi
+if [[ $# -ne 1 || ! -f "$1" ]]; then
+  echo "usage: ${0##*/} [--expect-failure install|test|linkage] FORMULA.rb" >&2
+  exit 2
+fi
+formula="$(realpath "$1")"
+
+# One pinned image for the linter and this proof.
+image="$(sed -n 's/^BREW_IMAGE="\(ghcr\.io[^"]*@sha256:[0-9a-f]\{64\}\)"$/\1/p' \
+  "$here/lint-distribution-recipes.sh")"
+if [[ -z "$image" ]]; then
+  echo "error: no pinned BREW_IMAGE in lint-distribution-recipes.sh" >&2
+  exit 2
+fi
+# The exit code names the failed step: 11 install, 12 test, 13 linkage.
+rc=0
+docker run --rm -v "$formula:/vmafx.rb:ro" "$image" bash -uc '
+    export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_ENV_HINTS=1
+    export HOMEBREW_NO_INSTALL_CLEANUP=1
+    brew tap-new --no-git vmafx/proof >/dev/null || exit 20
+    cp /vmafx.rb "$(brew --repo vmafx/proof)/Formula/vmafx.rb" || exit 20
+    echo "== ffmpeg and libvmaf from homebrew-core"
+    brew install --quiet ffmpeg libvmaf || exit 20
+    echo "== install"
+    brew install --build-from-source vmafx/proof/vmafx || exit 11
+    echo "== test"
+    brew test --verbose vmafx/proof/vmafx || exit 12
+    echo "== linkage"
+    brew linkage --test vmafx/proof/vmafx || exit 13
+    ls -l "$(brew --prefix)/bin" | grep -i vmaf' || rc=$?
+
+case "$rc" in
+  0) failed="" ;;
+  11) failed="install" ;;
+  12) failed="test" ;;
+  13) failed="linkage" ;;
+  *)
+    echo "error: the container failed before the formula was judged (exit $rc)" >&2
+    exit 2
+    ;;
+esac
+if [[ "$failed" != "$expect" ]]; then
+  echo "error: failed step '${failed:-none}', expected '${expect:-none}'" >&2
+  exit 1
+fi
+if [[ -n "$expect" ]]; then
+  echo "homebrew formula: failed at $expect, as expected"
+else
+  echo "homebrew formula: installs, scores a clip and links next to ffmpeg"
+fi
