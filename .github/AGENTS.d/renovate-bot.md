@@ -3,6 +3,7 @@ paths:
   - renovate.json
   - scripts/ci/tests/test_renovate_file_patterns.py
   - docs/development/dependency-bot.md
+  - scripts/ci/tests/test_renovate_review_hold.py
 invariant: Mend Renovate config in renovate.json; dependabot.yml disabled; RENOVATE_TOKEN repository secret.
 ---
 # Renovate dependency-update bot (ADR-0363)
@@ -36,3 +37,10 @@ package rule disables dep `python` there. Owner: `custom.regex` manager,
 together with `PYTHON_CI_VERSION`, group "CI Python interpreter", `<3.15.0` until
 1.0.0. Fixture: `PythonCiVersionGroup` in
 `scripts/ci/tests/test_renovate_file_patterns.py`.
+
+## Review label: manual-review, never hold
+
+Reviewed package rules (`automerge: false`) set `manual-review` through `addLabels`.
+Never set `hold` in `renovate.json`: every landing tool treats `hold` as stop:
+every update of that group parks. Fixture:
+`ReviewedRulesCarryReviewLabel` in `scripts/ci/tests/test_renovate_review_hold.py`.

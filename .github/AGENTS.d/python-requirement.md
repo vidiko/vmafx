@@ -2,6 +2,7 @@
 paths:
   - pyproject.toml
   - renovate.json
+  - scripts/ci/tests/test_renovate_review_hold.py
 invariant: Root pyproject.toml keeps requires-python >=3.14 without patch component; renovate excludes root requires-python.
 ---
 # Root Python requirement stays minor-series scoped
