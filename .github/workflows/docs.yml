@@ -100,7 +100,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         if: steps.impact.outputs.docs == 'true'
         with:
-          python-version: "3.14.10"
+          python-version: "3.14.11"
       - name: Install MkDocs Material
         if: steps.impact.outputs.docs == 'true'
         run: |
@@ -132,7 +132,7 @@ jobs:
       # missing one fails the job. The script and its tests use pathlib and
       # subprocess only, so they also run under macOS and Windows with Node.js
       # on PATH (ADR-2705).
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         if: steps.impact.outputs.docs == 'true'
         with:
           node-version: "26.13.1"
@@ -148,7 +148,7 @@ jobs:
       # end. Scoping it to deploying runs is right on its own terms, and it
       # also saves a minute of the build's budget. It is NOT what fixed the
       # cancellations; those were the 10-minute job timeout, see the note above.
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9  # v5.0.0
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf  # v5.0.1
         if: steps.impact.outputs.docs == 'true' && github.event_name == 'push'
         with:
           path: build-docs/site

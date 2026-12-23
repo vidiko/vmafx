@@ -192,8 +192,8 @@ ADR-1539), fail closed.
     `TestEmbeddedObjectMatchesMirrors`, `TestEmbeddedObjectMatchesPinnedDigest`,
     `TestRequireObject`, `TestEBPFStartFailsClosed`,
     `scripts/dev/tests/test_gen_node_bpf.py` guard.
-    Kernel licence string (ADR-1559): `rclone_bypass.bpf.c` declares
-    `"GPL"` (`SEC("license")`), SPDX stays `EUPL-1.2`; never `"Dual BSD/GPL"`
+    Kernel licence (ADR-3662): `rclone_bypass.bpf.c` SPDX = `EUPL-1.2 OR GPL-2.0-only`
+    (kernel-loaded source only), `SEC("license")` = `"GPL"`; never `"Dual BSD/GPL"`
     (grant never made) or `"EUPL-1.2"` (GPL-only helpers refused, program
     never loads). Guard: `TestEmbeddedObjectLicence`;
     `TestEmbeddedObjectLoadsIntoKernel` on hosts passing `Preflight`.

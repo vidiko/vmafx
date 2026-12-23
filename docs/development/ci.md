@@ -35,14 +35,20 @@ and the required Standards job therefore invoke `standardsctl dedupe scan .`
 explicitly. A finding is a hard failure; there is no origin, generated-code or
 historical-debt exemption.
 
-The scan reads Go production sources only. On the pinned engine,
-`standardsctl dedupe scan --json .` reports `"partial": true` and counts the
-files it skipped per language under `unscanned`, so a duplicate in any other
-language, C, C++, CUDA, Python, Rust and shell included, does not fail the
-gate. Files ending in `_test.go` and every file inside a directory named
-`testdata`, at any depth and in any language, are neither scanned nor counted
-under `unscanned` (the engine's `IsGoTestSurface` rule), so a duplicate there
-does not fail the gate and does not set `"partial"`. With an identical
+The engine reads Go production sources itself and hands every other language to
+`jscpd`. It reports the clones `jscpd` finds in C, C++, CUDA, Python, Rust,
+shell and the rest, but only a Go duplicate fails the gate. The scan also fails
+when `jscpd` is missing or has another version than the engine expects.
+`tools/jscpd/` pins that version: a copy of the engine's own two files, moved
+together with the engine pin. The Standards job installs it.
+`scripts/git-hooks/dedupe-scan.sh` provides it to the hooks and to
+`make dedupe-check`: it takes a matching `jscpd` from `PATH`, or installs the
+locked one with npm. On Windows the script skips the scan and says so, because
+the engine passes all files in one command line, which Windows cuts off at
+32,767 characters. Files ending in `_test.go` and every file inside a directory
+named `testdata`, at any depth and in any language, are neither scanned nor
+counted under `unscanned` (the engine's `IsGoTestSurface` rule), so a duplicate
+there does not fail the gate and does not set `"partial"`. With an identical
 function in `a.go` and `a_test.go` (or `testdata/b.go`),
 `standardsctl dedupe scan --json .` scans one file and reports
 `"partial": false`. A planted pair of identical functions fails the scan when
@@ -1374,6 +1380,28 @@ query uses the whole seconds left, with a minimum of one and a maximum of
 five. With less than one second left, the query still runs with a one-second
 timeout. On every platform, the script rejects scan results that return at
 or after the deadline.
+
+Windows runs the final process scan and cleanup even after vcpkg exits
+successfully, so a child created after the last poll cannot skip that scan.
+Windows keeps the ID of a parent that has exited and can reuse it. A system
+process from boot can then look like a child of a vcpkg process, deny its
+handle and stay for good. The script compares the creation time in the process
+table with that of the supposed parent. It skips a process that is more than
+1 ms older without opening it and names it once in the log (`Not a child of
+vcpkg`).
+
+After a verified zero exit and a cleanup without errors, the script checks up
+to 64 process IDs that polling or the final scan could not identify. A child
+that is still exiting denies its handle and can stay listed for a moment, so
+the script looks every 200 ms until all of them are gone or the `-StopSeconds`
+allowance ends. Windows keeps the ID of a vanished parent, so the script also
+waits for any process that names one of these IDs as its parent and started
+after vcpkg. It clears the earlier error only when every such ID and every such
+process is absent and every tracked child has exited. A root identity failure,
+an ID or process that is still there when the allowance ends, a lookup error, a
+stop error or more than 64 IDs still fails the step, and so does a nonzero
+vcpkg exit. These IDs have no recorded start time. The script therefore cannot
+notice an ID that another process took and gave up again during the wait.
 
 A failed poll or final read still triggers cleanup of known processes.
 Scan errors, unverified identities (including a failed first read of the

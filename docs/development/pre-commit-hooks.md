@@ -27,7 +27,8 @@ and its [`commit-msg` status update](../adr/1249-praetor-governance-adoption.md#
 Its `pre-commit`, `commit-msg` and `pre-push` jobs run the corresponding
 pre-commit framework stage through `scripts/git-hooks/framework-hooks.sh`, next
 to the praetor governance checks on `pre-commit` and `pre-push`
-(`compile-context --verify`, `audit`, `hiss coverage --verify`, `dedupe scan`).
+(`compile-context --verify`, `audit`, `hiss coverage --verify`, and `dedupe scan` through
+`scripts/git-hooks/dedupe-scan.sh`).
 `post-commit` synchronises private state. `make install-hooks` installs the
 `pre-rebase` dispatcher (worktree drift guard) and leaves lefthook's shims in
 place, installing `pre-commit`, `commit-msg` and `pre-push` dispatchers only

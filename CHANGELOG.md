@@ -4,6 +4,85 @@
 > entries and Conventional Commits into ordinary SemVer releases.
 
 ## [Unreleased]
+### Added
+
+- **Semgrep rule [`vmaf-py-new-session-leader-only-kill`](.semgrep.yml).** Adds a Semgrep rule that refuses leader-only `.kill()`, `.terminate()`, `.send_signal(...)` and `os.kill(proc.pid, ...)` calls on Python child processes started in their own session (`start_new_session=True`) or process group (`process_group=...`) unless the spawning function also signals that child's process group (`proc.pid`, `os.getpgid(proc.pid)`, or a local variable assigned from either) via [`signal_process_group`](scripts/lib/safe_subprocess.py) or `os.killpg` with a signal other than 0 (a signal-0 probe delivers nothing; every positional and keyword call form counts), so that detached descendants do not outlive the cleanup and hold pipes open. The rule reads one function at a time and needs the literal keyword on the spawn call: cleanup in a helper, on an attribute killed in another method, or behind a keyword dictionary is not reported, which includes the cleanup helpers of [`run_actionlint.py`](scripts/ci/run_actionlint.py) and the hook runner's [`common.py`](.config/lefthook/scripts/common.py) (issue 3935). [`test_semgrep_new_session_leader_kill.py`](scripts/ci/tests/test_semgrep_new_session_leader_kill.py) plants positive, negative, boundary and known-gap cases and requires zero findings across the repository.
+
+
+### Changed
+
+- Share the Go cgo environment through `GO_CGO_ENV` in the [Makefile](Makefile); `go-build`,
+  `go-test` and `go-ort-runner` no longer repeat the `CGO_LDFLAGS` and
+  `LD_LIBRARY_PATH` assignments (#3083).
+
+
+- **The node's eBPF source is now `EUPL-1.2 OR GPL-2.0-only`.**
+  [`rclone_bypass.bpf.c`](cmd/vmafx-node/bpf/rclone_bypass.bpf.c) is loaded into
+  the Linux kernel, so it carries the kernel's licence as a second choice. The
+  rest of the node stays EUPL-1.2
+  ([ADR-3662](docs/adr/3662-bpf-source-dual-licence.md)).
+
+
+- **The figures on the documentation site are static for now.** The animated
+  player comes from an engine release that is not out yet; captions, text
+  descriptions and the light and dark versions stay
+  ([docs site design](docs/development/docs-site-design.md)).
+
+
+- **The release tag now exists as soon as the release PR merges.**
+  Publishing the draft release still starts the package builds, but no longer
+  creates the tag. A release that turns out wrong before publication is replaced
+  by the next patch version
+  ([ADR-3664](docs/adr/3664-release-tag-at-merge.md)).
+
+
+### Fixed
+
+- **Windows CUDA OOM test:** the delayed-memory skip path now tolerates only the driver-induced `-ENOMEM` from `vmaf_close()`, logs it, and still exits 77 instead of failing on the pinned-host free that the driver refuses while it holds freed memory; other cleanup failures still fail the test ([test evidence](https://github.com/vidiko/vmafx/pull/3749/files), [VMAFx/vmafx#3277](https://github.com/vidiko/vmafx/issues/3277)) ([`test_cuda_oom_pictures_released.c`](core/test/test_cuda_oom_pictures_released.c)).
+
+
+- **Docs:** the [Python library page](docs/usage/python.md) now activates the virtualenv with the
+  POSIX `.` builtin instead of `source`, which POSIX `sh` does not define;
+  bash and zsh accept either form (follow-up to #3456).
+
+
+- **Rewrote the Renovate agent note for the GitHub App setup.**
+  [`.github/AGENTS.d/renovate-bot.md`](.github/AGENTS.d/renovate-bot.md) still described the self-hosted Renovate
+  workflow that ADR-0387 removed on 2026-05-10: the `invariant:` named the
+  `RENOVATE_TOKEN` repository secret and the body pointed at
+  `workflows/renovate.yml`, which no longer exists. The note now describes the
+  Mend Renovate GitHub App that reads the in-tree `renovate.json` and opens
+  grouped dependency-update PRs, matching the operator playbook in
+  `docs/development/dependency-bot.md`, keeps the upstream-sync guidance, and
+  the generated [`.github/AGENTS.md`](.github/AGENTS.md) invariant row is recompiled to the same
+  text.
+
+
+- **Docs:** every `AGENTS.md` load path, from the repository root down to any directory, now stays within the 30,720-byte working target under the 32,768-byte chain cap, and [`agents_index.py`](scripts/docs/agents_index.py) `--check` fails when an edit pushes a path past the cap, while `--write` then changes no file ([`test_agents_index.py`](scripts/docs/tests/test_agents_index.py)). Oversized `core/`, `scripts/` and `cmd/` guides are split into `AGENTS.d/` topic pages and area sub-indexes (issue 3191).
+
+
+- Give each dated old organisation reference exception its own category, expiry
+  and trigger. The shared window ended on 2026-12-22, after which the reference
+  check would have failed on every pull request
+  ([ADR-3642](docs/adr/3642-old-org-exception-renewal.md); checker
+  [`check-old-org-refs.py`](scripts/ci/check-old-org-refs.py), tests
+  [`test_check_old_org_refs.py`](scripts/ci/tests/test_check_old_org_refs.py)).
+
+
+- The Netflix#1494 watcher now fills in the merge date and shows code names without stray backslashes in the tracking issue it opens; its issue text was passed through a quoted here-document ([`upstream-netflix-955-watcher.yml`](.github/workflows/upstream-netflix-955-watcher.yml)).
+
+
+- **CI** now [rechecks unresolved process IDs](scripts/ci/setup-zimg-windows.ps1)
+  when vcpkg exits successfully. A child that disappeared after a failed
+  handle read no longer makes a successful zimg installation fail.
+
+
+### Security
+
+- **The markdownlint tool locks parse5 8.1.1**, which fixes CVE-2026-133245. The
+  package is used by the repository's documentation check only and ships in no
+  release artifact
+  ([`tools/markdownlint/package-lock.json`](tools/markdownlint/package-lock.json)).
 
 ## [0.1.2] - 2026-12-22
 ### Fixed
