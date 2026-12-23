@@ -535,10 +535,11 @@ function Wait-MissingCandidates {
     $present = $true
     for ($pass = 0; $pass -lt $passes -and $present; $pass++) {
         if ($pass -gt 0) {
-            if ($Clock.ElapsedMilliseconds -ge $budget) {
+            $left = $budget - $Clock.ElapsedMilliseconds
+            if ($left -le 0) {
                 return $false
             }
-            Start-Sleep -Milliseconds $GonePollMilliseconds
+            Start-Sleep -Milliseconds ([Math]::Min($GonePollMilliseconds, $left))
         }
         $present = $false
         foreach ($id in $Unidentified.Keys) {
@@ -555,7 +556,8 @@ function Wait-MissingCandidates {
             }
         }
     }
-    if ($present) {
+    # A lookup that ends after the deadline proves nothing about the deadline.
+    if ($present -or $Clock.ElapsedMilliseconds -ge $budget) {
         return $false
     }
     # Clearing a vanished candidate must not bypass cleanup of a separate
@@ -654,7 +656,7 @@ for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
         $stopError = $_.Exception.Message
     }
     if ($cleanExit -and $null -eq $stopError) {
-        Write-Host "Final process scan after vcpkg exit 0: no process left"
+        Write-Host "Final process scan after vcpkg exit 0: no known process left"
         break
     }
     $postStatus = Read-ExitStatus -Process $process

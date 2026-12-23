@@ -1098,13 +1098,13 @@ def test_windows_cim_timeout_uses_whole_seconds_between_one_and_five(tmp_path: P
 
 AGE_CHECK = "                if ($IsWindows -and\n                    (Test-OlderThanParent"
 OLDER_CASES = """function Get-Process {
-    foreach ($id in 728, 900, 901) {
+    foreach ($id in 728, 900, 901, 902, 903) {
         [pscustomobject]@{ Id = $id } | Add-Member -PassThru -MemberType ScriptMethod Dispose {}
     }
 }
 function Get-CimInstance {
     param($ClassName, $Property, $OperationTimeoutSec)
-    foreach ($row in @(728, -60), @(900, 1), @(901, $null)) {
+    foreach ($row in @(728, -60), @(900, 1), @(901, $null), @(902, -0.0005), @(903, -0.002)) {
         [pscustomobject]@{ ProcessId = $row[0]; ParentProcessId = 640
             CreationDate = if ($null -ne $row[1]) { $started.AddSeconds($row[1]) } }
     }
@@ -1128,11 +1128,11 @@ def test_a_process_older_than_its_recycled_parent_id_is_not_opened(tmp_path: Pat
     text = SCRIPT.read_text(encoding="utf-8")
     windows.write_text(text.replace("$IsWindows", "$true"), encoding="utf-8")
     for name, plant, opened in (
-        ("checked", (), ["900", "901"]),
+        ("checked", (), ["900", "901", "902"]),
         (
             "unchecked",
             ((AGE_CHECK, AGE_CHECK.replace("$IsWindows", "$false")),),
-            ["728", "900", "901"],
+            ["728", "900", "901", "902", "903"],
         ),
     ):
         case = tmp_path / name
@@ -2177,6 +2177,7 @@ def test_clean_exit_rechecks_only_missing_child_pids(tmp_path: Path) -> None:
     for kind in (
         "gone",
         "late",
+        "overrun",
         "live",
         "root",
         "unreadable",
@@ -2200,6 +2201,8 @@ def check_candidate_exit(tmp_path: Path, kind: str) -> None:
         "live": "return (Get-Process -Id $PID)",
         # Still listed at the first two checks, gone at the third.
         "late": "if (++$script:lookups -le 2) { return (Get-Process -Id $PID) }; return",
+        # Gone, but only seen so after the 4 s stop budget.
+        "overrun": "Start-Sleep -Milliseconds 4100; return",
         "unreadable": "throw 'planted lookup failure'",
     }.get(kind, "return")
     target = "$process.Id" if kind == "root" else "2147483647"

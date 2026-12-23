@@ -22,9 +22,10 @@ Script: `setup-zimg-windows.ps1`. Hang record: job 143457007517 (2026-12-02),
   identities. Reject children older than claimed parent. Retain observations,
   including orphans.
 - Windows: shortlist from `Win32_Process`. Row `CreationDate` older than
-  claimed parent -> skip before handle open, log once. Reason: boot process
-  keeps dead parent PID, vcpkg child gets that PID, handle denied forever
-  (job 158614342608: PIDs 728, 848). No `CreationDate` -> keep candidate.
+  claimed parent -> skip before handle open, log once. Reason, inferred: boot
+  process keeps dead parent PID, vcpkg child gets that PID, handle denied
+  forever (job 158614342608: PIDs 728, 848; log has no names). No
+  `CreationDate` -> keep candidate.
 - Hold handle of each remaining candidate first.
   `NtQueryInformationProcess` through handle -> parent ID. Creation time from
   held process. Handle blocks PID reuse.
