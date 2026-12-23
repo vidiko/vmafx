@@ -6,6 +6,7 @@ paths:
   - .github/workflows/nightly.yml
   - scripts/ci/tests/test_check_windows_c_syntax_new.py
   - core/test/test_meson_secret_env_sanitization.py
+  - scripts/ci/tests/test_semgrep_new_session_leader_kill.py
 invariant: ADR-3533 ban: tracked YAML/shell, `Dockerfile*`/`Containerfile*`, `*.Dockerfile`/`*.Containerfile`; comments/data count.
 area: gates
 ---

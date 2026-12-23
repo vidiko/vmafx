@@ -10,6 +10,7 @@ paths:
   - bandit.yml
   - .pre-commit-config.yaml
   - scripts/ci/tests/test_check_windows_c_syntax_new.py
+  - scripts/ci/tests/test_semgrep_new_session_leader_kill.py
 invariant: Outgoing blobs versus merge base; selected bandit.yml diff scans all Python; Git-detected renames retain findings.
 area: gates
 ---
