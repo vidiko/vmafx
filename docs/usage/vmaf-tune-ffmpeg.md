@@ -409,9 +409,10 @@ Besides the `-qpfile` bridge, two changes affect GPU workflows.
 - `hevc_nvenc` drops any SEI that would take a picture's total SEI payload
   above 512 bytes. It warns on the first drop and logs later drops at
   verbose level (`nvenc_hevc_sei_size_check` in `libavcodec/nvenc.c`).
-  The series no longer drops user data unregistered SEI that NVENC writes
-  truncated. With `udu_sei=1`, `h264_nvenc` and `hevc_nvenc` can again write
-  a payload of mostly zero bytes that a decoder cannot read.
+  The series does not drop user data unregistered SEI that NVENC writes
+  truncated. With `udu_sei=1`, `h264_nvenc` and `hevc_nvenc` can write a
+  payload of mostly zero bytes that a decoder cannot read. The 0.1.0 release
+  notes say that such SEI is dropped, but no 0.1.x release does so.
 
 Shared patch 0002 carries the diagnostics fixes from local patch 0019
 forward to `n9.1`. The original warning-clean `n9.0.2` build exposed
