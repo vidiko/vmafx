@@ -844,9 +844,9 @@ other than the caller's (a scratch repository, a clone into a temporary director
   variables above, or `git -c user.name=... -c user.email=... commit` per command.
 - `python3 scripts/ci/test_git_fixture_isolation.py` enforces this with three checks,
   because each one misses what another catches:
-  - **Identity rule.** It rejects a `git config user.*` write in any tracked script. A
-    named, expiring exception list covers Python helpers that already scrub the
-    environment.
+  - **Identity rule.** It rejects a `git config user.*` write in any tracked script. The
+    one named, expiring exception is the test itself, which holds the planted writes
+    that prove the rule.
   - **Isolation rule.** A tracked script (`.sh`, `.py`, `.mjs`, `.go`, `.rs`, `.mk`,
     `Makefile`) that runs `git init` or `git clone`, or that writes any config key
     (`core.bare`, `uploadpack.*`, ...), must drop the caller's variables in the same

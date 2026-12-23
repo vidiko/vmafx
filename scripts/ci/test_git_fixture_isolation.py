@@ -77,23 +77,10 @@ TEST_SCRIPT = re.compile(r"(^|/)test[-_][^/]*\.(sh|py)$")
 SUFFIXES = (".sh", ".py", ".mjs", ".go", ".rs", ".mk", "Makefile")
 
 # An exception names one file, one rule, a reason and an expiry (ISO date) and fails like a
-# missing exception once it expires. Every entry builds its git environment through a helper
-# that drops GIT_*, and the runtime sentinel check below covers it as well.
-IDENTITY_EXCEPTION_REASON = (
-    "git helper scrubs GIT_* and ignores global config; sentinel check covers it"
-)
-IDENTITY_EXCEPTION_EXPIRY = "2026-12-31"
-IDENTITY_EXCEPTION_FILES = (
-    "scripts/ci/test_git_fixture_isolation.py",
-    "scripts/ci/tests/test_check_source_adr_citations.py",
-    "scripts/ci/tests/test_research_digest_ids.py",
-    "scripts/ci/tests/test_scorecard_gate.py",
-    "scripts/dev/tests/test_install_merge_train_guard.py",
-    "scripts/dev/tests/test_merge_train_guard.py",
-    "scripts/git-hooks/test-pre-push-mypy.py",
-    "scripts/git-hooks/test-pre-push-pr-body-lint.py",
-    "scripts/githooks/tests/test_install.py",
-)
+# missing exception once it expires (category D: 120 days from the entry date 2026-12-23).
+IDENTITY_EXCEPTION_REASON = "holds the planted identity writes that prove the rule"
+IDENTITY_EXCEPTION_EXPIRY = "2027-04-22"
+IDENTITY_EXCEPTION_FILES = ("scripts/ci/test_git_fixture_isolation.py",)
 
 
 # The isolation rule. A script that runs one of these acts on the CALLER's repository when a
@@ -140,7 +127,8 @@ BARRIER_KEYS = (*BARRIER_NULL_KEYS, "GIT_CONFIG_NOSYSTEM")
 PAIR_LENGTH = 2
 # One file, one reason, one expiry: a file whose git runs isolated in a way the marker cannot
 # see, with the place that does it. The sentinel run covers every test script among them.
-ISOLATION_EXCEPTION_EXPIRY = "2026-12-31"
+# Reasons re-read against the code on 2026-12-23 (category D: 120 days).
+ISOLATION_EXCEPTION_EXPIRY = "2027-04-22"
 ISOLATION_EXCEPTIONS = {
     ".config/lefthook/scripts/common.py": "clean_env() removes the repository variables by name",
     "scripts/ci/tests/test_research_digest_ids.py": (
@@ -913,11 +901,12 @@ def commit_caller_baseline(repository: Path, user_name: str, message: str) -> No
     run_git(repository, "init", "-q", "-b", "master", environment=clean)
     for key, value in SENTINEL_CONFIG:
         run_git(repository, "config", key, value, environment=clean)
-    run_git(repository, "config", "user.name", user_name, environment=clean)
-    run_git(repository, "config", "user.email", "fixture@example.invalid", environment=clean)
     (repository / "tracked").write_text("committed caller work\n")
     run_git(repository, "add", "tracked", environment=clean)
-    if traced_commit_starts_background_work(repository, ("commit", "-qm", message), clean):
+    identity = ("-c", f"user.name={user_name}", "-c", "user.email=fixture@example.invalid")
+    if traced_commit_starts_background_work(
+        repository, (*identity, "commit", "-qm", message), clean
+    ):
         raise AssertionError(
             f"caller baseline commit started background maintenance in {repository}"
         )
@@ -1964,7 +1953,7 @@ class GitFixtureIsolation(unittest.TestCase):
         name = "scripts/dev/tests/test_merge_train_guard.py"
         self.assertIn(name, ISOLATION_EXCEPTIONS)
         original = (ROOT / name).read_text(encoding="utf-8")
-        stripped = original.replace("GIT_CONFIG_GLOBAL=os.devnull, ", "", 1)
+        stripped = re.sub(r"GIT_CONFIG_GLOBAL=os\.devnull,\s*", "", original, count=1)
         self.assertNotEqual(original, stripped)
         today = datetime.date.today().isoformat()
         with tempfile.TemporaryDirectory(prefix="git-exception-barrier-") as directory:

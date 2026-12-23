@@ -40,7 +40,14 @@ RETIREMENT_LABEL = "retired ADR" + "-0042"
 def fixture_git_env() -> dict[str, str]:
     """Return a hermetic environment for disposable fixture repositories."""
     environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-    environment.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    environment.update(
+        GIT_CONFIG_NOSYSTEM="1",
+        GIT_CONFIG_GLOBAL=os.devnull,
+        GIT_AUTHOR_NAME="Citation Fixture",
+        GIT_AUTHOR_EMAIL="fixture@example.invalid",
+        GIT_COMMITTER_NAME="Citation Fixture",
+        GIT_COMMITTER_EMAIL="fixture@example.invalid",
+    )
     return environment
 
 
@@ -263,8 +270,6 @@ class SourceAdrCitationTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.repo = Path(self.tmp.name)
         self.run_git("init", "-q")
-        self.run_git("config", "user.name", "Citation Fixture")
-        self.run_git("config", "user.email", "fixture@example.invalid")
         (self.repo / "docs/adr").mkdir(parents=True)
         self.write("evidence.txt", "fixture evidence\n")
 
