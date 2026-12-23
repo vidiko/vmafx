@@ -1380,17 +1380,22 @@ successfully, so a child created after the last poll cannot skip that scan.
 Windows keeps the ID of a parent that has exited and can reuse it. A system
 process from boot can then look like a child of a vcpkg process, deny its
 handle and stay for good. The script compares the creation time in the process
-table with that of the supposed parent, skips an older process without opening
-it and names it once in the log (`Not a child of vcpkg`).
+table with that of the supposed parent. It skips a process that is more than
+1 ms older without opening it and names it once in the log (`Not a child of
+vcpkg`).
 
 After a verified zero exit and a cleanup without errors, the script checks up
 to 64 process IDs that polling or the final scan could not identify. A child
 that is still exiting denies its handle and can stay listed for a moment, so
 the script looks every 200 ms until all of them are gone or the `-StopSeconds`
-allowance ends. It clears the earlier error only when every such ID is absent
-and every tracked child has exited. A root identity failure, an ID that stays
-live or was reused, a lookup error, a stop error or more than 64 IDs still
-fails the step, and so does a nonzero vcpkg exit.
+allowance ends. Windows keeps the ID of a vanished parent, so the script also
+waits for any process that names one of these IDs as its parent and started
+after vcpkg. It clears the earlier error only when every such ID and every such
+process is absent and every tracked child has exited. A root identity failure,
+an ID or process that is still there when the allowance ends, a lookup error, a
+stop error or more than 64 IDs still fails the step, and so does a nonzero
+vcpkg exit. These IDs have no recorded start time. The script therefore cannot
+notice an ID that another process took and gave up again during the wait.
 
 A failed poll or final read still triggers cleanup of known processes.
 Scan errors, unverified identities (including a failed first read of the

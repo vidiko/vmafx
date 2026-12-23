@@ -2232,6 +2232,70 @@ def check_candidate_exit(tmp_path: Path, kind: str) -> None:
         assert "planted denied handle" in run.diagnostic
 
 
+MISSING_CHILDREN = "    if (-not $IsWindows) {\n        return\n    }\n    $timeout = Get-StopScan"
+# A Linux start time is a tick count, the Windows process table has dates.
+MISSING_ROOT = (
+    "@(Get-MissingParentChildren -Root $Root ",
+    "@(Get-MissingParentChildren -Root @{ Process = $Root.Process; StartTime = $script:started } ",
+)
+ORPHAN_ROWS = """$script:tableReads = 0
+$script:started = Get-Date
+function Get-CimInstance {
+    param($ClassName, $Property, $OperationTimeoutSec, $ErrorAction)
+    $script:tableReads++
+    PLAN
+}
+function New-Row {
+    param([int]$Id, [int]$ParentId, [double]$Age)
+    [pscustomobject]@{ ProcessId = $Id; ParentProcessId = $ParentId
+        CreationDate = $script:started.AddSeconds($Age) }
+}
+"""
+
+
+def test_a_child_left_by_a_vanished_candidate_is_waited_for(tmp_path: Path) -> None:
+    """The walk never saw below an unidentified child, so its own children count too."""
+    left = "New-Row -Id 4242 -ParentId 2147483647 -Age 1"
+    cases = {
+        # (process table, step passes)
+        "leaves": (f"if ($script:tableReads -le 2) {{ {left} }}", True),
+        "stays": (left, False),
+        "older": ("New-Row -Id 4242 -ParentId 2147483647 -Age -60", True),
+        "unrelated": ("New-Row -Id 4242 -ParentId 4241 -Age 1", True),
+        "unreadable": ("throw 'planted table failure'", False),
+        # Without the look below the candidate, the process that stays is accepted.
+        "blind": (left, True),
+    }
+    anchor = "        $preStatus = Read-ExitStatus -Process $process"
+    plant = """
+        Add-UnidentifiedReason -Unidentified $unidentified -Id 2147483647 -Reason 'planted denied handle'
+"""
+    for name, (rows, passes) in cases.items():
+        case = tmp_path / name
+        work = case / "work"
+        work.mkdir(parents=True)
+        platform = (
+            ()
+            if name == "blind"
+            else ((MISSING_CHILDREN, MISSING_CHILDREN.replace("-not $IsWindows", "$false")),)
+        )
+        script = mutant(
+            case,
+            anchor,
+            plant + anchor,
+            (ATTEMPT_LOOP, ORPHAN_ROWS.replace("PLAN", rows) + ATTEMPT_LOOP),
+            MISSING_ROOT,
+            *platform,
+        )
+        run = run_script(work, ("ok",), "-StopSeconds", "4", script=script)
+        assert run.calls == 1, run.output
+        assert (run.returncode == 0) == passes, (name, run.output)
+        if name == "stays":
+            assert "its child process 4242 still ran" in run.diagnostic
+        if name == "unreadable":
+            assert "planted table failure" in run.diagnostic
+
+
 def test_missing_candidate_does_not_leave_a_tracked_child_running(tmp_path: Path) -> None:
     """A missing PID allows handoff only after every tracked child is stopped."""
     anchor = "        $preStatus = Read-ExitStatus -Process $process"

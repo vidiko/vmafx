@@ -46,6 +46,8 @@ Script: `setup-zimg-windows.ps1`. Hang record: job 143457007517 (2026-12-02),
   at vcpkg exit. Re-look every 200 ms within `-StopSeconds`. All gone and no
   stop error -> clear. Reason: exiting child denies handle, stays listed
   (job 158544291070, 2026-12-23). Nonzero exit clears nothing.
+  Walk never went below such ID -> also wait for table rows naming it as
+  parent, created after vcpkg (`Get-MissingParentChildren`).
 - Failed final read -> stop known members. Kill error, scan error,
   unidentified process or surviving PID -> fail without retry. Include PID
   and message for each kill error, last reason and exit code if available.

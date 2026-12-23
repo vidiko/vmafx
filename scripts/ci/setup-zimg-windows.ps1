@@ -246,7 +246,7 @@ function Test-OlderThanParent {
     if (-not $OlderReported.ContainsKey($Id)) {
         $OlderReported[$Id] = $true
         Write-Host ("Not a child of vcpkg: process $Id was created $($Created.ToString('o')), " +
-            "before process $($Parent.Process.Id) with its parent ID at $($Parent.StartTime.ToString('o'))")
+            "before process $($Parent.Process.Id) at $($Parent.StartTime.ToString('o'))")
     }
     $true
 }
@@ -520,24 +520,46 @@ function Stop-NewMembers {
     $null = Wait-StoppedMembers -Stop $Stop -Seconds $Seconds -Clock $Clock -Unidentified $Unidentified
 }
 
+function Get-MissingParentChildren {
+    param([object]$Root, [hashtable]$Unidentified, [int]$Seconds, [System.Diagnostics.Stopwatch]$Clock)
+    # The walk never went below a child it could not identify. Windows keeps the
+    # parent ID after that child exits, so the process table still names what it
+    # left behind. A process older than vcpkg cannot descend from it.
+    if (-not $IsWindows) {
+        return
+    }
+    $timeout = Get-StopScanTimeout -Seconds $Seconds -Clock $Clock
+    $rows = Get-CimInstance -ClassName Win32_Process -Property ProcessId,ParentProcessId,CreationDate -OperationTimeoutSec $timeout -ErrorAction Stop
+    foreach ($row in $rows) {
+        $parentId = [int]$row.ParentProcessId
+        if ($Unidentified.ContainsKey($parentId) -and
+            -not (Test-OlderThanParent -Id $row.ProcessId -Created $row.CreationDate -Parent $Root)) {
+            @{ Id = [int]$row.ProcessId; ParentId = $parentId }
+        }
+    }
+}
+
 function Wait-MissingCandidates {
-    param([int]$RootId, [hashtable]$Unidentified, [hashtable]$Seen,
+    param([object]$Root, [hashtable]$Unidentified, [hashtable]$Seen,
         [int]$Seconds, [System.Diagnostics.Stopwatch]$Clock)
     # A child that is exiting denies its handle and can stay in the process
     # table for a moment after vcpkg succeeds, or first show up in the final
-    # scan. Give it the rest of the stop budget to disappear. Never forgive a
-    # launch failure or a reused PID.
-    if ($Unidentified.ContainsKey($RootId) -or $Unidentified.Count -gt 64) {
+    # scan. Give it, and any child it leaves behind, the rest of the stop
+    # budget to disappear. Never forgive a launch failure or an ID that is
+    # still in use at the deadline. Without a start time for these IDs, a reuse
+    # that also ended before the last look cannot be told apart.
+    if ($Unidentified.ContainsKey($Root.Process.Id) -or $Unidentified.Count -gt 64) {
         return $false
     }
     $budget = 1000 * $Seconds
     $passes = [int][Math]::Ceiling($budget / $GonePollMilliseconds) + 1
     $present = $true
+    $orphans = @()
     for ($pass = 0; $pass -lt $passes -and $present; $pass++) {
         if ($pass -gt 0) {
             $left = $budget - $Clock.ElapsedMilliseconds
             if ($left -le 0) {
-                return $false
+                break
             }
             Start-Sleep -Milliseconds ([Math]::Min($GonePollMilliseconds, $left))
         }
@@ -555,6 +577,22 @@ function Wait-MissingCandidates {
                 $present = $true
             }
         }
+        if ($present) {
+            continue
+        }
+        try {
+            $orphans = @(Get-MissingParentChildren -Root $Root -Unidentified $Unidentified -Seconds $Seconds -Clock $Clock)
+        }
+        catch {
+            foreach ($id in $Unidentified.Keys) {
+                Add-UnidentifiedReason -Unidentified $Unidentified -Id $id -Reason "child scan failed: $($_.Exception.Message)"
+            }
+            return $false
+        }
+        $present = $orphans.Count -gt 0
+    }
+    foreach ($orphan in $orphans) {
+        Add-UnidentifiedReason -Unidentified $Unidentified -Id $orphan.ParentId -Reason "its child process $($orphan.Id) still ran"
     }
     # A lookup that ends after the deadline proves nothing about the deadline.
     if ($present -or $Clock.ElapsedMilliseconds -ge $budget) {
@@ -590,7 +628,7 @@ function Stop-ProcessTree {
     Stop-NewMembers -Root $Root -Seen $Seen -Unidentified $Unidentified -Seconds $Seconds -Clock $clock -Stop $stop
     # Judge the candidates only now: the final scans can add one too.
     if ($CleanExit -and $stop.Errors.Count -eq 0 -and $Unidentified.Count -gt 0 -and
-        (Wait-MissingCandidates -RootId $Root.Process.Id -Unidentified $Unidentified -Seen $Seen -Seconds $Seconds -Clock $clock)) {
+        (Wait-MissingCandidates -Root $Root -Unidentified $Unidentified -Seen $Seen -Seconds $Seconds -Clock $clock)) {
         $Unidentified.Clear()
     }
     foreach ($id in $Unidentified.Keys) {
