@@ -232,11 +232,14 @@ class DcoLandedGateTest(unittest.TestCase):
                 self.assertEqual(res.returncode, expected_rc, res.stdout + res.stderr)
                 self.assertIn(expected_text, res.stdout)
 
-    def _renovate_landing(self, trailers: tuple[str, ...], ident: tuple[str, str]) -> str:
+    def _renovate_landing(
+        self, trailers: tuple[str, ...], ident: tuple[str, str], *, body: str = "Update."
+    ) -> str:
         """Judge one Renovate-shaped landed commit and return its exit code and output."""
         msg = "\n".join(
             (
                 "chore(deps): Update dependency python to v3.14.11 (#3922)\n",
+                f"{body}\n",
                 f"Signed-off-by: {fx.BOT_IDENT[0]} <{fx.BOT_IDENT[1]}>",
                 f"Signed-off-by: {fx.LANDING_ID}",
                 *trailers,
@@ -257,9 +260,20 @@ class DcoLandedGateTest(unittest.TestCase):
             ("alone", (own,), fx.BOT_IDENT),
             ("with_human", (own, human), fx.BOT_IDENT),
             ("author_email_case", (own,), upper),
+            ("outer_spaces", (f"  {own}  ",), fx.BOT_IDENT),
         ):
             with self.subTest(case=name):
                 self.assertIn("rc 0 ", self._renovate_landing(trailers, ident))
+
+    def test_renovate_self_line_position_and_count(self) -> None:
+        """The self line passes above the sign-offs; a second one with spaces is refused."""
+        own = f"Co-authored-by: {fx.BOT_IDENT[0]} <{fx.BOT_IDENT[1]}>"
+        human = f"Co-authored-by: {fx.HUMAN[0]} <{fx.HUMAN[1]}>"
+        above = self._renovate_landing((human,), fx.BOT_IDENT, body=own)
+        self.assertIn("rc 0 ", above)
+        twice = self._renovate_landing((f" {own} ",), fx.BOT_IDENT, body=own)
+        self.assertIn("rc 1 ", twice)
+        self.assertIn("Co-authored-by", twice)
 
     def test_renovate_other_trailers_stay_refused(self) -> None:
         """A second line, another bot, a coding tool or another author stays refused."""

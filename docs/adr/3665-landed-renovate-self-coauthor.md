@@ -1,6 +1,6 @@
 # ADR-3665: Strip Renovate's own co-author line on landed commits
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-23
 - **Deciders**: Operator
 - **Tags**: `ci`
@@ -29,12 +29,13 @@ the release bot and widened no other identity.
 In `--landed` mode, when the commit author is exactly
 `renovate[bot] <29139614+renovate[bot]@users.noreply.github.com>` (email
 compared in lower case), drop the one line that equals
-`Co-authored-by: <that author>` before the attribution check. The line must
+`Co-authored-by: <that author>` before the attribution check. Spaces before and
+after the line are ignored, and it may stand anywhere in the message. It must
 occur exactly once. `SELF_COAUTHOR_LINES` in `scripts/ci/check-dco.py` maps each
 accepted author to its line: the release bot and Renovate, nothing else.
 
 Everything else stays refused: a second self line, another bot, a coding tool, a
-line that differs in case, spacing or account number, and the line on a commit
+line that differs in case, inner spacing or account number, and the line on a commit
 by another author. The release-bot line on a Renovate commit still needs an
 [ADR-3555](3555-intel-neo-lock-file.md) or
 [ADR-3560](3560-python-lock-refresh.md) path grant.
@@ -50,7 +51,9 @@ by another author. The release-bot line on a Renovate commit still needs an
 
 **Positive:** A Renovate landing no longer turns the landed-commit check red.
 
-**Negative:** One more author identity is listed in the check.
+**Negative:** One more author identity is listed in the check. The check trusts
+the commit's author field, which any committer can set; this is the same trust
+ADR-3624 places in it, and it lets through only the line that names that author.
 
 **Neutral:** Commits already on master are not rewritten. The check judges only
 the commits of each push, so the earlier red runs stay as history.

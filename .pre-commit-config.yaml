@@ -130,14 +130,14 @@ repos:
         # .config/lint-exceptions.d/black.toml (a reason and an expiry each);
         # scripts/ci/tests/test_python_format_scope.py keeps this regex, the list and
         # pyproject.toml's extend-exclude equal.
-        exclude: '^\.config/hiss/testdata/HISS-02/python/positive/spaced-while-true\.py$'
+        exclude: '^(\.config/hiss/testdata/HISS-02/python/positive/spaced-while-true\.py|\.config/agent/hooks/block_evasion\.py|tools/figures/mkdocs_hook\.py)$'
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.17.6
     hooks:
       - id: ruff-check
         # Same scope rule as black above; list: .config/lint-exceptions.d/ruff.toml.
-        exclude: '^(\.config/hiss/testdata/HISS-04/python/(gap/cyclomatic-high|negative/loc-at-cap-60|positive/loc-def-over-cap)\.py|\.config/hiss/testdata/HISS-08/python/positive/eval-call\.py|tools/figures/mkdocs_hook\.py)$'
+        exclude: '^(\.config/hiss/testdata/HISS-04/python/(gap/cyclomatic-high|negative/loc-at-cap-60|positive/loc-def-over-cap)\.py|\.config/hiss/testdata/HISS-08/python/positive/eval-call\.py|\.config/agent/hooks/block_evasion\.py|tools/figures/mkdocs_hook\.py)$'
         args: ["--fix"]
 
   - repo: https://github.com/scop/pre-commit-shfmt

@@ -826,8 +826,8 @@ class PlantedDefects(unittest.TestCase):
     def test_a_praetor_step_that_runs_on_a_draft_is_caught(self) -> None:
         contract = self.mutated(
             "praetor-docs.yml",
-            "        if: github.event.pull_request.draft != true\n        run: node tools/markdownlint/verify.mjs",
-            "        run: node tools/markdownlint/verify.mjs",
+            "      - name: Verify public Markdown\n        if: github.event.pull_request.draft != true\n",
+            "      - name: Verify public Markdown\n",
         )
         with self.assertRaises(AssertionError):
             expect_draft_stop_before_any_work(contract, "praetor-docs.yml", "documentation")

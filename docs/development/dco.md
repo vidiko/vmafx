@@ -341,6 +341,7 @@ the Renovate exemption above or the Python lock refresh class below applies.
 The same rule covers `renovate[bot]`
 ([ADR-3665](../adr/3665-landed-renovate-self-coauthor.md)): when Renovate is the
 commit author, landed mode strips one line that names it again as co-author.
+Spaces around the line and its place in the message do not matter.
 GitHub's merge queue adds that line to every Renovate landing. The refusals
 listed for the release bot apply unchanged, and a release-bot line on a Renovate
 commit still needs a path grant.
