@@ -208,7 +208,7 @@ class ShellSourcedFilesCheckOutLf(unittest.TestCase):
 
 def declared_file_bound(manifest: str) -> int:
     """verification.max_file_bytes in the manifest, or the engine's default."""
-    section = yaml.safe_load(manifest).get("verification") or {}
+    section = (yaml.safe_load(manifest) or {}).get("verification") or {}
     return int(section.get("max_file_bytes", DEFAULT_MAX_FILE_BYTES))
 
 
@@ -220,6 +220,12 @@ def windows_workflow_sizes() -> dict[str, int]:
         prefix = Path(scratch)
         windows_checkout(paths, prefix)
         return {path: (prefix / path).stat().st_size for path in paths}
+
+
+def keeps_lf(paths: list[str]) -> set[str]:
+    """The paths .gitattributes checks out with LF on every platform."""
+    fields = git_text("check-attr", "-z", "eol", "--", *paths).stdout.split("\0")
+    return {path for path, value in zip(fields[::3], fields[2::3], strict=False) if value == "lf"}
 
 
 def above(sizes: dict[str, int], bound: int) -> list[str]:
@@ -240,14 +246,23 @@ class WorkflowsFitTheEngineByteBound(unittest.TestCase):
         self.assertEqual(above(sizes, sizes[largest]), [])
 
     def test_the_measured_size_counts_the_added_carriage_returns(self) -> None:
+        """A file marked eol=lf keeps its size; any other grows by a byte per line."""
         sizes = windows_workflow_sizes()
-        largest = max(sizes, key=lambda path: sizes[path])
-        blob = git_bytes("cat-file", "blob", f":{largest}").stdout
-        self.assertEqual(sizes[largest], len(blob) + blob.count(b"\n"))
+        unconverted = keeps_lf(list(sizes))
+        for path, size in sizes.items():
+            with self.subTest(path=path):
+                blob = git_bytes("cat-file", "blob", f":{path}").stdout
+                added = 0 if path in unconverted else blob.count(b"\n")
+                self.assertEqual(size, len(blob) + added)
+
+    def test_the_line_ending_attribute_is_read(self) -> None:
+        self.assertEqual(keeps_lf([".standards.yaml", "docs/index.md"]), {".standards.yaml"})
 
     def test_only_the_verification_section_sets_the_bound(self) -> None:
         other = "documentation:\n  max_file_bytes: 4194304\n"
         for manifest in (
+            "",
+            "# comment only\n",
             "version: 1\n",
             other,
             f"verification:\n{other}",
