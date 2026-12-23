@@ -3,6 +3,7 @@ paths:
   - renovate.json
   - scripts/ci/tests/test_renovate_file_patterns.py
   - docs/development/dependency-bot.md
+  - scripts/ci/test_git_fixture_isolation.py
 invariant: Mend Renovate GitHub App (ADR-0387) reads in-tree renovate.json; dependabot.yml stays disabled.
 ---
 # Renovate dependency-update bot (ADR-0363)

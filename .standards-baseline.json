@@ -1,8 +1,37 @@
 {
   "version": 1,
-  "generated_at": "2026-10-06T02:08:19Z",
+  "generated_at": "2026-12-22T22:25:25Z",
   "repository": "vidiko/vmafx",
-  "commit_sha": "2ea795282c04636f1a66354cdab04c51ef450373",
-  "total_infractions": 0,
-  "infractions": []
+  "commit_sha": "4c4ad2219818a095e7892063845c3c942b1e0026",
+  "total_infractions": 4,
+  "infractions": [
+    {
+      "rule_id": "HISS-11",
+      "file_path": "dev/docker-compose.runner.yml",
+      "line_number": 31,
+      "message": "vmaf-sycl-arc-runner:local",
+      "fingerprint": "dev/docker-compose.runner.yml:HISS-11:image:vmaf-sycl-arc-runner:local"
+    },
+    {
+      "rule_id": "HISS-11",
+      "file_path": "dev/docker-compose.yml",
+      "line_number": 114,
+      "message": "vmaf-dev-mcp:local",
+      "fingerprint": "dev/docker-compose.yml:HISS-11:image:vmaf-dev-mcp:local"
+    },
+    {
+      "rule_id": "HISS-11",
+      "file_path": "dev/docker-compose.yml",
+      "line_number": 246,
+      "message": "vmaf-dev-mcp:local",
+      "fingerprint": "dev/docker-compose.yml:HISS-11:image:vmaf-dev-mcp:local"
+    },
+    {
+      "rule_id": "HISS-11",
+      "file_path": "test/e2e/controller-ha/driver.yaml",
+      "line_number": 74,
+      "message": "ghcr.io/vidiko/vmafx-e2e-driver:e2e-test",
+      "fingerprint": "test/e2e/controller-ha/driver.yaml:HISS-11:image:ghcr.io/vidiko/vmafx-e2e-driver:e2e-test"
+    }
+  ]
 }

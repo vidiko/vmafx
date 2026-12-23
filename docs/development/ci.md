@@ -35,14 +35,20 @@ and the required Standards job therefore invoke `standardsctl dedupe scan .`
 explicitly. A finding is a hard failure; there is no origin, generated-code or
 historical-debt exemption.
 
-The scan reads Go production sources only. On the pinned engine,
-`standardsctl dedupe scan --json .` reports `"partial": true` and counts the
-files it skipped per language under `unscanned`, so a duplicate in any other
-language, C, C++, CUDA, Python, Rust and shell included, does not fail the
-gate. Files ending in `_test.go` and every file inside a directory named
-`testdata`, at any depth and in any language, are neither scanned nor counted
-under `unscanned` (the engine's `IsGoTestSurface` rule), so a duplicate there
-does not fail the gate and does not set `"partial"`. With an identical
+The engine reads Go production sources itself and hands every other language to
+`jscpd`. It reports the clones `jscpd` finds in C, C++, CUDA, Python, Rust,
+shell and the rest, but only a Go duplicate fails the gate. The scan also fails
+when `jscpd` is missing or has another version than the engine expects.
+`tools/jscpd/` pins that version: a copy of the engine's own two files, moved
+together with the engine pin. The Standards job installs it.
+`scripts/git-hooks/dedupe-scan.sh` provides it to the hooks and to
+`make dedupe-check`: it takes a matching `jscpd` from `PATH`, or installs the
+locked one with npm. On Windows the script skips the scan and says so, because
+the engine passes all files in one command line, which Windows cuts off at
+32,767 characters. Files ending in `_test.go` and every file inside a directory
+named `testdata`, at any depth and in any language, are neither scanned nor
+counted under `unscanned` (the engine's `IsGoTestSurface` rule), so a duplicate
+there does not fail the gate and does not set `"partial"`. With an identical
 function in `a.go` and `a_test.go` (or `testdata/b.go`),
 `standardsctl dedupe scan --json .` scans one file and reports
 `"partial": false`. A planted pair of identical functions fails the scan when

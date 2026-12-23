@@ -195,7 +195,7 @@ class Candidates(unittest.TestCase):
             "scripts/ci/exact_twins.d/adm.hip",
             "scripts/ci/exact_twins.d/float_ssim.sycl",
             "tools/figures/mkdocs_hook.py",
-            "tools/figures/player/player.js",
+            "tools/figures/core.mjs",
             ".config/agent/hooks/block_evasion.py",
             ".config/lefthook/engine.sh",
             ".config/lefthook/python.sh",

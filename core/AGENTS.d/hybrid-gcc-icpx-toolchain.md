@@ -5,6 +5,7 @@ paths:
   - dev/Containerfile
   - scripts/ci/tests/test_intel_oneapi_lock.py
 invariant: CC=gcc CXX=icpx builds give icpx C++ the strict spelling and link SYCL-on tests as C++.
+area: build-and-toolchains
 ---
 <!-- markdownlint-disable MD013 MD060 -->
 # Hybrid GCC C + icpx C++ / SYCL toolchain (ADR-3357)
