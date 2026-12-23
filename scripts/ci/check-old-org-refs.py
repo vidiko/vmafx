@@ -85,14 +85,6 @@ EXCEPTIONS = (
         mel="D",
     ),
     ExceptionRule(
-        ("build-config.env",),
-        "ffmpeg-patches v0.7.0 is signed under the VMAFx workflow identity; the pin moves with the next series release (issue 3917)",
-        line_pattern=re.compile(r"^\s*(?:export\s+)?FFMPEG_FIX_SERIES_REPO\s*="),
-        expiry=dt.date(2027, 1, 1),
-        entry=dt.date(2026, 12, 22),
-        mel="C",
-    ),
-    ExceptionRule(
         (
             "lua/standards.lua",
             "tools/markdownlint/package.json",
@@ -132,7 +124,7 @@ EXCEPTIONS = (
     ),
     ExceptionRule(
         ("docs/usage/tester-image.md",),
-        "images published before the move carry the old workflow identity (MEL category D)",
+        "images published before the move carry the old workflow identity; removed when the guide stops covering them",
         line_pattern=re.compile(
             r"^An image published before the move \(`ghcr\.io/vmafx/vmafx:<VERSION>-tester`\)"
             r" verifies with `VMAFx` as the organisation in the workflow identity\.$"
@@ -191,7 +183,7 @@ EXCEPTIONS = (
 )
 MARKER_RULE = ExceptionRule(
     ("docs/api/pelorus-interop.md",),
-    INLINE_MARKER,
+    f"{INLINE_MARKER}; removed when Pelorus is re-vendored from vidiko/pelorus",
     expiry=dt.date(2027, 4, 21),
     entry=dt.date(2026, 12, 22),
     mel="D",

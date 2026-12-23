@@ -182,7 +182,7 @@ jobs:
           # QSV, and on Linux QSV runs through VAAPI: without libva, FFmpeg
           # compiles hwcontext_qsv.c with every #if CONFIG_VAAPI block dropped,
           # which leaves seven declarations unused (185, 528, 533, 536, 1514,
-          # 1515, 2040 in n9.0.2) and trips the warning gate below. It is also a
+          # 1515, 2040 in n9.1) and trips the warning gate below. It is also a
           # QSV configuration nobody ships. Installing it compiles those paths
           # back in rather than patching FFmpeg to delete the variables.
           sudo -E apt-get -yq install ninja-build gcc g++ nasm gpg-agent libvpl-dev libva-dev libzimg-dev
