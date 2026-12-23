@@ -25,7 +25,7 @@ sycl/
 ## Ground rules
 
 - **Intel-specific kernel attributes go through
-  `core/src/feature/sycl/sycl_compat.h`** (ADR-0335).
+  `core/src/feature/sycl/sycl_compat.h`** (ADR-0407).
   `VMAF_SYCL_REQD_SG_SIZE(N)` macro expands to
   `[[sycl::reqd_sub_group_size(N)]]` under icpx, no-op under
   AdaptiveCpp. New kernel sites needing Intel-specific attribute -> add

@@ -65,7 +65,7 @@ invariant: Goto-free shared-frame cleanup, sticky graph_wait error handling, gra
   experimental SYCL flags.
 - [ADR-0220](../../../../docs/adr/0220-sycl-fp64-fallback.md) — SYCL
   feature kernels are unconditionally fp64-free (T7-17).
-- [ADR-0335](../../../../docs/adr/0335-adaptivecpp-second-sycl-toolchain.md)
+- [ADR-0407](../../../../docs/adr/0407-adaptivecpp-second-sycl-toolchain.md)
   — AdaptiveCpp added as second SYCL toolchain alongside icpx;
   Intel-specific kernel attributes routed through
   `feature/sycl/sycl_compat.h`.
@@ -85,7 +85,7 @@ ninja -C build
 Requires oneAPI (`source /opt/intel/oneapi/setvars.sh`) or equivalent
 DPC++ toolchain with `icpx` on PATH.
 
-Alternative: AdaptiveCpp (open-source, ADR-0335).
+Alternative: AdaptiveCpp (open-source, ADR-0407).
 
 ```bash
 meson setup build-acpp core -Denable_cuda=false -Denable_sycl=true \
