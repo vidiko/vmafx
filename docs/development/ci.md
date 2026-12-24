@@ -196,6 +196,7 @@ defines the tiers, and the workflows and the aggregator both read it.
 | Own pull request with the label `ci: full` | full | everything |
 | Release pull request (`release-please--` branch, bot author or the maintainer account with a release-only diff) | release-light | `Release Script Contract` |
 | Release pull request with the label `autorelease: cut` | full | everything |
+| Release pull request that changes `.github/ci-tier.json` or a file under `.github/workflows/` | full | everything |
 | Draft pull request | none | nothing, but the aggregator, which fails it |
 | Push to `master`, dispatch, schedule | full | everything |
 | Push to another branch, push of a tag | none | nothing |

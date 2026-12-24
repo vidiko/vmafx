@@ -26,6 +26,10 @@ Remove the workflow, `scripts/ci/fix-bot-automerge-body.py` and its tests.
 `pull_request_target` trigger in every workflow. A file may use it only when
 `ALLOWED` in that test names the recorded operator answer for the file.
 
+That test runs in Tooling Tests, which the `release-light` tier does not owe.
+So a release pull request that changes a file under `.github/workflows/` runs
+the `full` tier (`scripts/ci/ci_tier.py`).
+
 Two checks still guard the squash message:
 
 - `scripts/ci/check-bot-squash-body.py` refuses, before the merge, a bot pull
