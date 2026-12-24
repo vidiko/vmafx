@@ -334,8 +334,8 @@ changed four things here:
   the form only as a literal on the command (`--werror` or `-Dwerror=true` on
   `meson setup`, `-Werror` in `CGO_CFLAGS`, `RUSTFLAGS: -D warnings`), and
   not what `$(scripts/ci/werror-args.sh ...)`, a step output or a matrix value
-  prints. Since [ADR-2828](../adr/2828-ci-werror-every-lane.md) every one of
-  the 50 lanes it reads spells its switch that way and builds warning-free
+  prints. Since [ADR-2828](../adr/2828-ci-werror-every-lane.md) every
+  lane it reads spells its switch that way and builds warning-free
   ([CI](ci.md#warnings-are-errors-adr-2170-adr-2828)); the 16 workflow entries
   ADR-2784 declared in `.config/lint-exceptions.d/HISS-10.toml` are gone. A
   lane that cannot be gated yet would take an entry there, which

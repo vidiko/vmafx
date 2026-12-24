@@ -21,16 +21,26 @@
  *  arithmetic, CUDA-specific headers replaced with HIP equivalents.
  */
 
-#ifndef ADM_DECOUPLE_INLINE_HIP_
-#define ADM_DECOUPLE_INLINE_HIP_
+#ifndef ADM_DECOUPLE_INLINE_HIP_H_
+#define ADM_DECOUPLE_INLINE_HIP_H_
 
 /* Inline decouple helpers — shared between adm_csf.hip and adm_cm.hip to
  * eliminate d_decouple_r, d_decouple_a and d_csf_a intermediate buffers. */
 
+#include <stdint.h>
+
 #include "adm_angle_flag.h"
 
-namespace
+/* v >> n for a signed v, rounding toward minus infinity as the CPU's integer
+ * ADM does (an arithmetic shift), written on the unsigned bits so the sign
+ * fill is explicit: the vacated high bits take the sign. 0 <= n < 64. Every
+ * signed right shift of this header and of adm_cm.hip goes through it. */
+__device__ __forceinline__ int64_t adm_asr(int64_t v, uint32_t n)
 {
+    const uint64_t bits = (uint64_t)v >> n;
+    const uint64_t fill = (v < 0) ? ~(~0ULL >> n) : 0ULL;
+    return (int64_t)(bits | fill);
+}
 
 /* The CPU's reciprocal of the scale-0 decouple: `div_lookup[o + 32768]`, the integer
  * quotient 2^30 / o truncated toward zero (integer_adm.h, div_lookup_populate()),
@@ -61,11 +71,10 @@ constexpr float COS_1DEG_SQ = ADM_ANGLE_FLAG_COS_1DEG_SQ; // cos(1 deg)^2
 
 __device__ __forceinline__ uint16_t get_best15_from32(uint32_t temp, int *x)
 {
-    int k = __clz(temp);
-    k = 17 - k;
-    temp = (temp + (1 << (k - 1))) >> k;
-    *x = k;
-    return temp;
+    const uint32_t k = 17u - (uint32_t)__clz(temp);
+    temp = (temp + (1u << (k - 1u))) >> k;
+    *x = (int)k;
+    return (uint16_t)temp;
 }
 
 /* Scale-0 decouple: int16_t bands, returns r_val for a single band component.
@@ -90,13 +99,15 @@ __device__ __forceinline__ int16_t decouple_r_s0(int16_t oh, int16_t ov, int16_t
     }
 
     const int32_t tmp_k =
-        (o_val == 0) ? 32768 : (((int64_t)adm_recip_q30(o_val) * t_val) + 16384) >> 15;
+        (o_val == 0) ? 32768 :
+                       (int32_t)adm_asr(((int64_t)adm_recip_q30(o_val) * t_val) + 16384, 15u);
 
     const int32_t k = max(0, min(32768, tmp_k));
     if (!angle_flag)
         adm_enhn_gain_limit = 1;
 
-    int32_t rst = (int32_t)((int32_t)(((k * (int32_t)o_val) + 16384) >> 15) * adm_enhn_gain_limit);
+    int32_t rst =
+        (int32_t)((int32_t)adm_asr((k * (int32_t)o_val) + 16384, 15u) * adm_enhn_gain_limit);
     const int32_t rst_s = k * (int32_t)o_val;
 
     if (angle_flag) {
@@ -158,15 +169,17 @@ __device__ __forceinline__ int32_t decouple_r_s123(int32_t oh, int32_t ov, int32
     const int8_t sign_o = (o_val < 0 ? -1 : 1);
     const int32_t o_msb = (abs_o < 32768 ? abs_o : get_best15_from32(abs_o, &kh_shift));
 
-    const int64_t tmp_k =
-        (o_val == 0) ?
-            32768 :
-            (((int64_t)(div_Q_factor / o_msb) * t_val) * sign_o + ((int64_t)1 << (14 + kh_shift))) >>
-                (15 + kh_shift);
+    /* The quotient is formed only for o != 0: o_msb is 0 otherwise. */
+    int64_t tmp_k = 32768;
+    if (o_val != 0) {
+        const uint32_t shift = (uint32_t)(15 + kh_shift);
+        const int64_t scaled = ((int64_t)(div_Q_factor / o_msb) * t_val) * sign_o;
+        tmp_k = adm_asr(scaled + (int64_t)(1ULL << (shift - 1u)), shift);
+    }
 
     const int64_t k = tmp_k < 0 ? 0 : (tmp_k > 32768 ? 32768 : tmp_k);
 
-    const int32_t rst_q = (int32_t)(((k * o_val) + 16384) >> 15);
+    const int32_t rst_q = (int32_t)adm_asr((k * o_val) + 16384, 15u);
     const float rst_f = ((float)k / 32768) * ((float)o_val / 64);
     if (!angle_flag || rst_f == 0.f)
         return rst_q;
@@ -190,6 +203,4 @@ __device__ __forceinline__ int decouple_angle_flag_s123(int32_t oh, int32_t ov, 
     return adm_angle_flag_fp64(ot_dp, o_mag_sq, t_mag_sq, COS_1DEG_SQ);
 }
 
-} // namespace
-
-#endif /* ADM_DECOUPLE_INLINE_HIP_ */
+#endif /* ADM_DECOUPLE_INLINE_HIP_H_ */

@@ -511,7 +511,9 @@ TIDY_RATCHET_EXTRA_rust := --select core/src/rust/ --select core/src/feature/tad
 # cuda and hip lanes measure the host files only and the sycl lane measures zero
 # SYCL feature TUs, recording an empty backend in its baseline. The `cpu` lane adds
 # the MATLAB MEX sources, which meson never builds and which need the stub headers
-# of scripts/ci/lint-stubs/matlab/ (T-TIDY-MATLAB-MEX-UNMEASURED-2026-09-22).
+# of scripts/ci/lint-stubs/matlab/ (T-TIDY-MATLAB-MEX-UNMEASURED-2026-09-22), and the
+# single files no lane's build compiles (Windows-only, eBPF, CUDA with SYCL, test
+# harnesses), each with the flags of its own build.
 TIDY_RATCHET_COMPDB_cpu := $(PYTHON_INTERPRETER) scripts/ci/gen-mex-compile-commands.py \
 	"$(TIDY_RATCHET_BUILD_DIR)"
 TIDY_RATCHET_COMPDB_clang :=

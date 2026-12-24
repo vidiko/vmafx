@@ -628,6 +628,9 @@ jobs:
       # parity with (docs/development/known-upstream-bugs.md): the GStreamer
       # element built against Netflix's headers must score the same on both
       # libraries (#2237, docs/development/upstream-consumers.md).
+      # Warnings are errors here too. The fork never patches the reference tree,
+      # so the two gcc warning classes that pin has of its own stay visible as
+      # warnings; any other class fails the step.
       - name: Build and install Netflix libvmaf (parity pin)
         run: |
           set -euo pipefail
@@ -635,8 +638,12 @@ jobs:
           git clone --filter=blob:none --no-checkout --quiet \
             https://github.com/Netflix/vmaf.git "$RUNNER_TEMP/netflix-src"
           git -C "$RUNNER_TEMP/netflix-src" checkout --quiet --detach "$pin"
+          # shellcheck disable=SC2046  # werror-args.sh prints one meson option per word
           meson setup "$RUNNER_TEMP/netflix-build" "$RUNNER_TEMP/netflix-src/libvmaf" \
-            --buildtype release --prefix "$RUNNER_TEMP/prefix-netflix" -Denable_float=true
+            --buildtype release --prefix "$RUNNER_TEMP/prefix-netflix" -Denable_float=true \
+            -Dwerror=true $(scripts/ci/werror-args.sh true) \
+            "-Dc_args=-Wno-error=maybe-uninitialized -Wno-error=discarded-qualifiers" \
+            -Dcpp_args=-Wno-error=maybe-uninitialized
           ninja -C "$RUNNER_TEMP/netflix-build" -j"$(nproc)"
           ninja -C "$RUNNER_TEMP/netflix-build" install
 

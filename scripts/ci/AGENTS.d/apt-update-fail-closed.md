@@ -21,6 +21,7 @@ paths:
   - scripts/ci/tests/test_intel_oneapi_lock.py
   - scripts/ci/test_git_fixture_isolation.py
   - scripts/ci/tests/test_semgrep_new_session_leader_kill.py
+  - scripts/ci/tests/test_tidy_lane_container.py
 invariant: ADR-3537 enforces fail-closed flags on every tracked apt refresh command (continuation lines joined).
 area: gates
 ---

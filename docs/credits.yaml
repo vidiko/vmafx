@@ -62,7 +62,7 @@ entries:
   - core/src/feature/hip/integer_adm/adm_cm.hip
   - core/src/feature/hip/integer_adm/adm_csf.hip
   - core/src/feature/hip/integer_adm/adm_csf_den.hip
-  - core/src/feature/hip/integer_adm/adm_decouple_inline.hip
+  - core/src/feature/hip/integer_adm/adm_decouple_inline.h
   - core/src/feature/hip/integer_adm/adm_dwt2.hip
   - core/src/feature/hip/integer_adm_hip.c
   - core/src/feature/hip/integer_adm_hip.h

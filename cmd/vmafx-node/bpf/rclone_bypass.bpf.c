@@ -51,7 +51,7 @@ struct {
     __uint(max_entries, 1);
     __type(key, __u32);
     __type(value, struct mount_prefix_t);
-} mount_prefix_map SEC(".maps");
+} mount_prefix_map SEC(".maps"); // NOLINT(misc-use-internal-linkage): libbpf reads it (ADR-0779)
 
 // Map: pid_tgid → path scratch buffer for open/read probes.
 struct {
@@ -59,7 +59,7 @@ struct {
     __uint(max_entries, 1024);
     __type(key, __u64);
     __type(value, char[MAX_PATH_LEN]);
-} scratch_paths SEC(".maps");
+} scratch_paths SEC(".maps"); // NOLINT(misc-use-internal-linkage): libbpf reads it (ADR-0779)
 
 // Map: global fd key (pid<<32|fd) → bypass_entry_t.
 // Populated on openat/open for FUSE files; read by Go side.
@@ -68,13 +68,13 @@ struct {
     __uint(max_entries, MAX_TRACKED_FDS);
     __type(key, __u64);
     __type(value, struct bypass_entry_t);
-} bypass_fds SEC(".maps");
+} bypass_fds SEC(".maps"); // NOLINT(misc-use-internal-linkage): libbpf reads it (ADR-0779)
 
 // Map: ring buffer for events (new FD eligible for bypass).
 struct {
     __uint(type, BPF_MAP_TYPE_RINGBUF);
     __uint(max_entries, 1 << 17); // 128 KiB
-} events SEC(".maps");
+} events SEC(".maps");            // NOLINT(misc-use-internal-linkage): libbpf reads it (ADR-0779)
 
 struct event_t {
     __u64 pid_tgid;
@@ -85,13 +85,16 @@ struct event_t {
 
 // Exports struct event_t in the object's BTF so bpf2go (-type event_t)
 // generates its Go mirror; the ring buffer itself carries no value type.
+// NOLINTNEXTLINE(misc-use-internal-linkage): a static one is dropped from the BTF (ADR-0779).
 const struct event_t *unused_event_t __attribute__((unused));
 
 // Probe: sys_enter_openat — capture path arg before the syscall.
 SEC("tracepoint/syscalls/sys_enter_openat")
+// NOLINTNEXTLINE(misc-use-internal-linkage): libbpf attaches the global program (ADR-0779).
 int tp_openat_enter(struct trace_event_raw_sys_enter *ctx)
 {
     __u64 pid_tgid = bpf_get_current_pid_tgid();
+    // NOLINTNEXTLINE(performance-no-int-to-ptr): the tracepoint passes it as a long (ADR-0779).
     const char __user *user_path = (const char __user *)ctx->args[1];
 
     char path[MAX_PATH_LEN] = {};
@@ -126,6 +129,7 @@ int tp_openat_enter(struct trace_event_raw_sys_enter *ctx)
 
 // Probe: sys_exit_openat — record the returned fd if path was matched.
 SEC("tracepoint/syscalls/sys_exit_openat")
+// NOLINTNEXTLINE(misc-use-internal-linkage): libbpf attaches the global program (ADR-0779).
 int tp_openat_exit(struct trace_event_raw_sys_exit *ctx)
 {
     __u64 pid_tgid = bpf_get_current_pid_tgid();
@@ -167,6 +171,7 @@ int tp_openat_exit(struct trace_event_raw_sys_exit *ctx)
 
 // Probe: sys_enter_close — remove FD from bypass map when it is closed.
 SEC("tracepoint/syscalls/sys_enter_close")
+// NOLINTNEXTLINE(misc-use-internal-linkage): libbpf attaches the global program (ADR-0779).
 int tp_close_enter(struct trace_event_raw_sys_enter *ctx)
 {
     __u32 pid = (__u32)(bpf_get_current_pid_tgid() >> 32);
@@ -183,4 +188,5 @@ int tp_close_enter(struct trace_event_raw_sys_enter *ctx)
 // bpf_probe_read_kernel), so it declares "GPL", which the GPL-2.0-only arm
 // grants. Never a licence the project did not grant, such as
 // "Dual BSD/GPL".
+// NOLINTNEXTLINE(misc-use-internal-linkage): libbpf reads the global license section (ADR-0779).
 char LICENSE[] SEC("license") = "GPL";

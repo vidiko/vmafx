@@ -5148,7 +5148,7 @@ test('test_cuda_adm_dwt2_rows', test_cuda_adm_dwt2_rows,
 # and held to adm_decouple_band() over every int16 operand. Device-free and one
 # executable per twin; the device checks are test_cuda_adm_parity and
 # test_hip_adm_exact.
-foreach twin : [['cuda', 'cuh'], ['hip', 'hip']]
+foreach twin : [['cuda', 'cuh'], ['hip', 'h']]
     _adm_recip_test = executable('test_adm_decouple_recip_' + twin[0],
         ['test.c', 'test_adm_decouple_recip.cpp', 'test_adm_decouple_recip_cpu.c'],
         include_directories : [libvmaf_inc, test_inc, include_directories('../src/'),

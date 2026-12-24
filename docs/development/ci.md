@@ -394,7 +394,7 @@ for a merge group) and maps the changed paths onto the selectors declared in
 
 | Selector | Owns | Gates |
 | --- | --- | --- |
-| `c_core` | `core/`, `ffmpeg-patches/`, `model/`, `testdata/`, golden fixtures | Build legs, sanitizers, cppcheck, assertion density, Tidy Ratchet |
+| `c_core` | `core/`, `ffmpeg-patches/`, `model/`, `testdata/`, golden fixtures, the eBPF sources in `cmd/vmafx-node/bpf/`, the C files in `pkg/libvmaf/testdata/`, `compat/python-vmaf/matlab/` and `scripts/dev/` | Build legs, sanitizers, cppcheck, assertion density, Tidy Ratchet |
 | `python` | `python/`, `compat/`, `mcp-server/`, `tools/`, `dev-llm/`, `scripts/**/*.py`, `requirements/` | Inherited by the composite selectors below |
 | `ai` | `ai/`, `model/` | Inherited by `tiny_ai` |
 | `go` | `cmd/`, `pkg/`, `internal/`, `api/`, `proto/`, `gen/`, `*.go`, `go.mod` | Inherited by `go_checks` |
@@ -1128,10 +1128,18 @@ diagnostic that is a defect of the tool needs a declared exception (one file,
 one rule, a reason, an expiry). The `HISS-10` exception list is empty
 ([ADR-2828](../adr/2828-ci-werror-every-lane.md)).
 
+One lane compiles code the fork does not own: the FFmpeg integration workflow
+builds the pinned Netflix/vmaf commit to compare scores with it. That tree is
+the reference, so it is never patched. Its own two gcc warning classes,
+`maybe-uninitialized` and `discarded-qualifiers`, are printed but not fatal
+there (`-Wno-error=`, on that one `meson setup` only). Every other class fails
+the step.
+
 ### Lanes that are gated
 
-Every lane `praetorctl audit` reads: 50 in 16 workflows (Meson 35, Cargo 7,
-CMake 5, Go 2, one direct compile).
+Every lane `praetorctl audit` reads: 57 on 2026-12-23 (Meson 40, Cargo 8,
+CMake 5, Go 2, two direct compiles); its `Build warnings (HISS-10)` line prints
+the current count.
 
 | Workflow | Lanes | Toolchain family |
 | --- | --- | --- |
@@ -1142,7 +1150,7 @@ CMake 5, Go 2, one direct compile).
 | `lint-and-format.yml`, `tidy-metal.yml`, `security-scans.yml` | the builds behind Tidy Changed, Tidy SYCL, Cppcheck, Tidy Metal and CodeQL C/C++ | gcc 15, icx, Apple clang, gcc |
 | `nightly.yml`, `fuzz.yml`, `mini-retrain.yml`, `sycl-parity.yml` | TSan, Netflix benchmark, libFuzzer, retrain CLI, Arc A380 parity | gcc, clang 22, icx |
 | `go-ci.yml`, `rust-ci.yml` | the libvmaf build, the cgo package, every cargo step and the Rust-extractor build | gcc, rustc, Go |
-| `ffmpeg-integration.yml` | the libvmaf builds (Ubuntu, macOS, SYCL, Windows MSVC), the Level Zero build and the upstream consumers' libvmaf at this commit and at the base commit | gcc, clang, icpx, MSVC |
+| `ffmpeg-integration.yml` | the libvmaf builds (Ubuntu, macOS, SYCL, Windows MSVC), the Level Zero build and the upstream consumers' libvmaf at this commit, at the base commit and at the pinned Netflix commit | gcc, clang, icpx, MSVC |
 | `windows-tester-bundle.yml` | the Level Zero build | MSVC |
 
 ### Builds outside the gate

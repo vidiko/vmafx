@@ -32,7 +32,7 @@ DEFAULT_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "tests-and-quality-gate
 DRIVER_RECOMMENDING: set[str] = {"libcudart12"}
 # Largest tracked workflow .github/workflows/required-aggregator.yml is 65,234 bytes (wc -c); fourfold.
 MAX_WORKFLOW_BYTES = 262_144
-# Largest .github/apt/*.txt is tidy-ratchet.txt at 810 bytes (wc -c).
+# Largest .github/apt/*.txt is tidy-ratchet.txt at 1,033 bytes (wc -c).
 MAX_LIST_BYTES = 16_384
 # git grep -c 'apt-install-cached.sh install' -- .github/workflows/ counts 8 calls.
 MAX_INSTALL_CALLS = 64
