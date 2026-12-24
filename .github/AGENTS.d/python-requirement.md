@@ -5,6 +5,7 @@ paths:
   - scripts/ci/tests/test_renovate_review_hold.py
   - scripts/ci/test_git_fixture_isolation.py
   - scripts/dev/tests/test_relicense_fork_files.py
+  - scripts/ci/test_fail_closed_ci.py
 invariant: Root pyproject.toml keeps requires-python >=3.14 without patch component; renovate excludes root requires-python.
 ---
 # Root Python requirement stays minor-series scoped

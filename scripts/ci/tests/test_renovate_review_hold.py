@@ -81,8 +81,8 @@ REQUIRED_REVIEW_RULES = {
     "but no release timestamps. Keep the global three-day age policy for timestamped "
     "dependencies, but permit this manually reviewed source to update instead of leaving "
     "every CUDA release pending forever.",
-    "Propose seven-day-old Ubuntu archive dates weekly; image rebuild and manual review "
-    "required (ADR-3541).",
+    "Propose the latest Monday at least seven days old as Ubuntu archive date; image rebuild "
+    "and manual review required (ADR-3541).",
 }
 Rule = dict[str, Any]
 
