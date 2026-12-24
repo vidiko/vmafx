@@ -3440,7 +3440,7 @@ class UpgradePackageTests(unittest.TestCase):
             mock.patch.object(self.checker, "render_stamped_lock", return_value=b"# stamped\n"),
             mock.patch.object(self.checker, "check", return_value=0),
             redirect_stderr(io.StringIO()),
-            mock.patch("sys.stdout", new_callable=io.StringIO),
+            mock.patch("sys.stdout", new_callable=io.StringIO) as self.stdout,
         ):
             return cast(int, self.checker.write(self.root, "uv", upgrade, keep_pins=keep_pins))
 
@@ -3520,12 +3520,28 @@ class UpgradePackageTests(unittest.TestCase):
         )
         for command, _ in self.calls:
             self.assertNotIn("--upgrade-package", command)
+        self.assertNotIn("has no current lock", self.stdout.getvalue())
 
     def test_keep_pins_compiles_a_new_lock_from_scratch(self) -> None:
-        """Boundary: a manifest entry without a lock yet has no pins to keep."""
+        """Boundary: a manifest entry without a lock yet has no pins to keep, and says so."""
         (self.root / "b-lock.txt").unlink()
         self.assertEqual(self.run_write([], keep_pins=True), 0)
         self.assertEqual([seeded for _, seeded in self.calls], [self.vulnerable, None])
+        self.assertIn("b-lock.txt has no current lock", self.stdout.getvalue())
+        self.assertNotIn("a-lock.txt has no current lock", self.stdout.getvalue())
+
+    def test_keep_pins_refuses_a_symlinked_lock(self) -> None:
+        """Negative: a broken or working symlink never turns into a full refresh."""
+        lock = self.root / "b-lock.txt"
+        for target in ("absent.txt", "a-lock.txt"):
+            with self.subTest(target=target):
+                lock.unlink()
+                try:
+                    lock.symlink_to(target)
+                except OSError as error:
+                    self.skipTest(f"cannot create a symbolic link here: {error}")
+                with self.assertRaisesRegex(self.checker.ContractError, "is a symbolic link"):
+                    self.run_write([], keep_pins=True)
 
     def test_cli_refuses_keep_pins_with_upgrade_package(self) -> None:
         """Negative: the two modes select different locks, so naming both is an error."""

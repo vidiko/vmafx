@@ -111,14 +111,14 @@ new operator grant. If the branch moves or is deleted, publication fails without
 overwriting it. The next input change runs refresh again; otherwise rerun it
 against the current tip.
 
-The refresh keeps every pin that still satisfies the inputs
-(`write --keep-pins`). It moves the package the update bot bumped, plus whatever
-that release requires, and nothing else. A plain `write` resolves every lock to
-the newest releases instead. On 2026-12-23 that put 52 unrelated version changes
+The refresh keeps every pin that still satisfies the inputs (`write
+--keep-pins`). It moves the package the update bot bumped, plus whatever that
+release requires, and nothing else. A plain `write` resolves every lock to the
+newest releases instead. On 2026-12-23 that put 52 unrelated version changes
 into one uv update, ten of them younger than the three days that
-`minimumReleaseAge` in `renovate.json` asks for. A package that enters a lock
-for the first time has no earlier pin, so the refresh takes its newest release;
-check its age in review. The `keep_pins` tests in
+`minimumReleaseAge` asks for in the preset `renovate.json` extends. A package
+that enters a lock for the first time has no earlier pin, so the refresh takes
+its newest release; check its age in review. The `keep_pins` tests in
 `scripts/ci/tests/test_python_dependency_locks.py` and
 `test_planted_full_refresh_is_reported` in
 `scripts/ci/tests/test_python_lock_refresh_workflow.py` hold this behaviour.

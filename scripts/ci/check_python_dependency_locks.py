@@ -2329,11 +2329,16 @@ def seed_with_current_lock(root: Path, entry: dict[str, Any], generated: Path) -
     """Start a compile output as the current lock, so uv keeps every compatible pin.
 
     uv reads an existing ``-o`` file as its preferred versions. A lock that does
-    not exist yet has no pins to keep and compiles from scratch.
+    not exist yet has no pins to keep, so it compiles from scratch and says so. A
+    symlink is refused: a broken one would look like a lock that does not exist.
     """
     current = root / entry["output"]
-    if current.is_file():
-        shutil.copyfile(current, generated)
+    if current.is_symlink():
+        raise ContractError(f"{entry['output']} is a symbolic link; a lock must be a regular file")
+    if not current.exists():
+        print(f"{entry['output']} has no current lock; every pin resolves to its newest release")
+        return
+    shutil.copyfile(current, generated)
 
 
 def compile_command(entry: dict[str, Any], generated: Path, upgrade: Sequence[str]) -> list[str]:
