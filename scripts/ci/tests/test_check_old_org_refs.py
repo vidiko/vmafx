@@ -99,6 +99,15 @@ class OldOrgTests(unittest.TestCase):
             with self.subTest(letter=letter):
                 self.assertIn(f"({letter})", self.hits(text)[0])
 
+    def test_repository_field(self) -> None:
+        old = f"{OLD_ORG.lower()}/vmafx-gen"
+        for text in (f'  "repository": "{old}",', f"repository: {old}", f"repo: '{old}'"):
+            with self.subTest(text=text):
+                self.assertIn("(j)", self.hits(text)[0])
+        for text in ('"repository": "vidiko/vmafx"', f'"repository": "{OLD_ORG.lower()}-next/x"'):
+            with self.subTest(text=text):
+                self.assertEqual([], self.hits(text))
+
     def test_exempt_forms(self) -> None:
         for value in (
             f"pkg:golang/{OLD_MODULE}",

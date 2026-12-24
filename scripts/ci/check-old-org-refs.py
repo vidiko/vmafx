@@ -193,7 +193,13 @@ PATTERNS = (
     ("a", re.compile(ORG_START + r"VMAFx/[A-Za-z0-9_.-]+")),
     ("b", re.compile(ORG_START + r"(?:cordanaLLM|cordanallm)/[A-Za-z0-9_.-]+")),
     ("c", re.compile(ORG_START + r"golusoris[/]golusoris\b")),
-    ("j", re.compile(r"\brepo:\s*(" + ORG + r"/" + REPO_SUFFIX + r")", re.I)),
+    # YAML or JSON `repo` and `repository` fields that hold owner/name, in any letter case.
+    (
+        "j",
+        re.compile(
+            r"""\b(?:repo:|repository["']?\s*:)\s*["']?(""" + ORG + r"/" + REPO_SUFFIX + r")", re.I
+        ),
+    ),
 )
 GO_IDENTITY = re.compile(
     r"github\.com/(?:VMAFx[/]vmafx|golusoris[/]golusoris|cordanaLLM[/]praetor)(?=[/@;=]|$)"
