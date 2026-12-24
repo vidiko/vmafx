@@ -46,6 +46,10 @@ clang_tidy:
   # Parity-gate data fragments named *.hip (ADR-1428): one line of fields, no source.
   data_paths:
     - "scripts/ci/exact_twins.d"
+verification:
+  # The Rust MSRV audit reads every workflow whole, 65536 bytes by default. On
+  # Windows git writes CRLF, which adds one byte per line.
+  max_file_bytes: 262144
 documentation:
   max_files: 8192
   max_file_bytes: 4194304

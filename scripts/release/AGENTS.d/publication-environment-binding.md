@@ -3,6 +3,7 @@ paths:
   - scripts/release/tests/test-publication-environment-binding.sh
   - .github/workflows/supply-chain.yml
   - .github/workflows/docker-publish-*.yml
+  - scripts/release/tests/test_distribution.py
 invariant: Server-side environment preflight + YAML binding check; SHA-pinned actions; exact tag identity.
 ---
 <!-- markdownlint-disable MD013 MD060 -->

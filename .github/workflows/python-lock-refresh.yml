@@ -7,8 +7,11 @@ name: python-lock-refresh
 # Mend-hosted GitHub App, where postUpgradeTasks commands stay blocked and
 # renovate.json ignores the lock outputs, so the offline `make python-locks-check`
 # fails on the PR.  On a push to renovate/** touching a manifest input, this workflow
-# regenerates every lock with `check_python_dependency_locks.py write` (the uv release
-# pinned by the manifest, installed from the hash-locked tooling lock), then mints an
+# regenerates every lock with `check_python_dependency_locks.py write --keep-pins` (the
+# uv release pinned by the manifest, installed from the hash-locked tooling lock).
+# `--keep-pins` prevents unrelated upgrades: it moves only the pins the edited input
+# requires.  It is no age filter.  A package that enters a lock for the first time has no
+# pin to keep and resolves to its newest release, so review checks its age.  The job then mints an
 # installation token for the release-bot App (so the pushed commit triggers PR check
 # runs, ADR-1151) and lets scripts/ci/lock_refresh_publish.py commit and push the
 # manifest outputs only when they changed.  The path filter below equals the manifest
@@ -102,7 +105,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 scripts/ci/check_python_dependency_locks.py write
+          python3 scripts/ci/check_python_dependency_locks.py write --keep-pins
       - name: Mint the release-bot installation token
         id: app-token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e  # v3.5.0

@@ -54,7 +54,6 @@ DATED = (
     ("core/test/test_pelorus_interop.c", f"{OLD_ORG}/x", CATEGORY_D),
     ("docs/api/pelorus-interop.md", f"{OLD_ORG}/x", CATEGORY_D),
     ("docs/api/pelorus-interop.md", f"{OLD_ORG}/x # {INLINE_MARKER}", CATEGORY_D),
-    ("build-config.env", f"FFMPEG_FIX_SERIES_REPO={OLD_ORG}/x", CATEGORY_C),
     ("lua/standards.lua", f"{OLD_ORG}/x", CATEGORY_D),
     ("tools/markdownlint/package.json", f"{OLD_ORG}/x", CATEGORY_D),
     ("tools/markdownlint/package-lock.json", f"{OLD_ORG}/x", CATEGORY_D),
@@ -170,7 +169,13 @@ class OldOrgTests(unittest.TestCase):
         with self.subTest(path="example.txt"):
             line = f"{OLD_ORG}/x # {INLINE_MARKER}"
             self.assertIn("(a)", self.hits(line, "example.txt")[0])
-        self.assertTrue(self.hits(f"OTHER={OLD_ORG}/x", "build-config.env"))
+
+    def test_build_config_rejects_old_organisation(self) -> None:
+        """The release repository and unrelated keys are both checked."""
+        for key in ("FFMPEG_FIX_SERIES_REPO", "OTHER"):
+            with self.subTest(key=key):
+                line = f'{key}="https://{OLD_HOST}/{OLD_ORG}/ffmpeg-patches"'
+                self.assertTrue(self.hits(line, "build-config.env"))
 
     def test_marker_only_line_expires(self) -> None:
         # A marker line without an old-organisation reference reaches only MARKER_RULE; the
@@ -201,11 +206,12 @@ class OldOrgTests(unittest.TestCase):
     def test_each_dated_rule_carries_its_own_category_window(self) -> None:
         intervals = {"C": 10, "D": 120}
         dated = [rule for rule in (*module.EXCEPTIONS, module.MARKER_RULE) if rule.expiry]
-        self.assertEqual(7, len(dated))
+        self.assertEqual(6, len(dated))
         for rule in dated:
             with self.subTest(reason=rule.reason):
                 self.assertIsNotNone(rule.entry)
                 self.assertEqual(intervals[rule.mel], (rule.expiry - rule.entry).days)
+                self.assertRegex(rule.reason, r"\b(?:when|once)\b", "names no trigger")
         self.assertFalse(hasattr(module, "EXPIRY"), "a shared window hides the category")
 
     def test_rule_without_expiry_is_refused(self) -> None:
@@ -222,12 +228,12 @@ class OldOrgTests(unittest.TestCase):
     def test_planted_day_after_expiry_fails(self) -> None:
         for path, line, window in (
             ("lua/standards.lua", f"-- {OLD_ORG}/x", CATEGORY_D),
-            ("build-config.env", f"FFMPEG_FIX_SERIES_REPO={OLD_ORG}/x", CATEGORY_C),
+            (K8S_VALUES, f"{LEGACY_IMAGE}-operator", CATEGORY_C),
         ):
             env = git_fixture_env()
             with self.subTest(path=path), tempfile.TemporaryDirectory() as tmp:
                 planted = Path(tmp) / path
-                planted.parent.mkdir(exist_ok=True)
+                planted.parent.mkdir(parents=True, exist_ok=True)
                 planted.write_text(line + "\n")
                 env["OLD_ORG_REFS_TODAY"] = str(window[1])
                 self.assertEqual(0, run_checker(tmp, env, path).returncode)

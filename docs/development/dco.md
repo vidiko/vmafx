@@ -71,6 +71,7 @@ scissors line.
 The binding pull request range check, also run on pre-push, reads stored commit
 messages through `list_head_commit()` in `scripts/ci/check-dco.py`. It catches
 a misplaced sign-off or forbidden attribution in the stored message.
+`test_real_git_commit_matrix` compares hook and range verdicts on 36 Git commits.
 
 Limits:
 

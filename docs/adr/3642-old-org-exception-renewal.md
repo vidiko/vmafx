@@ -88,3 +88,16 @@ checks that each window matches its category and plants the day after expiry for
 both categories (maintainer decision, paraphrased;
 vmafx-old-org-exceptions-expired-20261212, 2026-12-12, old organisation
 exception renewal).
+
+### Status update 2026-12-23
+
+The `FFMPEG_FIX_SERIES_REPO` exception is gone: `build-config.env` pins
+ffmpeg-patches v0.8.0-rc.2, a series signed under vidiko
+([issue 3917](https://github.com/vidiko/vmafx/issues/3917)). The update of
+2026-12-22 called that move a change this repository makes itself. It also
+needed the new series release in vidiko/ffmpeg-patches.
+
+Every dated exception now names its trigger in its reason, including the inline
+markers and the tester guide's pre-move signing identity.
+[`test_check_old_org_refs.py`](../../scripts/ci/tests/test_check_old_org_refs.py)
+fails when a dated reason names none.
