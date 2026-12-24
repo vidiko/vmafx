@@ -32,7 +32,10 @@ On `pull_request` the aggregator takes one pass and ends:
 `.github/workflows/aggregator-restart.yml` starts the newest aggregator run of
 the head again when a pull-request workflow completes
 (`scripts/ci/aggregator_restart.py`). An hourly sweep does the same for heads
-whose event was lost. It starts runs and never reports a verdict.
+whose event was lost. It reads the open pull requests in shares of about 40, so
+with 110 of them every head is read once in three hours; reading all of them
+each hour would take a third of the token's 1000 calls. It starts runs and never
+reports a verdict.
 
 On `merge_group`, on a master push and on a manual start the aggregator waits as
 before: those runs have no restart, and a queue entry must get its verdict from

@@ -6,8 +6,8 @@
 On a pull request the aggregator takes one pass and ends: red while a sibling
 workflow of the head still runs, green or red when all have ended. Nothing in
 that run waits, so something has to start it again. ``aggregator-restart.yml``
-calls this script when a pull-request workflow completes, and once an hour for
-every open pull request, in case an event was lost.
+calls this script when a pull-request workflow completes. In case an event was
+lost, an hourly sweep reads the open pull requests in turn, about 40 an hour.
 
 The script starts a run and never reports a verdict: the aggregator judges the
 head by itself each time. It acts on the newest aggregator run of a head only,
@@ -23,6 +23,7 @@ because the newest check run is the one the ruleset reads, and only when
 
 from __future__ import annotations
 
+import math
 import os
 import sys
 from collections.abc import Mapping, Sequence
@@ -43,7 +44,8 @@ RESTARTABLE = ("failure", "cancelled", "timed_out", "startup_failure")
 # GitHub refuses the 51st attempt of a run and any re-run after 30 days.
 MAX_ATTEMPTS = 45
 MAX_AGE = timedelta(days=29)
-MAX_SWEEP_HEADS = 40
+# Up to three calls a head; the repository token allows 1000 an hour.
+SWEEP_SHARE = 40
 
 Run = Mapping[str, object]
 
@@ -142,27 +144,27 @@ def restart_head(
     return f"started aggregator run {run['id']} again"
 
 
-def sweep_heads(call: ci_escalate.Api, repository: str) -> list[str]:
-    """Open pull-request heads with an aggregator run that ended without success."""
-    current: set[str] = set()
+def sweep_heads(call: ci_escalate.Api, repository: str, now: datetime) -> list[str]:
+    """The share of the open pull-request heads that this hour reads.
+
+    The share follows from the pull request's number alone, so no head can be
+    crowded out by others: with N shares every head is read once in N hours.
+    """
+    pulls: list[dict[str, object]] = []
     for page in range(1, ci_tier.MAX_PAGES + 1):
         path = f"/repos/{repository}/pulls?state=open&per_page={ci_tier.PAGE_SIZE}&page={page}"
-        pulls = call("GET", path)
-        if not isinstance(pulls, list):
+        found = call("GET", path)
+        if not isinstance(found, list):
+            raise ValueError("the pull-request list is not a list")
+        pulls.extend(found)
+        if len(found) < ci_tier.PAGE_SIZE:
             break
-        current.update(pull["head"]["sha"] for pull in pulls if not pull.get("draft"))
-        if len(pulls) < ci_tier.PAGE_SIZE:
-            break
-    ended: list[dict[str, object]] = []
-    for status in RESTARTABLE:
-        query = f"?event=pull_request&status={status}&per_page={ci_tier.PAGE_SIZE}"
-        path = f"/repos/{repository}/actions/workflows/{AGGREGATOR_FILE}/runs{query}"
-        ended.extend(_runs(call("GET", path)))
-    ended.sort(key=lambda run: int(str(run["id"])), reverse=True)
-    heads = dict.fromkeys(str(run["head_sha"]) for run in ended if run["head_sha"] in current)
-    if len(heads) > MAX_SWEEP_HEADS:
-        print(f"aggregator-restart: {len(heads)} heads, the newest {MAX_SWEEP_HEADS} are read")
-    return list(heads)[:MAX_SWEEP_HEADS]
+    ready = [pull for pull in pulls if not pull.get("draft")]
+    shares = max(1, math.ceil(len(ready) / SWEEP_SHARE))
+    turn = int(now.timestamp() // 3600) % shares
+    due = [pull for pull in ready if int(str(pull["number"])) % shares == turn]
+    print(f"aggregator-restart: {len(due)} of {len(ready)} heads, share {turn + 1} of {shares}")
+    return list(dict.fromkeys(str(pull["head"]["sha"]) for pull in due))
 
 
 def restart_heads(
@@ -189,12 +191,12 @@ def main() -> int:
         return 2
     call = ci_escalate.api_call(env.get("GITHUB_API_URL", "https://api.github.com"), token)
     head_sha = env.get("HEAD_SHA", "")
+    now = datetime.now(timezone.utc)
     try:
-        heads = [head_sha] if head_sha else sweep_heads(call, repository)
+        heads = [head_sha] if head_sha else sweep_heads(call, repository, now)
     except ci_escalate.API_ERRORS as exc:
         print(f"aggregator-restart: {exc}", file=sys.stderr)
         return 1
-    now = datetime.now(timezone.utc)
     failed = restart_heads(call, repository, heads, sweep=not head_sha, now=now)
     if failed:
         print(f"aggregator-restart: {failed} of {len(heads)} heads failed", file=sys.stderr)

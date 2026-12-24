@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import contextlib
 import io
-import re
 import sys
 import unittest
 import urllib.error
@@ -80,11 +79,6 @@ class FakeApi:
             assert isinstance(self.steps, dict)
             steps = [{"name": name, "conclusion": end} for name, end in self.steps.items()]
             return {"jobs": [{"steps": steps}]}
-        if "/actions/workflows/" in path:
-            match = re.search(r"status=(\w+)", path)
-            assert match is not None
-            own = [item for item in self.runs if item["path"] == aggregator_restart.AGGREGATOR_PATH]
-            return {"workflow_runs": [r for r in own if r["conclusion"] == match.group(1)]}
         return {"workflow_runs": self.runs}
 
     def started(self) -> list[str]:
@@ -150,6 +144,30 @@ class OnePassOnPullRequests(unittest.TestCase):
         self.assertTrue(failures)
         self.assertLessEqual(len(sleeps), 15)
         self.assertLessEqual(max(sleeps), 60_000)
+
+    def test_a_wait_that_never_settles_fails_although_every_check_is_green(self) -> None:
+        tier = {"name": "Decide the CI tier", "status": "in_progress", "conclusion": None}
+        failures = run_required_aggregator(CHECK, "success", extra_checks=[tier])
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("did not settle", failures[0])
+
+    def test_a_rerun_has_no_registration_grace_left(self) -> None:
+        polls = {}
+        for attempt in ("1", "2"):
+            sleeps: list[int] = []
+            failures = run_required_aggregator(
+                CHECK,
+                None,
+                env={"GITHUB_RUN_ATTEMPT": attempt},
+                controls=SimulationControls(
+                    advance_sleep=True, clock_step_ms=0, start_delay_ms=600_000
+                ),
+                sleeps=sleeps,
+            )
+            self.assertTrue(failures)
+            polls[attempt] = len(sleeps)
+        self.assertGreater(polls["1"], 0)
+        self.assertEqual(polls["2"], 0)
 
     def test_merge_group_and_master_push_still_wait(self) -> None:
         for event in ("merge_group", "push"):
@@ -245,19 +263,43 @@ class SweepAndMain(unittest.TestCase):
         ):
             return aggregator_restart.main(), out.getvalue()
 
-    def test_sweep_reads_only_heads_of_open_pull_requests(self) -> None:
-        api = FakeApi([aggregator(), aggregator(51, head_sha="c" * 40, conclusion="cancelled")])
-        self.assertEqual(aggregator_restart.sweep_heads(api, REPO), [SHA])
+    @staticmethod
+    def pulls(count: int) -> list[dict[str, object]]:
+        return [
+            {"number": 3000 + index, "head": {"sha": f"{index:040x}"}, "draft": False}
+            for index in range(count)
+        ]
 
-    def test_sweep_is_bounded(self) -> None:
-        shas = [f"{number:040x}" for number in range(aggregator_restart.MAX_SWEEP_HEADS + 5)]
-        api = FakeApi(
-            [aggregator(100 + index, head_sha=sha) for index, sha in enumerate(shas)],
-            pulls=[{"head": {"sha": sha}, "draft": False} for sha in shas],
-        )
+    def sweep(self, pulls: object, hour: int = 0) -> list[str]:
         with contextlib.redirect_stdout(io.StringIO()):
-            heads = aggregator_restart.sweep_heads(api, REPO)
-        self.assertEqual(heads, shas[:4:-1])
+            return aggregator_restart.sweep_heads(
+                FakeApi([], pulls=pulls), REPO, NOW + timedelta(hours=hour)
+            )
+
+    def test_sweep_leaves_drafts_out(self) -> None:
+        pulls = self.pulls(2)
+        pulls[0]["draft"] = True
+        self.assertEqual(self.sweep(pulls), [f"{1:040x}"])
+
+    def test_sweep_reads_every_head_within_its_shares(self) -> None:
+        pulls = self.pulls(95)
+        shares = [self.sweep(pulls, hour) for hour in range(3)]
+        self.assertEqual(
+            sorted(sha for share in shares for sha in share),
+            [pull["head"]["sha"] for pull in pulls],
+        )
+        self.assertLessEqual(max(map(len, shares)), aggregator_restart.SWEEP_SHARE)
+
+    def test_sweep_refuses_an_answer_that_is_no_list(self) -> None:
+        code, text = self.main(FakeApi([], pulls={"message": "no"}))
+        self.assertEqual(code, 1)
+        self.assertIn("not a list", text)
+
+    def test_sweep_starts_an_undecided_head(self) -> None:
+        pulls = [{"number": 1, "head": {"sha": SHA}, "draft": False}]
+        api = FakeApi([aggregator(run_started_at=at(-5)), run(1, "build.yml")], pulls=pulls)
+        self.assertEqual(self.main(api)[0], 0)
+        self.assertEqual(len(api.started()), 1)
 
     def test_event_run_starts_the_head_and_a_refusal_fails(self) -> None:
         runs = [aggregator(), run(1, "build.yml")]
@@ -297,6 +339,13 @@ class WorkflowContract(unittest.TestCase):
         self.assertNotIn("repository", job["steps"][0]["with"])
         for step in job["steps"]:
             self.assertNotIn("${{", step.get("run", ""))
+
+    def test_a_rerun_has_its_own_concurrency_group(self) -> None:
+        text = (WORKFLOWS / "required-aggregator.yml").read_text(encoding="utf-8")
+        group = yaml.safe_load(text)["concurrency"]["group"]
+        self.assertTrue(
+            group.endswith("${{ github.run_attempt != '1' && github.run_id || '' }}"), group
+        )
 
     def test_step_names_match_the_aggregator(self) -> None:
         text = (WORKFLOWS / "required-aggregator.yml").read_text(encoding="utf-8")

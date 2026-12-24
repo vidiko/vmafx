@@ -774,7 +774,9 @@ completes. It leaves these alone and prints the reason:
 - a run with 45 attempts or older than 29 days. Push a commit or edit the pull
   request to get a new run.
 
-An hourly sweep looks at every open pull request, in case GitHub lost an event.
+In case GitHub lost an event, an hourly sweep reads the open pull requests in
+shares of about 40. With 110 open pull requests each one is read every third
+hour.
 A new workflow with a `pull_request` trigger must be added to the list in
 `aggregator-restart.yml`; `scripts/ci/tests/test_aggregator_restart.py` fails
 until it is.

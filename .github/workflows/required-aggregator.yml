@@ -1060,7 +1060,9 @@ jobs:
                 );
                 if (!workflowRuns) return;
                 const active = workflowRuns.filter(run => run.event === 'pull_request' &&
-                  run.path !== ownWorkflowPath && activeStatuses.has(run.status));
+                  run.path !== ownWorkflowPath && activeStatuses.has(run.status) &&
+                  // Waits for a person, not a runner: named below after the grace.
+                  !(run.status === 'waiting' && missingEditedWorkflows.includes(run.path)));
                 if (active.length > 0) {
                   const red = required.filter(n => !notOwed.has(n) && byName[n] &&
                     ['failure', 'cancelled', 'timed_out'].includes(byName[n].conclusion));

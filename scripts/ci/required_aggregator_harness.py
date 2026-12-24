@@ -73,7 +73,7 @@ const defaultNow = Date.now();
 const parsedRunCreated =
   typeof input.runCreatedAt === 'string' ? Date.parse(input.runCreatedAt) : Number.NaN;
 const now = Number.isFinite(parsedRunCreated) ? parsedRunCreated : defaultNow;
-let clock = now;
+let clock = now + (input.startDelayMs || 0);
 let firstClockRead = true;
 let runListings = 0;
 const hasLaterRuns = Array.isArray(input.laterWorkflowRuns) && input.laterWorkflowRuns.length > 0;
@@ -422,6 +422,8 @@ class SimulationControls:
     advance_sleep: bool = False
     clock_step_ms: int | None = None
     changing_check: str | None = None
+    # How long after its creation the run starts, as in a re-run.
+    start_delay_ms: int = 0
 
     def as_input(self) -> dict[str, object]:
         """Return the driver input keys for these controls."""
@@ -429,6 +431,7 @@ class SimulationControls:
             "advanceSleep": self.advance_sleep,
             "clockStepMs": self.clock_step_ms,
             "changingCheck": self.changing_check,
+            "startDelayMs": self.start_delay_ms,
         }
 
 
