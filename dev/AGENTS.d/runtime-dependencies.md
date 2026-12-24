@@ -4,6 +4,7 @@ paths:
   - dev/scripts/dev-mcp-entrypoint.sh
   - ai/pyproject.toml
   - scripts/ci/tests/test_intel_oneapi_lock.py
+  - scripts/ci/tests/test_renovate_ort_manager.py
 invariant: LD_LIBRARY_PATH includes tbb; NEO/ROCm pinned to kernel UAPI; ORT_VERSION pinned and matches ai/pyproject.toml.
 ---
 <!-- markdownlint-disable MD013 -->
@@ -39,5 +40,5 @@ invariant: LD_LIBRARY_PATH includes tbb; NEO/ROCm pinned to kernel UAPI; ORT_VER
    `ORT_VERSION` without pin in `scripts/ci/ort-nuget-pins.json`, inline
    `ORT_VERSION` overrides on helper call, and old release sources split
    across `RUN` or `ADD` continuations with comments.
-   `ARG ORT_SHA256` not read by build; kept only for `renovate.json`
-   dependency-update rule until rule moves (ADR-3561 follow-up).
+   Renovate reads `Microsoft.ML.OnnxRuntime` on NuGet, raises version only;
+   its PR stays red on the guard until pin added.
