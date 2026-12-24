@@ -3,6 +3,7 @@ paths:
   - .github/workflows/tests-and-quality-gates.yml
   - .github/workflows/lint-and-format.yml
   - scripts/ci/test_self_hosted_runner_workflow_contract.py
+  - core/test/test_meson_secret_env_sanitization.py
 invariant: Every runs-on naming arc-runners carries the head-repo guard before the label; fork PRs and merge groups stay hosted.
 ---
 # ARC pool fork guard

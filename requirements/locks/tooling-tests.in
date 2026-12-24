@@ -15,6 +15,9 @@
 # action and actionlint tests need this one on PATH.
 # Semgrep is not here: it pins its own dependencies exactly and runs from the
 # semgrep-local hook's environment or the pinned image (ADR-3375).
+# ziglang is the windows-c-syntax-new hook's pin (.pre-commit-config.yaml): with it on
+# the path, the compiler-backed class in scripts/ci/tests/
+# test_check_windows_c_syntax_new.py runs in Tooling Tests instead of skipping.
 # tenacity is imported by research radar (.github/workflows/research-radar.yml:41-43) and tests.
 # uv is the lock generator scripts/ci/check_python_floors.py resolves with;
 # it must equal uv_version in requirements/locks/manifest.json (tested by
@@ -31,3 +34,4 @@ reuse==6.2.0
 shellcheck-py==0.11.0.1
 tenacity==9.2.1
 uv==0.13.6
+ziglang==0.17.1

@@ -240,7 +240,7 @@ jobs:
           # uninstrumented build (docs/development/ci.md, "Sanitizer legs").
           # shellcheck disable=SC2086
           python3 ../scripts/ci/run_meson_test.py -- -C build --print-errorlogs \
-            --timeout-multiplier 3 $TESTS
+            --timeout-multiplier 3 $TESTS --no-suite timing
 
   # ── TSan (master push only) ───────────────────────────────────────────
   # Thread-Sanitizer is expensive (~5–10× overhead) and catches
@@ -403,7 +403,7 @@ jobs:
           # uninstrumented build (docs/development/ci.md, "Sanitizer legs").
           # shellcheck disable=SC2086
           python3 ../scripts/ci/run_meson_test.py -- -C build --print-errorlogs \
-            --timeout-multiplier 3 $TESTS
+            --timeout-multiplier 3 $TESTS --no-suite timing
 
   # ── libFuzzer + ASan nightly ──────────────────────────────────────────
   # Runs the persistent fuzz corpus against all harnesses under

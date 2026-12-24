@@ -8,6 +8,28 @@ search:
 # Rebase notes
 
 <!-- rebase-notes:fragments:begin (rendered from docs/rebase-notes.d/; do not edit) -->
+## Praetor d2072cac: dual-licensed BPF source, image fixtures, no figure player (2026-12-22)
+
+- `cmd/vmafx-node/bpf/rclone_bypass.bpf.c` keeps the SPDX
+  expression `EUPL-1.2 OR GPL-2.0-only`; the audit fails with any
+  other expression.
+- Test fixtures that need a made-up image use a host under `.invalid` or a
+  digest form. A plain `registry/name:tag` fails the audit.
+- `tools/figures/player/` stays deleted; `tools/figures/player.lock.json`
+  replaces it. Do not bring the directory back when resolving a conflict.
+- No score, C API or build change.
+
+## Dev image Intel oneAPI lock (2026-12-17)
+
+On `fix/dev-container-oneapi-lock`, keep the signer check in
+`scripts/ci/install-intel-oneapi.sh --mode=repo`
+and the cached install in `dev/Containerfile`. Apply exact preferences
+before the wildcard refusals and verify every installed toolkit package.
+Refresh `dev/scripts/intel-oneapi.lock` and the dependency fixture in
+`scripts/ci/tests/intel-oneapi-depends.txt` together. The release image
+and the Intel GPU drivers have separate pins. The regression test is
+`scripts/ci/tests/test_intel_oneapi_lock.py`.
+
 ## The fps timers start on an explicit flag (2026-12-08)
 
 `fix/fps-timer-started-flag`, twin of the upstream Netflix/vmaf fix on branch
