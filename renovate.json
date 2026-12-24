@@ -672,7 +672,7 @@
       "enabled": false
     },
     {
-      "description": "Propose seven-day-old Ubuntu archive dates weekly; image rebuild and manual review required (ADR-3541).",
+      "description": "Propose the latest Monday at least seven days old as Ubuntu archive date; image rebuild and manual review required (ADR-3541).",
       "matchDatasources": [
         "custom.ubuntu-apt-snapshot"
       ],
@@ -1042,7 +1042,7 @@
       "defaultRegistryUrlTemplate": "https://snapshot.ubuntu.com/",
       "format": "plain",
       "transformTemplates": [
-        "{\"releases\":[{\"version\": $fromMillis($millis() - 604800000, \"[Y0001][M01][D01]T000000Z\")}]}"
+        "{\"releases\":[{\"version\": $fromMillis($floor(($millis() - 950400000) / 604800000) * 604800000 + 345600000, \"[Y0001][M01][D01]T000000Z\")}]}"
       ]
     }
   }

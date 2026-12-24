@@ -1610,3 +1610,5 @@ public authority; documentation never links into either local root.
 | [ADR-3662](3662-bpf-source-dual-licence.md) | License the kernel-loaded BPF source as `EUPL-1.2 OR GPL-2.0-only`, replacing the licence part of ADR-1559 | Accepted | license, build, governance |
 | [ADR-3663](3663-praetor-pin-d2072cac.md) | Move the praetor pin to `d2072cac` for the parse5 fix, bind the release test levels and take the figure player from a release archive | Accepted | ci, governance, standards, security |
 | [ADR-3664](3664-release-tag-at-merge.md) | Create the release tag when the release PR merges; publishing the draft releases the packages | Accepted | release, ci, governance |
+| [ADR-3665](3665-landed-renovate-self-coauthor.md) | Strip Renovate's own co-author line on landed commits | Accepted | ci |
+| [ADR-3666](3666-remove-bot-automerge-signoff.md) | Remove the bot auto-merge sign-off workflow | Accepted | ci |

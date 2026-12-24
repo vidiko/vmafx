@@ -14,7 +14,7 @@
 # linkage) and print TEXT: exit 0 when exactly that happens, 1 when it does not.
 # TEXT keeps a formula that fails for another reason from passing as the planted
 # case; it is one line, matched literally. Wrong arguments or a container that
-# cannot judge the formula exit 2.
+# cannot judge the formula exit 2; an interrupted proof exits 130 or 143.
 # The formula's url and sha256 must name a published release archive.
 set -euo pipefail
 
@@ -58,8 +58,21 @@ fi
 # The exit code names the failed step: 11 install, 12 test, 13 linkage,
 # 14 a program of the formula is not linked into Homebrew's bin.
 rc=0
+tmp_files=()
+_cleanup() {
+  if ((${#tmp_files[@]})); then rm -f "${tmp_files[@]}"; fi
+}
+trap _cleanup EXIT
+# A signal ends the proof through the EXIT cleanup; it never goes on to judge the formula.
+# One that arrives while mktemp runs waits until the cleanup knows the new file.
+interrupted=""
+trap 'interrupted=130' INT
+trap 'interrupted=143' TERM
 log="$(mktemp)"
-trap 'rm -f "$log"' EXIT
+tmp_files+=("$log")
+trap 'exit 130' INT
+trap 'exit 143' TERM
+if [[ -n "$interrupted" ]]; then exit "$interrupted"; fi
 docker run --rm -v "$formula:/vmafx.rb:ro" "$image" bash -uc '
     # One stream keeps each message below the heading of its own step.
     exec 2>&1

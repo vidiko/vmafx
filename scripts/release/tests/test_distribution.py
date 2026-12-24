@@ -282,59 +282,90 @@ class GenerateTests(unittest.TestCase):
         # executable of that name is the Windows branch.
         self.assertRegex(build, r"(?m)^\s*install_symlink\('vmafx',")
 
-    def prove(self, *arguments: str, failing: str = "", unlinked: str = "") -> TextCommandResult:
+    @staticmethod
+    def link_programs(prefix: Path, unlinked: str, foreign: str) -> None:
+        """Link the programs as the two kegs do, except *unlinked*; libvmaf's keg links *foreign*."""
+        prefix.mkdir(parents=True)
+        links = {
+            "vmaf": "libvmaf",
+            "vmafx": "vmafx",
+            "vmaf-perShot": "vmafx",
+            "vmaf_roi": "vmafx",
+        }
+        if foreign:
+            links[foreign] = "libvmaf"
+        for program, keg in links.items():
+            if program != unlinked:
+                target = f"../Cellar/{keg}/1.0/bin/{program}"
+                (prefix / program).symlink_to(target)
+
+    @staticmethod
+    def write_stand_ins(root: Path, failing: str, signal_name: str, signal_at: str) -> None:
+        """Write the commands that the proof script finds first on its path."""
+        interrupt = {signal_at: f"kill -{signal_name} $PPID\n"}
+        stand_ins = {
+            "docker": f'{interrupt.get("docker", "")}"${{@: -3}}" >"{root}/out" 2>"{root}/err"\nrc=$?\n'
+            f'cat "{root}/out"\ncat "{root}/err" >&2\nexit "$rc"\n',
+            "cp": "exit 0\n",
+            "mktemp": f'"{shutil.which("mktemp")}" "$@"\n{interrupt.get("mktemp", "")}',
+            "brew": 'case "$*" in\n'
+            f'  --prefix) echo "{root}/prefix"; exit 0 ;;\n'
+            '  "install --quiet "*) step=pour; echo "poured ffmpeg" ;;\n'
+            '  "install --build-from-source "*)\n'
+            '    step=install; echo "built vmafx"; echo "install warning" >&2 ;;\n'
+            '  "test "*) step=test; echo "At least one model" ;;\n'
+            '  "linkage "*) step=linkage; echo "checked libraries" ;;\n'
+            "  *) exit 0 ;;\n"
+            "esac\n"
+            f'if [[ "$step" == "{failing}" ]]; then\n'
+            '  echo "$step error" >&2\n  exit 1\nfi\n',
+        }
+        for name, body in stand_ins.items():
+            (root / name).write_text(f"#!/usr/bin/env bash\n{body}", encoding="utf-8")
+            (root / name).chmod(0o755)
+
+    def prove(
+        self,
+        *arguments: str,
+        failing: str = "",
+        unlinked: str = "",
+        foreign: str = "",
+        signal_name: str = "",
+        signal_at: str = "",
+    ) -> TextCommandResult:
         """Run the proof's container script with a stand-in brew whose *failing* step fails.
 
         The docker stand-in hands stdout over before stderr, the worst order the
         two separate streams of a real container can arrive in. The prefix holds
         libvmaf's own vmaf link, as in the real container; *unlinked* names one
-        program the formula fails to link.
+        program the formula fails to link, *foreign* one that libvmaf's keg links
+        instead. *signal_name* reaches the script while the *signal_at* command
+        runs. Every run must leave its temporary folder empty.
         """
         bash = shutil.which("bash")
         assert bash is not None
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "prefix/bin").mkdir(parents=True)
-            links = {
-                "vmaf": "libvmaf",
-                "vmafx": "vmafx",
-                "vmaf-perShot": "vmafx",
-                "vmaf_roi": "vmafx",
-            }
-            for program, keg in links.items():
-                if program != unlinked:
-                    target = f"../Cellar/{keg}/1.0/bin/{program}"
-                    (root / "prefix/bin" / program).symlink_to(target)
-            stand_ins = {
-                "docker": f'"${{@: -3}}" >"{root}/out" 2>"{root}/err"\nrc=$?\n'
-                f'cat "{root}/out"\ncat "{root}/err" >&2\nexit "$rc"\n',
-                "cp": "exit 0\n",
-                "brew": 'case "$*" in\n'
-                f'  --prefix) echo "{root}/prefix"; exit 0 ;;\n'
-                '  "install --quiet "*) step=pour; echo "poured ffmpeg" ;;\n'
-                '  "install --build-from-source "*)\n'
-                '    step=install; echo "built vmafx"; echo "install warning" >&2 ;;\n'
-                '  "test "*) step=test; echo "At least one model" ;;\n'
-                '  "linkage "*) step=linkage; echo "checked libraries" ;;\n'
-                "  *) exit 0 ;;\n"
-                "esac\n"
-                f'if [[ "$step" == "{failing}" ]]; then\n'
-                '  echo "$step error" >&2\n  exit 1\nfi\n',
-            }
-            for name, body in stand_ins.items():
-                (root / name).write_text(f"#!/usr/bin/env bash\n{body}", encoding="utf-8")
-                (root / name).chmod(0o755)
+            (root / "tmp").mkdir()
+            self.link_programs(root / "prefix/bin", unlinked, foreign)
+            self.write_stand_ins(root, failing, signal_name, signal_at)
             formula = root / "vmafx.rb"
             formula.write_text("class Vmafx < Formula\nend\n", encoding="utf-8")
             script = str(ROOT / "scripts/release/prove-homebrew-formula.sh")
-            return run_command(
+            run = run_command(
                 [bash, script, *arguments, str(formula)],
-                env={**os.environ, "PATH": f"{root}{os.pathsep}{os.environ['PATH']}"},
+                env={
+                    **os.environ,
+                    "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
+                    "TMPDIR": str(root / "tmp"),
+                },
                 allowed_executables=(bash,),
                 capture_output=True,
                 text=True,
                 timeout_seconds=60,
             )
+            self.assertEqual(list((root / "tmp").iterdir()), [])
+            return run
 
     @unittest.skipIf(sys.platform == "win32", "the proof runs a Linux container from bash")
     def test_proof_searches_only_the_failed_step_for_the_reason(self) -> None:
@@ -382,6 +413,19 @@ class GenerateTests(unittest.TestCase):
                 self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
                 self.assertIn(f"not linked by vmafx: {program}\n", run.stdout)
                 self.assertIn("does not link all its programs", run.stderr)
+                run = self.prove(foreign=program)
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertIn(f"not linked by vmafx: {program}\n", run.stdout)
+
+    @unittest.skipIf(sys.platform == "win32", "the proof runs a Linux container from bash")
+    def test_interrupted_proof_gives_no_verdict(self) -> None:
+        for signal_name, code in (("INT", 130), ("TERM", 143)):
+            for signal_at in ("mktemp", "docker"):
+                with self.subTest(signal=signal_name, at=signal_at):
+                    run = self.prove(signal_name=signal_name, signal_at=signal_at)
+                    self.assertEqual(run.returncode, code, run.stdout + run.stderr)
+                    self.assertNotIn("homebrew formula:", run.stdout)
+                    self.assertEqual("poured ffmpeg" in run.stdout, signal_at == "docker")
 
     def test_winget_manifests_match_the_vendored_schemas(self) -> None:
         files = self.generate(manifest(), "1.0.0-rc.4")
