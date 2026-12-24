@@ -109,6 +109,8 @@ class OldOrgTests(unittest.TestCase):
             f"{OLD_DEPS_ORG}/fx",
             "vidiko/vmafx/x",
             f"{OLD_ORG}-next/x",
+            f"{OLD_REGISTRY}/{OLD_ORG.lower()}-next",
+            f"| `{OLD_REGISTRY}` | `vidiko/vmafx-operator` |",
             f"owner: {OLD_ORG}-next",
             f"{OLD_HOST}/{OLD_ORG}-next/x",
             f"owner: {OLD_DEPS_ORG}-x",
@@ -262,6 +264,9 @@ class OldOrgTests(unittest.TestCase):
             ("README.md", f"{OLD_REGISTRY}/{OLD_ORG.lower()}/x"),
             ("README.md", f"{OLD_REGISTRY}/{OLD_ORG}/x"),
             ("README.md", f"{OLD_REGISTRY}/{OLD_ORG.lower()}/"),
+            ("README.md", f"IMAGE_REGISTRY={OLD_REGISTRY}/{OLD_ORG.lower()} TAG=v1"),
+            ("README.md", f"push to {OLD_REGISTRY}/{OLD_ORG.lower()}."),
+            ("README.md", f"| `{OLD_REGISTRY}` | `{OLD_ORG.lower()}/vmafx-operator` |"),
         )
         for path, line in cases:
             with self.subTest(path=path, line=line):

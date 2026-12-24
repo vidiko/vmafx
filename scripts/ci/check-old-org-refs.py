@@ -70,7 +70,9 @@ PERMANENT = (
     "tools/rc1-tester/image/published-rc/artifacts.json",
 )
 REPO_SUFFIX = r"""(?:[a-z0-9_.-][^\s`"'<>)]*)?"""
-GHCR_REF = re.compile(r"\bghcr\.io/vmafx/" + REPO_SUFFIX, re.I)
+GHCR_REF = re.compile(r"\bghcr\.io/vmafx(?![A-Za-z0-9_-])(?:/" + REPO_SUFFIX + r")?", re.I)
+# A table that gives the registry and the image name in two cells.
+GHCR_CELLS = re.compile(r"`ghcr\.io`\s*\|\s*`(vmafx/[^`]+)`", re.I)
 EXCEPTIONS = (
     ExceptionRule(
         (
@@ -183,6 +185,7 @@ URL_ESCAPE = re.compile(r"%2f|%3a", re.I)
 URL_DELIMITERS = {"%2f": "/", "%3a": ":"}
 PATTERNS = (
     ("h", GHCR_REF),
+    ("k", GHCR_CELLS),
     ("d", re.compile(r"\b(?:https?://)?github\.com/" + ORG + r"/" + REPO_SUFFIX, re.I)),
     ("e", re.compile(ORG_START + ORG + r"\.github\.io\b", re.I)),
     ("f", re.compile(r"\bgithub\.com/orgs/" + ORG + r"/" + REPO_SUFFIX, re.I)),
