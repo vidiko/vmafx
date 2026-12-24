@@ -1,6 +1,7 @@
 ---
 paths:
   - .github/workflows/libvmaf-build-matrix.yml
+  - core/test/test_meson_secret_env_sanitization.py
 invariant: Triple condition on tmate step (failure, macOS, workflow_dispatch) stays intact; step placed after Run tests.
 ---
 # macOS tmate SSH debug step (ADR-0626)

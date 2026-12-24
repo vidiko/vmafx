@@ -14,7 +14,7 @@
 # PYTHON names the interpreter (needs PyYAML; default python3).
 set -euo pipefail
 
-BREW_IMAGE="ghcr.io/homebrew/brew:latest@sha256:00b643d72ab0ee27c64e3e552d08c66e1bb5272bdf4ed28964e27aa5764f2503"
+BREW_IMAGE="ghcr.io/homebrew/brew:latest@sha256:6fb5080f2b2c3f335b32713c93db6a0824de6664f9145ef14350c34e61671920"
 CONDA_IMAGE="condaforge/miniforge3:latest@sha256:f752860f77bd417aa4db35be3d2e906fdb740fb80f40755ed651fff9e8873aad"
 CONDA_SMITHY_VERSION="3.62.0"
 
@@ -42,6 +42,7 @@ docker run --rm --network=none -v "$out/homebrew:/f:ro" "$BREW_IMAGE" bash -euc 
     export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_FROM_API=1 HOMEBREW_NO_ANALYTICS=1
     brew tap-new --no-git vmafx/lint >/dev/null
     cp /f/vmafx.rb "$(brew --repo vmafx/lint)/Formula/"
+    brew trust vmafx/lint >/dev/null
     brew style vmafx/lint/vmafx
     brew audit --strict --formula vmafx/lint/vmafx'
 

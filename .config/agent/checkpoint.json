@@ -6,8 +6,8 @@
   "on_stop": true,
   "publish": false,
   "remote": "origin",
-  "base": "main",
-  "repository": "vmafx/vmafx-gen",
+  "base": "master",
+  "repository": "vidiko/vmafx",
   "branch_prefixes": [
     "checkpoint/",
     "audit/",

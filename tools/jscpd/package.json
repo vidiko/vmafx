@@ -1,0 +1,10 @@
+{
+  "name": "@cordanallm/praetor-jscpd",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Pinned jscpd code clone detector for polyglot foreign dedupe",
+  "type": "module",
+  "dependencies": {
+    "jscpd": "5.4.2"
+  }
+}

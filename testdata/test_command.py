@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import math
 import os
 import subprocess
@@ -13,6 +14,7 @@ import sys
 from pathlib import Path
 
 import pytest
+
 
 from testdata._command import run_command
 
@@ -89,3 +91,36 @@ def test_run_command_resolves_program_from_supplied_path() -> None:
 def test_run_command_rejects_missing_program() -> None:
     with pytest.raises(FileNotFoundError, match="executable not found"):
         run_command(["vmafx-program-that-does-not-exist"])
+
+
+class _KillDeniedProcess:
+    """A child whose terminate call is refused while its pipes still close."""
+
+    returncode: int | None = None
+
+    async def communicate(self) -> tuple[bytes, bytes]:
+        await asyncio.sleep(0.05)
+        self.returncode = -9
+        return b"partial", b""
+
+    def kill(self) -> None:
+        raise PermissionError("terminate was refused")
+
+
+def test_run_command_preserves_timeout_when_kill_is_denied(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_create_subprocess_exec(*args: object, **kwargs: object) -> _KillDeniedProcess:
+        return _KillDeniedProcess()
+
+    monkeypatch.setattr(
+        "testdata._command.asyncio.create_subprocess_exec",
+        fake_create_subprocess_exec,
+    )
+
+    with pytest.raises(subprocess.TimeoutExpired) as failure:
+        run_command(
+            [sys.executable, "-c", "pass"],
+            capture_output=True,
+            timeout=0.01,
+        )
+
+    assert failure.value.output == b"partial"

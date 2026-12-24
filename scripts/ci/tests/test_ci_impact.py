@@ -897,6 +897,24 @@ class TidyLaneRouting(unittest.TestCase):
             with self.subTest(lane=lane):
                 self.assertEqual(unmatched, [], f"{lane}: files only this lane measures")
 
+    def test_every_cpu_source_and_its_headers_select_the_cpu_gate(self) -> None:
+        """A change to one file the cpu lane measures must run Tidy Ratchet (drift guard)."""
+        root = CONFIG.parents[1]
+        baseline = json.loads(
+            (root / "scripts/ci/tidy-baseline-cpu.json").read_text(encoding="utf-8")
+        )
+        headers = sorted((root / "cmd/vmafx-node/bpf").glob("*.h"))
+        mex_headers = sorted((root / "compat/python-vmaf/matlab").rglob("*.h"))
+        self.assertTrue(mex_headers)
+        headers += mex_headers
+        sources = {p for p in baseline["measured_sources"] if (root / p).exists()}
+        sources |= {p.relative_to(root).as_posix() for p in headers}
+        self.assertIn("cmd/vmafx-node/bpf/rclone_bypass.bpf.c", sources)
+        self.assertTrue(headers)
+        patterns = tuple(planner.load_config(CONFIG)["selectors"]["c_core"]["patterns"])
+        unmatched = sorted(p for p in sources if not planner._matches(p, patterns))
+        self.assertEqual(unmatched, [], "measured by the cpu lane, but no c_core pattern")
+
 
 class MsvcLegRouting(unittest.TestCase):
     """ADR-3279: `windows_msvc_sycl` follows what the MSVC+SYCL leg compiles."""

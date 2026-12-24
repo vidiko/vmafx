@@ -14,3 +14,10 @@ jq
 libvpl-dev
 clang-tidy-22
 libzimg-dev
+
+# Headers of the Windows-only, eBPF and CUDA-with-SYCL units that
+# gen-mex-compile-commands.py adds (no Linux build compiles them all).
+gcc-mingw-w64-x86-64-posix
+g++-mingw-w64-x86-64-posix
+libbpf-dev
+libffmpeg-nvenc-dev

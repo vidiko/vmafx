@@ -84,3 +84,10 @@ maintaining single-source implementation hygiene.
   `modules/platform/github/index.js:1183-1190`. GitHub CLI `pkg/cmd/pr/merge/http.go:72-74`
   passes `--body-file` to the auto-merge mutation.
 - Praetor commit message enforcement standards.
+
+### Status update 2026-12-24
+
+[ADR-3666](3666-remove-bot-automerge-signoff.md) removes
+`.github/workflows/bot-automerge-signoff.yml`, which was added under this record
+(PR #3332) and could not start since 2026-12-02. The four decisions above are
+unchanged.

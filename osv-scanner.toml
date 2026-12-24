@@ -8,3 +8,8 @@
 id = "GO-2026-5932"
 ignoreUntil = 2027-02-13
 reason = "Unmaintained/deprecated subpackage golang.org/x/crypto/openpgp is an indirect dependency not imported or reachable anywhere in the vmafx codebase. Category D (120 days from 2026-10-16)."
+
+[[IgnoredVulns]]
+id = "GHSA-rr9w-vmjp-9cg9"
+ignoreUntil = 2027-01-16
+reason = "No fixed release on 2026-12-22: the upstream advisory names 13.1.0 as patched, and Pillow's RELEASING.md schedules the next quarterly release for January 2nd. The crash needs PIL.ImageMath division or modulo, which no VMAFx source calls (evidence and scan limits: security/vex/pillow.openvex.json). Remove with the update to 13.1.0. Category A (stated interval: two weeks past the scheduled release)."

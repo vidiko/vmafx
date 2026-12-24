@@ -32,7 +32,8 @@ if spec is None or spec.loader is None:
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 DAY = datetime.date(2026, 12, 22)
-NEXT_DAY = DAY + datetime.timedelta(days=1)
+ONE_DAY = datetime.timedelta(days=1)
+CATEGORY_D = ("MEL D, 2026-12-22 to 2027-04-21", datetime.date(2027, 4, 21))
 OLD_ORG = "VMA" "Fx"
 OLD_TOOL_ORG = "cordana" "LLM"
 OLD_DEPS_ORG = "go" "lusoris"
@@ -45,6 +46,17 @@ WORKFLOW = ".github/workflows/example.yml"
 ADR_HEADER = "docs/adr/_index_fragments/_header.md"
 K8S_VALUES = "deploy/helm/vmafx/values.yaml"
 TEXT_LIMIT = 8 * 1_048_576
+# path, line, window of the rule that covers it
+DATED = (
+    ("core/include/libvmaf/pelorus/x.h", f"{OLD_ORG}/x", CATEGORY_D),
+    ("core/src/interop/pelorus_x.c", f"{OLD_ORG}/x", CATEGORY_D),
+    ("core/test/test_pelorus_interop.c", f"{OLD_ORG}/x", CATEGORY_D),
+    ("docs/api/pelorus-interop.md", f"{OLD_ORG}/x", CATEGORY_D),
+    ("docs/api/pelorus-interop.md", f"{OLD_ORG}/x # {INLINE_MARKER}", CATEGORY_D),
+    ("lua/standards.lua", f"{OLD_ORG}/x", CATEGORY_D),
+    ("tools/markdownlint/package.json", f"{OLD_ORG}/x", CATEGORY_D),
+    ("tools/markdownlint/package-lock.json", f"{OLD_ORG}/x", CATEGORY_D),
+)
 
 
 def git_fixture_env() -> dict[str, str]:
@@ -87,6 +99,15 @@ class OldOrgTests(unittest.TestCase):
             with self.subTest(letter=letter):
                 self.assertIn(f"({letter})", self.hits(text)[0])
 
+    def test_repository_field(self) -> None:
+        old = f"{OLD_ORG.lower()}/vmafx-gen"
+        for text in (f'  "repository": "{old}",', f"repository: {old}", f"repo: '{old}'"):
+            with self.subTest(text=text):
+                self.assertIn("(j)", self.hits(text)[0])
+        for text in ('"repository": "vidiko/vmafx"', f'"repository": "{OLD_ORG.lower()}-next/x"'):
+            with self.subTest(text=text):
+                self.assertEqual([], self.hits(text))
+
     def test_exempt_forms(self) -> None:
         for value in (
             f"pkg:golang/{OLD_MODULE}",
@@ -97,6 +118,8 @@ class OldOrgTests(unittest.TestCase):
             f"{OLD_DEPS_ORG}/fx",
             "vidiko/vmafx/x",
             f"{OLD_ORG}-next/x",
+            f"{OLD_REGISTRY}/{OLD_ORG.lower()}-next",
+            f"| `{OLD_REGISTRY}` | `vidiko/vmafx-operator` |",
             f"owner: {OLD_ORG}-next",
             f"{OLD_HOST}/{OLD_ORG}-next/x",
             f"owner: {OLD_DEPS_ORG}-x",
@@ -143,37 +166,61 @@ class OldOrgTests(unittest.TestCase):
         self.assertTrue(self.hits(f"{OLD_HOST}/{OLD_ORG}/vmafx", ADR_HEADER))
 
     def test_dated_exceptions(self) -> None:
-        entries = [
-            ("core/include/libvmaf/pelorus/x.h", f"{OLD_ORG}/x"),
-            ("core/src/interop/pelorus_x.c", f"{OLD_ORG}/x"),
-            ("core/test/test_pelorus_interop.c", f"{OLD_ORG}/x"),
-            ("docs/api/pelorus-interop.md", f"{OLD_ORG}/x"),
-            ("build-config.env", f"FFMPEG_FIX_SERIES_REPO={OLD_ORG}/x"),
-            ("lua/standards.lua", f"{OLD_ORG}/x"),
-            ("tools/markdownlint/package.json", f"{OLD_ORG}/x"),
-            ("tools/markdownlint/package-lock.json", f"{OLD_ORG}/x"),
-            (K8S_VALUES, f"{LEGACY_IMAGE}-operator"),
-            ("docs/api/pelorus-interop.md", f"{OLD_ORG}/x # {INLINE_MARKER}"),
-        ]
-        for path, line in entries:
-            with self.subTest(path=path):
+        for path, line, window in DATED:
+            last_day = window[1]
+            with self.subTest(path=path, line=line):
                 self.assertEqual([], self.hits(line, path))
-                self.assertIn("expired exception", self.hits(line, path, NEXT_DAY)[0])
+                self.assertEqual([], self.hits(line, path, last_day))
+                findings = self.hits(line, path, last_day + ONE_DAY)
+                self.assertEqual(1, len(findings))
+                self.assertIn("expired exception", findings[0])
+                self.assertIn(window[0], findings[0])
         with self.subTest(path="example.txt"):
             line = f"{OLD_ORG}/x # {INLINE_MARKER}"
             self.assertIn("(a)", self.hits(line, "example.txt")[0])
-        self.assertTrue(self.hits(f"OTHER={OLD_ORG}/x", "build-config.env"))
+
+    def test_build_config_rejects_old_organisation(self) -> None:
+        """The release repository and unrelated keys are both checked."""
+        for key in ("FFMPEG_FIX_SERIES_REPO", "OTHER"):
+            with self.subTest(key=key):
+                line = f'{key}="https://{OLD_HOST}/{OLD_ORG}/ffmpeg-patches"'
+                self.assertTrue(self.hits(line, "build-config.env"))
+
+    def test_chart_images_have_no_exception(self) -> None:
+        """Reject legacy chart and E2E images while preserving state history."""
+        for path in (K8S_VALUES, ".github/workflows/e2e-k8s.yml"):
+            with self.subTest(path=path):
+                self.assertTrue(
+                    self.hits(f"{LEGACY_IMAGE}-operator", path),
+                    f"{path} must report the legacy image on {DAY}",
+                )
+                self.assertEqual([], self.hits(f"{OLD_REGISTRY}/vidiko/vmafx-operator", path))
+        self.assertEqual([], self.hits(f"| **T-X** | {LEGACY_IMAGE}-node:v1 |", "docs/state.md"))
+
+    def test_user_guides_have_no_release_candidate_exception(self) -> None:
+        """Reject a withdrawn candidate image in the guides whose commands readers copy."""
+        for path in (
+            "docs/development/operator.md",
+            "docs/getting-started/index.md",
+            "docs/server/grpc.md",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(self.hits(f"docker run {LEGACY_IMAGE}:v1.0.0-rc.2", path))
+                self.assertEqual(
+                    [], self.hits(f"docker run {OLD_REGISTRY}/vidiko/vmafx:v0.1.0", path)
+                )
 
     def test_marker_only_line_expires(self) -> None:
         # A marker line without an old-organisation reference reaches only MARKER_RULE; the
         # reference exception for this path cannot make it pass or expire.
         path = "docs/api/pelorus-interop.md"
         line = f"See the interop notes. # {INLINE_MARKER}"
-        self.assertEqual([], self.hits(line, path))
-        findings = self.hits(line, path, NEXT_DAY)
+        after = CATEGORY_D[1] + ONE_DAY
+        self.assertEqual([], self.hits(line, path, CATEGORY_D[1]))
+        findings = self.hits(line, path, after)
         self.assertEqual(1, len(findings))
         self.assertIn(f"expired exception: {INLINE_MARKER}", findings[0])
-        self.assertEqual([], self.hits(line, "example.txt", NEXT_DAY))
+        self.assertEqual([], self.hits(line, "example.txt", after))
 
     def test_pre_move_tester_identity_expires(self) -> None:
         path = "docs/usage/tester-image.md"
@@ -189,37 +236,42 @@ class OldOrgTests(unittest.TestCase):
         self.assertTrue(self.hits(f"{LEGACY_IMAGE}:<VERSION>-tester", path))
         self.assertTrue(self.hits(line))
 
-    def test_renewed_category_c_window(self) -> None:
-        self.assertEqual(datetime.date(2026, 12, 12), module.ENTRY)
-        self.assertEqual(datetime.date(2026, 12, 22), module.EXPIRY)
-        window = "MEL C, 2026-12-12 to 2026-12-22"
-        for path, line in (
-            ("lua/standards.lua", f"{OLD_ORG}/x"),
-            ("docs/api/pelorus-interop.md", f"{OLD_ORG}/x # {INLINE_MARKER}"),
-        ):
-            with self.subTest(path=path):
-                self.assertEqual([], self.hits(line, path))
-                findings = self.hits(line, path, NEXT_DAY)
-                self.assertEqual(1, len(findings))
-                self.assertIn(window, findings[0])
-        content = f"{OLD_ORG}/x # {INLINE_MARKER}\n"
-        self.assertEqual([], module.permanent_findings("CHANGELOG.md", DAY, content))
-        findings = module.permanent_findings("CHANGELOG.md", NEXT_DAY, content)
-        self.assertEqual(1, len(findings))
-        self.assertIn(window, findings[0])
+    def test_each_dated_rule_carries_its_own_category_window(self) -> None:
+        intervals = {"C": 10, "D": 120}
+        dated = [rule for rule in (*module.EXCEPTIONS, module.MARKER_RULE) if rule.expiry]
+        self.assertEqual(5, len(dated))
+        for rule in dated:
+            with self.subTest(reason=rule.reason):
+                self.assertIsNotNone(rule.entry)
+                self.assertEqual(intervals[rule.mel], (rule.expiry - rule.entry).days)
+                self.assertRegex(rule.reason, r"\b(?:when|once)\b", "names no trigger")
+        self.assertFalse(hasattr(module, "EXPIRY"), "a shared window hides the category")
 
-    def test_planted_day_after_renewal_fails(self) -> None:
+    def test_rule_without_expiry_is_refused(self) -> None:
+        with self.assertRaises(TypeError):
+            module.ExceptionRule(("example.txt",), "no expiry named")
+
+    def test_marker_in_permanent_file_expires(self) -> None:
+        content = f"{OLD_ORG}/x # {INLINE_MARKER}\n"
+        self.assertEqual([], module.permanent_findings("CHANGELOG.md", CATEGORY_D[1], content))
+        findings = module.permanent_findings("CHANGELOG.md", CATEGORY_D[1] + ONE_DAY, content)
+        self.assertEqual(1, len(findings))
+        self.assertIn(CATEGORY_D[0], findings[0])
+
+    def test_planted_day_after_expiry_fails(self) -> None:
+        path = "lua/standards.lua"
+        window, last_day = CATEGORY_D
         env = git_fixture_env()
         with tempfile.TemporaryDirectory() as tmp:
-            planted = Path(tmp) / "lua" / "standards.lua"
-            planted.parent.mkdir()
+            planted = Path(tmp) / path
+            planted.parent.mkdir(parents=True, exist_ok=True)
             planted.write_text(f"-- {OLD_ORG}/x\n")
-            env["OLD_ORG_REFS_TODAY"] = "2026-12-22"
-            self.assertEqual(0, run_checker(tmp, env, "lua/standards.lua").returncode)
-            env["OLD_ORG_REFS_TODAY"] = "2026-12-23"
-            result = run_checker(tmp, env, "lua/standards.lua")
+            env["OLD_ORG_REFS_TODAY"] = str(last_day)
+            self.assertEqual(0, run_checker(tmp, env, path).returncode)
+            env["OLD_ORG_REFS_TODAY"] = str(last_day + ONE_DAY)
+            result = run_checker(tmp, env, path)
             self.assertEqual(1, result.returncode)
-            self.assertIn("MEL C, 2026-12-12 to 2026-12-22", result.stdout)
+            self.assertIn(window, result.stdout)
 
     def test_obsolete_forms_in_context(self) -> None:
         cases = (
@@ -234,6 +286,9 @@ class OldOrgTests(unittest.TestCase):
             ("README.md", f"{OLD_REGISTRY}/{OLD_ORG.lower()}/x"),
             ("README.md", f"{OLD_REGISTRY}/{OLD_ORG}/x"),
             ("README.md", f"{OLD_REGISTRY}/{OLD_ORG.lower()}/"),
+            ("README.md", f"IMAGE_REGISTRY={OLD_REGISTRY}/{OLD_ORG.lower()} TAG=v1"),
+            ("README.md", f"push to {OLD_REGISTRY}/{OLD_ORG.lower()}."),
+            ("README.md", f"| `{OLD_REGISTRY}` | `{OLD_ORG.lower()}/vmafx-operator` |"),
         )
         for path, line in cases:
             with self.subTest(path=path, line=line):

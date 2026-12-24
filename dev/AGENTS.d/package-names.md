@@ -2,8 +2,15 @@
 paths:
   - dev/Containerfile
   - scripts/ci/install-cuda-toolkit.sh
+  - scripts/ci/install-intel-oneapi.sh
+  - dev/scripts/intel_oneapi_lock.py
+  - dev/scripts/intel-oneapi.lock
   - build-config.env
-invariant: Install CUDA via installer script; use unversioned intel-basekit; install rocm-hip-runtime-dev without rccl.
+  - scripts/ci/test_ffmpeg_series_pin.py
+  - scripts/ci/tests/test_check_old_org_refs.py
+  - scripts/ci/tests/test_prefetch_go_modules.py
+  - scripts/ci/tests/test_intel_oneapi_lock.py
+invariant: Use the CUDA installer, lock every oneAPI package and install rocm-hip-runtime-dev without rccl.
 ---
 <!-- markdownlint-disable MD013 -->
 # GPU SDK package names in Containerfile
@@ -21,14 +28,15 @@ invariant: Install CUDA via installer script; use unversioned intel-basekit; ins
 - Do NOT install `cuda-compiler` — legacy alias no longer existing in
   NVIDIA CUDA channels; full mode installs exact toolkit and nvcc packages.
 
-## Intel oneAPI package name
+## Intel oneAPI packages
 
-- Use `intel-basekit` (unversioned meta-package).
-- Do NOT use `intel-basekit-<year>.<quarter>` (e.g.,
-  `intel-basekit-2025.3`): Intel doesn't publish
-  year-quarter-versioned meta-package names in
-  `apt.repos.intel.com/oneapi`. Versioned name causes
-  `E: Unable to locate package`.
+- Use `scripts/ci/install-intel-oneapi.sh --mode=repo` for the pinned signer.
+  The dev image takes every `name=version` from `dev/scripts/intel-oneapi.lock`.
+  Pinning `intel-basekit` alone lets apt upgrade its dependencies.
+- Keep the exact preferences before the wildcard refusals. Verify the full
+  installed set with `intel_oneapi_lock.py --verify`. Refresh the lock and
+  dependency fixture together following `docs/development/dev-mcp.md`.
+  GPU drivers and the release compiler keep their own pins.
 
 ## ROCm / HIP package names
 

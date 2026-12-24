@@ -8,10 +8,10 @@ follow.
 
 Pushes to `master` drive a
 [release-please](https://github.com/googleapis/release-please-action)
-workflow that maintains one release PR. Merging that PR creates a draft
-release; publishing the draft creates the tag and triggers the full build,
-signing and publication pipeline. The [automation flow](#automation-flow)
-below shows each step.
+workflow that maintains one release PR. Merging that PR creates the public tag
+and a draft release; publishing the draft triggers the full build, signing and
+publication pipeline. The [automation flow](#automation-flow) below shows each
+step.
 
 ## Version scheme
 
@@ -212,12 +212,12 @@ graphically):
    a no-op) and the fragment rollover with the PR's exact version and UTC
    date. Commit that result as the release PR's final
    change. Any later fragment invalidates the cut and must be rolled again.
-3. **Merging the release PR** creates a draft GitHub release. It does not yet
-   create the public release tag.
-4. **An authenticated operator publishes the draft.** Publication creates the
-   `vX.Y.Z` tag and emits the `release.published` event. This explicit gate is
-   deliberate: publication is the irreversible step, and a human is the only
-   actor allowed to take it.
+3. **Merging the release PR** creates the public `vX.Y.Z` tag and a draft
+   GitHub release (`force-tag-creation` next to `draft` in
+   `release-please-config.json`). No package is published yet.
+4. **An authenticated operator publishes the draft.** Publication emits the
+   `release.published` event, which starts the publication workflows. Only a
+   person takes this step.
 5. **The publication workflows** check out the published release's immutable
    tag rather than the default branch. The Docker workflows derive their image
    tags from the same `github.event.release.tag_name`; the other release jobs
@@ -239,6 +239,20 @@ gh workflow run fixture-release-provenance.yml -R vidiko/vmafx \
 ```
 
 The workflow refuses a tag outside `fixtures-*` and an asset whose sha256 differs.
+
+### Acts that need a release go
+
+Two steps of a release cannot be taken back, and each needs a release go from
+the maintainer ([ADR-3664](../adr/3664-release-tag-at-merge.md)):
+
+| Act | What becomes public | What a mistake costs |
+| --- | --- | --- |
+| Merge the release PR | The `vX.Y.Z` tag, and with it the source and the Go module version | The version number is used up. Go's module proxy can keep a version it has served, so the tag is neither moved nor reused. |
+| Publish the draft release | The packages: images, wheels, native archives, signatures | Published artifacts stay published. |
+
+Finish every check of the cut before you merge the release PR. If the draft
+turns out wrong after the merge, do not publish it: delete the draft, leave the
+tag where it is, fix the cause on `master` and release the next patch version.
 
 ### What actually gates a release PR
 
@@ -364,7 +378,10 @@ HEAD_REF=release-please--branches--master--components--vmafx \
 Before publication, repository setup must provide two protected environments:
 
 - `release-publish` for GHCR writes, release-blob signing, build-provenance
-  attestations, and GitHub Release attachment;
+  attestations, GitHub Release attachment and the Homebrew tap pull request.
+  On final releases, `supply-chain.yml`'s `homebrew-tap` job installs PyYAML
+  from `requirements/locks/docs-check.txt` with hash verification before
+  `scripts/release/distribution.py` generates the formula.
 - `pypi-publish` for the PyPI Trusted Publisher identities of `vmaf-mcp`
   and `vmafx` (the wheels job `vmafx-publish-pypi`). The wheels are built
   by the reusable `.github/workflows/vmafx-wheels.yml`, which
@@ -396,6 +413,38 @@ write scope, so they run in `release-publish` as well, with `contents: read`.
 Each writes its attestation bundle as a workflow artifact; the protected
 attachment job is the sole job that uploads the two bundles to the GitHub
 Release ([ADR-1356](../adr/1356-release-provenance-attest.md)).
+
+### Rehearsing the vmafx wheels
+
+The `wheels` job in `release-dry-run.yml` calls the same
+[`vmafx-wheels.yml`](../../.github/workflows/vmafx-wheels.yml) matrix as the
+release. On a pull request, `scripts/ci/release-dry-run-plan.sh` selects it
+when a wheel input changes. It then builds the merge commit, so a change that
+breaks the wheels only together with `master` fails there. A scheduled or
+manual run builds the commit it was started on. The dry run has read-only
+permissions and skips artifact uploads. Only the release passes the validated
+tag and hands the distributions to the PyPI publisher.
+
+cibuildwheel builds for CPython 3.12 through 3.14 on Linux x86_64, Linux
+aarch64 under QEMU, macOS arm64 and Windows AMD64. It installs each repaired
+wheel and scores five frames with `scripts/ci/score-wheel-fixture.py`.
+The Linux x86_64 job also builds the source distribution and runs
+`twine check --strict` on its dry-run distributions.
+
+To reproduce the Linux x86_64 wheels, run this from the repository root
+with Docker and uv available. The container needs the scoring script and
+both YUV files under `testdata/`.
+
+```bash
+uvx --from cibuildwheel==4.3.5 cibuildwheel --platform linux --archs x86_64 --output-dir dist bindings/python
+```
+
+Linux `before-all` installs `xxd` to embed the models and puts CPython 3.12
+first on `PATH` for the native build only. This lets pip install the locked
+Meson and lets the build script find Meson and Ninja. Each wheel retains
+its own Python interpreter. Change the configuration in
+`scripts/codegen/vmafx_api/emit_python.py` and regenerate it with
+`python3 scripts/codegen/vmafx-api.py --write`.
 
 ### Native Linux release layout
 
@@ -1053,7 +1102,8 @@ the final manifest and version-marker updates.
     git commit -m 'chore(release): cut 0.1.0 changelog'
     ```
 
-4. Push both commits, merge the release PR and publish the draft release.
+4. Push both commits, merge the release PR (this makes the tag public) and
+   publish the draft release.
 
 The rollover requires:
 
@@ -1189,6 +1239,14 @@ How a candidate moves through the rest of the pipeline:
   spelling, `1.0.0rc1`, not `1.0.0-rc.1`. `supply-chain.yml` derives that
   spelling once with `scripts/release/pep440-version.sh` and matches the
   `vmaf-mcp` wheel and sdist by it.
+
+  The `vmafx` Python binding takes its distribution version from
+  `bindings/python/vmafx/_version.py` (managed by `release-please`), while
+  `vmafx.ABI_VERSION` in the generated `_api.py` tracks the C binding ABI
+  independently. Every leg of `vmafx-wheels.yml` runs
+  `scripts/release/check-dist-version.sh` against the root manifest version so
+  dry-run and release builds alike reject any `vmafx-*` filename whose PEP 440
+  version differs.
 - **Pushing the cut.** The local pre-push PR-body hook exempts the bot release
   PR, as CI's Deliverables Checklist does, through
   `scripts/ci/release-pr-exempt.sh`. The exemption needs `gh` to be
@@ -1281,15 +1339,17 @@ release once the PR merges. The procedure is:
 1. Hold merges to `master` (or accept that you may have to redo the cut).
 2. Label the release PR `autorelease: cut`.
 3. Push the two rollover commits.
-4. Merge the release PR, then publish the draft release.
+4. Merge the release PR, which makes the tag public, then publish the draft
+   release.
 5. If you abandon the cut, remove the label and release-please regenerates the
    branch from scratch on the next push.
 
-`scripts/release/verify-release-version.sh` is the backstop: at tag time it
-requires exactly one `## [X.Y.Z] - YYYY-MM-DD` heading, a matching
+`scripts/release/verify-release-version.sh` is the backstop: when the draft is
+published it requires exactly one `## [X.Y.Z] - YYYY-MM-DD` heading, a matching
 `changelog.d/releases/X.Y.Z.json` receipt, zero active fragments, no
 `_pre_fragment_legacy.md`, and no surviving `release-as` / `bootstrap-sha`. A
-tag whose cut never ran cannot publish.
+tag whose cut never ran cannot publish packages, but the tag itself is public
+from the merge on, so check the cut before you merge.
 
 ### Drift-sweep cadence
 

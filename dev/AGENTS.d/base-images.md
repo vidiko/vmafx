@@ -1,8 +1,12 @@
 ---
 paths:
+  - scripts/ci/tests/test_intel_oneapi_lock.py
   - dev/Containerfile
   - build-config.env
   - docs/development/base-images.md
+  - scripts/ci/test_ffmpeg_series_pin.py
+  - scripts/ci/tests/test_check_old_org_refs.py
+  - scripts/ci/tests/test_prefetch_go_modules.py
 invariant: All base images default from build-config.env; no `COPY --from=<external image>`; declare named stages.
 ---
 <!-- markdownlint-disable MD013 -->

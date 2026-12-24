@@ -24,6 +24,8 @@ ADR-3624 strips a single exact release-bot ``Co-authored-by:`` line in ``--lande
 when the commit author is that same release bot. A second line and any bot or
 coding-tool co-author keep the refusal; a human co-author passes, as on any commit.
 Another author keeps the refusal unless a Renovate exemption above applies.
+ADR-3665 applies the same rule to ``renovate[bot]``: one exact line naming the commit
+author is stripped, because GitHub's merge queue adds it to every Renovate landing.
 
 The forge must identify one PR with the squash SHA and a parseable ``merged_at``
 timestamp. Its complete commit list must have fewer than 250 entries and include
@@ -85,8 +87,10 @@ push, else ``HEAD``. It catches commits that never passed the local commit-msg
 hook, such as a review bot's commit pulled from the pull request branch. A
 commit already on the remote branch (reachable from ``--pushed-ref``, else
 ``PRE_COMMIT_FROM_REF``) passes the bot-opener check only when it is a
-release-bot lock refresh of excepted paths (ADR-3658); every other commit is
-judged as before.
+release-bot lock refresh of excepted paths (ADR-3658). A release-bot version
+bump already on the remote branch, with the one-line ``chore(master): release
+X.Y.Z`` message and only release-please marker paths, is skipped and named on a
+``dco: skip`` line (ADR-3661); every other commit is judged as before.
 
 ``BASE_SHA``, ``HEAD_SHA``, ``PR_AUTHOR``, ``PR_AUTHOR_TYPE``,
 ``DCO_RELEASE_PR``, ``PR_CREATED_AT``, ``LANDING_IDENTITY``,
@@ -180,6 +184,9 @@ MAX_PR_EVENT_BYTES = MAX_PR_BODY_BYTES * 6 + 1_048_576
 MAX_COMMIT_LOG_BYTES = MAX_COMMIT_MESSAGE_BYTES * 2 + 65_536
 # Changed path list for a single commit (NUL-delimited repository-relative paths).
 MAX_COMMIT_PATHS_BYTES = 65_536
+# One destination branch at the push endpoint (ADR-3661): ls-remote matches by trailing
+# path components, so a few same-named refs can match; past this the skip is withheld.
+MAX_LS_REMOTE_BYTES = 65_536
 
 # GitHub logins (as the API reports them) whose commits are exempt.  Keep the
 # list in docs/development/dco.md in step with this one.
@@ -191,11 +198,25 @@ RENOVATE_BOT_EMAIL = "29139614+renovate[bot]@users.noreply.github.com"
 RELEASE_BOT_NAME = "vmafx-release-bot[bot]"
 RELEASE_BOT_EMAIL = "340976456+vmafx-release-bot[bot]@users.noreply.github.com"
 RELEASE_BOT_COAUTHOR = f"Co-authored-by: {RELEASE_BOT_NAME} <{RELEASE_BOT_EMAIL}>"
+# Bot authors whose own single co-author line landed mode strips (ADR-3624, ADR-3665).
+SELF_COAUTHOR_LINES = {
+    (RELEASE_BOT_NAME, RELEASE_BOT_EMAIL): RELEASE_BOT_COAUTHOR,
+    (RENOVATE_BOT_LOGIN, RENOVATE_BOT_EMAIL): (
+        f"Co-authored-by: {RENOVATE_BOT_LOGIN} <{RENOVATE_BOT_EMAIL}>"
+    ),
+}
 BOT_OPENER_EXCEPTION_RULE = "dco-bot-opener"
 LANDED_COAUTHOR_EXCEPTION_RULE = "dco-landed-release-bot-coauthor"
 # ADR-3560: each Python lock output has its own path-exact exception.
 PYTHON_LOCK_EXCEPTION_RULE = "dco-python-lock-refresh"
 PYTHON_LOCK_SUBJECT = "chore(deps): refresh Python dependency locks"
+# A pre-push release-please version bump already on the remote branch (ADR-3661): the
+# exact release subject in ASCII digits, and only the manifest and the configured markers.
+RELEASE_BUMP_SUBJECT_RE = re.compile(
+    r"chore\(master\): release [0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[0-9]+)?"
+)
+RELEASE_PLEASE_CONFIG = "release-please-config.json"
+RELEASE_PLEASE_MANIFEST = ".release-please-manifest.json"
 # GitHub caps the List commits on a pull request endpoint at 250 commits.
 PULL_COMMIT_LIMIT = 250
 FORGE_FILE_STATUSES = frozenset(
@@ -492,6 +513,60 @@ def is_exempt_bot_author(
         and commit.sha in pushed
         and is_release_bot_refresh(commit.sha, name, email, root=root, subject=commit.subject)
     )
+
+
+def release_marker_paths(sha: str) -> frozenset[str]:
+    """Return the manifest and every ``extra-files`` path in the commit's own release config.
+
+    A missing, unreadable or too deeply nested config, or any container of the wrong JSON type (``packages``
+    and each package an object, ``extra-files`` a list of strings or ``{"path": ...}``
+    objects), yields the empty set, so nothing is exempt.
+    """
+    done = run_git_result(["show", "--end-of-options", f"{sha}:{RELEASE_PLEASE_CONFIG}"])
+    if done.returncode != 0:
+        return frozenset()
+    try:
+        config = json.loads(done.stdout)
+    except ValueError, RecursionError:
+        # A nesting too deep for the decoder is malformed here too: nothing is exempt.
+        return frozenset()
+    packages = config.get("packages") if isinstance(config, dict) else None
+    extra = extra_file_paths(packages)
+    return frozenset([RELEASE_PLEASE_MANIFEST, *extra]) if extra is not None else frozenset()
+
+
+def extra_file_paths(packages: object) -> list[str] | None:
+    """Return every package's ``extra-files`` path, or None when any container is malformed."""
+    if not isinstance(packages, dict):
+        return None
+    paths = []
+    for package in packages.values():
+        entries = package.get("extra-files", []) if isinstance(package, dict) else None
+        if not isinstance(entries, list):
+            return None
+        for entry in entries:
+            path = entry.get("path") if isinstance(entry, dict) else entry
+            if not isinstance(path, str) or not path:
+                return None
+            paths.append(path)
+    return paths
+
+
+def is_pushed_release_bump(commit: Commit, pushed: frozenset[str]) -> bool:
+    """True for the release bot's own version bump that is already on the remote branch."""
+    if commit.sha not in pushed:
+        return False
+    identity = (normalized_identity(commit.author_name), normalized_identity(commit.author_email))
+    if identity != NORMALIZED_RELEASE_BOT:
+        return False
+    if commit.message.strip() != commit.subject or not RELEASE_BUMP_SUBJECT_RE.fullmatch(
+        commit.subject
+    ):
+        return False
+    paths = commit_changed_paths(commit.sha)
+    if not paths or RELEASE_PLEASE_CONFIG in paths:
+        return False
+    return set(paths) <= release_marker_paths(commit.sha)
 
 
 def pr_attribution_reason(
@@ -856,34 +931,32 @@ def _drop_single_line(message: str, line: str) -> str | None:
 def landed_exempt_message(
     commit: Commit, root: Path = DEFAULT_ROOT, *, fetch: ci_tier.Fetcher | None = None
 ) -> str:
-    """Strip one release-bot co-author line for release-bot authors or Renovate grants.
+    """Strip a bot author's own co-author line, and the release-bot line under a grant.
 
-    Covers any landed commit authored by the release bot (seen on render commit
-    800122efd8) and Renovate commits matching ADR-3555 or ADR-3560 grants.
+    The merge queue names the commit author again as co-author; one exact such line
+    is dropped for the release bot (ADR-3624) and Renovate (ADR-3665). A release-bot
+    line on a Renovate commit still needs an ADR-3555 or ADR-3560 path grant.
     """
     if input_bound_reason(
         commit.message, "COMMIT_MESSAGE", MAX_COMMIT_MESSAGE_BYTES, MAX_COMMIT_MESSAGE_LINES
     ):
         return commit.message
-    if (commit.author_name, commit.author_email.lower()) == (
-        RELEASE_BOT_NAME,
-        RELEASE_BOT_EMAIL,
-    ):
-        stripped = _drop_single_line(commit.message, RELEASE_BOT_COAUTHOR)
-        return commit.message if stripped is None else stripped
-    if (commit.author_name, commit.author_email.lower()) != (
-        RENOVATE_BOT_LOGIN,
-        RENOVATE_BOT_EMAIL,
-    ):
+    author = (commit.author_name, commit.author_email.lower())
+    self_line = SELF_COAUTHOR_LINES.get(author)
+    if self_line is None:
         return commit.message
-    stripped = _drop_single_line(commit.message, RELEASE_BOT_COAUTHOR)
+    without_self = _drop_single_line(commit.message, self_line)
+    message = commit.message if without_self is None else without_self
+    if author != (RENOVATE_BOT_LOGIN, RENOVATE_BOT_EMAIL):
+        return message
+    stripped = _drop_single_line(message, RELEASE_BOT_COAUTHOR)
     if stripped is None:
-        return commit.message
+        return message
     paths = commit_changed_paths(commit.sha)
     unexcepted = lint_exceptions.still_read(LANDED_COAUTHOR_EXCEPTION_RULE, paths, root)
     if len(unexcepted) < len(paths) or python_lock_landed_exemption(commit.sha, paths, root, fetch):
         return stripped
-    return commit.message
+    return message
 
 
 def judge_landed(
@@ -1084,13 +1157,53 @@ def report_body_findings(body_findings: list[tuple[int, str]]) -> None:
         print("  Edit the pull request body to remove model/tool attribution.")
 
 
+def destination_pushed(args: argparse.Namespace, pushed: frozenset[str]) -> frozenset[str]:
+    """Return ``pushed`` only when the pushed ref is the destination's live remote tip.
+
+    For a new destination or an unknown remote tip, pre-commit derives the pushed ref
+    from every remote-tracking ref, so it can reach commits of another branch. The
+    release-bump skip then withholds itself (ADR-3661).
+    """
+    tip = getattr(args, "destination_tip", "")
+    if pushed and tip and args.pushed_ref == tip:
+        return pushed
+    if pushed:
+        print("dco: release-bump skip withheld: the pushed ref is not the destination's tip.")
+    return frozenset()
+
+
+def skip_pushed_release_bumps(commits: list[Commit], pushed: frozenset[str]) -> list[Commit]:
+    """Drop release-please version bumps already on the remote branch, naming each one."""
+    kept = []
+    for commit in commits:
+        try:
+            bump = is_pushed_release_bump(commit, pushed)
+        except UsageError, InputBoundError, UnicodeError:
+            # A read that fails denies only this exemption: the commit is judged as any
+            # other, so an independent rule (the ADR-3658 lock refresh) still decides it.
+            print(f"dco: {commit.sha[:12]}: release-bump shape could not be read; judged.")
+            bump = False
+        if bump:
+            print(
+                f"dco: skip {commit.sha[:12]} {commit.subject}: release-please version bump "
+                "already on the remote branch (ADR-3661)"
+            )
+            continue
+        kept.append(commit)
+    return kept
+
+
 def check_pr(args: argparse.Namespace) -> int:
     """Enforce commit and body attribution on every PR, and commit sign-offs unless exempt."""
     commits = list_commits(args.base, args.head)
     pre_push = bool(args.merge_base)
     pushed = pushed_commits(args.base, args.pushed_ref) if pre_push else frozenset()
-    opener = branch_opener(commits, pre_push)
     root = Path(args.exceptions_root)
+    # The opener comes from the whole range: a skipped bump stays the oldest commit, so
+    # no later commit of another bot can stand in as the opener (ADR-3661).
+    opener = branch_opener(commits, pre_push)
+    if pre_push:
+        commits = skip_pushed_release_bumps(commits, destination_pushed(args, pushed))
     exemption = pr_signoff_exemption(args)
     judge_commit: Callable[[Commit], str | None]
     if exemption is not None:
@@ -1140,6 +1253,47 @@ def resolve_pushed_ref(value: str) -> str:
     return resolved.strip()
 
 
+HEADS_PREFIX = "refs/heads/"
+
+
+def destination_tip(env: Mapping[str, str]) -> str:
+    """Return the destination branch's live commit at the push endpoint, or empty.
+
+    pre-commit exports ``PRE_COMMIT_REMOTE_URL`` (the URL Git pushes to, which can
+    differ from the fetch URL of the remote's name) and ``PRE_COMMIT_REMOTE_BRANCH``.
+    The tip is read from that URL with ``git ls-remote``, not from the local tracking
+    ref, which can outlive a branch deleted on the server; ``--end-of-options`` keeps a
+    URL that starts with ``-`` from reading as an option. A missing URL, a destination
+    outside ``refs/heads/``, a failed query or an absent branch yields empty. The URL
+    is never printed: it can carry a credential.
+    """
+    url = env.get("PRE_COMMIT_REMOTE_URL", "")
+    branch = env.get("PRE_COMMIT_REMOTE_BRANCH", "")
+    if not url or not branch.startswith(HEADS_PREFIX):
+        return ""
+    try:
+        done = run_git_result(
+            ["ls-remote", "--heads", "--end-of-options", url, branch],
+            max_output_bytes=MAX_LS_REMOTE_BYTES,
+            bound_name="MAX_LS_REMOTE_BYTES",
+        )
+    except UsageError, InputBoundError, UnicodeError:
+        # The read only decides the skip: a failure (a ref name that is not UTF-8
+        # included) withholds it, never fails the push.
+        print(f"dco: destination {branch} at the push URL could not be read.")
+        return ""
+    if done.returncode != 0:
+        return ""
+    # Git ends each record with LF only; splitlines() would also break a ref name at a
+    # Unicode separator such as U+2028 and let a fragment pose as the destination.
+    for line in done.stdout.split("\n"):
+        sha, _, ref = line.partition("\t")
+        # ls-remote matches patterns by trailing path components; keep the exact ref.
+        if ref == branch and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", sha):
+            return sha
+    return ""
+
+
 def resolve_push_range(args: argparse.Namespace) -> None:
     """Point ``--base`` at REF, ``--head`` at outgoing, and ``--pushed-ref`` at remote.
 
@@ -1158,6 +1312,7 @@ def resolve_push_range(args: argparse.Namespace) -> None:
     args.base = base.strip()
     pushed_ref = args.pushed_ref or os.environ.get("PRE_COMMIT_FROM_REF", "")
     args.pushed_ref = resolve_pushed_ref(pushed_ref)
+    args.destination_tip = destination_tip(os.environ)
 
 
 def check(args: argparse.Namespace) -> int:

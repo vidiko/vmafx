@@ -42,6 +42,10 @@ testpaths = ["tests"]
 addopts = "-q"
 filterwarnings = ["error"]
 
+# This package runs ruff's default rule set; extending the root file would
+# replace it with the root `select`, and ruff has no selector for its default
+# set. Checked with the whole root configuration,
+# ruff 0.17.6 reported 35 findings here on 2026-12-23.
 [tool.ruff.lint.per-file-ignores]
 # Tests legitimately compare to literal expected values.
 "tests/*.py" = ["PLR2004"]

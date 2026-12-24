@@ -21,6 +21,7 @@ import tempfile
 import types
 import unittest
 from collections.abc import Callable, Generator
+from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 from unittest import mock
@@ -1669,6 +1670,32 @@ class UbuntuAptSnapshotContract(unittest.TestCase):
         self.assertFalse(rules[0]["automerge"])
         self.assertIn("ubuntu-apt-snapshot", config["customDatasources"])
 
+    def test_renovate_offers_one_snapshot_date_per_week(self) -> None:
+        """Renovate names the branch after the date, so a daily date closes the open pull request."""
+        config = json.loads((ROOT / "renovate.json").read_text(encoding="utf-8"))
+        (template,) = config["customDatasources"]["ubuntu-apt-snapshot"]["transformTemplates"]
+        formula = re.fullmatch(
+            r'\{"releases":\[\{"version": \$fromMillis\('
+            r"\$floor\(\(\$millis\(\) - (\d+)\) / (\d+)\) \* (\d+) \+ (\d+), "
+            r'"\[Y0001\]\[M01\]\[D01\]T000000Z"\)\}\]\}',
+            template,
+        )
+        self.assertIsNotNone(formula, template)
+        if formula is None:
+            return
+        back, week, factor, monday = map(int, formula.groups())
+        day = 86_400_000
+        self.assertEqual((week, factor), (7 * day, 7 * day))
+        # 2026-12-14 is a Monday; look at every hour of three weeks and at each last millisecond.
+        start = int(datetime(2026, 12, 14, tzinfo=timezone.utc).timestamp() * 1000)
+        for hour in range(21 * 24):
+            for now in (start + hour * 3_600_000, start + (hour + 1) * 3_600_000 - 1):
+                offered = (now - back) // week * factor + monday
+                expected = start + (now - start) // week * week - week
+                self.assertEqual(offered, expected, f"hour {hour}")
+                self.assertGreaterEqual(now - offered, 7 * day)
+                self.assertLess(now - offered, 14 * day)
+
 
 class AptUpdateFailClosedContract(DisposableRepoTestCase):
     """Require fail-closed index refresh flags on tracked apt-get update invocations."""
@@ -2575,9 +2602,20 @@ class InstallStepContract(unittest.TestCase):
             workflow = yaml.safe_dump({"jobs": {"job": {"steps": [{"run": command}]}}})
             self.assertEqual(len(self.installer_commands(workflow)), 1)
 
+    def installer_tools(self) -> tuple[str, str]:
+        """Locate the host tools needed to build the installer fixture."""
+        bash = shutil.which("bash")
+        checksum = shutil.which("sha256sum")
+        if bash is None or checksum is None:
+            self.skipTest("bash and sha256sum required for the Ubuntu installer")
+        return bash, checksum
+
     def write_installer_stubs(self, stubs: Path, bash: str, checksum: str) -> Path:
         """Write the installer tool stubs and return the path to their call log."""
         calls = stubs / "calls"
+        # A caller's rm wrapper can find this same stub again on the isolated PATH.
+        rm = shutil.which("rm", path=os.defpath) or "/bin/rm"
+        py = shlex.quote(str(Path(sys.executable).resolve()))
         check_sources = (
             'for file in "$APT_SOURCES_DIR"/{microsoft-prod.list,azure-cli.sources}; do\n'
             '  if [[ -e $file ]]; then echo "refusing refresh: Microsoft/Azure sources remain" >&2; exit 91; fi\n'
@@ -2600,7 +2638,23 @@ class InstallStepContract(unittest.TestCase):
             "bash": "apt-get --error-on=any -o Acquire::Retries=30 update -q\n",
             "sudo": 'exec "$@"\n',
             "tee": 'while IFS= read -r line; do printf "%s\\n" "$line"; done\n',
-            "rm": f'exec {shlex.quote(shutil.which("rm") or "/bin/rm")} "$@"\n',
+            "rm": f"root={shlex.quote(str(stubs.resolve()))}\n"
+            "options=1\n"
+            "for arg do\n"
+            "  if (( options )); then\n"
+            "    case $arg in --) options=0; continue ;; -?*) continue ;; esac\n"
+            "  fi\n"
+            # rm unlinks a final symlink itself, even when it points back inside the case.
+            f"  if ! {py} -I -c 'import os, sys\n"
+            "root, arg = sys.argv[1:]\n"
+            'parent = os.path.realpath(os.path.dirname(arg) or ".")\n'
+            "target = os.path.realpath(arg)\n"
+            "sys.exit(target == root or os.path.commonpath((root, parent, target)) != root)'"
+            ' "$root" "$arg"; then\n'
+            '    echo "refusing rm outside $root: $arg" >&2; exit 1\n'
+            "  fi\n"
+            "done\n"
+            f'exec {shlex.quote(rm)} "$@"\n',
             "sha256sum": f'exec {shlex.quote(checksum)} "$@"\n',
         }
         for tool, body in bodies.items():
@@ -2671,11 +2725,8 @@ class InstallStepContract(unittest.TestCase):
         apt_update: int = 0,
         ubuntu_index: bool = True,
     ) -> tuple[int, str, list[str]]:
-        """Execute only controlled stub tools and the real checksum utility."""
-        bash = shutil.which("bash")
-        checksum = shutil.which("sha256sum")
-        if bash is None or checksum is None:
-            self.skipTest("bash and sha256sum required for the Ubuntu installer")
+        """Run the installer with only the case's stub directory on PATH."""
+        bash, checksum = self.installer_tools()
         payload = "stub installer\n"
         script = self.pin_stub_digest(script, payload)
         with tempfile.TemporaryDirectory() as directory:
@@ -2717,6 +2768,102 @@ class InstallStepContract(unittest.TestCase):
     def installer(self) -> str:
         """Read and return the shared LLVM installer script."""
         return (ROOT / "scripts/ci/install-llvm.sh").read_text(encoding="utf-8")
+
+    def test_rm_stub_bypasses_caller_guard(self) -> None:
+        """A caller's rm guard would rediscover the stub on the installer's isolated PATH."""
+        with tempfile.TemporaryDirectory() as directory:
+            guard = Path(directory) / "rm"
+            guard.write_text(
+                "#!/bin/sh\n"
+                'if [ -n "$RM_GUARD_ACTIVE" ]; then echo "rm guard loop" >&2; exit 93; fi\n'
+                "export RM_GUARD_ACTIVE=1\n"
+                "IFS=:; set -f\n"
+                "for dir in $PATH; do\n"
+                '  if [ "$dir/rm" != "$0" ] && [ -x "$dir/rm" ]; then exec "$dir/rm" "$@"; fi\n'
+                "done\n"
+                "exit 127\n",
+                encoding="utf-8",
+            )
+            guard.chmod(0o755)
+            path = directory + os.pathsep + os.environ.get("PATH", os.defpath)
+            with mock.patch.object(os, "environ", {**os.environ, "PATH": path}):
+                status, output, calls = self.run_installer(self.installer())
+        self.assertEqual(status, 0, output)
+        self.assertIn("rm -f -- <stubs>/sources/microsoft-prod.list", calls)
+
+    def test_rm_stub_without_gnu_realpath(self) -> None:
+        """Keep removals confined when the system realpath rejects GNU's -m option."""
+        bash, checksum = self.installer_tools()
+        with tempfile.TemporaryDirectory() as directory:
+            tools = Path(directory)
+            (tools / "rm").symlink_to(shutil.which("rm", path=os.defpath) or "/bin/rm")
+            realpath = tools / "realpath"
+            realpath.write_text(
+                '#!/bin/sh\nif [ "$1" = -m ]; then echo "unsupported -m" >&2; exit 1; fi\n',
+                encoding="utf-8",
+            )
+            realpath.chmod(0o755)
+            stubs = tools / "case"
+            stubs.mkdir()
+            with mock.patch("os.defpath", directory):
+                calls = self.write_installer_stubs(stubs, bash, checksum)
+
+            inside = stubs / "remove me"
+            outside = tools / "keep me"
+            for operand in (inside, outside):
+                with self.subTest(operand=operand):
+                    operand.touch()
+                    result = run_command(
+                        [stubs / "rm", "-f", "--", stubs / "missing", operand],
+                        allowed_executables=(stubs / "rm",),
+                        env={"PATH": str(stubs), "CALLS": str(calls)},
+                        capture_output=True,
+                        text=True,
+                        timeout_seconds=10,
+                    )
+                    if operand == inside:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertFalse(inside.exists())
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertEqual(
+                            result.stderr, f"refusing rm outside {stubs.resolve()}: {outside}\n"
+                        )
+                        self.assertTrue(outside.exists())
+
+    def test_rm_stub_refuses_outside_target(self) -> None:
+        """Refuse the entire removal when a later operand escapes the case directory."""
+        bash, checksum = self.installer_tools()
+        with tempfile.TemporaryDirectory() as directory:
+            stubs = Path(directory) / "case"
+            outside = Path(directory) / "case-other"
+            stubs.mkdir()
+            outside.mkdir()
+            calls = self.write_installer_stubs(stubs, bash, checksum)
+            inside = stubs / "first"
+            target = outside / "keep me"
+            escape = stubs / "escape"
+            escape.symlink_to(target)
+            (outside / "-link").symlink_to(inside)
+            for operand in (target, escape, Path("-link")):
+                with self.subTest(operand=operand):
+                    inside.touch()
+                    target.touch()
+                    result = run_command(
+                        [stubs / "rm", "-rf", "--", inside, operand],
+                        allowed_executables=(stubs / "rm",),
+                        cwd=outside,
+                        env={"PATH": str(stubs), "STUBS": str(stubs), "CALLS": str(calls)},
+                        capture_output=True,
+                        text=True,
+                        timeout_seconds=10,
+                    )
+                    self.assertTrue(
+                        (outside / operand).exists(), (result.returncode, result.stderr)
+                    )
+                    self.assertTrue(inside.exists())
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("refusing rm outside", result.stderr)
 
     def test_installer_fixture_keeps_lf_with_windows_default(self) -> None:
         """Check that the fixture script runs with LF even when writes default to CRLF."""
