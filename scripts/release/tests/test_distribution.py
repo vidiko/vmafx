@@ -300,13 +300,14 @@ class GenerateTests(unittest.TestCase):
                 (prefix / program).symlink_to(target)
 
     @staticmethod
-    def write_stand_ins(root: Path, failing: str, signal_name: str) -> None:
-        """Write the docker, cp and brew that the proof script finds first on its path."""
-        interrupt = f"kill -{signal_name} $PPID\n" if signal_name else ""
+    def write_stand_ins(root: Path, failing: str, signal_name: str, signal_at: str) -> None:
+        """Write the commands that the proof script finds first on its path."""
+        interrupt = {signal_at: f"kill -{signal_name} $PPID\n"}
         stand_ins = {
-            "docker": f'{interrupt}"${{@: -3}}" >"{root}/out" 2>"{root}/err"\nrc=$?\n'
+            "docker": f'{interrupt.get("docker", "")}"${{@: -3}}" >"{root}/out" 2>"{root}/err"\nrc=$?\n'
             f'cat "{root}/out"\ncat "{root}/err" >&2\nexit "$rc"\n',
             "cp": "exit 0\n",
+            "mktemp": f'"{shutil.which("mktemp")}" "$@"\n{interrupt.get("mktemp", "")}',
             "brew": 'case "$*" in\n'
             f'  --prefix) echo "{root}/prefix"; exit 0 ;;\n'
             '  "install --quiet "*) step=pour; echo "poured ffmpeg" ;;\n'
@@ -330,6 +331,7 @@ class GenerateTests(unittest.TestCase):
         unlinked: str = "",
         foreign: str = "",
         signal_name: str = "",
+        signal_at: str = "",
     ) -> TextCommandResult:
         """Run the proof's container script with a stand-in brew whose *failing* step fails.
 
@@ -337,8 +339,8 @@ class GenerateTests(unittest.TestCase):
         two separate streams of a real container can arrive in. The prefix holds
         libvmaf's own vmaf link, as in the real container; *unlinked* names one
         program the formula fails to link, *foreign* one that libvmaf's keg links
-        instead. *signal_name* reaches the script while the container runs. Every
-        run must leave its temporary folder empty.
+        instead. *signal_name* reaches the script while the *signal_at* command
+        runs. Every run must leave its temporary folder empty.
         """
         bash = shutil.which("bash")
         assert bash is not None
@@ -346,7 +348,7 @@ class GenerateTests(unittest.TestCase):
             root = Path(directory)
             (root / "tmp").mkdir()
             self.link_programs(root / "prefix/bin", unlinked, foreign)
-            self.write_stand_ins(root, failing, signal_name)
+            self.write_stand_ins(root, failing, signal_name, signal_at)
             formula = root / "vmafx.rb"
             formula.write_text("class Vmafx < Formula\nend\n", encoding="utf-8")
             script = str(ROOT / "scripts/release/prove-homebrew-formula.sh")
@@ -418,10 +420,12 @@ class GenerateTests(unittest.TestCase):
     @unittest.skipIf(sys.platform == "win32", "the proof runs a Linux container from bash")
     def test_interrupted_proof_gives_no_verdict(self) -> None:
         for signal_name, code in (("INT", 130), ("TERM", 143)):
-            with self.subTest(signal=signal_name):
-                run = self.prove(signal_name=signal_name)
-                self.assertEqual(run.returncode, code, run.stdout + run.stderr)
-                self.assertNotIn("homebrew formula:", run.stdout)
+            for signal_at in ("mktemp", "docker"):
+                with self.subTest(signal=signal_name, at=signal_at):
+                    run = self.prove(signal_name=signal_name, signal_at=signal_at)
+                    self.assertEqual(run.returncode, code, run.stdout + run.stderr)
+                    self.assertNotIn("homebrew formula:", run.stdout)
+                    self.assertEqual("poured ffmpeg" in run.stdout, signal_at == "docker")
 
     def test_winget_manifests_match_the_vendored_schemas(self) -> None:
         files = self.generate(manifest(), "1.0.0-rc.4")

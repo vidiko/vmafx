@@ -64,10 +64,15 @@ _cleanup() {
 }
 trap _cleanup EXIT
 # A signal ends the proof through the EXIT cleanup; it never goes on to judge the formula.
-trap 'exit 130' INT
-trap 'exit 143' TERM
+# One that arrives while mktemp runs waits until the cleanup knows the new file.
+interrupted=""
+trap 'interrupted=130' INT
+trap 'interrupted=143' TERM
 log="$(mktemp)"
 tmp_files+=("$log")
+trap 'exit 130' INT
+trap 'exit 143' TERM
+if [[ -n "$interrupted" ]]; then exit "$interrupted"; fi
 docker run --rm -v "$formula:/vmafx.rb:ro" "$image" bash -uc '
     # One stream keeps each message below the heading of its own step.
     exec 2>&1
