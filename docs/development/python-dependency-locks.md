@@ -114,7 +114,7 @@ against the current tip.
 The refresh keeps every pin that still satisfies the inputs
 (`write --keep-pins`). It moves the package the update bot bumped, plus whatever
 that release requires, and nothing else. A plain `write` resolves every lock to
-the newest releases instead. On 2026-12-23 that put 53 unrelated version changes
+the newest releases instead. On 2026-12-23 that put 52 unrelated version changes
 into one uv update, ten of them younger than the three days that
 `minimumReleaseAge` in `renovate.json` asks for. A package that enters a lock
 for the first time has no earlier pin, so the refresh takes its newest release;
