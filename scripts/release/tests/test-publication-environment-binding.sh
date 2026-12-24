@@ -23,7 +23,13 @@ workflow_paths = (
     ".github/workflows/supply-chain.yml",
     ".github/workflows/docker-publish-production.yml",
     ".github/workflows/docker-publish-operator-node.yml",
+    ".github/workflows/release-image.yml",
 )
+# The reusable workflow that builds, signs and attests the multi-platform images
+# (SLSA Build Level 3). A job that calls it cannot carry `environment:`; the
+# called jobs do, and they hold the credentials.
+IMAGE_WORKFLOW = workflow_paths[3]
+IMAGE_WORKFLOW_CALL = f"./{IMAGE_WORKFLOW}"
 # ADR-1356: GitHub-native build provenance. Job -> (the job whose `hashes`
 # output names the subjects, the workflow artifact carrying the bundle).
 PROVENANCE_JOBS = {
@@ -329,16 +335,57 @@ def validate_attachment(block: str) -> None:
             raise AssertionError(f"supply-chain.yml does not attach {artifact_path}")
 
 
+def called_workflow(block: str) -> str | None:
+    match = re.search(r"(?m)^    uses:\s+(\S+)$", block)
+    return match.group(1) if match else None
+
+
+def validate_image_workflow(texts: dict[str, str]) -> None:
+    """The called workflow signs what it built; only its caller can start it."""
+    text = active_text(texts[IMAGE_WORKFLOW])
+    triggers = re.search(r"(?ms)^on:\n(.*?)(?=^\S)", text)
+    if triggers is None or re.findall(r"(?m)^  (\S+):", triggers.group(1)) != ["workflow_call"]:
+        raise AssertionError(f"{IMAGE_WORKFLOW}: must be started by workflow_call only")
+    blocks = jobs(text)
+    if set(blocks) != {"build", "publish"}:
+        raise AssertionError(f"{IMAGE_WORKFLOW}: unexpected jobs {sorted(blocks)}")
+    build = blocks["build"]
+    if "download-artifact" in build:
+        raise AssertionError(f"{IMAGE_WORKFLOW}: the build job imports an artifact")
+    # Built, signed and attested in one job, in this order, all on one digest.
+    position = -1
+    for snippet in (
+        "        id: push\n",
+        "        uses: docker/build-push-action@",
+        "DIGEST: ${{ steps.push.outputs.digest }}\n",
+        'cosign sign --yes "${IMAGE}@${DIGEST}"\n',
+        "        uses: actions/attest-build-provenance@",
+        "subject-digest: ${{ steps.push.outputs.digest }}\n",
+    ):
+        found = build.find(snippet, position + 1)
+        if found < 0:
+            raise AssertionError(f"{IMAGE_WORKFLOW}: build lacks {snippet.strip()!r} in order")
+        position = found
+    for job, block in blocks.items():
+        if not re.search(r"(?m)^    environment:\s+release-publish$", block):
+            raise AssertionError(f"{IMAGE_WORKFLOW}: {job} is not bound to release-publish")
+
+
 def validate_docker_identities(relative_path: str, text: str) -> None:
     if "--certificate-identity-regexp" in text or "@.*" in text:
         raise AssertionError(f"{relative_path}: broad certificate identity remains")
     # The signer is this run's own workflow at GITHUB_REF: the release tag, or
     # the default branch for an ADR-1347 recovery dispatch. validate-release
     # admits no other ref, so the identity stays exact without a regexp.
-    expected_identity = (
-        "https://github.com/vidiko/vmafx/.github/workflows/"
-        f"{Path(relative_path).name}@${{GITHUB_REF}}"
-    )
+    # An image the reusable workflow builds carries that workflow's identity.
+    blocks = jobs(text)
+
+    def expected_identity(target: str) -> str:
+        producer = re.search(r"needs\.([a-z0-9-]+)\.outputs\.digest", target)
+        called = called_workflow(blocks[producer.group(1)]) if producer else None
+        signer = Path(called or relative_path).name
+        return f"https://github.com/vidiko/vmafx/.github/workflows/{signer}@${{GITHUB_REF}}"
+
     lines = text.splitlines()
     commands: list[list[str]] = []
     index = 0
@@ -383,7 +430,7 @@ def validate_docker_identities(relative_path: str, text: str) -> None:
         expected_command = [
             "cosign verify \\",
             "--certificate-identity \\",
-            f'"{expected_identity}" \\',
+            f'"{expected_identity(expected_target)}" \\',
             expected_issuer,
             expected_target,
         ]
@@ -400,7 +447,7 @@ def validate(texts: dict[str, str]) -> None:
         for relative_path, text in texts.items()
     }
     for relative_path, blocks in parsed.items():
-        if "    environment:" in blocks["validate-release"]:
+        if relative_path != IMAGE_WORKFLOW and "    environment:" in blocks["validate-release"]:
             raise AssertionError(f"{relative_path}: read-only validation is environment-gated")
         workflow = active_text(texts[relative_path])
         validate_workflow_permissions(relative_path, workflow)
@@ -421,6 +468,14 @@ def validate(texts: dict[str, str]) -> None:
                     raise AssertionError(f"{relative_path}: unexpected job {job}")
                 validate_provenance_job(relative_path, job, block)
             if not write_scopes:
+                continue
+            called = called_workflow(block)
+            if called is not None:
+                if called != IMAGE_WORKFLOW_CALL:
+                    raise AssertionError(
+                        f"{relative_path}: {job} hands write scopes to {called}, "
+                        f"not {IMAGE_WORKFLOW_CALL}"
+                    )
                 continue
             expected = "pypi-publish" if job in PYPI_JOBS else "release-publish"
             require_environment(relative_path, job, block, expected)
@@ -446,7 +501,8 @@ def validate(texts: dict[str, str]) -> None:
     if missing_jobs:
         raise AssertionError(f"supply-chain.yml lost provenance jobs {sorted(missing_jobs)}")
     validate_attachment(supply_blocks["attach-to-release"])
-    for relative_path in workflow_paths[1:]:
+    validate_image_workflow(texts)
+    for relative_path in workflow_paths[1:3]:
         validate_docker_identities(relative_path, active_text(texts[relative_path]))
 
 
@@ -787,6 +843,45 @@ expect_rejected(
 expect_rejected(
     "provenance bundle not checked with the consumer recipe",
     mutate_native_provenance('--source-ref "refs/tags/$RELEASE_TAG"', ""),
+)
+
+operator_path = workflow_paths[2]
+
+
+def mutate(path: str, old: str, new: str) -> dict[str, str]:
+    """Replace the first `old` in one workflow."""
+    if old not in texts[path]:
+        raise AssertionError(f"image-workflow fixture anchor is absent: {old!r}")
+    return {**texts, path: texts[path].replace(old, new, 1)}
+
+
+expect_rejected(
+    "write scopes handed to another workflow",
+    mutate(operator_path, f"uses: {IMAGE_WORKFLOW_CALL}", "uses: ./.github/workflows/other.yml"),
+)
+expect_rejected(
+    "a called image job outside release-publish",
+    mutate(IMAGE_WORKFLOW, "    environment: release-publish\n", ""),
+)
+expect_rejected(
+    "a reusable image verified against its caller's identity",
+    mutate(operator_path, "release-image.yml@${GITHUB_REF}", f"{Path(operator_path).name}@${{GITHUB_REF}}"),
+)
+expect_rejected(
+    "a second trigger on the image workflow",
+    mutate(IMAGE_WORKFLOW, "on:\n  workflow_call:\n", "on:\n  workflow_dispatch:\n  workflow_call:\n"),
+)
+expect_rejected(
+    "a platform image built without provenance",
+    mutate(IMAGE_WORKFLOW, "        uses: actions/attest-build-provenance@", "        uses: actions/other@"),
+)
+expect_rejected(
+    "provenance for a digest the build job did not produce",
+    mutate(
+        IMAGE_WORKFLOW,
+        "subject-digest: ${{ steps.push.outputs.digest }}",
+        "subject-digest: ${{ inputs.tag }}",
+    ),
 )
 
 print("PASS: every publication write is environment-bound")

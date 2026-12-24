@@ -1970,6 +1970,7 @@ entries:
   - .github/workflows/docker-publish-production.yml
   - .github/workflows/docker-publish-tester.yml
   - .github/workflows/macos-tester-bundle.yml
+  - .github/workflows/release-image.yml
   note: Keyless signing of release artifacts.
 - id: syft
   name: Syft
@@ -1986,6 +1987,7 @@ entries:
   - .github/workflows/docker-publish-tester.yml
   - .github/workflows/macos-tester-bundle.yml
   - .github/workflows/release-dry-run.yml
+  - .github/workflows/release-image.yml
   note: SBOM generation.
 - id: lefthook
   name: Lefthook
@@ -2221,7 +2223,6 @@ entries:
   license: unknown
   paths:
   - .github/copilot-instructions.md
-  - .github/workflows/docker-publish-operator-node.yml
   - .github/workflows/docker-publish-production.yml
   - Dockerfile.go-server
   - Makefile
@@ -2290,7 +2291,6 @@ entries:
   relation: integrated
   license: MIT
   paths:
-  - .github/workflows/docker-publish-operator-node.yml
   - .github/workflows/go-ci.yml
   - build-config.env
   - deploy/helm/vmafx/AGENTS.md
@@ -2523,6 +2523,7 @@ entries:
   - .github/workflows/docker-image.yml
   - .github/workflows/docker-publish-operator-node.yml
   - .github/workflows/docker-publish-production.yml
+  - .github/workflows/release-image.yml
 - id: action-actions-upload-artifact
   name: actions/upload-artifact
   url: https://github.com/actions/upload-artifact
@@ -2538,6 +2539,7 @@ entries:
   - .github/workflows/docs.yml
   - .github/workflows/e2e-k8s.yml
   - .github/workflows/ffmpeg-patch-stack.yml
+  - .github/workflows/release-image.yml
 - id: action-actions-download-artifact
   name: actions/download-artifact
   url: https://github.com/actions/download-artifact
@@ -2545,10 +2547,10 @@ entries:
   relation: used-by-CI
   license: MIT
   paths:
-  - .github/workflows/docker-publish-operator-node.yml
   - .github/workflows/docker-publish-tester.yml
   - .github/workflows/e2e-k8s.yml
   - .github/workflows/macos-tester-bundle.yml
+  - .github/workflows/release-image.yml
   - .github/workflows/scorecard.yml
   - .github/workflows/supply-chain.yml
   - .github/workflows/tests-and-quality-gates.yml
@@ -2582,6 +2584,7 @@ entries:
   - .github/workflows/docker-publish-tester.yml
   - .github/workflows/e2e-k8s.yml
   - .github/workflows/release-dry-run.yml
+  - .github/workflows/release-image.yml
 - id: action-docker-setup-buildx-action
   name: docker/setup-buildx-action
   url: https://github.com/docker/setup-buildx-action
@@ -2596,6 +2599,7 @@ entries:
   - .github/workflows/e2e-k8s.yml
   - .github/workflows/published-rc-licence-companions.yml
   - .github/workflows/release-dry-run.yml
+  - .github/workflows/release-image.yml
 - id: action-docker-login-action
   name: docker/login-action
   url: https://github.com/docker/login-action
@@ -2608,6 +2612,7 @@ entries:
   - .github/workflows/docker-publish-production.yml
   - .github/workflows/docker-publish-tester.yml
   - .github/workflows/published-rc-licence-companions.yml
+  - .github/workflows/release-image.yml
 - id: action-sigstore-cosign-installer
   name: sigstore/cosign-installer
   url: https://github.com/sigstore/cosign-installer
@@ -2621,6 +2626,7 @@ entries:
   - .github/workflows/docker-publish-tester.yml
   - .github/workflows/macos-tester-bundle.yml
   - .github/workflows/published-rc-licence-companions.yml
+  - .github/workflows/release-image.yml
   - .github/workflows/supply-chain.yml
   - .github/workflows/windows-tester-bundle.yml
 - id: action-anchore-sbom-action
@@ -2631,7 +2637,6 @@ entries:
   license: Apache-2.0
   paths:
   - .github/actions/image-licence-artifacts/action.yml
-  - .github/workflows/docker-publish-operator-node.yml
   - .github/workflows/docker-publish-production.yml
   - .github/workflows/docker-publish-tester.yml
   - .github/workflows/macos-tester-bundle.yml
@@ -2650,6 +2655,7 @@ entries:
   - .github/workflows/docker-publish-production.yml
   - .github/workflows/docker-publish-tester.yml
   - .github/workflows/macos-tester-bundle.yml
+  - .github/workflows/release-image.yml
   - .github/workflows/supply-chain.yml
   - .github/workflows/windows-tester-bundle.yml
 - id: action-actions-cache
@@ -2675,6 +2681,7 @@ entries:
   paths:
   - .github/workflows/docker-publish-operator-node.yml
   - .github/workflows/docker-publish-production.yml
+  - .github/workflows/release-image.yml
 - id: action-actions-attest
   name: actions/attest
   url: https://github.com/actions/attest
@@ -2683,7 +2690,6 @@ entries:
   license: MIT
   paths:
   - .github/actions/image-licence-artifacts/action.yml
-  - .github/workflows/docker-publish-operator-node.yml
   - .github/workflows/docker-publish-production.yml
   - .github/workflows/docker-publish-tester.yml
   - .github/workflows/macos-tester-bundle.yml
