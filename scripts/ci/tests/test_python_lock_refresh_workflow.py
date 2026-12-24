@@ -111,6 +111,9 @@ def unconditional_refresh_command(
         block = ['if [ -s "$bootstrap" ]; then', install, "fi"]
         if [text.strip() for text in lines[line : line + len(block)]] != block:
             return False
+    else:
+        # A plain write would move every package to its newest release (ADR-3560).
+        command += " --keep-pins"
     return commands == [*setup, command]
 
 
@@ -278,6 +281,13 @@ class PythonLockRefreshWorkflowTest(unittest.TestCase):
         write = "python3 scripts/ci/check_python_dependency_locks.py write"
         step = next(step for step in steps_of(wf) if write in step.get("run", ""))
         step["run"] = step["run"].replace(write, f"if false; then\n  {write}\nfi")
+        self.assertIn(REQUIRED_STEP_FINDING, shape_findings(wf, self.inputs))
+
+    def test_planted_full_refresh_is_reported(self) -> None:
+        """Negative: a write without --keep-pins moves every pin past the release age rule."""
+        wf = self.planted()
+        step = next(s for s in steps_of(wf) if "--keep-pins" in s.get("run", ""))
+        step["run"] = step["run"].replace(" --keep-pins", "")
         self.assertIn(REQUIRED_STEP_FINDING, shape_findings(wf, self.inputs))
 
     def test_planted_optional_refresh_steps_are_reported(self) -> None:
