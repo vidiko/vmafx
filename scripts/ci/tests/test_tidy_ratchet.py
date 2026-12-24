@@ -76,7 +76,7 @@ class ExceptedMirrors(unittest.TestCase):
             listing.parent.mkdir(parents=True)
             entry = '[[exception]]\npath = "{}"\nreason = "r"\nexpires = 2027-01-04\n'
             listing.write_text("".join(entry.format(p) for p in paths), encoding="utf-8")
-            return ratchet.excepted_mirrors(Path(tmp))
+            return frozenset(ratchet.excepted_mirrors(Path(tmp)))
 
     def test_only_a_declared_mirror_is_left_out(self) -> None:
         self.assertEqual(self.declared(self.MIRRORED), {self.MIRRORED})
