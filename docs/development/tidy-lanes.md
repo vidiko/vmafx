@@ -140,6 +140,13 @@ and clang-tidy 22 from the hosted job's source.
 6. copies the report, the log and, with `--write`, the baseline out and
    removes the container.
 
+`scripts/ci/tidy-ratchet.py --repo-root <checkout>` can measure another
+checkout. Use the ratchet of the checkout that you measure, as `tidy-lane.sh`
+and the hosted job do. The ratchet decides which vendored files stay out of the
+comparison: a revision that skips every Pelorus mirror file also drops those
+files from the baseline that it compares, so it passes without saying anything
+about them.
+
 ## Lane configurations
 
 One definition, in the `Makefile`: `TIDY_RATCHET_COMPILERS_<lane>` and
@@ -270,7 +277,7 @@ The release workflows pass that audit without an exception since
 | Pelorus mirror (`core/src/interop/pelorus_*.c`) | `cpu`, `cuda`, `hip`, `sycl`, `arm64` (the `clang` lane compiles it and measures its two selected paths only) | Byte-identical mirror of vidiko/pelorus (ADR-1113): a finding is fixed there and re-vendored by `scripts/sync-pelorus-interop.sh`, never here. |
 | Pelorus mirror test (`core/test/test_pelorus_interop.c`) | nothing | Its test functions exceed the branch limit until the fixed file arrives with a Pelorus release. The declared exception alone keeps it out; deleting the entry measures it again. |
 | `.config/hiss/testdata/` | nothing | The planted defect is the fixture. |
-| Units no Linux build compiles: `cmd/vmafx-node/bpf/rclone_bypass.bpf.c`, `core/tools/compat/win32/getopt.c`, `core/tools/test/test_vmaf_windows_utf8_argv.cpp`, `core/test/test_sycl_cuda_serial_upload_lifetime.c`, `pkg/libvmaf/testdata/c_api_pooled_mean.c`, `scripts/dev/upstream_parity_harness.c` | `cpu` | `scripts/ci/gen-mex-compile-commands.py` adds a compile command with the flags of each file's own build (mingw-w64 or BPF target, both GPU macros). The headers come from the packages in `.github/apt/tidy-ratchet.txt`. |
+| Units absent from the CPU lane's Meson compile database: `cmd/vmafx-node/bpf/rclone_bypass.bpf.c`, `core/tools/compat/win32/getopt.c`, `core/tools/test/test_vmaf_windows_utf8_argv.cpp`, `core/test/test_sycl_cuda_serial_upload_lifetime.c`, `pkg/libvmaf/testdata/c_api_pooled_mean.c`, `scripts/dev/upstream_parity_harness.c` | `cpu` | `scripts/ci/gen-mex-compile-commands.py` adds a compile command with the flags of each file's own build (mingw-w64 or BPF target, both GPU macros). The headers come from the packages in `.github/apt/tidy-ratchet.txt`. |
 | `core/src/feature/tad_rust.c`, `core/test/test_tad_rust.c` | `rust` | |
 
 ## The macOS `metal` lane
