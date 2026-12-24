@@ -17,10 +17,10 @@ frame naming the plane instead of copying the plane through. Built with
  create mode 100644 libavfilter/vf_vmafx_pre.c
 
 diff --git a/configure b/configure
-index a67da2dc13da8262b4b2896eff2d58e0c81557f1..ac4912cbac1577cc7356b09c238e5ac228a220f8 100755
+index 9a80ded7c2cb7e0765e9895e90a3f5d93338441f..904b29fc1fc8a8954bf7ecc2d59c337a93835221 100755
 --- a/configure
 +++ b/configure
-@@ -4306,6 +4306,7 @@ libvmaf_filter_deps="libvmaf"
+@@ -4288,6 +4288,7 @@ libvmaf_filter_deps="libvmaf"
  libvmaf_cuda_filter_deps="libvmaf libvmaf_cuda ffnvcodec"
  vmafx_filter_deps="libvmafx"
  vmafx_tune_filter_deps="libvmafx"
@@ -29,10 +29,10 @@ index a67da2dc13da8262b4b2896eff2d58e0c81557f1..ac4912cbac1577cc7356b09c238e5ac2
  zoompan_filter_deps="swscale"
  zscale_filter_deps="libzimg const_nan"
 diff --git a/doc/filters.texi b/doc/filters.texi
-index 18a2bac9dc8268b709d75ad28a0e1e28f85f5403..a0d49bdebf8fe53bc83973930fceb7d4e000d850 100644
+index de0d24204379f76634306c81ff2b2f68408c838f..5d502a4ac0e06cdf8b537d3a1e6f1b8cc6f7aba4 100644
 --- a/doc/filters.texi
 +++ b/doc/filters.texi
-@@ -26082,6 +26082,32 @@ ffmpeg -hwaccel cuda -hwaccel_output_format cuda -i distorted.mp4 -hwaccel cuda
+@@ -26443,6 +26443,32 @@ ffmpeg -hwaccel cuda -hwaccel_output_format cuda -i distorted.mp4 -hwaccel cuda
  @end example
  @end itemize
  
@@ -66,10 +66,10 @@ index 18a2bac9dc8268b709d75ad28a0e1e28f85f5403..a0d49bdebf8fe53bc83973930fceb7d4
  
  Score a pass with the VMAFx library and recommend a CRF for the next one.
 diff --git a/libavfilter/Makefile b/libavfilter/Makefile
-index d87174e48e96920407e03d1ce2a8779a72d2d752..6be155b9a1d0ac1efac84a7814bb4d48faa34fbf 100644
+index 56c5c01064dfad3ab176524198f9173f06169727..6cf413ea40b3258fd68343fd3eb6b0cb800fcd76 100644
 --- a/libavfilter/Makefile
 +++ b/libavfilter/Makefile
-@@ -584,6 +584,7 @@ OBJS-$(CONFIG_VIF_FILTER)                    += vf_vif.o framesync.o
+@@ -588,6 +588,7 @@ OBJS-$(CONFIG_VIF_FILTER)                    += vf_vif.o framesync.o
  OBJS-$(CONFIG_VIGNETTE_FILTER)               += vf_vignette.o
  OBJS-$(CONFIG_VMAFX_FILTER)                  += vf_vmafx.o framesync.o
  OBJS-$(CONFIG_VMAFX_TUNE_FILTER)             += vf_vmafx.o framesync.o
@@ -78,10 +78,10 @@ index d87174e48e96920407e03d1ce2a8779a72d2d752..6be155b9a1d0ac1efac84a7814bb4d48
  OBJS-$(CONFIG_VPP_AMF_FILTER)                += vf_vpp_amf.o scale_eval.o vf_amf_common.o
  OBJS-$(CONFIG_FRC_AMF_FILTER)                += vf_frc_amf.o vf_amf_common.o
 diff --git a/libavfilter/allfilters.c b/libavfilter/allfilters.c
-index b923bf9ec16ee0818b64509ca8af9f189ff3f447..b2e195db584eecbd536a74c9f37159c40fb6546d 100644
+index 8eb5528d65f59a31c194097dbf15b2a3dd420459..0db2ca75fdebee029eb734da8d6ff00d66c831e5 100644
 --- a/libavfilter/allfilters.c
 +++ b/libavfilter/allfilters.c
-@@ -544,6 +544,7 @@ extern const FFFilter ff_vf_vignette;
+@@ -548,6 +548,7 @@ extern const FFFilter ff_vf_vignette;
  extern const FFFilter ff_vf_vmafmotion;
  extern const FFFilter ff_vf_vmafx;
  extern const FFFilter ff_vf_vmafx_tune;

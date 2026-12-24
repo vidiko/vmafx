@@ -135,7 +135,7 @@ jobs:
         id: impact
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           python3 scripts/ci/plan-ci-impact.py --event "$EVENT_NAME" \
@@ -603,7 +603,7 @@ jobs:
           echo "digest=${index}" >> "$GITHUB_OUTPUT"
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
-          cosign-release: "v3.1.5"
+          cosign-release: "v3.1.7"
       - name: Sign image (keyless OIDC via Sigstore)
         run: |
           cosign sign --yes \
@@ -992,7 +992,7 @@ jobs:
           docker buildx imagetools inspect "${IMAGE}:${IMAGE_TAG}"
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
-          cosign-release: "v3.1.5"
+          cosign-release: "v3.1.7"
       - name: Sign image (keyless OIDC via Sigstore)
         env:
           IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}

@@ -1,0 +1,1 @@
+- The Netflix#1494 watcher now fills in the merge date and shows code names without stray backslashes in the tracking issue it opens; its issue text was passed through a quoted here-document ([`upstream-netflix-955-watcher.yml`](.github/workflows/upstream-netflix-955-watcher.yml)).

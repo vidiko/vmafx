@@ -90,9 +90,9 @@ from ._api import (
     WindowResult,
     WindowSpan,
     WindowTarget,
-    __version__,
     load,
 )
+from ._version import __version__
 
 __all__ = [
     "ABI_VERSION",

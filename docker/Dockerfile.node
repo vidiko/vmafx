@@ -12,7 +12,7 @@
 # Every target includes:
 #   - vmafx-node Go binary (cmd/vmafx-node)
 #   - libvmaf.so (built from core/)
-#   - ffmpeg n9.0.2 with the fork's ffmpeg-patches/ applied
+#   - ffmpeg n9.1 with the fork's ffmpeg-patches/ applied
 #   - Full soft-codec inventory: libx264, libx265, libvpx, libsvtav1, libdav1d
 #   - libvmaf filter + fork-specific VMAF filters compiled in
 #   - rclone, and for its mount mode the setuid FUSE helper fusermount3 with the
@@ -38,7 +38,7 @@
 #
 # Build args (all optional):
 #   VMAF_BUILD_JOBS  — ninja / make parallelism (default: 4)
-#   FFMPEG_TAG       — FFmpeg release tag to pin (default: n9.0.2)
+#   FFMPEG_TAG       — FFmpeg release tag to pin (default: n9.1)
 #   SVTAV1_VERSION   — SVT-AV1 release tag (default: 4.2.0)
 #
 # ADR-0709: vmafx-phase4b-distributed-platform (Phase 4b umbrella)
@@ -197,13 +197,13 @@ RUN --mount=type=bind,source=tools/rc1-tester/image,target=/src/tools/rc1-tester
         --out /licence-inputs/vmafx-sources.json
 
 # ---------------------------------------------------------------------------
-# Stage 2 — ffmpeg-builder: build ffmpeg n9.0.2 with ffmpeg-patches/ applied
+# Stage 2 — ffmpeg-builder: build ffmpeg n9.1 with ffmpeg-patches/ applied
 # ---------------------------------------------------------------------------
 # Shared across all node variants (cpu/cuda/rocm/sycl). The CUDA/ROCm/SYCL
 # variants add HW encoder support on top of this common base.
 #
 # libaom is intentionally excluded — see dev/Containerfile §"NOTE: libaom"
-# for the detailed rationale. The core issue: shared fix series patch 0043
+# for the detailed rationale. The core issue: shared fix series patch 0042
 # needs libaom >= 3.13.0 (first release with required aom_roi_map_t fields;
 # v3.12.1 and older lack them). The node builder base (Debian 13) ships 3.12.1;
 # enabling there needs libaom >= 3.13.0. SVT-AV1 (libsvtav1) covers the AV1
@@ -278,7 +278,7 @@ RUN git clone --depth=1 --branch "v${SVTAV1_VERSION}" \
 # ---------------------------------------------------------------------------
 FROM ffmpeg-deps-base AS ffmpeg-builder-cpu
 
-ARG FFMPEG_TAG=n9.0.2
+ARG FFMPEG_TAG=n9.1
 ARG FFMPEG_REMOTE=https://github.com/FFmpeg/FFmpeg.git
 
 # Restate the shell in this named stage so static Dockerfile linters can prove

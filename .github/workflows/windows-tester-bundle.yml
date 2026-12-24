@@ -132,7 +132,7 @@ jobs:
         id: impact
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           python3 scripts/ci/plan-ci-impact.py --event "$EVENT_NAME" \
@@ -280,7 +280,7 @@ jobs:
       - name: Setup python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: '3.14.10'
+          python-version: '3.14.11'
       - name: Install meson and ninja
         run: python -m pip install --require-hashes -r requirements/locks/build.txt
       # zopfli writes the zip's Deflate streams (ADR-1594); build time only, it does not ship.
@@ -711,7 +711,7 @@ jobs:
           sbom-path: ${{ steps.assets.outputs.sbom_x64_sycl }}
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
-          cosign-release: "v3.1.5"
+          cosign-release: "v3.1.7"
       - name: Sign the zips (keyless OIDC via Sigstore)
         run: |
           for f in assets/*.zip; do
@@ -724,7 +724,7 @@ jobs:
       # secrets fail the step), as in macos-tester-bundle.yml (#1942).
       - name: Mint the release-bot installation token
         id: app-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e  # v3.5.0
         with:
           app-id: ${{ secrets.RELEASE_BOT_APP_ID }}
           private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}

@@ -171,10 +171,14 @@ backend-dispatch
 ````
 
 The MkDocs hook `tools/figures/mkdocs_hook.py` turns the fence into the
-figure: an animated player with one tab per scenario and narration, a static
-SVG for reduced motion and for readers without JavaScript, the caption and a
-text description. The player takes its colours from the site palette, so a
-figure follows the light and dark toggle.
+figure: a static SVG with the caption and a text description. The SVG follows
+the light and dark toggle.
+
+The animated player, with one tab per scenario and narration, comes from a
+praetor release archive that `tools/figures/player.lock.json` names. Its
+`release` field is empty while the pinned engine commit is not in a release, so
+the site shows the static figures until the pin moves to a released engine
+([ADR-3663](../adr/3663-praetor-pin-d2072cac.md)).
 
 | Figure | Page |
 | --- | --- |

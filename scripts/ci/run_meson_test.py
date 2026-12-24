@@ -119,7 +119,8 @@ def _run_and_wait(command: list[str]) -> int:
             return process.wait(timeout=SUBPROCESS_TIMEOUT_S)
         except subprocess.TimeoutExpired:
             terminate_windows_process_tree(process.pid)
-            process.kill()
+            with contextlib.suppress(OSError):
+                process.kill()
             with contextlib.suppress(subprocess.TimeoutExpired):
                 process.wait(timeout=TERMINATION_GRACE_SECONDS)
             print(

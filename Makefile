@@ -54,6 +54,11 @@ endef
 # Build types and options
 BUILDTYPE_RELEASE := --buildtype release
 BUILDTYPE_DEBUG := --buildtype debug
+SANITIZER_MESON_ARGS := -Db_sanitize=address,undefined \
+    -Denable_cuda=false -Denable_sycl=false
+COVERAGE_MESON_ARGS := -Db_coverage=true \
+    -Denable_cuda=false -Denable_sycl=false \
+    -Dc_args=-fprofile-update=atomic -Dcpp_args=-fprofile-update=atomic
 ENABLE_FLOAT := -Denable_float=true
 ENABLE_NVCC :=	true
 ENABLE_CUDA := -Denable_cuda=true -Denable_nvcc=$(ENABLE_NVCC)
@@ -812,12 +817,10 @@ INSTRUMENTED_TEST_TIMEOUT_MULTIPLIER := 3
 test-sanitizers:
 	@mkdir -p build-san
 	meson setup build-san $(LIBVMAF_DIR) --buildtype=debug \
-	    -Db_sanitize=address,undefined \
-	    -Denable_cuda=false -Denable_sycl=false \
+	    $(SANITIZER_MESON_ARGS) \
 	    --reconfigure 2>/dev/null || \
 	meson setup build-san $(LIBVMAF_DIR) --buildtype=debug \
-	    -Db_sanitize=address,undefined \
-	    -Denable_cuda=false -Denable_sycl=false
+	    $(SANITIZER_MESON_ARGS)
 	ninja -C build-san
 	$(PYTHON_INTERPRETER) scripts/ci/run_meson_test.py -- -C build-san --print-errorlogs \
 	    --timeout-multiplier $(INSTRUMENTED_TEST_TIMEOUT_MULTIPLIER)
@@ -854,12 +857,10 @@ coverage:
 	@command -v gcovr >/dev/null || { echo "gcovr not found - install gcovr (requirements/locks/gcovr.txt)"; exit 1; }
 	@command -v gcov >/dev/null || { echo "gcov not found - install gcc"; exit 1; }
 	@mkdir -p $(COVERAGE_DIR)
-	meson setup $(COVERAGE_DIR) $(LIBVMAF_DIR) --buildtype=debug -Db_coverage=true \
-	    -Denable_cuda=false -Denable_sycl=false \
-	    -Dc_args=-fprofile-update=atomic -Dcpp_args=-fprofile-update=atomic --reconfigure 2>/dev/null || \
-	meson setup $(COVERAGE_DIR) $(LIBVMAF_DIR) --buildtype=debug -Db_coverage=true \
-	    -Denable_cuda=false -Denable_sycl=false \
-	    -Dc_args=-fprofile-update=atomic -Dcpp_args=-fprofile-update=atomic
+	meson setup $(COVERAGE_DIR) $(LIBVMAF_DIR) --buildtype=debug \
+	    $(COVERAGE_MESON_ARGS) --reconfigure 2>/dev/null || \
+	meson setup $(COVERAGE_DIR) $(LIBVMAF_DIR) --buildtype=debug \
+	    $(COVERAGE_MESON_ARGS)
 	ninja -C $(COVERAGE_DIR)
 	$(PYTHON_INTERPRETER) scripts/ci/run_meson_test.py -- \
 	    -C $(COVERAGE_DIR) --print-errorlogs --num-processes 1 \
@@ -924,6 +925,7 @@ ir-diff-update:
 # and pre-rebase dispatchers (ADR-1241). Unknown custom hooks are refused;
 # replaced managed hooks are retained in unique backups. Native mode changes
 # only pre-commit formatting; all push and message checks remain active.
+# Stale Lefthook shims are moved to unique backups when the stage list is known.
 # See docs/development/pre-commit-hooks.md.
 install-hooks:
 	@scripts/githooks/install.sh
@@ -1050,17 +1052,17 @@ BPF_PIN ?=
 node-bpf:
 	@scripts/dev/gen-node-bpf.sh $(BPF_PIN)
 
+GO_CGO_ENV = \
+	CGO_LDFLAGS="-L$(CURDIR)/core/build-cpu/src -lvmaf -lvmafx -lm" \
+	LD_LIBRARY_PATH="$(CURDIR)/core/build-cpu/src$${LD_LIBRARY_PATH:+:$$LD_LIBRARY_PATH}"
+
 go-build: node-bpf
 	@command -v go >/dev/null || { echo "go not found — install the version declared by go.mod (https://go.dev/dl/)"; exit 1; }
-	CGO_LDFLAGS="-L$(CURDIR)/core/build-cpu/src -lvmaf -lvmafx -lm" \
-	LD_LIBRARY_PATH="$(CURDIR)/core/build-cpu/src$${LD_LIBRARY_PATH:+:$$LD_LIBRARY_PATH}" \
-	go build ./...
+	$(GO_CGO_ENV) go build ./...
 
 go-test: node-bpf
 	@command -v go >/dev/null || { echo "go not found — install the version declared by go.mod (https://go.dev/dl/)"; exit 1; }
-	CGO_LDFLAGS="-L$(CURDIR)/core/build-cpu/src -lvmaf -lvmafx -lm" \
-	LD_LIBRARY_PATH="$(CURDIR)/core/build-cpu/src$${LD_LIBRARY_PATH:+:$$LD_LIBRARY_PATH}" \
-	go test ./...
+	$(GO_CGO_ENV) go test ./...
 
 go-fix:
 	@command -v go >/dev/null || { echo "go not found — install the version declared by go.mod (https://go.dev/dl/)"; exit 1; }
@@ -1079,9 +1081,7 @@ go-fix-check:
 
 go-ort-runner:
 	@command -v go >/dev/null || { echo "go not found — install the version declared by go.mod (https://go.dev/dl/)"; exit 1; }
-	CGO_LDFLAGS="-L$(CURDIR)/core/build-cpu/src -lvmaf -lvmafx -lm" \
-	LD_LIBRARY_PATH="$(CURDIR)/core/build-cpu/src$${LD_LIBRARY_PATH:+:$$LD_LIBRARY_PATH}" \
-	go build -o vmafx-ort-runner ./cmd/vmafx-ort-runner
+	$(GO_CGO_ENV) go build -o vmafx-ort-runner ./cmd/vmafx-ort-runner
 
 # setup-envtest: install the kubebuilder envtest control-plane binaries
 #                (etcd + kube-apiserver + kubectl) and print the export line
@@ -1191,7 +1191,7 @@ hiss-coverage:
 	@$(PRAETORCTL) hiss coverage --verify
 
 dedupe-check:
-	@$(PRAETORCTL) dedupe scan .
+	@bash scripts/git-hooks/dedupe-scan.sh $(PRAETORCTL)
 
 # Documentation site (mkdocs.yml writes build-docs/site). docs-build is the
 # strict build the docs workflow and the pre-push MkDocs gate run; docs-serve

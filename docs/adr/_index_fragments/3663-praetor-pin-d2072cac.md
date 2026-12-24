@@ -1,0 +1,1 @@
+| [ADR-3663](3663-praetor-pin-d2072cac.md) | Move the praetor pin to `d2072cac` for the parse5 fix, bind the release test levels and take the figure player from a release archive | Accepted | ci, governance, standards, security |

@@ -5,6 +5,7 @@ paths:
   - core/test/fuzz/meson.build
   - core/test/dnn/meson.build
 invariant: shared-only vmaf_test_link uses uninstalled static vmafx_test/vmaf_test archives; both stay build_by_default false.
+area: build-and-platform
 ---
 <!-- markdownlint-disable MD013 -->
 # Shared-only white-box archive invariant

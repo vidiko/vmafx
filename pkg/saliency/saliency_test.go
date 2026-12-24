@@ -642,7 +642,7 @@ func TestBuildAugment(t *testing.T) {
 	}
 }
 
-// TestBuildAugmentSVTAV1 pins the 16x16 input grid consumed by shared fix series patch 0043.
+// TestBuildAugmentSVTAV1 pins the 16x16 input grid consumed by shared fix series patch 0042.
 func TestBuildAugmentSVTAV1(t *testing.T) {
 	t.Parallel()
 
