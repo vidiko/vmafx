@@ -224,6 +224,8 @@ class StubsAreSufficient(unittest.TestCase):
                     timeout_seconds=CC_TIMEOUT_S,
                 )
                 self.assertEqual(done.returncode, 0, f"{src}: {done.stderr[-400:]}")
+                # A diagnostic that names a line is a warning about the source itself.
+                self.assertNotRegex(done.stderr, r":\d+:\d+: ", str(src))
 
     def test_a_native_source_is_never_skipped(self) -> None:
         for src in (gen.FAULT_INJECT_SOURCE, gen.HARNESS_SOURCE, gen.POOLED_MEAN_SOURCE):
