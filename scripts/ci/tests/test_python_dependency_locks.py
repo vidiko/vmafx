@@ -23,6 +23,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
+from scripts.ci.tests import symlink_test_support as links
 from scripts.lib.safe_subprocess import (
     BinaryCommandResult,
     CommandOutputLimitExceeded,
@@ -3530,16 +3531,26 @@ class UpgradePackageTests(unittest.TestCase):
         self.assertIn("b-lock.txt has no current lock", self.stdout.getvalue())
         self.assertNotIn("a-lock.txt has no current lock", self.stdout.getvalue())
 
+    def test_keep_pins_names_a_lock_without_pins(self) -> None:
+        """Boundary: an empty or comment-only lock keeps nothing, and says so."""
+        for text in ("", "# every pin was removed\n"):
+            with self.subTest(text=text):
+                self.calls.clear()
+                (self.root / "a-lock.txt").write_text(self.vulnerable, encoding="utf-8")
+                (self.root / "b-lock.txt").write_text(text, encoding="utf-8", newline="\n")
+                self.assertEqual(self.run_write([], keep_pins=True), 0)
+                self.assertEqual([seeded for _, seeded in self.calls], [self.vulnerable, text])
+                self.assertIn("b-lock.txt has no pin to keep", self.stdout.getvalue())
+                self.assertNotIn("a-lock.txt has no pin", self.stdout.getvalue())
+
     def test_keep_pins_refuses_a_symlinked_lock(self) -> None:
         """Negative: a broken or working symlink never turns into a full refresh."""
+        links.skip_without_symlinks(self.root)
         lock = self.root / "b-lock.txt"
         for target in ("absent.txt", "a-lock.txt"):
             with self.subTest(target=target):
                 lock.unlink()
-                try:
-                    lock.symlink_to(target)
-                except OSError as error:
-                    self.skipTest(f"cannot create a symbolic link here: {error}")
+                lock.symlink_to(target)
                 with self.assertRaisesRegex(self.checker.ContractError, "is a symbolic link"):
                     self.run_write([], keep_pins=True)
 

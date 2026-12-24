@@ -2328,9 +2328,9 @@ def pins_any(lock: Path, packages: Sequence[str]) -> bool:
 def seed_with_current_lock(root: Path, entry: dict[str, Any], generated: Path) -> None:
     """Start a compile output as the current lock, so uv keeps every compatible pin.
 
-    uv reads an existing ``-o`` file as its preferred versions. A lock that does
-    not exist yet has no pins to keep, so it compiles from scratch and says so. A
-    symlink is refused: a broken one would look like a lock that does not exist.
+    uv reads an existing ``-o`` file as its preferred versions. A lock that is
+    absent or has no pin compiles from scratch and says so. A symlink is refused:
+    a broken one would look like a lock that does not exist.
     """
     current = root / entry["output"]
     if current.is_symlink():
@@ -2339,6 +2339,9 @@ def seed_with_current_lock(root: Path, entry: dict[str, Any], generated: Path) -
         print(f"{entry['output']} has no current lock; every pin resolves to its newest release")
         return
     shutil.copyfile(current, generated)
+    lines = current.read_text(encoding="utf-8", errors="replace").splitlines()
+    if not any(EXACT_REQUIREMENT_RE.match(line.lstrip()) for line in lines):
+        print(f"{entry['output']} has no pin to keep; every pin resolves to its newest release")
 
 
 def compile_command(entry: dict[str, Any], generated: Path, upgrade: Sequence[str]) -> list[str]:

@@ -135,8 +135,10 @@ The bootstrap install covers the whole generator entry (every package in the
 temporary hash-pinned lock that `bootstrap-uv` compiles, not only uv). Because
 that lock is compiled at run time and never committed, its packages enter the
 job environment before review, matching what `write` then commits for review.
-`bootstrap-uv` starts from the committed lock too, so the job does not install
-a release that no reviewed lock names, except the new uv and what it requires.
+`bootstrap-uv` starts from the committed lock too, so a package whose input pin
+did not change keeps its reviewed release. The job installs an unreviewed
+release only for the new uv, for any other input pin that the same update
+changes, and for what these require.
 The job installs the old uv from the committed `tooling-tests.txt` hashes, so if
 those release files are deleted from PyPI, the hashes stop installing and the
 bump needs manual lock regeneration. A yanked release still installs from the
