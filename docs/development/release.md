@@ -78,7 +78,7 @@ of [ADR-1341](../adr/1341-rc-correctness-benchmark-retrain-sequence.md),
 [ADR-2342](../adr/2342-rc-map-amendment-2026-10.md) with plain `0.x` minor
 releases. The work those records assigned to each candidate keeps its order and
 its rules; only the version that ships it changed. Each version is a forge
-milestone with at most 30 open issues; findings, tests, CI checks and refactoring
+milestone with at most 30 open issues; most findings, tests, CI checks and refactoring
 go to the Code health milestone. The user-facing version of this map is
 [the roadmap](../roadmap.md).
 
@@ -93,7 +93,7 @@ go to the Code health milestone. The user-facing version of this map is
 | `0.7.0` | New metrics with exact twins, HDR checks included | 1.3, RC5-C |
 | `0.8.0` | Metric comparison, tuning profiles and more training data | 1.4 |
 | `0.9.0` | The next model generation, the one-shot real retrain, no-reference models and their plugin mode (#2413), AI-generated video scoring (#2418) | 1.5, RC9 (#1246) |
-| `0.10.0` | Integrations and live quality: the OBS Studio plugin (#2239), #2148, #2147, #2144, #2159, the live P.1204 monitor (#2417), WebRTC, streaming outputs, libVLC and cookbook recipes | 1.1 |
+| `0.10.0` | Integrations and live quality: the OBS Studio plugin (#2239), #2148, #2147, #2144, #2159, the live P.1204 monitor (#2417), WebRTC, streaming outputs and the libVLC sample | 1.1 |
 | `0.11.0` | Breaking changes only: the `libvmaf.h` compatibility library removed (ADR-1852 D7), the rest of #1254 | 2.0 |
 | `1.0.0` | First stable release: Rust core P3, a frozen public interface, and the integrator pack (#2146); candidates from `v1.0.0-rc.4` | new |
 
@@ -124,9 +124,10 @@ The CPU capability table of `0.2.0` (formerly RC7) is held to this evidence:
 Tags are immutable, candidates included. If a release finds a correctness
 defect, land the fix and rerun the affected evidence before the next release.
 Benchmark and tuning claims start with `0.3.0`, and real training starts only
-in `0.9.0`, after the training-readiness evidence is accepted. Speed
-given up for exactness is recorded as a tuning row and recovered in `0.3.0`
-(GPU) or in the Rust SIMD phases (CPU), never traded back for a tolerance.
+in `0.9.0`, after the training-readiness evidence (`0.2.0`, `0.7.0` and
+`0.8.0`) is accepted. Speed given up for exactness is recorded as a tuning row
+and recovered in `0.3.0` (GPU) or in the Rust SIMD phases (CPU), never traded
+back for a tolerance.
 Candidates exist only for `1.0.0`; the final `v1.0.0` follows accepted
 evidence of its last candidate.
 

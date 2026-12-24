@@ -176,8 +176,8 @@ The version rules above are unchanged. The release table of decision 6 is
 replaced by the one in [the roadmap](../roadmap.md#releases), after a rebalance
 of the milestones:
 
-- A release milestone holds at most 30 open issues. Findings, coverage notes, CI
-  checks, tests and refactoring belong to the rolling Code health milestone.
+- A release milestone holds at most 30 open issues. Most findings, coverage
+  notes, CI checks, tests and refactoring belong to the rolling Code health milestone.
 - 299 open issues moved to another milestone. None was closed.
 - 0.6.0 takes the cloud-native platform next to Rust P2, 0.5.0 takes the
   `vmafx` tool and the documentation next to Rust P1b, and 0.3.0 takes the rest
