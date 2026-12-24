@@ -65,6 +65,54 @@ def setUpModule() -> None:
 
 
 @unittest.skipUnless(os.name == "posix", SKIP_WINDOWS_REASON)
+class ExceptedMirrors(unittest.TestCase):
+    """A vendored file leaves the measurement only while its exception is declared."""
+
+    MIRRORED = "core/test/test_pelorus_interop.c"
+
+    def declared(self, *paths: str) -> frozenset[str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            listing = Path(tmp) / ".config/lint-exceptions.d/clang-tidy-coverage.toml"
+            listing.parent.mkdir(parents=True)
+            entry = '[[exception]]\npath = "{}"\nreason = "r"\nexpires = 2027-01-04\n'
+            listing.write_text("".join(entry.format(p) for p in paths), encoding="utf-8")
+            return ratchet.excepted_mirrors(Path(tmp))
+
+    def test_only_a_declared_mirror_is_left_out(self) -> None:
+        self.assertEqual(self.declared(self.MIRRORED), {self.MIRRORED})
+        self.assertEqual(self.declared(), frozenset())
+
+    def test_an_entry_for_an_owned_file_leaves_nothing_out(self) -> None:
+        self.assertEqual(self.declared("core/src/libvmaf.c"), frozenset())
+
+    def test_a_malformed_list_is_refused(self) -> None:
+        with self.assertRaisesRegex(ValueError, "malformed"):
+            self.declared("")
+
+    def test_the_compile_database_and_the_diagnostics_skip_the_file(self) -> None:
+        owned = "core/test/test_owned.c"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "core/test").mkdir(parents=True)
+            for name in (self.MIRRORED, owned):
+                (root / name).write_text("int x;\n", encoding="utf-8")
+            entries = [
+                {"directory": tmp, "file": name, "arguments": ["cc", name]}
+                for name in (self.MIRRORED, owned)
+            ]
+            (root / "compile_commands.json").write_text(json.dumps(entries), encoding="utf-8")
+            out = "\n".join(
+                f"{root / name}:1:1: warning: w [x-y]" for name in (self.MIRRORED, owned)
+            )
+            with mock.patch.object(ratchet, "EXCEPTED_MIRRORS", frozenset({self.MIRRORED})):
+                units = ratchet.load_compile_commands(root, root)
+                diags, _ = ratchet.parse_diagnostics(out, root, root)
+        self.assertNotIn(self.MIRRORED, str(units))
+        self.assertIn(owned, str(units))
+        self.assertEqual(diags, {(owned, 1, 1, "x-y")})
+
+
+@unittest.skipUnless(os.name == "posix", SKIP_WINDOWS_REASON)
 class ParseDiagnostics(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -384,7 +432,8 @@ class CompileCommands(unittest.TestCase):
                 entries.append({"directory": str(build), "file": str(path), "command": "cc"})
             (build / "compile_commands.json").write_text(json.dumps(entries), encoding="utf-8")
 
-            units = ratchet.load_compile_commands(build, root)
+            with mock.patch.object(ratchet, "EXCEPTED_MIRRORS", frozenset()):
+                units = ratchet.load_compile_commands(build, root)
             self.assertEqual([u[0].relative_to(root).as_posix() for u in units], sources)
 
     def test_omits_sources_generated_into_an_in_tree_build_dir(self) -> None:

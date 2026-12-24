@@ -33,6 +33,8 @@ POLICY_LIST = (
 )
 KERNEL_COMMAND = "hip_include_flags + hip_strict_fp_args +"
 PROBE_COMMAND = "+ hip_strict_fp_args + ['@INPUT@', '-o', '@OUTPUT@'],"
+# One feature kernel of the HSACO table in core/src/meson.build.
+KERNEL_ENTRY = re.compile(r"^\s*'\w+'\s*:\s*feature_src_dir \+ 'hip/([^']+\.hip)'", re.M)
 # A pragma or attribute that turns contraction on for part of a kernel.
 CONTRACT_ON = re.compile(r"fp\s+contract\s*\(\s*(?:on|fast)\s*\)|-ffp-contract=(?:on|fast)")
 
@@ -96,8 +98,12 @@ class HipStrictFpPolicyTest(unittest.TestCase):
         self.assertEqual(_failures(_sources()), [])
 
     def test_every_kernel_source_is_scanned(self) -> None:
-        kernels = [name for name in _sources() if name.endswith(".hip")]
-        self.assertGreater(len(kernels), 20)
+        """Every kernel meson compiles, and the kernel header two of them include."""
+        sources = _sources()
+        compiled = set(KERNEL_ENTRY.findall(sources["src"]))
+        self.assertTrue(compiled)
+        self.assertEqual(compiled, {name for name in sources if name.endswith(".hip")})
+        self.assertIn("integer_adm/adm_decouple_inline.h", sources)
 
     def test_contracting_list_is_detected(self) -> None:
         sources = _replace(

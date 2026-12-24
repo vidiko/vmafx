@@ -38,6 +38,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from scripts.ci import lint_exceptions, pelorus_mirror
 from scripts.lib.safe_subprocess import run as run_command
 
 if os.name == "posix":
@@ -54,6 +55,25 @@ COMPILE_ERROR_CHECK = "clang-diagnostic-error"
 NOLINT_RE = re.compile(r"NOLINT(?:NEXTLINE|BEGIN)?(?:\([^)]*\))?(?!END)")
 ADR_CITE_RE = re.compile(r"ADR-\d{4}")
 GITHUB_ACTIONS = os.environ.get("GITHUB_ACTIONS") == "true"
+COVERAGE_RULE = "clang-tidy-coverage"
+
+
+def excepted_mirrors(root: Path = lint_exceptions.ROOT) -> frozenset[str]:
+    """Vendored Pelorus files (ADR-1113) with a declared coverage exception.
+
+    A mirrored file is fixed in Pelorus and re-vendored, so a finding in it can
+    outlive this repository's change. Only the declared entry keeps the file
+    out of the measurement: removing the entry brings it back, and the manifest
+    alone exempts nothing.
+    """
+    entries, findings = lint_exceptions.load(root)
+    if findings:
+        raise ValueError(f"lint exception list is malformed: {findings[0]}")
+    declared = {entry.path for entry in entries if entry.rule == COVERAGE_RULE}
+    return pelorus_mirror.EXACT_PELORUS_MIRROR_PATHS & declared
+
+
+EXCEPTED_MIRRORS = excepted_mirrors()
 
 
 def build_dir_prefix(build_dir: Path | None, repo_root: Path) -> str | None:
@@ -198,7 +218,7 @@ def parse_diagnostics(
             compile_failed = True
             continue
         rel = relpath(match["path"], repo_root, cwd)
-        if rel is None or is_build_product(rel, build_prefix):
+        if rel is None or rel in EXCEPTED_MIRRORS or is_build_product(rel, build_prefix):
             continue
         diags.add((rel, int(match["line"]), int(match["col"]), match["check"]))
     return diags, compile_failed
@@ -285,6 +305,7 @@ def load_compile_commands(build_dir: Path, repo_root: Path) -> list[tuple[Path, 
             rel is None
             or rel in seen
             or rel.startswith("subprojects/")
+            or rel in EXCEPTED_MIRRORS
             or is_build_product(rel, build_prefix)
         ):
             continue
@@ -502,7 +523,7 @@ def scan_nolints(
             paths.update(p for p in root.rglob("*") if p.suffix in HEADER_SUFFIXES)
     for path in sorted(paths):
         rel = relpath(str(path), repo_root, repo_root)
-        if rel is None or is_build_product(rel, build_prefix):
+        if rel is None or rel in EXCEPTED_MIRRORS or is_build_product(rel, build_prefix):
             continue
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
@@ -690,10 +711,8 @@ def tighten_metric(
     for path, count in after.items():
         if count > before.get(path, 0):
             raise ScopedRegressionError(f"{path}: {metric} would increase to {count}")
-    # Preserve historical exact-vendor entries byte-for-byte during a
-    # scoped write. They are normalized out of comparisons above, but a
-    # scoped update must never rewrite unselected baseline scope (ADR-1243).
-    # The next full generated write drops them naturally.
+    # A scoped write changes the selected files only; every other entry of the
+    # last full measurement stays as it is (ADR-1243).
     merged = dict(raw_before)
     for path in sorted(wanted):
         count = after.get(path, 0)

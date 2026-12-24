@@ -3,6 +3,7 @@ paths:
   - scripts/ci/tidy-ratchet.py
   - scripts/ci/tidy-baseline-*.json
   - scripts/ci/tests/test_tidy_ratchet.py
+  - scripts/ci/tests/test_ci_impact.py
   - scripts/ci/tests/test_tidy_scoped_write.py
   - scripts/ci/tests/test_tidy_lane_container.py
   - scripts/ci/tests/test_gen_gpu_compile_commands.py
@@ -21,7 +22,7 @@ area: tidy
 
 - `scripts/ci/tidy-baseline-<lane>.json` generated only by `tidy-ratchet.py --write`
   (or `make tidy-ratchet-write`); never hand-edit count. Baseline may only
-  decrease; raising number to make CI green = policy violation, not fix.
+  decrease; raising it for green CI = policy violation.
 - Dedup key `(path, line, column, check)` and NOLINT rule ("cited" =
   `ADR-NNNN` on previous, same or next line, or anywhere in
   `/* ... */` block comment holding marker; `NOLINTEND` never counts) =
@@ -134,9 +135,10 @@ area: tidy
 - ADR-1113's Pelorus mirror (ADR-1276 manifest) stays byte-identical, still
   measured. `pelorus-mirror-paths.txt` = single exact-path exemption set for
   sync guard, format hooks and changed-file tidy gate; do not restore
-  prefix/directory classification. `tidy-ratchet.py` exempts nothing: mirrored
-  files count like any other. Never add exclusion back. Fix mirror diagnostics
-  in Pelorus and re-pin; never edit fixture or raise baseline locally. Tests:
+  prefix/directory classification. `tidy-ratchet.py` skips mirrored file only
+  while `clang-tidy-coverage.toml` declares it (`excepted_mirrors()`); manifest alone
+  exempts nothing. Fix diagnostics in Pelorus, re-pin, delete entry, add unit to
+  baselines; never renew entry, edit fixture or raise baseline here. Tests:
   `test_pelorus_mirror.py`, `test_tidy_ratchet.py`, `test_check_tidy_coverage.py`.
 
 ## Tidy ratchet counts headers via an absolute-path-safe filter (ADR-1265)

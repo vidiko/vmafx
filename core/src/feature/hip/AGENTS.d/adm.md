@@ -76,9 +76,10 @@ tests for it. Float ADM (`float_adm_hip.c`) has its own staging.
 - `.flags = VMAF_FEATURE_EXTRACTOR_HIP` and `aim` / `adm3` claim go
   together; never flag twin that cannot emit every feature default
   model reads from it.
-- Every signed right shift of `adm_cm.hip` goes through `adm_asr()` (sign
-  fill on unsigned bits); bare `>>` on signed value is
-  `bugprone-signed-bitwise` finding and file is at 0.
+- Every signed right shift of `adm_cm.hip` and `adm_decouple_inline.h` goes
+  through `adm_asr()` (defined in that header; sign fill on unsigned bits);
+  bare `>>` on signed value is `bugprone-signed-bitwise` finding and both
+  files are at 0. No unnamed namespace in that header.
 
 ## Integer ADM tiny frames (T-GPU-ADM-TINY-FRAME-SHIFT-2026-09-18)
 

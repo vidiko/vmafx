@@ -130,17 +130,6 @@ template <typename T> __device__ __forceinline__ T select_theta(int theta, T h, 
     return d;
 }
 
-/* v >> n for a signed v, rounding toward minus infinity as the CPU's integer
- * ADM does (an arithmetic shift), written on the unsigned bits so the sign
- * fill is explicit: the vacated high bits take the sign. 0 <= n < 64. Every
- * signed right shift of this file goes through it. */
-__device__ __forceinline__ int64_t adm_asr(int64_t v, uint32_t n)
-{
-    const uint64_t bits = (uint64_t)v >> n;
-    const uint64_t fill = (v < 0) ? ~(~0ULL >> n) : 0ULL;
-    return (int64_t)(bits | fill);
-}
-
 /* The rounded cube of one masked contrast sample x >= 0: x_sq =
  * (x * x + add_sq) >> shift_sq, then (x_sq * x + add_cub) >> shift_cub
  * (integer_adm_kernels.h adm_cm_accum_round() / i4_adm_cm_accum_round()). */
