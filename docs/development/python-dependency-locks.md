@@ -94,6 +94,7 @@ CI Workflows & Dockerfiles                Local Workstation (make lint-tools, cy
 | --- | --- |
 | `make python-locks-check` | Validates that all lock files match their inputs and that every executed `pip install` in the repo uses `--require-hashes` or local `--no-deps`. Offline, fast. |
 | `make python-locks-write` | Networked refresh: runs the pinned `uv` compiler to update all lock files and re-stamp metadata headers. |
+| `python3 scripts/ci/check_python_dependency_locks.py write --keep-pins` | Regenerates every lock from its current pins: only the versions an edited input requires move. The automatic refresh uses it. Refused together with `--upgrade-package`. |
 | `python3 scripts/ci/check_python_dependency_locks.py bootstrap-uv --output FILE` | Compiles a temporary hash-pinned generator lock when the installed uv differs from the reviewed version. Pass a new or throwaway path (`.github/workflows/python-lock-refresh.yml` uses `$RUNNER_TEMP/uv-bootstrap.txt`): `bootstrap-uv` removes `FILE` when the versions match (`test_matching_version_removes_stale_output`), and when they differ it removes any existing `FILE` before compiling and leaves no file if compilation fails without restoring the old one (`test_failed_bootstrap_compile_leaves_no_output`). It refuses, before uv runs, a `FILE` inside the repository that the lock scan reads as a lock file: a `*-lock.txt` name, or a `.txt` file directly in `requirements/locks/` (`test_lock_scan_path_cannot_be_bootstrap_destination`). |
 | `make lint-tools` | Installs project linting tools (`ruff`, `black`, `mypy`) into `.venv` from `requirements/locks/dev-linters.txt` using `--require-hashes`. |
 | `make cythonize-deps` | Installs C-extension build dependencies (`Cython`, `numpy`, `setuptools`, `packaging`) from `requirements/locks/cythonize.txt` using `--require-hashes`. |
@@ -110,11 +111,23 @@ new operator grant. If the branch moves or is deleted, publication fails without
 overwriting it. The next input change runs refresh again; otherwise rerun it
 against the current tip.
 
+The refresh keeps every pin that still satisfies the inputs (`write
+--keep-pins`). It moves the package the update bot bumped, plus whatever that
+release requires, and nothing else. A plain `write` resolves every lock to the
+newest releases instead. On 2026-12-23 that put 52 unrelated version changes
+into one uv update, ten of them younger than the three days that
+`minimumReleaseAge` asks for in the preset `renovate.json` extends. A package
+that enters a lock for the first time has no earlier pin, so the refresh takes
+its newest release; check its age in review. The `keep_pins` tests in
+`scripts/ci/tests/test_python_dependency_locks.py` and
+`test_planted_full_refresh_is_reported` in
+`scripts/ci/tests/test_python_lock_refresh_workflow.py` hold this behaviour.
+
 A uv bump changes `tooling-tests.in` and the manifest's `uv_version` while
 `tooling-tests.txt` still pins the old uv. The job installs that old uv, then
 `check_python_dependency_locks.py bootstrap-uv` uses it to compile the
 generator lock into a temporary hash-pinned file. The job installs the reviewed
-uv from that file and runs `write` to regenerate every lock with it.
+uv from that file and runs `write --keep-pins` to regenerate every lock with it.
 `test_stale_tooling_lock_regenerates_after_bootstrap` exercises this recovery.
 `test_checked_in_workflow_has_the_required_shape` in
 `scripts/ci/tests/test_python_lock_refresh_workflow.py` checks the step order.
@@ -122,6 +135,10 @@ The bootstrap install covers the whole generator entry (every package in the
 temporary hash-pinned lock that `bootstrap-uv` compiles, not only uv). Because
 that lock is compiled at run time and never committed, its packages enter the
 job environment before review, matching what `write` then commits for review.
+`bootstrap-uv` starts from the committed lock too, so a package whose input pin
+did not change keeps its reviewed release. The job installs an unreviewed
+release only for the new uv, for any other input pin that the same update
+changes, and for what these require.
 The job installs the old uv from the committed `tooling-tests.txt` hashes, so if
 those release files are deleted from PyPI, the hashes stop installing and the
 bump needs manual lock regeneration. A yanked release still installs from the
@@ -155,7 +172,9 @@ pre-release uv version is not extracted and splits the update group, while
    This invokes `scripts/ci/check_python_dependency_locks.py write` with the
    reviewed
    `uv` release. It compiles each lock target in a temporary directory, writes
-   the SHA-256 fingerprint header, and verifies all locks.
+   the SHA-256 fingerprint header, and verifies all locks. Every pin moves to
+   the newest release its input allows; add `--keep-pins` to that command to
+   move only what your edit requires.
 
    The fingerprint (`# vmafx-input-sha256:`) covers the compile arguments and
    every input file byte for byte, with one exception: in a `pyproject.toml`

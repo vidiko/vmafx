@@ -8,10 +8,10 @@ follow.
 
 Pushes to `master` drive a
 [release-please](https://github.com/googleapis/release-please-action)
-workflow that maintains one release PR. Merging that PR creates a draft
-release; publishing the draft creates the tag and triggers the full build,
-signing and publication pipeline. The [automation flow](#automation-flow)
-below shows each step.
+workflow that maintains one release PR. Merging that PR creates the public tag
+and a draft release; publishing the draft triggers the full build, signing and
+publication pipeline. The [automation flow](#automation-flow) below shows each
+step.
 
 ## Version scheme
 
@@ -212,12 +212,12 @@ graphically):
    a no-op) and the fragment rollover with the PR's exact version and UTC
    date. Commit that result as the release PR's final
    change. Any later fragment invalidates the cut and must be rolled again.
-3. **Merging the release PR** creates a draft GitHub release. It does not yet
-   create the public release tag.
-4. **An authenticated operator publishes the draft.** Publication creates the
-   `vX.Y.Z` tag and emits the `release.published` event. This explicit gate is
-   deliberate: publication is the irreversible step, and a human is the only
-   actor allowed to take it.
+3. **Merging the release PR** creates the public `vX.Y.Z` tag and a draft
+   GitHub release (`force-tag-creation` next to `draft` in
+   `release-please-config.json`). No package is published yet.
+4. **An authenticated operator publishes the draft.** Publication emits the
+   `release.published` event, which starts the publication workflows. Only a
+   person takes this step.
 5. **The publication workflows** check out the published release's immutable
    tag rather than the default branch. The Docker workflows derive their image
    tags from the same `github.event.release.tag_name`; the other release jobs
@@ -239,6 +239,20 @@ gh workflow run fixture-release-provenance.yml -R vidiko/vmafx \
 ```
 
 The workflow refuses a tag outside `fixtures-*` and an asset whose sha256 differs.
+
+### Acts that need a release go
+
+Two steps of a release cannot be taken back, and each needs a release go from
+the maintainer ([ADR-3664](../adr/3664-release-tag-at-merge.md)):
+
+| Act | What becomes public | What a mistake costs |
+| --- | --- | --- |
+| Merge the release PR | The `vX.Y.Z` tag, and with it the source and the Go module version | The version number is used up. Go's module proxy can keep a version it has served, so the tag is neither moved nor reused. |
+| Publish the draft release | The packages: images, wheels, native archives, signatures | Published artifacts stay published. |
+
+Finish every check of the cut before you merge the release PR. If the draft
+turns out wrong after the merge, do not publish it: delete the draft, leave the
+tag where it is, fix the cause on `master` and release the next patch version.
 
 ### What actually gates a release PR
 
@@ -830,14 +844,18 @@ repo or in CI secrets.
 
 The OIDC identity is the workflow path inside the repo. The release blobs
 and MCP wheel come from `supply-chain.yml`; the container images come from
-`docker-publish-production.yml`. For a release asset and its matching
-`FILE.bundle`, use the [release blob recipe](#verify-a-release-blob) to
-check both the signature and the signer's numeric owner ID.
+`docker-publish-production.yml`.
 
 ```bash
 # The release tag to verify. v1.0.0-rc.1 and v1.0.0-rc.2 use the
 # slsa-verifier recipe further down.
 tag=v0.1.0
+
+# Release blob. Every vmaf/libvmaf.so*/libvmafx.so* asset has a matching FILE.bundle.
+cosign verify-blob --bundle vmaf.bundle vmaf \
+  --certificate-identity \
+    "https://github.com/vidiko/vmafx/.github/workflows/supply-chain.yml@refs/tags/${tag}" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
 # Release blob, build provenance (ADR-1356). gh fetches the attestation from
 # GitHub. Works for every native asset; the vmaf-mcp wheel and sdist from the
@@ -868,16 +886,8 @@ cosign verify ghcr.io/vidiko/vmafx@sha256:DIGEST \
     "https://github.com/vidiko/vmafx/.github/workflows/docker-publish-production.yml@refs/tags/${tag}" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
-# Container image, GitHub-native attestation route (added by ADR-0902). Pin the
-# production signer and the release tag: other workflows in the repository
-# (for example docker-publish-tester.yml) attest image digests too.
-gh attestation verify oci://ghcr.io/vidiko/vmafx@sha256:DIGEST --repo vidiko/vmafx \
-  --signer-workflow vidiko/vmafx/.github/workflows/docker-publish-production.yml \
-  --source-ref "refs/tags/${tag}"
-
-# A recovery dispatch (ADR-1347) signs from the default branch: for an image it
-# rebuilt, use refs/heads/master in place of refs/tags/${tag} in both container
-# commands above.
+# Container image, GitHub-native attestation route (added by ADR-0902).
+gh attestation verify oci://ghcr.io/vidiko/vmafx@sha256:DIGEST --repo vidiko/vmafx
 
 # Go server/operator/node images use their own workflow identity.
 cosign verify ghcr.io/vidiko/vmafx-node@sha256:DIGEST \
@@ -889,119 +899,6 @@ cosign verify ghcr.io/vidiko/vmafx-node@sha256:DIGEST \
 `supply-chain.yml` runs the provenance recipe above against the attached bundle
 for every subject before the bundle can reach the release, so a release whose
 provenance does not verify is never published.
-
-#### Check the signer’s owner ID
-
-Certificate identity alone names the `vidiko` login; it does not bind the
-numeric owner ID. For a GitHub build-provenance attestation, verify its signer
-and source ref as in the recipe above, and check the owner identifier too:
-
-```bash
-set -o pipefail
-gh attestation verify vmaf --repo vidiko/vmafx \
-  --signer-workflow vidiko/vmafx/.github/workflows/supply-chain.yml \
-  --source-ref "refs/tags/${tag}" --format json \
-  | jq -e 'length > 0 and all(.[]; .verificationResult.signature.certificate.sourceRepositoryOwnerIdentifier == "340303765")'
-```
-
-For release blobs from v1.0.0-rc.3 or earlier, the certificate names the
-original organisation instead of `vidiko`. In `--certificate-identity`, `--repo`
-and `--signer-workflow`, replace `vidiko` with the organisation name in the
-[recorded rc.3 certificate](../research/2985-signer-owner-id-binding.md#findings),
-and use `288567244` in both the attestation and blob certificate owner checks.
-
-##### Verify a release blob
-
-The cosign blob signature is separate from the build attestation.
-For a cosign bundle (`<artifact>.bundle`), require a single-certificate
-Sigstore v0.3 bundle (rejecting legacy, duplicate-key and mixed-format bundles
-so the certificate checked here is the one `cosign verify-blob` verifies) and
-read Fulcio extension `1.3.6.1.4.1.57264.1.17` (source repository owner
-identifier) using Python 3 with `pyasn1` and `pyasn1-modules`.
-
-Run this block from the directory containing `vmaf` and `vmaf.bundle`.
-Set `tag` to the release you downloaded. Use a base directory you own
-whose path other users cannot rename or write to. Both checks read one
-private copy, and a failed signature check skips the owner check.
-
-```bash
-(
-tag=v0.1.0
-work=$(mktemp -d "${XDG_RUNTIME_DIR:-$HOME}/vmafx-verify.XXXXXX") || exit 1
-trap 'rm -rf "$work"' EXIT
-cp vmaf.bundle "$work/vmaf.bundle" || exit 1
-cosign verify-blob --bundle "$work/vmaf.bundle" vmaf \
-  --certificate-identity \
-    "https://github.com/vidiko/vmafx/.github/workflows/supply-chain.yml@refs/tags/${tag}" \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com &&
-if python3 - "$work/vmaf.bundle" <<'PY'; then
-import base64, json, pathlib, sys
-from pyasn1.codec.der.decoder import decode
-from pyasn1.type.char import UTF8String
-from pyasn1_modules.rfc5280 import Certificate
-
-def no_dups(pairs):
-    obj = {}
-    for k, v in pairs:
-        if k in obj:
-            raise ValueError(f"duplicate key: {k}")
-        obj[k] = v
-    return obj
-
-try:
-    raw = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
-    doc = json.loads(raw, object_pairs_hook=no_dups)
-except (OSError, UnicodeDecodeError, ValueError):
-    sys.exit(1)
-if not isinstance(doc, dict):
-    sys.exit(1)
-if set(doc) - {"mediaType", "verificationMaterial", "messageSignature", "dsseEnvelope"}:
-    sys.exit(1)
-if ("messageSignature" in doc) == ("dsseEnvelope" in doc):
-    sys.exit(1)
-if doc.get("mediaType") not in {
-    "application/vnd.dev.sigstore.bundle.v0.3+json",
-    "application/vnd.dev.sigstore.bundle+json;version=0.3",
-}:
-    sys.exit(1)
-vm = doc.get("verificationMaterial")
-if not isinstance(vm, dict) or "certificate" not in vm:
-    sys.exit(1)
-if set(vm) - {"certificate", "tlogEntries", "timestampVerificationData"}:
-    sys.exit(1)
-cert_obj = vm["certificate"]
-if not isinstance(cert_obj, dict) or set(cert_obj) != {"rawBytes"}:
-    sys.exit(1)
-raw_b64 = cert_obj["rawBytes"]
-if not isinstance(raw_b64, str) or not raw_b64.isascii():
-    sys.exit(1)
-try:
-    der = base64.b64decode(raw_b64, validate=True)
-except ValueError:
-    sys.exit(1)
-cert, rest = decode(der, asn1Spec=Certificate())
-owners = [ext["extnValue"].asOctets() for ext in cert["tbsCertificate"]["extensions"]
-          if str(ext["extnID"]) == "1.3.6.1.4.1.57264.1.17"]
-if rest or len(owners) != 1:
-    sys.exit(1)
-owner, rest = decode(owners[0], asn1Spec=UTF8String())
-sys.exit(bool(rest) or str(owner) != "340303765")
-PY
-  echo "owner ID OK"
-else
-  echo "bundle format or owner ID mismatch" >&2
-  false
-fi
-)
-```
-
-Only accept the asset if the block exits zero. To check failure handling,
-change one byte in a disposable copy of `vmaf` and keep its original bundle.
-Run the block in that directory with the same tag. It must exit nonzero
-without printing `owner ID OK`, even if the shell already defines `work`.
-
-For tiny-model bundles, libvmaf runs this check itself before verification
-([ADR-2985](../adr/2985-signer-owner-id-binding.md)).
 
 ### Build provenance on release assets
 
@@ -1205,7 +1102,8 @@ the final manifest and version-marker updates.
     git commit -m 'chore(release): cut 0.1.0 changelog'
     ```
 
-4. Push both commits, merge the release PR and publish the draft release.
+4. Push both commits, merge the release PR (this makes the tag public) and
+   publish the draft release.
 
 The rollover requires:
 
@@ -1341,6 +1239,14 @@ How a candidate moves through the rest of the pipeline:
   spelling, `1.0.0rc1`, not `1.0.0-rc.1`. `supply-chain.yml` derives that
   spelling once with `scripts/release/pep440-version.sh` and matches the
   `vmaf-mcp` wheel and sdist by it.
+
+  The `vmafx` Python binding takes its distribution version from
+  `bindings/python/vmafx/_version.py` (managed by `release-please`), while
+  `vmafx.ABI_VERSION` in the generated `_api.py` tracks the C binding ABI
+  independently. Every leg of `vmafx-wheels.yml` runs
+  `scripts/release/check-dist-version.sh` against the root manifest version so
+  dry-run and release builds alike reject any `vmafx-*` filename whose PEP 440
+  version differs.
 - **Pushing the cut.** The local pre-push PR-body hook exempts the bot release
   PR, as CI's Deliverables Checklist does, through
   `scripts/ci/release-pr-exempt.sh`. The exemption needs `gh` to be
@@ -1433,15 +1339,17 @@ release once the PR merges. The procedure is:
 1. Hold merges to `master` (or accept that you may have to redo the cut).
 2. Label the release PR `autorelease: cut`.
 3. Push the two rollover commits.
-4. Merge the release PR, then publish the draft release.
+4. Merge the release PR, which makes the tag public, then publish the draft
+   release.
 5. If you abandon the cut, remove the label and release-please regenerates the
    branch from scratch on the next push.
 
-`scripts/release/verify-release-version.sh` is the backstop: at tag time it
-requires exactly one `## [X.Y.Z] - YYYY-MM-DD` heading, a matching
+`scripts/release/verify-release-version.sh` is the backstop: when the draft is
+published it requires exactly one `## [X.Y.Z] - YYYY-MM-DD` heading, a matching
 `changelog.d/releases/X.Y.Z.json` receipt, zero active fragments, no
 `_pre_fragment_legacy.md`, and no surviving `release-as` / `bootstrap-sha`. A
-tag whose cut never ran cannot publish.
+tag whose cut never ran cannot publish packages, but the tag itself is public
+from the merge on, so check the cut before you merge.
 
 ### Drift-sweep cadence
 

@@ -10,7 +10,7 @@ hide:
 <!-- markdownlint-disable MD013 MD024 MD025 MD038 -->
 # ADR titles
 
-Every ADR, one heading each (1477), so the site search finds an ADR by its title; ADR bodies are not in the search index ([ADR-1512](1512-docs-search-user-pages-only.md)).
+Every ADR, one heading each (1484), so the site search finds an ADR by its title; ADR bodies are not in the search index ([ADR-1512](1512-docs-search-user-pages-only.md)).
 
 ## ADR-0001: Treat uncommitted benchmark result JSON as noise
 
@@ -5808,6 +5808,10 @@ Every ADR, one heading each (1477), so the site search finds an ADR by its title
 
 [3539-aggregator-app-checks-outside-run-window](3539-aggregator-app-checks-outside-run-window.md)
 
+## ADR-3540: Cap every `AGENTS.md` load path at 32 KiB
+
+[3540-agents-chain-budget](3540-agents-chain-budget.md)
+
 ## ADR-3541: Pin Ubuntu development packages to one archive snapshot
 
 [3541-dev-image-apt-snapshot](3541-dev-image-apt-snapshot.md)
@@ -5919,3 +5923,27 @@ Every ADR, one heading each (1477), so the site search finds an ADR by its title
 ## ADR-3660: Retry APT fetches for thirteen minutes and build two queued pull requests at once
 
 [3660-apt-retry-window-and-queue-bound](3660-apt-retry-window-and-queue-bound.md)
+
+## ADR-3661: Pre-push skips the release bot's version bump already on the remote branch
+
+[3661-dco-prepush-pushed-release-bump](3661-dco-prepush-pushed-release-bump.md)
+
+## ADR-3662: License the kernel-loaded BPF source as EUPL-1.2 OR GPL-2.0-only
+
+[3662-bpf-source-dual-licence](3662-bpf-source-dual-licence.md)
+
+## ADR-3663: Move the praetor pin to d2072cac and fix what its new gates find
+
+[3663-praetor-pin-d2072cac](3663-praetor-pin-d2072cac.md)
+
+## ADR-3664: Create the release tag when the release PR merges
+
+[3664-release-tag-at-merge](3664-release-tag-at-merge.md)
+
+## ADR-3665: Strip Renovate's own co-author line on landed commits
+
+[3665-landed-renovate-self-coauthor](3665-landed-renovate-self-coauthor.md)
+
+## ADR-3666: Remove the bot auto-merge sign-off workflow
+
+[3666-remove-bot-automerge-signoff](3666-remove-bot-automerge-signoff.md)

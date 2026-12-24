@@ -5,6 +5,9 @@ paths:
   - dev/scripts/dev-mcp-entrypoint.sh
   - dev/scripts/fetch-intel-neo.py
   - build-config.env
+  - scripts/ci/test_ffmpeg_series_pin.py
+  - scripts/ci/tests/test_check_old_org_refs.py
+  - scripts/ci/tests/test_prefetch_go_modules.py
 invariant: NEO and ROCm match host kernel ABI; build-config.env owns pins; entrypoint probe runs argv without shell.
 ---
 <!-- markdownlint-disable MD013 -->

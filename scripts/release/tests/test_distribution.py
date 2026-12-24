@@ -17,12 +17,15 @@ import contextlib
 import copy
 import io
 import json
+import os
 import re
+import shutil
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import jsonschema
 import yaml  # type: ignore[import-untyped]
@@ -33,6 +36,8 @@ sys.path.insert(0, str(ROOT))
 from scripts.ci import check_licence_metadata as licence_check  # noqa: E402
 from scripts.ci import check_python_dependency_locks as locks  # noqa: E402
 from scripts.ci import precommit_scope  # noqa: E402
+from scripts.lib.safe_subprocess import TextCommandResult  # noqa: E402
+from scripts.lib.safe_subprocess import run as run_command  # noqa: E402
 from scripts.release import distribution  # noqa: E402
 
 DIGESTS = {"source": "a" * 64, "winget": "b" * 64}
@@ -148,7 +153,279 @@ class GenerateTests(unittest.TestCase):
         licence = manifest()["artifacts"]["source"]["licence"]
         self.assertEqual(recipe["about"]["license"], licence)
         self.assertIn("LICENSES/LicenseRef-LIVE-BRISQUE.txt", recipe["about"]["license_file"])
-        self.assertIn("license :cannot_represent", files["homebrew/vmafx.rb"])
+        formula = files["homebrew/vmafx.rb"]
+        self.assertIn(
+            "  license all_of: [\n"
+            '    "BSD-2-Clause",\n'
+            '    "BSD-2-Clause-Patent",\n'
+            '    "BSD-3-Clause",\n'
+            '    "EUPL-1.2",\n'
+            '    "ISC",\n'
+            '    "MIT",\n'
+            '    "Unlicense",\n'
+            "    :cannot_represent,\n"
+            "  ]\n",
+            formula,
+        )
+        longest = max(map(len, formula.splitlines()))
+        self.assertLessEqual(longest, 118)
+        self.assertNotIn("LicenseRef-", formula)
+
+    def test_ruby_licence_boundaries(self) -> None:
+        for licence, want in (
+            ("EUPL-1.2", '"EUPL-1.2"'),
+            ("EUPL-1.2 AND MIT", 'all_of: ["EUPL-1.2", "MIT"]'),
+            ("LicenseRef-LIVE-BRISQUE", ":cannot_represent"),
+            ("MIT AND LicenseRef-LIVE-BRISQUE", 'all_of: ["MIT", :cannot_represent]'),
+        ):
+            with self.subTest(licence=licence):
+                self.assertEqual(distribution.ruby_licence({"licence": licence}), want)
+
+    def test_ruby_licence_refuses_what_all_of_cannot_state(self) -> None:
+        for licence in ("MIT OR ISC", "MIT AND (ISC OR Zlib)", "GPL-2.0 WITH LLVM-exception"):
+            with self.subTest(licence=licence):
+                with self.assertRaisesRegex(distribution.DistributionError, "no `all_of` form"):
+                    distribution.ruby_licence({"licence": licence})
+
+    def test_homebrew_desc_refuses_a_summary_nobody_reviewed(self) -> None:
+        reviewed = distribution.BASE_SUMMARY + distribution.GPU_CLAIM
+        for summary in (
+            "",
+            distribution.BASE_SUMMARY,
+            f"CUDA12-accelerated {reviewed}",
+            f"NVIDIA {reviewed}",
+            f"{reviewed} and SIMD",
+            reviewed.lower(),
+        ):
+            for backends in (["cpu"], ["cpu", "cuda"]):
+                with self.subTest(summary=summary, backends=backends):
+                    with self.assertRaisesRegex(distribution.DistributionError, "not the reviewed"):
+                        distribution.homebrew_desc(summary, {"backends": backends})
+
+    def test_homebrew_desc_names_gpu_backends_only_for_a_gpu_build(self) -> None:
+        summary = manifest()["project"]["summary"]
+        cpu = "Perceptual video quality assessment (VMAF)"
+        for backends in (["cpu"], [], ["cpu", "unknown"]):
+            with self.subTest(backends=backends):
+                self.assertEqual(distribution.homebrew_desc(summary, {"backends": backends}), cpu)
+        for name in distribution.BACKENDS[1:]:
+            with self.subTest(backend=name):
+                got = distribution.homebrew_desc(summary, {"backends": ["cpu", name]})
+                self.assertEqual(got, cpu + " with GPU backends")
+
+    def test_ruby_licence_breaks_a_line_over_the_brew_limit(self) -> None:
+        fixed = len('  license all_of: ["MIT", ""]')
+        for extra, broken in ((0, False), (1, True)):
+            name = "x" * (118 - fixed + extra)  # 118: the brew style limit, not our constant
+            ids = {"MIT", name}
+            with (
+                self.subTest(extra=extra),
+                mock.patch.object(licence_check.licensing, "spdx_ids", return_value=ids),
+            ):
+                got = distribution.ruby_licence({"licence": "unused"})
+                self.assertEqual("\n" in got, broken)
+
+    def test_formula_claims_gpu_backends_only_when_it_builds_one(self) -> None:
+        data = manifest()
+        self.assertTrue(data["project"]["summary"].endswith(distribution.GPU_CLAIM))
+        formula = self.generate(data)["homebrew/vmafx.rb"]
+        self.assertNotIn("GPU", formula)
+        self.assertIn('"-Denable_cuda=false"', formula)
+        data["artifacts"]["source"]["backends"] = ["cpu", "cuda"]
+        formula = self.generate(data)["homebrew/vmafx.rb"]
+        self.assertIn("with GPU backends", formula)
+        self.assertIn('"-Denable_cuda=true"', formula)
+
+    def test_formula_test_block_needs_the_exact_version(self) -> None:
+        formula = self.generate(manifest())["homebrew/vmafx.rb"]
+        self.assertIn(
+            "assert_match(/^VMAFX #{Regexp.escape(version.to_s)} /,"
+            ' shell_output("#{bin}/vmafx --version 2>&1"))',
+            formula,
+        )
+
+    def test_formula_scores_a_clip_with_the_default_model(self) -> None:
+        """A build without xxd has no built-in model, and only a score shows it."""
+        formula = self.generate(manifest())["homebrew/vmafx.rb"]
+        self.assertIn('uses_from_macos "vim" => :build', formula)
+        block = formula.split("  test do\n", 1)[1]
+        call = next(line for line in block.splitlines() if 'system bin/"vmafx"' in line)
+        self.assertIn('"-r", "clip.y4m", "-d", "clip.y4m"', call)
+        self.assertNotIn("model", call)
+        self.assertIn("""assert_match '"vmaf"', (testpath/"score.json").read""", block)
+        self.assertIn(r'"FRAME\n" + ("\x80" *', block)
+
+    def test_formula_declares_zimg_while_the_build_requires_it(self) -> None:
+        """enable_zimg is on by default and a missing zimg stops the configure step."""
+        options = (ROOT / "core/meson_options.txt").read_text(encoding="utf-8")
+        self.assertRegex(options, r"option\('enable_zimg',[^)]*?value: true")
+        formula = self.generate(manifest())["homebrew/vmafx.rb"]
+        self.assertNotIn("enable_zimg", formula)
+        self.assertIn('  depends_on "zimg"\n', formula)
+        self.assertIn('  depends_on "pkgconf" => :build\n', formula)
+
+    def test_formula_links_no_name_libvmaf_installs(self) -> None:
+        """homebrew-core's libvmaf owns bin/vmaf, the library, the headers and libvmaf.pc."""
+        formula = self.generate(manifest())["homebrew/vmafx.rb"]
+        self.assertIn('"--prefix=#{libexec}", "--libdir=#{libexec}/lib"', formula)
+        self.assertIn('rpath(source: libexec/"bin", target: libexec/"lib")', formula)
+        linked = re.findall(r'libexec/"bin/([^"]+)"', formula)
+        self.assertEqual(linked, ["vmafx", "vmaf-perShot", "vmaf_roi"])
+        self.assertEqual(formula.count("install_symlink"), 1)
+
+    def test_formula_links_only_programs_the_build_installs(self) -> None:
+        build = (ROOT / "core/tools/meson.build").read_text(encoding="utf-8")
+        for name in distribution.HOMEBREW_PROGRAMS:
+            with self.subTest(program=name):
+                self.assertRegex(build, rf"(executable\(\s*|install_symlink\()'{name}'")
+        # Homebrew builds take the POSIX branch, where vmafx is a symlink; the
+        # executable of that name is the Windows branch.
+        self.assertRegex(build, r"(?m)^\s*install_symlink\('vmafx',")
+
+    @staticmethod
+    def link_programs(prefix: Path, unlinked: str, foreign: str) -> None:
+        """Link the programs as the two kegs do, except *unlinked*; libvmaf's keg links *foreign*."""
+        prefix.mkdir(parents=True)
+        links = {
+            "vmaf": "libvmaf",
+            "vmafx": "vmafx",
+            "vmaf-perShot": "vmafx",
+            "vmaf_roi": "vmafx",
+        }
+        if foreign:
+            links[foreign] = "libvmaf"
+        for program, keg in links.items():
+            if program != unlinked:
+                target = f"../Cellar/{keg}/1.0/bin/{program}"
+                (prefix / program).symlink_to(target)
+
+    @staticmethod
+    def write_stand_ins(root: Path, failing: str, signal_name: str, signal_at: str) -> None:
+        """Write the commands that the proof script finds first on its path."""
+        interrupt = {signal_at: f"kill -{signal_name} $PPID\n"}
+        stand_ins = {
+            "docker": f'{interrupt.get("docker", "")}"${{@: -3}}" >"{root}/out" 2>"{root}/err"\nrc=$?\n'
+            f'cat "{root}/out"\ncat "{root}/err" >&2\nexit "$rc"\n',
+            "cp": "exit 0\n",
+            "mktemp": f'"{shutil.which("mktemp")}" "$@"\n{interrupt.get("mktemp", "")}',
+            "brew": 'case "$*" in\n'
+            f'  --prefix) echo "{root}/prefix"; exit 0 ;;\n'
+            '  "install --quiet "*) step=pour; echo "poured ffmpeg" ;;\n'
+            '  "install --build-from-source "*)\n'
+            '    step=install; echo "built vmafx"; echo "install warning" >&2 ;;\n'
+            '  "test "*) step=test; echo "At least one model" ;;\n'
+            '  "linkage "*) step=linkage; echo "checked libraries" ;;\n'
+            "  *) exit 0 ;;\n"
+            "esac\n"
+            f'if [[ "$step" == "{failing}" ]]; then\n'
+            '  echo "$step error" >&2\n  exit 1\nfi\n',
+        }
+        for name, body in stand_ins.items():
+            (root / name).write_text(f"#!/usr/bin/env bash\n{body}", encoding="utf-8")
+            (root / name).chmod(0o755)
+
+    def prove(
+        self,
+        *arguments: str,
+        failing: str = "",
+        unlinked: str = "",
+        foreign: str = "",
+        signal_name: str = "",
+        signal_at: str = "",
+    ) -> TextCommandResult:
+        """Run the proof's container script with a stand-in brew whose *failing* step fails.
+
+        The docker stand-in hands stdout over before stderr, the worst order the
+        two separate streams of a real container can arrive in. The prefix holds
+        libvmaf's own vmaf link, as in the real container; *unlinked* names one
+        program the formula fails to link, *foreign* one that libvmaf's keg links
+        instead. *signal_name* reaches the script while the *signal_at* command
+        runs. Every run must leave its temporary folder empty.
+        """
+        bash = shutil.which("bash")
+        assert bash is not None
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "tmp").mkdir()
+            self.link_programs(root / "prefix/bin", unlinked, foreign)
+            self.write_stand_ins(root, failing, signal_name, signal_at)
+            formula = root / "vmafx.rb"
+            formula.write_text("class Vmafx < Formula\nend\n", encoding="utf-8")
+            script = str(ROOT / "scripts/release/prove-homebrew-formula.sh")
+            run = run_command(
+                [bash, script, *arguments, str(formula)],
+                env={
+                    **os.environ,
+                    "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
+                    "TMPDIR": str(root / "tmp"),
+                },
+                allowed_executables=(bash,),
+                capture_output=True,
+                text=True,
+                timeout_seconds=60,
+            )
+            self.assertEqual(list((root / "tmp").iterdir()), [])
+            return run
+
+    @unittest.skipIf(sys.platform == "win32", "the proof runs a Linux container from bash")
+    def test_proof_searches_only_the_failed_step_for_the_reason(self) -> None:
+        for reason, code in (
+            ("At least one model", 0),
+            ("test error", 0),
+            ("== test", 1),
+            ("poured ffmpeg", 1),
+            ("built vmafx", 1),
+            ("install warning", 1),
+            ("never printed", 1),
+            ("\nnever printed", 2),
+            ("test error\nnever printed", 2),
+        ):
+            with self.subTest(reason=reason):
+                run = self.prove("--expect-failure", "test", reason, failing="test")
+                self.assertEqual(run.returncode, code, run.stdout + run.stderr)
+
+    @unittest.skipIf(sys.platform == "win32", "the proof runs a Linux container from bash")
+    def test_proof_names_the_step_that_failed(self) -> None:
+        for step in ("install", "test", "linkage"):
+            with self.subTest(step=step):
+                run = self.prove(failing=step)
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertIn(f"failed step '{step}', expected 'none'", run.stderr)
+                run = self.prove("--expect-failure", step, f"{step} error", failing=step)
+                self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+    @unittest.skipIf(sys.platform == "win32", "the proof runs a Linux container from bash")
+    def test_proof_without_a_failing_step(self) -> None:
+        run = self.prove()
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        run = self.prove("--expect-failure", "test", "test error")
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("failed step 'none', expected 'test'", run.stderr)
+
+    @unittest.skipIf(sys.platform == "win32", "the proof runs a Linux container from bash")
+    def test_proof_tells_a_broken_container_from_a_missing_program(self) -> None:
+        run = self.prove(failing="pour")
+        self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
+        self.assertIn("before the formula was judged", run.stderr)
+        for program in distribution.HOMEBREW_PROGRAMS:
+            with self.subTest(program=program):
+                run = self.prove(unlinked=program)
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertIn(f"not linked by vmafx: {program}\n", run.stdout)
+                self.assertIn("does not link all its programs", run.stderr)
+                run = self.prove(foreign=program)
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertIn(f"not linked by vmafx: {program}\n", run.stdout)
+
+    @unittest.skipIf(sys.platform == "win32", "the proof runs a Linux container from bash")
+    def test_interrupted_proof_gives_no_verdict(self) -> None:
+        for signal_name, code in (("INT", 130), ("TERM", 143)):
+            for signal_at in ("mktemp", "docker"):
+                with self.subTest(signal=signal_name, at=signal_at):
+                    run = self.prove(signal_name=signal_name, signal_at=signal_at)
+                    self.assertEqual(run.returncode, code, run.stdout + run.stderr)
+                    self.assertNotIn("homebrew formula:", run.stdout)
+                    self.assertEqual("poured ffmpeg" in run.stdout, signal_at == "docker")
 
     def test_winget_manifests_match_the_vendored_schemas(self) -> None:
         files = self.generate(manifest(), "1.0.0-rc.4")
@@ -304,6 +581,18 @@ class SupplyChainTests(unittest.TestCase):
         for job, spec in self.jobs.items():
             with self.subTest(job=job):
                 self.assertEqual(_missing(job, spec.get("steps", [])), set())
+
+    def test_homebrew_formula_is_proven_before_the_token(self) -> None:
+        """No tap pull request for a formula nobody installed next to ffmpeg."""
+        steps = self.jobs["homebrew-tap"]["steps"]
+        proof = [i for i, s in enumerate(steps) if "prove-homebrew-formula.sh" in s.get("run", "")]
+        token = [i for i, s in enumerate(steps) if "create-github-app-token" in s.get("uses", "")]
+        self.assertEqual((len(proof), len(token)), (1, 1))
+        self.assertLess(proof[0], token[0])
+        # No condition, masked exit status or other shell: a failed proof stops the job.
+        self.assertLessEqual(set(steps[proof[0]]), {"name", "run", "timeout-minutes"})
+        command = 'scripts/release/prove-homebrew-formula.sh "$RUNNER_TEMP/tap/Formula/vmafx.rb"'
+        self.assertEqual(steps[proof[0]]["run"].strip(), command)
 
     def test_homebrew_without_install(self) -> None:
         """Removing the install must identify the failing job, script and import."""

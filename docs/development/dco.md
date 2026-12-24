@@ -71,6 +71,7 @@ scissors line.
 The binding pull request range check, also run on pre-push, reads stored commit
 messages through `list_head_commit()` in `scripts/ci/check-dco.py`. It catches
 a misplaced sign-off or forbidden attribution in the stored message.
+`test_real_git_commit_matrix` compares hook and range verdicts on 36 Git commits.
 
 Limits:
 
@@ -290,6 +291,27 @@ Sign-off and attribution checks still run; `--pushed-ref` outside
 `--merge-base`, and a new branch or an unresolved ref judges every commit as
 new.
 
+Pre-push mode also skips the release bot's version bump on a release pull
+request branch once it is on that branch of the remote
+([ADR-3661](../adr/3661-dco-prepush-pushed-release-bump.md)), so the
+maintainer's changelog rollover commit (release guide, "Automation flow" step
+2) can be pushed on top. The skipped commit must be reachable from the remote
+ref, that ref must be the destination's live tip as `git ls-remote` reports
+it at the push endpoint (pre-commit's `PRE_COMMIT_REMOTE_URL` and
+`PRE_COMMIT_REMOTE_BRANCH`; an absent destination or a failed query withholds
+the skip), and the commit
+must be authored by `vmafx-release-bot[bot]`, have a one-line message matching
+`chore(master): release X.Y.Z` (optionally `-rc.N`), and change only
+`.release-please-manifest.json` or `extra-files` paths of
+`release-please-config.json` as read from that commit; a commit that touches
+the config itself, or a config with a malformed `packages` or `extra-files`
+container, is never skipped. The gate names each
+skipped commit on a `dco: skip` line. The branch opener is inferred from the
+whole range before the skip, so an outgoing commit of another bot never
+becomes the opener; every other outgoing commit is still judged, except in
+the narrow branch-creation race ADR-3661 names, and pull request and landed
+modes are unchanged.
+
 One conditional landed-mode (`--landed`) exemption strips a single exact
 release-bot `Co-authored-by:` trailer line (`RELEASE_BOT_COAUTHOR` in
 `scripts/ci/check-dco.py`) before the landed attribution scan when the commit
@@ -316,6 +338,14 @@ line or a bot or coding-tool co-author (a `BANNED_COAUTHOR_TOKENS` match,
 `[bot]` included) is still refused; a human co-author line passes, as on any
 other commit. The line on a commit by another author is still refused unless
 the Renovate exemption above or the Python lock refresh class below applies.
+
+The same rule covers `renovate[bot]`
+([ADR-3665](../adr/3665-landed-renovate-self-coauthor.md)): when Renovate is the
+commit author, landed mode strips one line that names it again as co-author.
+White space around the line and its place in the message do not matter.
+GitHub's merge queue adds that line when it lands a Renovate pull request. The refusals
+listed for the release bot apply unchanged, and a release-bot line on a Renovate
+commit still needs a path grant.
 
 The Python lock refresh class ([ADR-3560](../adr/3560-python-lock-refresh.md))
 permits a signed release-bot commit with the exact refresh subject when every
@@ -407,7 +437,9 @@ When the commit author is `vmafx-release-bot[bot]` itself (lowercased email
 `340976456+vmafx-release-bot[bot]@users.noreply.github.com`), `--landed` also
 strips one exact `RELEASE_BOT_COAUTHOR` line with no path condition
 ([ADR-3624](../adr/3624-landed-release-bot-self-coauthor.md), detailed under
-[Exemptions](#exemptions) above).
+[Exemptions](#exemptions) above). A commit authored by `renovate[bot]` gets
+the same treatment for its own line
+([ADR-3665](../adr/3665-landed-renovate-self-coauthor.md)).
 
 The check examines non-merge commits in the range `BASE_SHA..HEAD_SHA`. If
 the base SHA is all zeros (initial push) or not an ancestor-reachable commit,

@@ -1605,3 +1605,10 @@ public authority; documentation never links into either local root.
 | [ADR-3658](3658-dco-prepush-pushed-release-bot.md) | Pre-push lets an already-pushed release-bot lock refresh through | Accepted | ci, dco, supply-chain |
 | [ADR-3660](3660-apt-retry-window-and-queue-bound.md) | Retry APT fetches for thirteen minutes and build two queued pull requests at once | Accepted | ci, build, docker, fork-local |
 | [ADR-3657](3657-merge-group-impact-route.md) | Route merge_group events through the CI impact planner by the group's base..head diff, full plan on doubt | Accepted; supersedes in part [ADR-3556](3556-merge-queue-merge-group.md) | ci, fork-local |
+| [ADR-3661](3661-dco-prepush-pushed-release-bump.md) | Pre-push skips the release bot's version bump already on the remote branch | Accepted | ci, dco, release |
+| [ADR-3540](3540-agents-chain-budget.md) | Cap every AGENTS.md load path from the repository root to a directory at 32,768 bytes (30,720-byte working target), split oversized parent and leaf files into ADR-1454 AGENTS.d/ topic pages, and fold .cursor/rules/vmafx-workspace.mdc into root AGENTS.md. | Accepted | docs, agents |
+| [ADR-3662](3662-bpf-source-dual-licence.md) | License the kernel-loaded BPF source as `EUPL-1.2 OR GPL-2.0-only`, replacing the licence part of ADR-1559 | Accepted | license, build, governance |
+| [ADR-3663](3663-praetor-pin-d2072cac.md) | Move the praetor pin to `d2072cac` for the parse5 fix, bind the release test levels and take the figure player from a release archive | Accepted | ci, governance, standards, security |
+| [ADR-3664](3664-release-tag-at-merge.md) | Create the release tag when the release PR merges; publishing the draft releases the packages | Accepted | release, ci, governance |
+| [ADR-3665](3665-landed-renovate-self-coauthor.md) | Strip Renovate's own co-author line on landed commits | Accepted | ci |
+| [ADR-3666](3666-remove-bot-automerge-signoff.md) | Remove the bot auto-merge sign-off workflow | Accepted | ci |

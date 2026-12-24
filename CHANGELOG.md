@@ -4,6 +4,228 @@
 > entries and Conventional Commits into ordinary SemVer releases.
 
 ## [Unreleased]
+### Added
+
+- **Semgrep rule [`vmaf-py-new-session-leader-only-kill`](.semgrep.yml).** Adds a Semgrep rule that refuses leader-only `.kill()`, `.terminate()`, `.send_signal(...)` and `os.kill(proc.pid, ...)` calls on Python child processes started in their own session (`start_new_session=True`) or process group (`process_group=...`) unless the spawning function also signals that child's process group (`proc.pid`, `os.getpgid(proc.pid)`, or a local variable assigned from either) via [`signal_process_group`](scripts/lib/safe_subprocess.py) or `os.killpg` with a signal other than 0 (a signal-0 probe delivers nothing; every positional and keyword call form counts), so that detached descendants do not outlive the cleanup and hold pipes open. The rule reads one function at a time and needs the literal keyword on the spawn call: cleanup in a helper, on an attribute killed in another method, or behind a keyword dictionary is not reported, which includes the cleanup helpers of [`run_actionlint.py`](scripts/ci/run_actionlint.py) and the hook runner's [`common.py`](.config/lefthook/scripts/common.py) (issue 3935). [`test_semgrep_new_session_leader_kill.py`](scripts/ci/tests/test_semgrep_new_session_leader_kill.py) plants positive, negative, boundary and known-gap cases and requires zero findings across the repository.
+
+
+- **Advisory Windows C syntax check.** The `windows-c-syntax-new` and
+  `windows-c-syntax-new-push` hooks run the
+  [checker](scripts/ci/check_windows_c_syntax_new.py) on changed `core/**/*.c`
+  sources with `_WIN32` tokens or Windows-only targets in `meson.build`.
+  It runs `zig cc` (`ziglang==0.17.1`) for `x86_64-windows-gnu` with
+  `-Wall -Wextra` in the C mode selected by `core/meson.build` and reports
+  diagnostics absent from the merge-base copy. `--strict` exits 1 on new
+  findings. Windows CI remains blocking. Issue 3854 will make the local
+  check blocking when Meson introspection replaces the current reader.
+
+
+### Changed
+
+- **The four Python packages that do not extend the root ruff configuration say
+  why.** `dev-llm`, `tools/rc1-tester`, `tools/vmaf-roi-score` and
+  `tools/vmaf-tune` start from ruff's default rule set, and a comment in each
+  file gives the reason and the number of findings the root configuration
+  reports, for example in
+  [`tools/vmaf-tune/pyproject.toml`](tools/vmaf-tune/pyproject.toml).
+
+
+- Share the Go cgo environment through `GO_CGO_ENV` in the [Makefile](Makefile); `go-build`,
+  `go-test` and `go-ort-runner` no longer repeat the `CGO_LDFLAGS` and
+  `LD_LIBRARY_PATH` assignments (#3083).
+
+
+- **The node's eBPF source is now `EUPL-1.2 OR GPL-2.0-only`.**
+  [`rclone_bypass.bpf.c`](cmd/vmafx-node/bpf/rclone_bypass.bpf.c) is loaded into
+  the Linux kernel, so it carries the kernel's licence as a second choice. The
+  rest of the node stays EUPL-1.2
+  ([ADR-3662](docs/adr/3662-bpf-source-dual-licence.md)).
+
+
+- FFmpeg builds now use `n9.1` with shared fix series `v0.8.0-rc.2`.
+  The nightly refresh passes again.
+  [`Containerfile.vmafx`](Containerfile.vmafx) now follows the
+  [FFmpeg pin](build-config.env) on every refresh.
+  Known limitation, unchanged since 0.1.0: with `udu_sei=1`, `h264_nvenc`
+  and `hevc_nvenc` can write user data SEI of mostly zero bytes that a
+  decoder cannot read. The 0.1.0 notes say that such SEI is dropped; it is not.
+
+
+- **The figures on the documentation site are static for now.** The animated
+  player comes from an engine release that is not out yet; captions, text
+  descriptions and the light and dark versions stay
+  ([docs site design](docs/development/docs-site-design.md)).
+
+
+- **The release tag now exists as soon as the release PR merges.**
+  Publishing the draft release still starts the package builds, but no longer
+  creates the tag. A release that turns out wrong before publication is replaced
+  by the next patch version
+  ([ADR-3664](docs/adr/3664-release-tag-at-merge.md)).
+
+
+### Fixed
+
+- **Windows CUDA OOM test:** the delayed-memory skip path now tolerates only the driver-induced `-ENOMEM` from `vmaf_close()`, logs it, and still exits 77 instead of failing on the pinned-host free that the driver refuses while it holds freed memory; other cleanup failures still fail the test ([test evidence](https://github.com/vidiko/vmafx/pull/3749/files), [VMAFx/vmafx#3277](https://github.com/vidiko/vmafx/issues/3277)) ([`test_cuda_oom_pictures_released.c`](core/test/test_cuda_oom_pictures_released.c)).
+
+
+- **Docs:** the [Python library page](docs/usage/python.md) now activates the virtualenv with the
+  POSIX `.` builtin instead of `source`, which POSIX `sh` does not define;
+  bash and zsh accept either form (follow-up to #3456).
+
+
+- **Rewrote the Renovate agent note for the GitHub App setup.**
+  [`.github/AGENTS.d/renovate-bot.md`](.github/AGENTS.d/renovate-bot.md) still described the self-hosted Renovate
+  workflow that ADR-0387 removed on 2026-05-10: the `invariant:` named the
+  `RENOVATE_TOKEN` repository secret and the body pointed at
+  `workflows/renovate.yml`, which no longer exists. The note now describes the
+  Mend Renovate GitHub App that reads the in-tree `renovate.json` and opens
+  grouped dependency-update PRs, matching the operator playbook in
+  `docs/development/dependency-bot.md`, keeps the upstream-sync guidance, and
+  the generated [`.github/AGENTS.md`](.github/AGENTS.md) invariant row is recompiled to the same
+  text.
+
+
+- **Docs:** every `AGENTS.md` load path, from the repository root down to any directory, now stays within the 30,720-byte working target under the 32,768-byte chain cap, and [`agents_index.py`](scripts/docs/agents_index.py) `--check` fails when an edit pushes a path past the cap, while `--write` then changes no file ([`test_agents_index.py`](scripts/docs/tests/test_agents_index.py)). Oversized `core/`, `scripts/` and `cmd/` guides are split into `AGENTS.d/` topic pages and area sub-indexes (issue 3191).
+
+
+- The Homebrew formula declares `zimg`, without which it did not build, and installs next to Homebrew's `ffmpeg` and `libvmaf`: it links `vmafx`, `vmaf-perShot` and `vmaf_roi` and no longer `vmaf`, the library or the headers. Its build always embeds the VMAF models, and its test scores a clip with the default model ([`prove-homebrew-formula.sh`](scripts/release/prove-homebrew-formula.sh)).
+
+
+- Give each dated old organisation reference exception its own category, expiry
+  and trigger. The shared window ended on 2026-12-22, after which the reference
+  check would have failed on every pull request
+  ([ADR-3642](docs/adr/3642-old-org-exception-renewal.md); checker
+  [`check-old-org-refs.py`](scripts/ci/check-old-org-refs.py), tests
+  [`test_check_old_org_refs.py`](scripts/ci/tests/test_check_old_org_refs.py)).
+
+
+- **CI** The automatic Python lock refresh moves only the pins an updated input requires. It used to
+  resolve all 30 locks to the newest releases, so one uv update carried 52 unrelated version
+  changes, some younger than the three-day minimum release age
+  ([ADR-3560](docs/adr/3560-python-lock-refresh.md),
+  [tests](scripts/ci/tests/test_python_dependency_locks.py)).
+
+
+- Bot pull requests no longer show a failed "Bot auto-merge sign-off" run. The workflow could not
+  start since GitHub blocked its trigger, and bot landings carry their sign-off without it. A test
+  now refuses the `pull_request_target` trigger in every workflow, and a release pull request that
+  changes a workflow runs the full checks, which include that test
+  ([ADR-3666](docs/adr/3666-remove-bot-automerge-signoff.md),
+  [test](scripts/ci/tests/test_no_pull_request_target.py)).
+
+
+- **CI** Renovate offers one Ubuntu snapshot date per week for the development images. The date used
+  to change every day, which closed the open update before it could be merged
+  ([ADR-3541](docs/adr/3541-dev-image-apt-snapshot.md),
+  [test](scripts/ci/test_fail_closed_ci.py)).
+
+
+- Mark dependency updates that need a review with the label `manual-review`
+  instead of `hold`. `hold` stops every landing tool, so each reviewed Renovate
+  pull request stayed parked until a person removed the label. A test now fails
+  when any part of [`renovate.json`](renovate.json) sets `hold`
+  ([`test_renovate_review_hold.py`](scripts/ci/tests/test_renovate_review_hold.py)).
+
+
+- The landed-commit check accepts the one `Co-authored-by:` line that names `renovate[bot]` on
+  its own commit. GitHub's merge queue adds that line, so each Renovate landing turned the check
+  red on master. A second line, another bot, a coding tool or another author stays refused
+  ([ADR-3665](docs/adr/3665-landed-renovate-self-coauthor.md),
+  [tests](scripts/ci/tests/test_check_dco_landed.py)).
+
+
+- The Netflix#1494 watcher now fills in the merge date and shows code names without stray backslashes in the tracking issue it opens; its issue text was passed through a quoted here-document ([`upstream-netflix-955-watcher.yml`](.github/workflows/upstream-netflix-955-watcher.yml)).
+
+
+- **CI** The Windows pre-commit job no longer fails on the size of a workflow
+  file. Windows line endings pushed `docker-publish-operator-node.yml` over the
+  audit's default limit, so
+  [the limit is declared](docs/development/praetor-gate.md) and a test checks
+  every workflow against it.
+
+
+- **CI** now
+  [scans for child processes of vcpkg](scripts/ci/setup-zimg-windows.ps1)
+  after every successful zimg installation on Windows and stops those it can
+  identify. A process whose parent started and ended between two scans can
+  still escape. A child that disappeared after a failed handle read no longer
+  makes the installation fail.
+
+
+- **CI** no longer fails a finished zimg installation on Windows because a
+  child process of vcpkg was still exiting. The
+  [setup script](scripts/ci/setup-zimg-windows.ps1) now waits for such a child
+  and for processes it leaves behind, within its existing stop limit; one
+  that stays still fails the step.
+  It also skips a process that is older than its supposed parent, because
+  Windows can give a vcpkg child the ID of a system process's dead parent.
+
+
+### Security
+
+- **The markdownlint tool locks parse5 8.1.1**, which fixes CVE-2026-133245. The
+  package is used by the repository's documentation check only and ships in no
+  release artifact
+  ([`tools/markdownlint/package-lock.json`](tools/markdownlint/package-lock.json)).
+
+## [0.1.2] - 2026-12-22
+### Fixed
+
+- **The required-checks aggregator now names edited-event Rules runs that await fork approval.**
+  For an unstamped `rule-enforcement.yml` run on the head SHA created at or after the edit, the aggregator
+  reports the run ID and suggests approval or a rerun if the run shows `action_required` or `waiting`.
+  The check still fails. Older runs do not count as evidence that the workflow started for this edit.
+  See the [edited-event regression tests](scripts/ci/tests/test_aggregator_edited_window.py).
+
+
+- Live windows ([`core/src/vmafx/submit.c`](core/src/vmafx/submit.c)) now complete while a submit waits for space in the worker queue. A submit held back by backpressure used to wait inside the engine lock, so windows whose frames were already final waited for a free queue slot too.
+
+
+- The live-window backpressure test ([`core/test/test_vmafx_window_live.c`](core/test/test_vmafx_window_live.c)) no longer hands the engine a stack address as its frame-listener argument, which closes CodeQL alert `cpp/stack-address-escape` on `core/src/libvmaf.c`.
+
+
+- **The Homebrew formula now describes the build it makes.** Its description claims GPU backends only when
+  the formula builds one, its licence lists every SPDX licence (EUPL-1.2 included) and marks only the
+  remainder as not representable, and its test needs the exact version instead of a substring match.
+  See the [distribution tests](scripts/release/tests/test_distribution.py).
+
+
+- Build the `vmafx` Python wheels and source distribution ([`bindings/python/pyproject.toml`](bindings/python/pyproject.toml)) with the release version from [`_version.py`](bindings/python/vmafx/_version.py) instead of the generated C binding ABI version, and check every built distribution filename with [`check-dist-version.sh`](scripts/release/check-dist-version.sh) in [`vmafx-wheels.yml`](.github/workflows/vmafx-wheels.yml). The [`v0.1.1` release run](https://github.com/vidiko/vmafx/actions/runs/50616888877) refused the mismatched `0.1.14` files before upload, so no `v0.1.1` wheels were uploaded to PyPI.
+
+
+- **CI:** A hung or failed `vcpkg install` gets one retry on Windows after
+  verified cleanup. An unreadable exit status also triggers cleanup as a
+  failed attempt. The script waits up to 15 minutes (900 seconds) per
+  attempt and shares one 60-second cleanup budget across process scans and
+  waits. Windows rescans after held processes exit and bounds its CIM query
+  to the whole seconds left, with a minimum of one and a maximum of five.
+  Allow about 16 minutes before retrying a hung attempt or 32 minutes for two
+  hangs, plus time for polling and issuing kills. Two attempts can fail
+  within seconds when both exit and cleanup finishes promptly. The script
+  reports the last attempt's reason and any available exit code. Kill errors,
+  late or failed scans, unverified exits, and a failed first identity read of
+  the launched root (even after it exits) prevent a retry. In the Linux
+  stand-in, a missing stat record is treated as an exit when the launch object
+  confirms the root has exited. If the first start-time read fails, cleanup
+  still uses the original launch object to stop the root.
+  A descendant can escape if it starts and loses an unobserved parent
+  between scans. In Linux stand-in tests, a child born after .NET lists its
+  parent's children can also escape if it is reparented before the rescan.
+  [Details](https://vmafx.dev/development/ci/#when-to-use-a-windows-job-object).
+  Code: [`setup-zimg-windows.ps1`](scripts/ci/setup-zimg-windows.ps1); tests:
+  [`test_setup_zimg_windows.py`](scripts/ci/tests/test_setup_zimg_windows.py).
+
+
+### Security
+
+- **Dependencies:** The Pillow 13.0.0 advisory GHSA-rr9w-vmjp-9cg9, a crash in
+  `ImageMath` integer division or modulo, does not affect VMAFx: no VMAFx code
+  calls `ImageMath`. A dated exception keeps the lockfile scan passing. It expires on
+  2027-01-16 and is removed with the update to Pillow 13.1.0. The evidence is in
+  [`pillow.openvex.json`](security/vex/pillow.openvex.json).
+
+## [0.1.1] - 2026-12-20
 ### Changed
 
 - **CI: merge-queue runs build and test only what the group changes.**
@@ -15,9 +237,32 @@
   stays `full`. See [ADR-3657](docs/adr/3657-merge-group-impact-route.md).
 
 
+- **The README links the community Discord server.** A Discord badge with the
+  permanent invite sits in the support group of the badge block in
+  [`README.md`](README.md).
+
+
+- **Cleanup process-control Semgrep rule widened to the whole Python tree.**
+  The rule now scans every Python file instead of the two `safe_subprocess`
+  copies, and the remaining cleanup `kill` / `terminate` sites suppress
+  `OSError`, including `testdata/_command.py`. The receiver set now also covers
+  process-like names ending in `worker`, `daemon`, `server`, or `runner`, so a
+  cleanup failure can no longer replace the exception being handled. See
+  [`.semgrep.yml`](.semgrep.yml) and the rule tests in
+  [`scripts/ci/tests/test_semgrep_cleanup_process_control.py`](scripts/ci/tests/test_semgrep_cleanup_process_control.py).
+
+
 ### Fixed
 
 - **CI:** A ticked **Decision matrix** box in a pull-request description now needs its decision record in the same diff. [`scripts/ci/deliverables-check.sh`](scripts/ci/deliverables-check.sh) accepts either a `docs/research/NNNN-*.md` digest or a top-level `docs/adr/NNNN-*.md` that holds `## Alternatives considered` at the head commit; the local [`scripts/ci/validate-pr-body.sh`](scripts/ci/validate-pr-body.sh) reads that ADR at `HEAD`. A table left only in the description fails with `ADR-0108 decision matrix`, and a deleted ADR does not count. [`scripts/ci/tests/test_deliverables_matrix_record.py`](scripts/ci/tests/test_deliverables_matrix_record.py) covers each accepted and refused shape.
+
+
+- The `dco-sign-off` pre-push hook lets a maintainer push the changelog rollover onto a release pull request: it skips the release bot's version bump once that bump is at the remote branch's live tip, and checks every other commit being pushed, except in a narrow branch-creation race the ADR accepts, which the post-merge landed-commit check covers until issue 3886 closes it ([ADR-3661](docs/adr/3661-dco-prepush-pushed-release-bump.md)).
+
+
+- The [dev image](dev/Containerfile) now installs and verifies the exact
+  Intel oneAPI package set from a passing build. New Intel releases can
+  no longer change the toolkit during a rebuild.
 
 
 - **Hooks:** `make install-hooks` backs up stale Lefthook shims so removed hook
@@ -27,9 +272,26 @@
   [`test_install.py`](scripts/githooks/tests/test_install.py).
 
 
+- The [Homebrew release job](.github/workflows/supply-chain.yml) installs
+  PyYAML before generating the tap formula.
+- The [SYCL compiler wrapper](core/src/sycl/run_captured.py) allows up to
+  20 minutes for the node image build to compile the scratch check for
+  all 19 device targets on a busy runner.
+
+
 - The [LLVM installer tests](scripts/ci/test_fail_closed_ci.py) now bypass
   local `rm` wrappers that caused timeouts and refuse to remove files outside
   each test's temporary directory.
+
+
+- Fixed Linux x86_64 and aarch64 wheel builds for `vmafx`. The
+  [native build](bindings/python/pyproject.toml) now uses Python 3.12
+  to install Meson and includes the model needed for scoring. The
+  [release dry run](.github/workflows/release-dry-run.yml) exercises
+  the release wheel matrix on pull requests that change wheel inputs.
+- The Linux wheel build installs `xxd` from one pinned package version,
+  the one the release dry run used, so the release builds its embedded
+  models with the same tool as its rehearsal.
 
 ## [0.1.0] - 2026-12-14
 

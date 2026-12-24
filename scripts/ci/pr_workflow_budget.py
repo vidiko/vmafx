@@ -30,7 +30,6 @@ import yaml  # type: ignore[import-untyped]  # no PyYAML stubs in the hook envir
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW_DIR = ROOT / ".github" / "workflows"
 BUDGET = 27
-MAX_WORKFLOWS = 512
 
 
 def triggers(doc: Any) -> list[str]:
@@ -49,13 +48,9 @@ def triggers(doc: Any) -> list[str]:
 
 
 def pr_workflows(directory: Path) -> list[str]:
-    """The file names of all ``pull_request`` workflows in ``directory``, path-filtered included."""
+    """The file names of the workflows a ``pull_request`` event starts."""
     names: list[str] = []
-    entries = sorted(directory.iterdir())
-    if len(entries) > MAX_WORKFLOWS:
-        msg = f"more than {MAX_WORKFLOWS} directory entries in {directory}"
-        raise OSError(msg)
-    for path in entries[:MAX_WORKFLOWS]:
+    for path in sorted(directory.iterdir()):
         if path.suffix not in (".yml", ".yaml") or not path.is_file():
             continue
         doc = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -65,7 +60,6 @@ def pr_workflows(directory: Path) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Check that total pull-request workflows stay within ``args.budget``."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--dir", type=Path, default=WORKFLOW_DIR, help="workflow directory")
     parser.add_argument("--budget", type=int, default=BUDGET, help="largest allowed count")

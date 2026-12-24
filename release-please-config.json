@@ -14,6 +14,7 @@
       "bump-minor-pre-major": true,
       "bump-patch-for-minor-pre-major": false,
       "draft": true,
+      "force-tag-creation": true,
       "changelog-sections": [
         {
           "type": "feat",
@@ -89,6 +90,10 @@
         {
           "type": "generic",
           "path": "compat/python-vmaf/__init__.py"
+        },
+        {
+          "type": "generic",
+          "path": "bindings/python/vmafx/_version.py"
         },
         {
           "type": "generic",

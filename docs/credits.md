@@ -18,7 +18,7 @@ and explained in [Licensing](licensing.md). VMAFx itself is a fork of
 ## At a glance
 
 <!-- credits:table summary -->
-231 entries. By kind: upstream 2, code 25, library 68, tool 45, action 33, image 7, font 2, model 7, dataset 11, paper 15, standard 8, text 8. By relation: shipped 45, vendored 21, adapted 23, inspired 13, used-by-CI 74, integrated 55.
+232 entries. By kind: upstream 2, code 25, library 67, tool 46, action 33, image 7, font 2, model 7, dataset 11, paper 15, standard 8, text 9. By relation: shipped 44, vendored 21, adapted 24, inspired 13, used-by-CI 75, integrated 55.
 
 30 entries have a licence this page could not verify upstream: [Bampis, Gupta, Soundararajan and Bovik, SpEED-QA (IEEE SPL 2017)](https://doi.org/10.1109/lsp.2017.2726542), [Contributor Covenant 2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct/), [Debian base image](https://hub.docker.com/_/debian), [Developer Certificate of Origin 1.1](https://developercertificate.org/), [Documenting Architecture Decisions (Michael Nygard)](https://www.cognitect.com/blog/2011/11/15/documenting-architecture-decisions), [Doxygen](https://github.com/doxygen/doxygen), [Go base image](https://hub.docker.com/_/golang), [Hadolint](https://github.com/hadolint/hadolint), [Intel oneAPI Base Toolkit](https://www.intel.com/content/www/us/en/developer/tools/oneapi/base-toolkit.html), [Intel oneAPI Base Toolkit image](https://hub.docker.com/r/intel/oneapi-basekit), [ITU-R BT.2022, general viewing conditions for subjective assessment](https://www.itu.int/rec/R-REC-BT.2022), [ITU-R BT.2100, image parameter values for HDR television](https://www.itu.int/rec/R-REC-BT.2100), [ITU-R BT.2124-0 (2019), potential visibility of colour differences in television](https://www.itu.int/rec/R-REC-BT.2124), [Li, Zhang, Ma and Ngan, Image quality assessment by separately evaluating detail losses and additive impairments (IEEE TMM 2011)](https://doi.org/10.1109/tmm.2011.2152382), [Mantiuk and Azimi, PU21 (QoMEX and PCS 2021)](https://ieeexplore.ieee.org/document/9477471/), [MATLAB reference implementations (iCID, SpEED, STMAD, matlabPyrTools, colorspace)](https://github.com/Netflix/vmaf), [matplotlib (Python)](https://github.com/matplotlib/matplotlib), [Mittal, Moorthy and Bovik, No-reference image quality assessment in the spatial domain (IEEE TIP 2012)](https://doi.org/10.1109/tip.2012.2214050), [Mittal, Soundararajan and Bovik, Making a completely blind image quality analyzer (IEEE SPL 2013)](https://doi.org/10.1109/lsp.2012.2227726), [NASA/JPL Power of 10 and the JPL C coding standard](https://spinroot.com/gerard/pdf/P10.pdf), [Python base image](https://hub.docker.com/_/python), [QEMU](https://github.com/qemu/qemu), [ROCm development image](https://hub.docker.com/r/rocm/dev-ubuntu-26.04), [SEI CERT C Coding Standard](https://wiki.sei.cmu.edu/confluence/display/c), [Sheikh and Bovik, Image information and visual quality (IEEE TIP 2006)](https://doi.org/10.1109/tip.2005.859378), [SMPTE ST 2084:2014, Perceptual Quantizer EOTF](https://doi.org/10.5594/SMPTE.ST2084.2014), [Swatinem/rust-cache](https://github.com/Swatinem/rust-cache), [Toward a better quality metric for the video community (Netflix, 2020)](https://netflixtechblog.com/toward-a-better-quality-metric-for-the-video-community-7ed94e752a30), [Toward a practical perceptual video quality metric (Netflix, 2016)](https://netflixtechblog.com/toward-a-practical-perceptual-video-quality-metric-653f208b9652), [Ubuntu base image](https://hub.docker.com/_/ubuntu).
 <!-- credits:end -->
@@ -140,7 +140,6 @@ full notices ([Licensing](licensing.md)).
 | [pytorch-lightning (Python)](https://github.com/Lightning-AI/pytorch-lightning) | integrated | `Apache-2.0` | `ai/pyproject.toml` |  |
 | [PyWavelets (Python)](https://github.com/PyWavelets/pywt) | integrated | `MIT AND BSD-3-Clause` | `python/pyproject.toml` |  |
 | [pyyaml (Python)](https://github.com/yaml/pyyaml) | integrated | `MIT` | `ai/pyproject.toml`, `dev-llm/pyproject.toml`, `tools/ensemble-training-kit/pyproject.toml` |  |
-| [React, react-dom and scheduler (Meta)](https://github.com/facebook/react) | shipped | `MIT` | `tools/figures/player/` | Bundled in the figure player; texts in player/THIRD-PARTY-LICENSES.txt. |
 | [rich (Python)](https://github.com/Textualize/rich) | integrated | `MIT` | `ai/pyproject.toml`, `dev-llm/pyproject.toml` |  |
 | [scikit-image (Python)](https://github.com/scikit-image/scikit-image) | integrated | `BSD-3-Clause` | `python/pyproject.toml` |  |
 | [scikit-learn (Python)](https://github.com/scikit-learn/scikit-learn) | integrated | `BSD-3-Clause` | `ai/pyproject.toml`, `python/pyproject.toml`, `tools/ensemble-training-kit/pyproject.toml` |  |
@@ -241,6 +240,7 @@ the repository page that cites it.
 | [Documenting Architecture Decisions (Michael Nygard)](https://www.cognitect.com/blog/2011/11/15/documenting-architecture-decisions) | inspired | `unknown` | `docs/adr/0000-template.md` | The ADR template follows this format. |
 | [i-have-adhd](https://github.com/ayghri/i-have-adhd) | adapted | `MIT` | `.agents/skills/adhd-format/LICENSE`, `.agents/skills/social-text/LICENSE`, `.claude/skills/adhd-format/LICENSE`, `.claude/skills/social-text/LICENSE` | Ayoub Ghriss and contributors; source of the adhd-format and social-text skills. The LICENSE file next to each skill holds the MIT text as praetor ships it with the skill. |
 | [Keep a Changelog](https://github.com/olivierlacan/keep-a-changelog) | inspired | `MIT` | `changelog.d/README.md` | Section names of the changelog fragments. |
+| [luoye-cpu's POSIX virtualenv activation in the Python guide](https://github.com/vidiko/vmafx/pull/3530) | adapted | `EUPL-1.2` | `docs/usage/python.md` | luoye-cpu replaced the bash-only `source` with the POSIX `.` builtin in the virtualenv steps, in PR 3530. |
 | [Mozilla community enforcement ladder](https://github.com/mozilla/diversity) | inspired | `MPL-2.0` | `CODE_OF_CONDUCT.md` | The Community Impact Guidelines of the Covenant were inspired by it. |
 <!-- credits:end -->
 
@@ -291,6 +291,7 @@ the repository page that cites it.
 | [Intel oneAPI Base Toolkit](https://www.intel.com/content/www/us/en/developer/tools/oneapi/base-toolkit.html) | integrated | `unknown` | `Dockerfile`, `build-config.env`, `dev/AGENTS.d/gpu-backend-exposure.md`, `dev/AGENTS.d/package-names.md`, and 4 more | Toolkit packages installed in the SYCL images. |
 | [Intel oneAPI Base Toolkit image](https://hub.docker.com/r/intel/oneapi-basekit) | used-by-CI | `unknown` | `.github/workflows/docker-publish-production.yml`, `docker/AGENTS.md`, `docker/dev/ubuntu-26.04-sycl.Dockerfile` |  |
 | [Intel oneAPI DPC++ (intel/llvm)](https://github.com/intel/llvm) | integrated | `Apache-2.0 WITH LLVM-exception` | `build-config.env`, `dev/AGENTS.d/uapi-version-pins.md`, `dev/Containerfile`, `dev/scripts/fetch-intel-neo.py`, and 2 more | SYCL compiler. |
+| [jscpd](https://github.com/kucherenko/jscpd) | used-by-CI | `MIT` | `tools/jscpd/package.json`, `tools/jscpd/package-lock.json` |  |
 | [kind](https://github.com/kubernetes-sigs/kind) | used-by-CI | `Apache-2.0` | `.github/AGENTS.d/build-matrix-record.md`, `.github/AGENTS.d/helm-and-e2e.md`, `.github/copilot-instructions.md`, `.github/workflows/e2e-k8s.yml`, and 4 more | Cluster for the end-to-end tests. |
 | [Lefthook](https://github.com/evilmartians/lefthook) | used-by-CI | `MIT` | `.github/ci-impact.json`, `.github/copilot-instructions.md`, `.github/workflows/standards-gate.yml`, `.pre-commit-config.yaml`, and 4 more |  |
 | [LLVM (clang, clang-tidy, clang-format)](https://github.com/llvm/llvm-project) | used-by-CI | `Apache-2.0 WITH LLVM-exception` | `.github/AGENTS.d/hosted-runner-packages.md`, `.github/AGENTS.md`, `.github/agents/c-reviewer.md`, `.github/ci-impact.json`, and 4 more | Lint and format gates, and the CUDA clang driver. |
@@ -377,7 +378,9 @@ credit it:
   `3rdparty` or `vendor` directory that no `REUSE.toml` `override` annotation
   gives the project's licence, notice and licence files, font files, and source files whose copyright header
   names someone other than the project and its contributors;
-- a `LICENSES/*.txt` text is used by no entry and no project code;
+- a `LICENSES/*.txt` text is used by no entry and no project code (a project
+  file whose SPDX header offers a second licence, such as
+  `EUPL-1.2 OR GPL-2.0-only`, counts as use);
 - a skill or agent file says it was derived from an upstream (`derived_from`, or
   "Adapted from [name](url)") and no entry has that URL, which is how files that
   `praetorctl adopt` installs are held to their credit;

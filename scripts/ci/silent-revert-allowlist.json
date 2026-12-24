@@ -421,6 +421,49 @@
         ".config/lint-exceptions.d/clang-tidy-coverage.toml",
         ".standards.yaml"
       ]
+    },
+    {
+      "adr": "ADR-1762",
+      "kind": "reverse-hunk",
+      "undoes": "83fa3f609de8e40f7869d28c7fc9c1edb074f61e",
+      "evidence": "^\\s*(?:\\[\\[exception\\]\\]|- rule: clang-tidy-coverage|path\\s*[=:]\\s*\"(?:core/test/test_xxd_extern_types\\.c|core/test/test_xxd_hsaco_extern_types\\.c)\"|expires\\s*[=:]\\s*\"?(?:2027-01-14|2027-01-04)\"?|reason\\s*[=:]\\s*\"Category A, interval to the stated expiry\\. New unit test that compiles the xxd-generated.*\"|category\\s*[=:]\\s*\"A\"|entered\\s*[=:]\\s*\"?2026-11-14\"?)\\s*$",
+      "reason": "ADR-1762 lets a file stay unmeasured only while an exception with an expiry date names it. The cpu and hip baselines now measure the two xxd tests that 83fa3f609 excepted until a re-measure; tests/test_check_tidy_coverage.py refuses an exception for a measured file.",
+      "paths": [
+        ".config/lint-exceptions.d/clang-tidy-coverage.toml",
+        ".standards.yaml"
+      ]
+    },
+    {
+      "adr": "ADR-1762",
+      "kind": "reverse-hunk",
+      "undoes": "d1348d18bec3c1e80e87834f651a825d6efd07de",
+      "evidence": "^\\s*(?:\\[\\[exception\\]\\]|- rule: clang-tidy-coverage|path\\s*[=:]\\s*\"(?:pkg/libvmaf/testdata/c_api_pooled_mean\\.c)\"|expires\\s*[=:]\\s*\"?(?:2027-02-27|2027-01-04)\"?|reason\\s*[=:]\\s*\"Category D\\. Reference harness the Go tests of pkg/libvmaf compile.*\")\\s*$",
+      "reason": "ADR-1762 lets a file stay unmeasured only while an exception with an expiry date names it. The cpu lane now compiles and measures the Go tests' C client that d1348d18b excepted until a compile database held it; tests/test_check_tidy_coverage.py refuses an exception for a measured file.",
+      "paths": [
+        ".config/lint-exceptions.d/clang-tidy-coverage.toml",
+        ".standards.yaml"
+      ]
+    },
+    {
+      "adr": "ADR-1762",
+      "kind": "reverse-hunk",
+      "undoes": "d96a1873264e7946d6da8a49cf54a1d9e5f6fd0a",
+      "evidence": "^\\s*(?:\\[\\[exception\\]\\]|- rule: clang-tidy-coverage|path\\s*[=:]\\s*\"(?:core/test/test_integer_adm_buffer_alloc\\.c)\"|expires\\s*[=:]\\s*\"?(?:2027-01-04)\"?|reason\\s*[=:]\\s*\"Category D\\. New unit test for the integer ADM slab offsets.*\")\\s*$",
+      "reason": "ADR-1762 lets a file stay unmeasured only while an exception with an expiry date names it. The cpu and hip baselines now measure the test that d96a18732 excepted until a re-measure; tests/test_check_tidy_coverage.py refuses an exception for a measured file.",
+      "paths": [
+        ".config/lint-exceptions.d/clang-tidy-coverage.toml",
+        ".standards.yaml"
+      ]
+    },
+    {
+      "adr": "ADR-2828",
+      "kind": "reverse-hunk",
+      "undoes": "a801a04d6c9162d59b708c5c3111e95cac1c50a3",
+      "evidence": "^\\s*(?:\\[\\[exception\\]\\]|- rule: HISS-10|path\\s*[=:]\\s*\"(?:\\.github/workflows/ffmpeg\\-integration\\.yml)\"|expires\\s*[=:]\\s*\"?(?:2027-01-04)\"?|reason\\s*[=:]\\s*\"Category A, interval to the stated expiry\\. The consumers job builds Netflix's read-only libvmaf.*\"|category\\s*[=:]\\s*\"A\"|entered\\s*[=:]\\s*\"?2026-10-28\"?)\\s*$",
+      "reason": "ADR-2828 makes warnings errors on every build lane and needs no exception. The consumers job now builds Netflix's reference tree with -Dwerror=true and names the two gcc classes of that tree that stay warnings, so the exception a801a04d6 added is gone.",
+      "paths": [
+        ".standards.yaml"
+      ]
     }
   ]
 }

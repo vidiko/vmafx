@@ -3,7 +3,7 @@
 
 [project]
 name = "vmaf-dev-llm"
-version = "0.1.0" # x-release-please-version
+version = "0.1.2" # x-release-please-version
 description = "Local LLM dev helpers for the VMAFx fork (Ollama-first)."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -56,6 +56,10 @@ build-backend = "hatchling.build"
 packages = ["src/vmaf_dev_llm"]
 
 
+# This package runs ruff's default rule set; extending the root file would
+# replace it with the root `select`, and ruff has no selector for its default
+# set. Checked with the whole root configuration,
+# ruff 0.17.6 reported 47 findings here on 2026-12-23.
 [tool.ruff]
 line-length = 100
 target-version = "py312"

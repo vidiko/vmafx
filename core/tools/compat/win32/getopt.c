@@ -150,10 +150,11 @@ static int match_long_option(const struct option *longopts, const char *arg, siz
                 *ambig = 0;
                 break;
             }
-            if (match < 0)
+            if (match < 0) {
                 match = i;
-            else
+            } else {
                 *ambig = 1;
+            }
         }
     }
     return match;
@@ -241,7 +242,7 @@ static int handle_long(int argc, char *const argv[], const char *optstring,
 static int getopt_internal(int argc, char *const argv[], const char *optstring,
                            const struct option *longopts, int *longindex)
 {
-    char **argv_w = (char **)(void *)argv; /* see comment on argv_shift */
+    char **argv_w = (char **)argv; /* see comment on argv_shift */
     optarg = NULL;
 
     /* Resume scanning inside a short-option cluster from the prior call. */

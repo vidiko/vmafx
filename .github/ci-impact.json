@@ -206,6 +206,12 @@
         "ffmpeg-patches/**",
         "gstreamer/*",
         "gstreamer/**",
+        "cmd/vmafx-node/bpf/*.c",
+        "cmd/vmafx-node/bpf/*.h",
+        "pkg/libvmaf/testdata/*.c",
+        "compat/python-vmaf/matlab/**/*.c",
+        "compat/python-vmaf/matlab/**/*.h",
+        "scripts/dev/*.c",
         "model/*",
         "model/**",
         "testdata/*",
@@ -581,6 +587,7 @@
         "core/test/*adm*",
         "core/test/*gpu*",
         "core/test/*hip*",
+        "core/test/*hsaco*",
         "core/test/*sycl*",
         "core/test/*vulkan*",
         "core/test/dnn/*",
@@ -764,14 +771,6 @@
         "scripts/ci/install-cuda-toolkit.sh",
         "scripts/ci/docker-hub-mirror.sh",
         "scripts/ci/free-runner-disk.sh"
-      ]
-    },
-    "tester_image_owner_check": {
-      "own_paths_only": true,
-      "patterns": [
-        "docs/usage/tester-image.md",
-        "scripts/ci/check_tester_image_owner_id.ps1",
-        ".github/workflows/docs.yml"
       ]
     }
   }

@@ -19,7 +19,7 @@ export default {
   ],
   describe: [
     'Release candidates follow the phases in AGENTS.md section 11: RC1 to RC8, then v1.0.0.',
-    'Publishing the draft is the one irreversible step and is taken by a person.',
+    'Two steps cannot be taken back: merging the release PR makes the tag public, publishing the draft makes the packages public.',
   ],
   props: {
     layout: {
@@ -45,8 +45,8 @@ export default {
           gap: 46,
           children: [
             { id: 'rp', label: 'release-please', sub: 'release PR, version bump' },
-            { id: 'draft', label: 'Draft release', sub: 'merged release PR' },
-            { id: 'publish', label: 'Operator publishes', sub: 'creates the vX.Y.Z tag', shape: 'decision', width: 200 },
+            { id: 'draft', label: 'Draft release', sub: 'public vX.Y.Z tag' },
+            { id: 'publish', label: 'Operator publishes', sub: 'starts publication', shape: 'decision', width: 200 },
             { id: 'artifacts', label: 'Publication workflows', sub: 'build, sign, attest, publish' },
           ],
         },
@@ -76,8 +76,8 @@ export default {
         caption: 'master becomes a published release.',
         flow: [
           { edges: 'master->rp', say: 'release-please reads the commit titles and opens the release PR.' },
-          { edges: 'rp->draft', say: 'Merging the release PR creates a draft release, no tag yet.' },
-          { edges: 'draft->publish', say: 'An operator publishes the draft; that creates the tag.' },
+          { edges: 'rp->draft', say: 'Merging the release PR creates the public tag and a draft release.' },
+          { edges: 'draft->publish', say: 'An operator publishes the draft; that starts the workflows.' },
           { edges: 'publish->artifacts', say: 'The workflows check out the tag, sign and publish.' },
         ],
       },

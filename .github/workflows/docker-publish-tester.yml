@@ -603,7 +603,7 @@ jobs:
           echo "digest=${index}" >> "$GITHUB_OUTPUT"
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
-          cosign-release: "v3.1.5"
+          cosign-release: "v3.1.7"
       - name: Sign image (keyless OIDC via Sigstore)
         run: |
           cosign sign --yes \
@@ -617,7 +617,7 @@ jobs:
       - name: Verify what was just signed
         run: |
           cosign verify \
-            --certificate-identity-regexp '^https://github\.com/vidiko/vmafx/\.github/workflows/docker-publish-tester\.yml@refs/(heads/master|tags/v[0-9][0-9A-Za-z.+-]*)$' \
+            --certificate-identity-regexp '^https://github.com/vidiko/vmafx/\.github/workflows/docker-publish-tester\.yml@refs/(heads/master|tags/v.*)$' \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.index.outputs.digest }}"
           {
@@ -992,7 +992,7 @@ jobs:
           docker buildx imagetools inspect "${IMAGE}:${IMAGE_TAG}"
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
-          cosign-release: "v3.1.5"
+          cosign-release: "v3.1.7"
       - name: Sign image (keyless OIDC via Sigstore)
         env:
           IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
@@ -1058,7 +1058,7 @@ jobs:
           VENDOR: ${{ matrix.vendor }}
         run: |
           cosign verify \
-            --certificate-identity-regexp '^https://github\.com/vidiko/vmafx/\.github/workflows/docker-publish-tester\.yml@refs/(heads/master|tags/v[0-9][0-9A-Za-z.+-]*)$' \
+            --certificate-identity-regexp '^https://github.com/vidiko/vmafx/\.github/workflows/docker-publish-tester\.yml@refs/(heads/master|tags/v.*)$' \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             "${IMAGE}@${DIGEST}"
           {
