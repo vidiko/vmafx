@@ -55,18 +55,6 @@ NOLINT_RE = re.compile(r"NOLINT(?:NEXTLINE|BEGIN)?(?:\([^)]*\))?(?!END)")
 ADR_CITE_RE = re.compile(r"ADR-\d{4}")
 GITHUB_ACTIONS = os.environ.get("GITHUB_ACTIONS") == "true"
 
-PELORUS_MIRROR_MANIFEST = Path(__file__).with_name("pelorus-mirror-paths.txt")
-EXACT_PELORUS_MIRROR_PATHS = frozenset(
-    line.strip()
-    for line in PELORUS_MIRROR_MANIFEST.read_text(encoding="utf-8").splitlines()
-    if line.strip() and not line.lstrip().startswith("#")
-)
-
-
-def is_exact_pelorus_mirror(path: str) -> bool:
-    """Return whether *path* is a manifest-owned Pelorus mirror (ADR-1113)."""
-    return path in EXACT_PELORUS_MIRROR_PATHS
-
 
 def build_dir_prefix(build_dir: Path | None, repo_root: Path) -> str | None:
     """Return *build_dir* as a repo-relative prefix, or None when out of tree.
@@ -151,23 +139,17 @@ class Measurement:
     def from_json(cls, data: dict[str, Any]) -> Measurement:
         if data.get("schema") != BASELINE_SCHEMA:
             raise ValueError(f"unsupported baseline schema {data.get('schema')!r}")
-        sources = [str(path) for path in data.get("measured_sources", [])]
-        excluded_tus = sum(is_exact_pelorus_mirror(path) for path in sources)
 
-        def retained_counts(key: str) -> dict[str, int]:
-            return {
-                str(path): int(count)
-                for path, count in data.get(key, {}).items()
-                if not is_exact_pelorus_mirror(str(path))
-            }
+        def counts(key: str) -> dict[str, int]:
+            return {str(path): int(count) for path, count in data.get(key, {}).items()}
 
         return cls(
             lane=str(data.get("lane", "")),
-            tus=max(0, int(data.get("tus", 0)) - excluded_tus),
-            sources=[path for path in sources if not is_exact_pelorus_mirror(path)],
+            tus=int(data.get("tus", 0)),
+            sources=[str(path) for path in data.get("measured_sources", [])],
             compile_failures=list(data.get("compile_failures", [])),
-            warnings=retained_counts("warnings"),
-            nolint_uncited=retained_counts("nolint_uncited"),
+            warnings=counts("warnings"),
+            nolint_uncited=counts("nolint_uncited"),
             clang_tidy_version=str(data.get("clang_tidy_version", "")),
             cc_version=str(data.get("cc_version", "")),
         )
@@ -216,7 +198,7 @@ def parse_diagnostics(
             compile_failed = True
             continue
         rel = relpath(match["path"], repo_root, cwd)
-        if rel is None or is_exact_pelorus_mirror(rel) or is_build_product(rel, build_prefix):
+        if rel is None or is_build_product(rel, build_prefix):
             continue
         diags.add((rel, int(match["line"]), int(match["col"]), match["check"]))
     return diags, compile_failed
@@ -303,7 +285,6 @@ def load_compile_commands(build_dir: Path, repo_root: Path) -> list[tuple[Path, 
             rel is None
             or rel in seen
             or rel.startswith("subprojects/")
-            or is_exact_pelorus_mirror(rel)
             or is_build_product(rel, build_prefix)
         ):
             continue
@@ -521,7 +502,7 @@ def scan_nolints(
             paths.update(p for p in root.rglob("*") if p.suffix in HEADER_SUFFIXES)
     for path in sorted(paths):
         rel = relpath(str(path), repo_root, repo_root)
-        if rel is None or is_exact_pelorus_mirror(rel) or is_build_product(rel, build_prefix):
+        if rel is None or is_build_product(rel, build_prefix):
             continue
         try:
             text = path.read_text(encoding="utf-8", errors="replace")

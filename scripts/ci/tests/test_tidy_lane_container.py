@@ -453,6 +453,7 @@ class ContainerSide(unittest.TestCase):
         make.chmod(0o755)
         self.calls = self.tmp / "make-calls"
         self._stub("pkg-config", 0)
+        self._stub("x86_64-w64-mingw32-g++", 0)
 
     def _stub(self, name: str, code: int) -> None:
         stub = self.tmp / "bin" / name
@@ -465,6 +466,14 @@ class ContainerSide(unittest.TestCase):
         result = self._run("cpu")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("zimg's development files did not install", result.stdout + result.stderr)
+
+    def test_a_missing_libbpf_after_the_install_stops_the_cpu_lane(self) -> None:
+        stub = self.tmp / "bin/pkg-config"
+        stub.write_text('#!/bin/sh\ncase "$*" in *libbpf*) exit 1 ;; esac\n', encoding="utf-8")
+        self._stub("apt-get", 0)
+        result = self._run("cpu")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("ffnvcodec headers did not install", result.stdout + result.stderr)
 
     def _run(
         self, *args: str, tidy: str = "22.1.8", **env: str
@@ -719,6 +728,9 @@ class LaneEnvironmentFailure(unittest.TestCase):
             encoding="utf-8",
         )
         pkg_stub.chmod(0o755)
+        mingw_stub = self.bin_dir / "x86_64-w64-mingw32-g++"
+        mingw_stub.write_text("#!/bin/sh\n", encoding="utf-8")
+        mingw_stub.chmod(0o755)
 
     def _run_extracted_harness(self, script_text: str) -> subprocess.CompletedProcess[str]:
         """Run extracted die, ensure_zimg_dev and lane_environment under `if ! (...)`."""
@@ -731,7 +743,13 @@ class LaneEnvironmentFailure(unittest.TestCase):
             self.apt_log.unlink()
         extracted = "\n\n".join(
             _extract_shell_function(script_text, fn)
-            for fn in ("die", "ensure_zimg_dev", "lane_environment")
+            for fn in (
+                "die",
+                "ensure_zimg_dev",
+                "have_foreign_unit_headers",
+                "ensure_foreign_unit_headers",
+                "lane_environment",
+            )
         )
         harness = (
             "set -euo pipefail\n"

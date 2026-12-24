@@ -74,7 +74,7 @@
 #include "common.h"
 
 /* Inline decouple helpers (shared with adm_csf.hip). */
-#include "adm_decouple_inline.hip"
+#include "adm_decouple_inline.h"
 
 /* AMD-portable alias for the CUDA uint64_cu atomicAdd target type. */
 using uint64_cu = unsigned long long int;

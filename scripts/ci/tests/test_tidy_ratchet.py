@@ -65,33 +65,6 @@ def setUpModule() -> None:
 
 
 @unittest.skipUnless(os.name == "posix", SKIP_WINDOWS_REASON)
-class ExactPelorusMirror(unittest.TestCase):
-    def test_only_manifested_paths_are_lint_exempt(self) -> None:
-        for path in (
-            "core/include/libvmaf/pelorus/pelorus.h",
-            "core/include/libvmaf/pelorus/interop.h",
-            "core/include/libvmaf/pelorus/deband.h",
-            "core/include/libvmaf/pelorus/denoise.h",
-            "core/src/interop/pelorus_interop.c",
-            "core/src/interop/pelorus_deband_params.c",
-            "core/src/interop/pelorus_denoise_params.c",
-            "core/src/interop/pelorus_qp_report_csv.c",
-            "core/src/interop/pelorus_version.c",
-            "core/test/test_pelorus_interop.c",
-        ):
-            with self.subTest(path=path):
-                self.assertTrue(ratchet.is_exact_pelorus_mirror(path))
-
-        for path in (
-            "core/include/libvmaf/pelorus/unmanifested.h",
-            "core/include/libvmaf/pelorus/nested/unmanifested.h",
-            "core/src/interop/pelorus_unmanifested.c",
-        ):
-            with self.subTest(path=path):
-                self.assertFalse(ratchet.is_exact_pelorus_mirror(path))
-
-
-@unittest.skipUnless(os.name == "posix", SKIP_WINDOWS_REASON)
 class ParseDiagnostics(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -145,14 +118,16 @@ class ParseDiagnostics(unittest.TestCase):
         diags, _ = ratchet.parse_diagnostics(out, self.root, build)
         self.assertEqual(diags, {("core/src/a.h", 2, 2, "x-y")})
 
-    def test_omits_diagnostics_from_exact_pelorus_headers(self) -> None:
+    def test_counts_diagnostics_from_vendored_pelorus_headers(self) -> None:
         header = self.root / "core/include/libvmaf/pelorus/interop.h"
         header.parent.mkdir(parents=True)
         header.write_text("int x;\n", encoding="utf-8")
         out = f"{header}:1:1: warning: upstream spelling [modernize-use-nullptr]"
         diags, failed = ratchet.parse_diagnostics(out, self.root, self.root)
         self.assertFalse(failed)
-        self.assertEqual(diags, set())
+        self.assertEqual(
+            diags, {("core/include/libvmaf/pelorus/interop.h", 1, 1, "modernize-use-nullptr")}
+        )
 
     def test_omits_diagnostics_from_generated_headers_in_the_build_dir(self) -> None:
         build = self.root / "build"
@@ -242,7 +217,7 @@ class UncitedNolints(unittest.TestCase):
             self.assertEqual(ratchet.scan_nolints(root, units, "cpu"), {"core/src/build/gen.h": 1})
             self.assertEqual(ratchet.scan_nolints(root, units, "cpu", generated.parent), {})
 
-    def test_scan_omits_exact_pelorus_headers(self) -> None:
+    def test_scan_counts_vendored_pelorus_headers(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             owned = root / "core/include/libvmaf/owned.h"
@@ -254,7 +229,7 @@ class UncitedNolints(unittest.TestCase):
 
             self.assertEqual(
                 ratchet.scan_nolints(root, [], "cpu"),
-                {"core/include/libvmaf/owned.h": 1},
+                {"core/include/libvmaf/owned.h": 1, "core/include/libvmaf/pelorus/interop.h": 1},
             )
 
 
@@ -370,33 +345,6 @@ class Compare(unittest.TestCase):
         with self.assertRaises(ValueError):
             ratchet.Measurement.from_json({"schema": 99})
 
-    def test_legacy_baseline_omits_exact_pelorus_mirror(self) -> None:
-        data = {
-            "schema": 1,
-            "lane": "cpu",
-            "tus": 3,
-            "measured_sources": [
-                "core/src/a.c",
-                "core/src/interop/pelorus_interop.c",
-                "core/test/test_pelorus_interop.c",
-            ],
-            "warnings": {
-                "core/include/libvmaf/pelorus/interop.h": 4,
-                "core/src/a.c": 2,
-                "core/src/interop/pelorus_interop.c": 10,
-                "core/test/test_pelorus_interop.c": 9,
-            },
-            "nolint_uncited": {
-                "core/src/a.c": 1,
-                "core/test/test_pelorus_interop.c": 2,
-            },
-        }
-        baseline = ratchet.Measurement.from_json(data)
-        self.assertEqual(baseline.tus, 1)
-        self.assertEqual(baseline.sources, ["core/src/a.c"])
-        self.assertEqual(baseline.warnings, {"core/src/a.c": 2})
-        self.assertEqual(baseline.nolint_uncited, {"core/src/a.c": 1})
-
 
 @unittest.skipUnless(os.name == "posix", SKIP_WINDOWS_REASON)
 class CompileCommands(unittest.TestCase):
@@ -418,17 +366,18 @@ class CompileCommands(unittest.TestCase):
             units = ratchet.load_compile_commands(build, root)
             self.assertEqual([u[0].relative_to(root).as_posix() for u in units], ["core/src/a.c"])
 
-    def test_omits_exact_pelorus_mirror_translation_units(self) -> None:
+    def test_keeps_vendored_pelorus_translation_units(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             build = root / "build"
             build.mkdir()
             entries = []
-            for rel in (
+            sources = [
                 "core/src/a.c",
                 "core/src/interop/pelorus_interop.c",
                 "core/test/test_pelorus_interop.c",
-            ):
+            ]
+            for rel in sources:
                 path = root / rel
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("int x;\n", encoding="utf-8")
@@ -436,7 +385,7 @@ class CompileCommands(unittest.TestCase):
             (build / "compile_commands.json").write_text(json.dumps(entries), encoding="utf-8")
 
             units = ratchet.load_compile_commands(build, root)
-            self.assertEqual([u[0].relative_to(root).as_posix() for u in units], ["core/src/a.c"])
+            self.assertEqual([u[0].relative_to(root).as_posix() for u in units], sources)
 
     def test_omits_sources_generated_into_an_in_tree_build_dir(self) -> None:
         # The nightly lane configures `build` inside the repository; meson

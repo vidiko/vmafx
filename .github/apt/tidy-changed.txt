@@ -18,3 +18,7 @@ parallel
 # whose libstdc++ has no std::expected (ADR-0692).
 clang-tidy-22
 libzimg-dev
+
+# <windows.h> for core/tools/compat/win32/getopt.c: gen-mex-compile-commands.py
+# gives that file a MinGW compile command, and this job does not exclude it.
+gcc-mingw-w64-x86-64-posix
