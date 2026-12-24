@@ -120,12 +120,6 @@ EXCEPTIONS = (
         mel="D",
     ),
     ExceptionRule(
-        ("docs/development/operator.md", "docs/getting-started/index.md", "docs/server/grpc.md"),
-        "examples use specific pre-move release candidate images",
-        match_pattern=re.compile(r"ghcr\.io/vmafx/vmafx(?:-[\w-]+)?:v1\.0\.0-rc\.[12]$"),
-        expiry=None,
-    ),
-    ExceptionRule(
         ("docs/development/release.md",),
         "release candidates retain their original package and signing provenance",
         line_pattern=re.compile(

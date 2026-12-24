@@ -188,6 +188,19 @@ class OldOrgTests(unittest.TestCase):
                 self.assertEqual([], self.hits(f"{OLD_REGISTRY}/vidiko/vmafx-operator", path))
         self.assertEqual([], self.hits(f"| **T-X** | {LEGACY_IMAGE}-node:v1 |", "docs/state.md"))
 
+    def test_user_guides_have_no_release_candidate_exception(self) -> None:
+        """Reject a withdrawn candidate image in the guides whose commands readers copy."""
+        for path in (
+            "docs/development/operator.md",
+            "docs/getting-started/index.md",
+            "docs/server/grpc.md",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(self.hits(f"docker run {LEGACY_IMAGE}:v1.0.0-rc.2", path))
+                self.assertEqual(
+                    [], self.hits(f"docker run {OLD_REGISTRY}/vidiko/vmafx:v0.1.0", path)
+                )
+
     def test_marker_only_line_expires(self) -> None:
         # A marker line without an old-organisation reference reaches only MARKER_RULE; the
         # reference exception for this path cannot make it pass or expire.
