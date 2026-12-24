@@ -1127,18 +1127,10 @@ diagnostic that is a defect of the tool needs a declared exception (one file,
 one rule, a reason, an expiry). The `HISS-10` exception list is empty
 ([ADR-2828](../adr/2828-ci-werror-every-lane.md)).
 
-One lane compiles code the fork does not own: the FFmpeg integration workflow
-builds the pinned Netflix/vmaf commit to compare scores with it. That tree is
-the reference, so it is never patched. Its own two gcc warning classes,
-`maybe-uninitialized` and `discarded-qualifiers`, are printed but not fatal
-there (`-Wno-error=`, on that one `meson setup` only). Every other class fails
-the step.
-
 ### Lanes that are gated
 
-Every lane `praetorctl audit` reads: 57 on 2026-12-23 (Meson 40, Cargo 8,
-CMake 5, Go 2, two direct compiles); its `Build warnings (HISS-10)` line prints
-the current count.
+Every lane `praetorctl audit` reads: 50 in 16 workflows (Meson 35, Cargo 7,
+CMake 5, Go 2, one direct compile).
 
 | Workflow | Lanes | Toolchain family |
 | --- | --- | --- |
@@ -1149,7 +1141,7 @@ the current count.
 | `lint-and-format.yml`, `tidy-metal.yml`, `security-scans.yml` | the builds behind Tidy Changed, Tidy SYCL, Cppcheck, Tidy Metal and CodeQL C/C++ | gcc 15, icx, Apple clang, gcc |
 | `nightly.yml`, `fuzz.yml`, `mini-retrain.yml`, `sycl-parity.yml` | TSan, Netflix benchmark, libFuzzer, retrain CLI, Arc A380 parity | gcc, clang 22, icx |
 | `go-ci.yml`, `rust-ci.yml` | the libvmaf build, the cgo package, every cargo step and the Rust-extractor build | gcc, rustc, Go |
-| `ffmpeg-integration.yml` | the libvmaf builds (Ubuntu, macOS, SYCL, Windows MSVC), the Level Zero build and the upstream consumers' libvmaf at this commit, at the base commit and at the pinned Netflix commit | gcc, clang, icpx, MSVC |
+| `ffmpeg-integration.yml` | the libvmaf builds (Ubuntu, macOS, SYCL, Windows MSVC), the Level Zero build and the upstream consumers' libvmaf at this commit and at the base commit | gcc, clang, icpx, MSVC |
 | `windows-tester-bundle.yml` | the Level Zero build | MSVC |
 
 ### Builds outside the gate
@@ -1391,11 +1383,25 @@ or after the deadline.
 
 Windows runs the final process scan and cleanup even after vcpkg exits
 successfully, so a child created after the last poll cannot skip that scan.
-After a verified zero exit, the script rechecks up to 64 process IDs that
-polling could not identify. A vanished child no longer fails the install.
-The script clears the earlier error only when every such ID is absent and
-every tracked child has exited. A root identity failure,
-a live or reused ID, a lookup error or more than 64 IDs still fails the step.
+Windows keeps the ID of a parent that has exited and can reuse it. A system
+process from boot can then look like a child of a vcpkg process, deny its
+handle and stay for good. The script compares the creation time in the process
+table with that of the supposed parent. It skips a process that is more than
+1 ms older without opening it and names it once in the log (`Not a child of
+vcpkg`).
+
+After a verified zero exit and a cleanup without errors, the script checks up
+to 64 process IDs that polling or the final scan could not identify. A child
+that is still exiting denies its handle and can stay listed for a moment, so
+the script looks every 200 ms until all of them are gone or the `-StopSeconds`
+allowance ends. Windows keeps the ID of a vanished parent, so the script also
+waits for any process that names one of these IDs as its parent and started
+after vcpkg. It clears the earlier error only when every such ID and every such
+process is absent and every tracked child has exited. A root identity failure,
+an ID or process that is still there when the allowance ends, a lookup error, a
+stop error or more than 64 IDs still fails the step, and so does a nonzero
+vcpkg exit. These IDs have no recorded start time. The script therefore cannot
+notice an ID that another process took and gave up again during the wait.
 
 A failed poll or final read still triggers cleanup of known processes.
 Scan errors, unverified identities (including a failed first read of the

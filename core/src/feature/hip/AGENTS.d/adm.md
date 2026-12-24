@@ -5,7 +5,7 @@ paths:
   - core/src/feature/hip/integer_adm/adm_cm.hip
   - core/src/feature/hip/integer_adm/adm_csf.hip
   - core/src/feature/hip/integer_adm/adm_dwt2.hip
-  - core/src/feature/hip/integer_adm/adm_decouple_inline.h
+  - core/src/feature/hip/integer_adm/adm_decouple_inline.hip
 invariant: Integer ADM maintains exact CPU parity, staging buffer rules, int64 vertical sums, and single reflection clamping.
 ---
 <!-- markdownlint-disable MD013 MD032 MD060 -->
@@ -124,7 +124,7 @@ tests for it. Float ADM (`float_adm_hip.c`) has its own staging.
 - New tiled HIP kernel: route every halo load through `vmaf_hip_tile_index()`.
 - **Scale-0 decouple reciprocal = `div_lookup`, by arithmetic
   (`T-GPU-ADM-DECOUPLE-FP32-RECIPROCAL-2026-10-03`).** `adm_recip_q30()` in
-  `integer_adm/adm_decouple_inline.h`: fp32 quotient `q` (off by at most 11),
+  `integer_adm/adm_decouple_inline.hip`: fp32 quotient `q` (off by at most 11),
   exact int32 remainder, `floor(r / |o|)` added with sign of `o`. Equal to
   `div_lookup[o + 32768]` for every `int16` operand; `int32_t(2^30f / float(o))`
   alone is another integer for 343 positive operands and moves restored sample
@@ -143,7 +143,7 @@ tests for it. Float ADM (`float_adm_hip.c`) has its own staging.
   saturating device cvt hid it). Guard: `test_gpu_adm_gain_product_contract.py`.
 
 - **`decouple_angle_flag_s0()` sums in 64 bits (`T-GPU-ADM-ANGLE-FLAG-S0-INT32-CORNER-2026-10-06`, [ADR-2134](../../../../../docs/adr/2134-cuda-adm-cm-aim-register-budget-angle-flag.md)).**
-  `integer_adm/adm_decouple_inline.h` forms dot product as unsigned sum restored by
+  `integer_adm/adm_decouple_inline.hip` forms dot product as unsigned sum restored by
   `(int64_t)(int32_t)(sum - 1u) + 1` (one value int32 cannot hold is 2^31, every band at -32768);
   squared magnitudes as unsigned sums widened to int64, as CPU's int64 `adm_angle_flag()` sums are. Do not
   narrow it back to int32. form costs `adm_cm_aim_line_kernel_4` 209 registers (plain int64: 216), which

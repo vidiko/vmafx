@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 # Copyright 2026 Lusoris
 # SPDX-License-Identifier: EUPL-1.2
-"""Reviewed Renovate rules carry hold unless a later rule can automerge them.
+"""Reviewed Renovate rules carry manual-review, and no part of the config sets hold.
 
-The catch-all minor/patch rule is the one exception: its mergeable addLabels
-would also hold updates that later rules explicitly automerge.
+The catch-all minor/patch rule is the one exception to manual-review: its mergeable
+addLabels would also mark updates that later rules explicitly automerge. The label
+hold stops every landing tool, so a config that sets it parks each dependency pull
+request until a person takes the label off.
 """
 
 from __future__ import annotations
@@ -22,7 +24,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from scripts.lib.renovate_regex import to_python
 
 ROOT = Path(__file__).resolve().parents[3]
-HOLD = "hold"
+REVIEW = "manual-review"
+STOP = "hold"
 GLOB_METACHARACTERS = frozenset("*?[]{}()\\")
 DIMENSIONS = (
     "matchManagers",
@@ -60,7 +63,7 @@ INLINE_FLAG_GROUP = re.compile(r"(?:^|[^\\])(?:\\\\)*\(\?(?!P[<=])[A-Za-z-]")
 # matching rule sets one of these keys, so later rules match against the rewritten value.
 OVERRIDE_KEYS = ("overrideDatasource", "overrideDepName", "overridePackageName")
 # Pin independently of packageRules so deletion or disabling cannot erase the expectation.
-REQUIRED_HOLD_RULES = {
+REQUIRED_REVIEW_RULES = {
     "CI Node.js",
     "Cargo deps (major)",
     "GitHub Actions (major)",
@@ -275,38 +278,68 @@ def unmodeled_findings(rule: Rule, label: str) -> list[str]:
     return errors
 
 
-def has_hold(labels: list[str]) -> bool:
-    """Match GitHub's case-insensitive hold label in a Renovate label list."""
-    return any(isinstance(item, str) and item.casefold() == HOLD for item in labels)
+def has_label(labels: list[str] | str, wanted: str) -> bool:
+    """Match a label in a Renovate label list or bare string, without case or outer spaces."""
+    items = [labels] if isinstance(labels, str) else labels
+    return any(isinstance(item, str) and item.strip().casefold() == wanted for item in items)
+
+
+def config_blocks(config: Rule) -> list[tuple[str, Rule]]:
+    """Name every object in the config; Renovate accepts label keys in nested ones too."""
+    blocks: list[tuple[str, Rule]] = []
+    pending: list[tuple[str, Any]] = [("", config)]
+    # Bounded by the objects and lists of one parsed JSON file, which has no cycles.
+    while pending:
+        path, value = pending.pop()
+        if isinstance(value, dict):
+            blocks.append((path or "top level", value))
+            prefix = f"{path}." if path else ""
+            pending.extend((f"{prefix}{key}", item) for key, item in value.items())
+        elif isinstance(value, list):
+            rules = path == "packageRules"
+            pending.extend(
+                (name(item, i) if rules else f"{path}[{i}]", item) for i, item in enumerate(value)
+            )
+    return blocks
+
+
+def stop_label_findings(config: Rule) -> list[str]:
+    """Name every place of the config that sets the label hold."""
+    return [
+        f"stop label hold in {key} of {place}"
+        for place, block in config_blocks(config)
+        for key in ("labels", "addLabels")
+        if has_label(block.get(key, []), STOP)
+    ]
 
 
 def rule_findings(rules: list[Rule], i: int, initial: State = (True, False)) -> list[str]:
-    """Report hold policy and selector modeling errors for rules[i]."""
+    """Report review-label policy and selector modeling errors for rules[i]."""
     rule = rules[i]
     label = name(rule, i)
     reviewed = rule.get("automerge") is False
     errors = unmodeled_findings(rule, label)
     # https://docs.renovatebot.com/configuration-options/#labels replaces earlier labels.
     # https://docs.renovatebot.com/configuration-options/#addlabels accumulates across rules.
-    added = has_hold(rule.get("addLabels", []))
-    held = added or has_hold(rule.get("labels", []))
-    if held and not reviewed:
-        errors.append(f"hold outside a reviewed rule: {label}")
+    added = has_label(rule.get("addLabels", []), REVIEW)
+    marked = added or has_label(rule.get("labels", []), REVIEW)
+    if marked and not reviewed:
+        errors.append(f"manual-review outside a reviewed rule: {label}")
     states = outcomes(rules, i, initial)
     leaking = (True, True) in states
     if reviewed and (True, False) in states and not leaking and not added:
-        errors.append(f"reviewed rule {label} lacks addLabels hold")
-    if held and leaking:
-        errors.append(f"hold on {label} reaches an automerged update")
+        errors.append(f"reviewed rule {label} lacks addLabels manual-review")
+    if marked and leaking:
+        errors.append(f"manual-review on {label} reaches an automerged update")
     return errors
 
 
 def policy_findings(config: Rule) -> list[str]:
-    """Check top-level and per-rule hold placement and selector coverage."""
+    """Check top-level and per-rule label placement and selector coverage."""
     errors = [
-        f"hold in top-level {key}"
+        f"manual-review in top-level {key}"
         for key in ("labels", "addLabels")
-        if has_hold(config.get(key, []))
+        if has_label(config.get(key, []), REVIEW)
     ]
     initial = initial_state(config)
     rules = config["packageRules"]
@@ -317,28 +350,28 @@ def policy_findings(config: Rule) -> list[str]:
 
 
 def findings(config: Rule) -> list[str]:
-    """Check label policy and the repository's inventory of reviewed rules carrying hold."""
+    """Check label policy and the repository's inventory of reviewed rules."""
     initial = initial_state(config)
     rules = config["packageRules"]
-    held = {
+    marked = {
         name(rule, i)
         for i, rule in enumerate(rules)
         if rule.get("automerge") is False
-        and has_hold(rule.get("addLabels", []))
+        and has_label(rule.get("addLabels", []), REVIEW)
         and is_active(outcomes(rules, i, initial))
     }
-    errors = policy_findings(config)
+    errors = stop_label_findings(config) + policy_findings(config)
     errors.extend(
-        f"missing reviewed hold rule: {label}" for label in sorted(REQUIRED_HOLD_RULES - held)
+        f"missing reviewed rule: {label}" for label in sorted(REQUIRED_REVIEW_RULES - marked)
     )
     errors.extend(
-        f"unexpected reviewed hold rule: {label}" for label in sorted(held - REQUIRED_HOLD_RULES)
+        f"unexpected reviewed rule: {label}" for label in sorted(marked - REQUIRED_REVIEW_RULES)
     )
     return errors
 
 
 def leak_exempt(config: dict[str, Any]) -> list[str]:
-    """Name active reviewed rules where adding hold would reach automerge."""
+    """Name active reviewed rules where adding manual-review would reach automerge."""
     initial = initial_state(config)
     rules = config["packageRules"]
     return [
@@ -348,7 +381,7 @@ def leak_exempt(config: dict[str, Any]) -> list[str]:
     ]
 
 
-class ReviewedRulesCarryHold(unittest.TestCase):
+class ReviewedRulesCarryReviewLabel(unittest.TestCase):
     config: ClassVar[dict[str, Any]]
 
     @classmethod
@@ -358,43 +391,91 @@ class ReviewedRulesCarryHold(unittest.TestCase):
     def test_checked_in_rules(self) -> None:
         self.assertEqual(findings(self.config), [])
 
+    def test_stop_label_fails_wherever_it_is_set(self) -> None:
+        for key in ("labels", "addLabels"):
+            for value in ("hold", "Hold", " hold", "hold "):
+                top = {**copy.deepcopy(self.config), key: [value]}
+                self.assertIn(f"stop label hold in {key} of top level", findings(top))
+
+                alerts = copy.deepcopy(self.config)
+                alerts["vulnerabilityAlerts"][key] = [value]
+                self.assertIn(f"stop label hold in {key} of vulnerabilityAlerts", findings(alerts))
+
+                for i, rule in enumerate(self.config["packageRules"]):
+                    label = name(rule, i)
+                    with self.subTest(rule=label, key=key, value=value):
+                        config = copy.deepcopy(self.config)
+                        config["packageRules"][i][key] = [*rule.get(key, []), value]
+                        self.assertEqual(findings(config), [f"stop label hold in {key} of {label}"])
+
+    def test_stop_label_fails_in_nested_blocks(self) -> None:
+        rule = name(self.config["packageRules"][0], 0)
+        for key in ("labels", "addLabels"):
+            for block in ("major", "lockFileMaintenance", "cargo"):
+                with self.subTest(block=block, key=key):
+                    config = {**copy.deepcopy(self.config), block: {key: ["hold"]}}
+                    self.assertIn(f"stop label hold in {key} of {block}", findings(config))
+            with self.subTest(block="vulnerabilityAlerts.major", key=key):
+                config = copy.deepcopy(self.config)
+                config["vulnerabilityAlerts"]["major"] = {key: ["hold"]}
+                self.assertIn(
+                    f"stop label hold in {key} of vulnerabilityAlerts.major", findings(config)
+                )
+            with self.subTest(block="packageRules[0].minor", key=key):
+                config = copy.deepcopy(self.config)
+                config["packageRules"][0]["minor"] = {key: ["hold"]}
+                self.assertIn(f"stop label hold in {key} of {rule}.minor", findings(config))
+
+    def test_stop_label_fails_as_a_bare_string(self) -> None:
+        for key in ("labels", "addLabels"):
+            with self.subTest(key=key):
+                config = {**copy.deepcopy(self.config), key: "hold"}
+                self.assertIn(f"stop label hold in {key} of top level", findings(config))
+                config[key] = "on-hold"
+                self.assertEqual(stop_label_findings(config), [])
+
+    def test_nested_block_with_another_label_passes(self) -> None:
+        config = {**copy.deepcopy(self.config), "lockFileMaintenance": {"addLabels": ["deps"]}}
+        self.assertEqual(stop_label_findings(config), [])
+
     def test_only_catch_all_is_exempt(self) -> None:
         self.assertEqual(leak_exempt(self.config), ["Other dependencies (minor + patch)"])
 
-    def test_ci_node_carries_hold(self) -> None:
+    def test_ci_node_carries_review_label(self) -> None:
         rule = next(r for r in self.config["packageRules"] if r.get("groupName") == "CI Node.js")
-        self.assertIn(HOLD, rule.get("addLabels", []))
+        self.assertIn(REVIEW, rule.get("addLabels", []))
 
-    def test_missing_ci_node_hold_fails(self) -> None:
+    def test_missing_ci_node_review_label_fails(self) -> None:
         config = copy.deepcopy(self.config)
         rule = next(r for r in config["packageRules"] if r.get("groupName") == "CI Node.js")
         rule.pop("addLabels", None)
-        self.assertIn("reviewed rule CI Node.js lacks addLabels hold", findings(config))
+        self.assertIn("reviewed rule CI Node.js lacks addLabels manual-review", findings(config))
 
-    def test_catch_all_hold_leaks(self) -> None:
+    def test_catch_all_review_label_leaks(self) -> None:
         config = copy.deepcopy(self.config)
-        config["packageRules"][0]["addLabels"] = [HOLD]
+        config["packageRules"][0]["addLabels"] = [REVIEW]
         self.assertIn(
-            "hold on Other dependencies (minor + patch) reaches an automerged update",
+            "manual-review on Other dependencies (minor + patch) reaches an automerged update",
             findings(config),
         )
 
     def test_separate_label_only_rule_fails(self) -> None:
         config = copy.deepcopy(self.config)
-        config["packageRules"].append({"matchPackageNames": ["numpy"], "addLabels": [HOLD]})
+        config["packageRules"].append({"matchPackageNames": ["numpy"], "addLabels": [REVIEW]})
         index = len(config["packageRules"]) - 1
-        self.assertIn(f"hold outside a reviewed rule: {index}", findings(config))
+        self.assertIn(f"manual-review outside a reviewed rule: {index}", findings(config))
 
-    def test_automerge_rule_with_hold_fails(self) -> None:
+    def test_automerge_rule_with_review_label_fails(self) -> None:
         config = copy.deepcopy(self.config)
         rule = next(
             r
             for r in config["packageRules"]
             if r.get("groupName") == "GitHub Actions (minor + patch)"
         )
-        rule["addLabels"] = [HOLD]
+        rule["addLabels"] = [REVIEW]
         self.assertIn(
-            "hold outside a reviewed rule: GitHub Actions (minor + patch)", findings(config)
+            "manual-review outside a reviewed rule: GitHub Actions (minor + patch)",
+            findings(config),
         )
 
     def test_regex_negated_range_overlaps_literal(self) -> None:
@@ -416,7 +497,7 @@ class ReviewedRulesCarryHold(unittest.TestCase):
                         "matchDatasources": ["npm"],
                         "matchPackageNames": ["/^fo[^O]$/"],
                         "automerge": False,
-                        "addLabels": [HOLD],
+                        "addLabels": [REVIEW],
                     },
                     {
                         "matchManagers": ["npm"],
@@ -427,12 +508,14 @@ class ReviewedRulesCarryHold(unittest.TestCase):
                 ]
                 self.assertEqual(
                     policy_findings({"packageRules": rules}),
-                    ["hold on 0 reaches an automerged update"],
+                    ["manual-review on 0 reaches an automerged update"],
                 )
                 config = copy.deepcopy(self.config)
                 index = len(config["packageRules"])
                 config["packageRules"].extend(rules)
-                self.assertIn(f"hold on {index} reaches an automerged update", findings(config))
+                self.assertIn(
+                    f"manual-review on {index} reaches an automerged update", findings(config)
+                )
 
     def test_unknown_selectors_name_the_rule_and_key(self) -> None:
         for label, key in (
@@ -445,34 +528,34 @@ class ReviewedRulesCarryHold(unittest.TestCase):
                 rule[key] = "/^99[.]/" if key == "matchNewValue" else ["foo"]
                 self.assertIn(f"unsupported selector {key} on {label}", findings(config))
 
-    def test_top_level_hold_fails(self) -> None:
+    def test_top_level_review_label_fails(self) -> None:
         for key in ("labels", "addLabels"):
             with self.subTest(key=key):
-                config = {**self.config, key: [HOLD]}
-                self.assertIn(f"hold in top-level {key}", findings(config))
+                config = {**self.config, key: [REVIEW]}
+                self.assertIn(f"manual-review in top-level {key}", findings(config))
 
-    def test_automerge_labels_hold_fails(self) -> None:
+    def test_automerge_labels_review_label_fails(self) -> None:
         config = copy.deepcopy(self.config)
         label = "GitHub Actions (minor + patch)"
         rule = next(r for r in config["packageRules"] if r.get("groupName") == label)
-        rule["labels"] = [HOLD]
-        self.assertIn(f"hold outside a reviewed rule: {label}", findings(config))
+        rule["labels"] = [REVIEW]
+        self.assertIn(f"manual-review outside a reviewed rule: {label}", findings(config))
 
-    def test_pre_commit_labels_hold_and_reviewed_labels_only_fail(self) -> None:
+    def test_pre_commit_review_label_and_reviewed_labels_only_fail(self) -> None:
         config = copy.deepcopy(self.config)
-        config["packageRules"].append({"matchManagers": ["pre-commit"], "labels": [HOLD]})
+        config["packageRules"].append({"matchManagers": ["pre-commit"], "labels": [REVIEW]})
         index = len(config["packageRules"]) - 1
-        self.assertIn(f"hold outside a reviewed rule: {index}", findings(config))
+        self.assertIn(f"manual-review outside a reviewed rule: {index}", findings(config))
 
         reviewed_config = copy.deepcopy(self.config)
         rule = next(
             r for r in reviewed_config["packageRules"] if r.get("groupName") == "CI Node.js"
         )
         rule.pop("addLabels", None)
-        rule["labels"] = [HOLD]
+        rule["labels"] = [REVIEW]
         errors = findings(reviewed_config)
-        self.assertIn("reviewed rule CI Node.js lacks addLabels hold", errors)
-        self.assertIn("missing reviewed hold rule: CI Node.js", errors)
+        self.assertIn("reviewed rule CI Node.js lacks addLabels manual-review", errors)
+        self.assertIn("missing reviewed rule: CI Node.js", errors)
 
     def test_bump_overlaps_version_update_types(self) -> None:
         bump = {"matchUpdateTypes": ["bump"]}
@@ -489,21 +572,21 @@ class ReviewedRulesCarryHold(unittest.TestCase):
         config = copy.deepcopy(self.config)
         label = "Renovate self-hosted action"
         config["packageRules"] = [r for r in config["packageRules"] if r.get("groupName") != label]
-        self.assertIn(f"missing reviewed hold rule: {label}", findings(config))
+        self.assertIn(f"missing reviewed rule: {label}", findings(config))
 
     def test_review_after_automerge_wins(self) -> None:
         rules = [
             {"matchPackageNames": ["foo"], "automerge": True},
-            {"matchPackageNames": ["foo"], "automerge": False, "addLabels": [HOLD]},
+            {"matchPackageNames": ["foo"], "automerge": False, "addLabels": [REVIEW]},
         ]
         self.assertFalse(leaks(rules, 1))
         self.assertEqual(policy_findings({"packageRules": rules}), [])
 
     def test_later_reviewed_superset_settles_overlap(self) -> None:
         rules = [
-            {"matchPackageNames": ["foo"], "automerge": False, "addLabels": [HOLD]},
+            {"matchPackageNames": ["foo"], "automerge": False, "addLabels": [REVIEW]},
             {"matchManagers": ["custom.regex"], "automerge": True},
-            {"matchPackageNames": ["foo", "bar"], "automerge": False, "addLabels": [HOLD]},
+            {"matchPackageNames": ["foo", "bar"], "automerge": False, "addLabels": [REVIEW]},
         ]
         self.assertFalse(leaks(rules, 0))
         self.assertEqual(policy_findings({"packageRules": rules}), [])
@@ -541,12 +624,12 @@ class ReviewedRulesCarryHold(unittest.TestCase):
         for pattern, value in (("foo?", "fooa"), ("foo[ab]", "fooa"), ("{foo,bar}", "foo")):
             with self.subTest(pattern=pattern):
                 rules = [
-                    {"matchPackageNames": [pattern], "automerge": False, "addLabels": [HOLD]},
+                    {"matchPackageNames": [pattern], "automerge": False, "addLabels": [REVIEW]},
                     {"matchPackageNames": [value], "automerge": True},
                 ]
                 self.assertTrue(pair_overlap(pattern, value))
                 self.assertIn(
-                    "hold on 0 reaches an automerged update",
+                    "manual-review on 0 reaches an automerged update",
                     policy_findings({"packageRules": rules}),
                 )
 
@@ -554,11 +637,12 @@ class ReviewedRulesCarryHold(unittest.TestCase):
         self.assertTrue(pair_overlap("numpy", "NumPy"))
         self.assertTrue(pair_overlap("/^NUMPY$/", "numpy"))
         rules = [
-            {"matchPackageNames": ["numpy"], "automerge": False, "addLabels": [HOLD]},
+            {"matchPackageNames": ["numpy"], "automerge": False, "addLabels": [REVIEW]},
             {"matchPackageNames": ["NumPy"], "automerge": True},
         ]
         self.assertIn(
-            "hold on 0 reaches an automerged update", policy_findings({"packageRules": rules})
+            "manual-review on 0 reaches an automerged update",
+            policy_findings({"packageRules": rules}),
         )
         self.assertFalse(covers({"matchPackageNames": ["/^numpy$/"]}, rules[0]))
         self.assertTrue(covers({"matchPackageNames": ["/^numpy$/i"]}, rules[0]))
@@ -566,12 +650,17 @@ class ReviewedRulesCarryHold(unittest.TestCase):
 
     def test_later_review_exclusions_control_settlement(self) -> None:
         rules = [
-            {"matchPackageNames": ["foo"], "automerge": False, "addLabels": [HOLD]},
+            {"matchPackageNames": ["foo"], "automerge": False, "addLabels": [REVIEW]},
             {"matchManagers": ["custom.regex"], "automerge": True},
-            {"matchPackageNames": ["foo", "bar", "!foo"], "automerge": False, "addLabels": [HOLD]},
+            {
+                "matchPackageNames": ["foo", "bar", "!foo"],
+                "automerge": False,
+                "addLabels": [REVIEW],
+            },
         ]
         self.assertIn(
-            "hold on 0 reaches an automerged update", policy_findings({"packageRules": rules})
+            "manual-review on 0 reaches an automerged update",
+            policy_findings({"packageRules": rules}),
         )
         rules[2]["matchPackageNames"] = ["foo", "bar", "!baz"]
         self.assertFalse(leaks(rules, 0))
@@ -594,7 +683,7 @@ class ReviewedRulesCarryHold(unittest.TestCase):
                 "matchPackageNames": ["foo"],
                 "enabled": False,
                 "automerge": False,
-                "addLabels": [HOLD],
+                "addLabels": [REVIEW],
             },
             {
                 "matchManagers": ["npm"],
@@ -608,12 +697,12 @@ class ReviewedRulesCarryHold(unittest.TestCase):
         self.assertTrue(leaks(reenabled, 0))
         self.assertEqual(
             policy_findings({"packageRules": reenabled}),
-            ["hold on 0 reaches an automerged update"],
+            ["manual-review on 0 reaches an automerged update"],
         )
         config = copy.deepcopy(self.config)
         index = len(config["packageRules"])
         config["packageRules"].extend(copy.deepcopy(reenabled))
-        self.assertIn(f"hold on {index} reaches an automerged update", findings(config))
+        self.assertIn(f"manual-review on {index} reaches an automerged update", findings(config))
 
         self.assertFalse(leaks(stay_disabled, 0))
         self.assertEqual(policy_findings({"packageRules": stay_disabled}), [])
@@ -622,7 +711,7 @@ class ReviewedRulesCarryHold(unittest.TestCase):
 
     def test_later_disabled_or_reenabled_rules_control_settlement(self) -> None:
         rules: list[Rule] = [
-            {"matchPackageNames": ["foo"], "automerge": False, "addLabels": [HOLD]},
+            {"matchPackageNames": ["foo"], "automerge": False, "addLabels": [REVIEW]},
             {"matchPackageNames": ["foo"], "automerge": True, "enabled": False},
         ]
         self.assertFalse(leaks(rules, 0))
@@ -630,7 +719,8 @@ class ReviewedRulesCarryHold(unittest.TestCase):
         rules.append({"matchPackageNames": ["foo"], "enabled": True})
         self.assertTrue(leaks(rules, 0))
         self.assertEqual(
-            policy_findings({"packageRules": rules}), ["hold on 0 reaches an automerged update"]
+            policy_findings({"packageRules": rules}),
+            ["manual-review on 0 reaches an automerged update"],
         )
         rules.append({"matchPackageNames": ["foo"], "automerge": False, "enabled": False})
         self.assertFalse(leaks(rules, 0))
@@ -640,15 +730,16 @@ class ReviewedRulesCarryHold(unittest.TestCase):
         disabled_required["packageRules"].append(
             {"matchManagers": ["custom.regex"], "matchDepNames": ["node"], "enabled": False}
         )
-        self.assertIn("missing reviewed hold rule: CI Node.js", findings(disabled_required))
+        self.assertIn("missing reviewed rule: CI Node.js", findings(disabled_required))
 
     def test_disjoint_file_names_still_co_match(self) -> None:
         rules: list[Rule] = [
-            {"matchFileNames": ["package.json"], "automerge": False, "addLabels": [HOLD]},
+            {"matchFileNames": ["package.json"], "automerge": False, "addLabels": [REVIEW]},
             {"matchFileNames": ["package-lock.json"], "automerge": True},
         ]
         self.assertEqual(
-            policy_findings({"packageRules": rules}), ["hold on 0 reaches an automerged update"]
+            policy_findings({"packageRules": rules}),
+            ["manual-review on 0 reaches an automerged update"],
         )
         self.assertTrue(co_match(rules[0], rules[1]))
         self.assertTrue(covers({"matchFileNames": ["package.json"]}, rules[0]))
@@ -656,18 +747,21 @@ class ReviewedRulesCarryHold(unittest.TestCase):
 
     def test_unmodeled_match_or_exclude_blocks_coverage(self) -> None:
         rules: list[Rule] = [
-            {"matchPackageNames": ["foo"], "automerge": False, "addLabels": [HOLD]},
+            {"matchPackageNames": ["foo"], "automerge": False, "addLabels": [REVIEW]},
             {"matchManagers": ["custom.regex"], "automerge": True},
             {
                 "matchPackageNames": ["foo"],
                 "matchNewValue": "/^2\\./",
                 "automerge": False,
-                "addLabels": [HOLD],
+                "addLabels": [REVIEW],
             },
         ]
         self.assertEqual(
             policy_findings({"packageRules": rules}),
-            ["hold on 0 reaches an automerged update", "unsupported selector matchNewValue on 2"],
+            [
+                "manual-review on 0 reaches an automerged update",
+                "unsupported selector matchNewValue on 2",
+            ],
         )
         self.assertFalse(
             covers({"matchPackageNames": ["foo"], "excludePackageNames": ["bar"]}, rules[0])
@@ -676,7 +770,7 @@ class ReviewedRulesCarryHold(unittest.TestCase):
 
     def test_override_package_name_rewrite_is_refused(self) -> None:
         rules: list[Rule] = [
-            {"matchPackageNames": ["foo"], "automerge": False, "addLabels": [HOLD]},
+            {"matchPackageNames": ["foo"], "automerge": False, "addLabels": [REVIEW]},
             {"matchPackageNames": ["foo"], "overridePackageName": "bar"},
             {"matchPackageNames": ["bar"], "automerge": True},
         ]
@@ -706,7 +800,7 @@ class ReviewedRulesCarryHold(unittest.TestCase):
                 self.assertEqual(findings(config), [f"unsupported override {key} on {label}"])
 
     def test_override_keys_block_coverage(self) -> None:
-        reviewed: Rule = {"matchPackageNames": ["foo"], "automerge": False, "addLabels": [HOLD]}
+        reviewed: Rule = {"matchPackageNames": ["foo"], "automerge": False, "addLabels": [REVIEW]}
         for key in OVERRIDE_KEYS:
             with self.subTest(key=key):
                 self.assertFalse(covers({"matchPackageNames": ["foo"], key: "bar"}, reviewed))
@@ -718,14 +812,14 @@ class ReviewedRulesCarryHold(unittest.TestCase):
                 "matchPackageNames": ["foo"],
                 "overridePackageName": "bar",
                 "automerge": False,
-                "addLabels": [HOLD],
+                "addLabels": [REVIEW],
             },
         ]
         self.assertTrue(leaks(rules, 0))
         self.assertEqual(
             policy_findings({"packageRules": rules}),
             [
-                "hold on 0 reaches an automerged update",
+                "manual-review on 0 reaches an automerged update",
                 "unsupported override overridePackageName on 2",
             ],
         )
@@ -806,25 +900,34 @@ class ReviewedRulesCarryHold(unittest.TestCase):
                     [f"unsupported selector {key} on 0"],
                 )
 
-    def test_hold_label_comparison_is_case_insensitive(self) -> None:
-        """Compare hold case-insensitively in top-level, reviewed, and automerge label lists."""
-        reviewed: Rule = {"matchPackageNames": ["foo"], "automerge": False, "addLabels": ["Hold"]}
+    def test_review_label_comparison_is_case_insensitive(self) -> None:
+        """Compare manual-review case-insensitively in top-level, reviewed, and automerge label lists."""
+        reviewed: Rule = {
+            "matchPackageNames": ["foo"],
+            "automerge": False,
+            "addLabels": ["Manual-Review"],
+        }
         self.assertEqual(policy_findings({"packageRules": [reviewed]}), [])
         held_config = copy.deepcopy(self.config)
         ci_node = next(r for r in held_config["packageRules"] if r.get("groupName") == "CI Node.js")
-        ci_node["addLabels"] = ["Hold"]
+        ci_node["addLabels"] = ["Manual-Review"]
         self.assertEqual(findings(held_config), [])
-        automerge: Rule = {"matchPackageNames": ["foo"], "automerge": True, "labels": ["HOLD"]}
+        automerge: Rule = {
+            "matchPackageNames": ["foo"],
+            "automerge": True,
+            "labels": ["MANUAL-REVIEW"],
+        }
         self.assertIn(
-            "hold outside a reviewed rule: 0", policy_findings({"packageRules": [automerge]})
+            "manual-review outside a reviewed rule: 0",
+            policy_findings({"packageRules": [automerge]}),
         )
         self.assertEqual(
-            policy_findings({"addLabels": ["Hold"], "packageRules": []}),
-            ["hold in top-level addLabels"],
+            policy_findings({"addLabels": ["Manual-Review"], "packageRules": []}),
+            ["manual-review in top-level addLabels"],
         )
         self.assertEqual(
-            policy_findings({"labels": ["HOLD"], "packageRules": []}),
-            ["hold in top-level labels"],
+            policy_findings({"labels": ["MANUAL-REVIEW"], "packageRules": []}),
+            ["manual-review in top-level labels"],
         )
 
 

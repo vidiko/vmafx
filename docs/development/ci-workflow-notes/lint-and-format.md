@@ -165,18 +165,13 @@ the script passes a missing path to clang-tidy and fails with
     does report is an artefact of reading an eBPF object as ordinary
     C++: libbpf's `SEC()` macro identifiers, and programs and maps
     that must keep external linkage for the loader to find them.
-    Same posture as the CUDA/SYCL/HIP families above. The CPU lane of
-    the tidy ratchet does read the program: it parses it for the BPF
-    target against a generated `vmlinux.h`
-    (docs/development/tidy-lanes.md).
+    Same posture as the CUDA/SYCL/HIP families above.
   - Paths in scripts/ci/pelorus-mirror-paths.txt — vendored
     verbatim mirror of the Pelorus interop ABI (ADR-1113),
     byte-identical to its single source of truth; cannot absorb
     fork-local lint fixes without breaking the sync guard. The
     shared filter is exact-path based, so an unmanifested
-    pelorus_*.cpp remains lint-owned. Fix upstream and re-sync. This
-    job skips them because a finding in them cannot be fixed in the
-    pull request; the tidy ratchet measures every mirrored file.
+    pelorus_*.cpp remains lint-owned. Fix upstream and re-sync.
   - core/src/metal/objc_handle.h — Objective-C++ only: it stops at
     `#error` unless __cplusplus is defined and includes `<bit>`
     and <Metal/Metal.h>, so a C parse of it fails by construction.

@@ -481,7 +481,8 @@ ATTEMPT_WAIT = (
     "-Milliseconds ($AttemptSeconds * 1000)"
 )
 ATTEMPT_STOP = (
-    "Stop-ProcessTree -Root $root -Seen $seen -Unidentified $unidentified -Seconds $StopSeconds"
+    "Stop-ProcessTree -Root $root -Seen $seen -Unidentified $unidentified "
+    "-Seconds $StopSeconds -CleanExit:$cleanExit"
 )
 POLL_SCAN = """        try {
             Add-ProcessTree -Root $Root -Seen $Seen -Unidentified $Unidentified
@@ -1093,6 +1094,56 @@ def test_windows_cim_timeout_uses_whole_seconds_between_one_and_five(tmp_path: P
         run = run_script(case, (), script=script)
         assert (run.returncode, run.calls) == (0, 0), run.output
         assert run.output.splitlines() == [f"CIM timeout {value}" for value in expected]
+
+
+AGE_CHECK = "                if ($IsWindows -and\n                    (Test-OlderThanParent"
+OLDER_CASES = """function Get-Process {
+    foreach ($id in 728, 900, 901, 902, 903) {
+        [pscustomobject]@{ Id = $id } | Add-Member -PassThru -MemberType ScriptMethod Dispose {}
+    }
+}
+function Get-CimInstance {
+    param($ClassName, $Property, $OperationTimeoutSec)
+    foreach ($row in @(728, -60), @(900, 1), @(901, $null), @(902, -0.0005), @(903, -0.002)) {
+        [pscustomobject]@{ ProcessId = $row[0]; ParentProcessId = 640
+            CreationDate = if ($null -ne $row[1]) { $started.AddSeconds($row[1]) } }
+    }
+}
+function Read-ProcessRecord {
+    param($Process, $Unidentified, [switch]$HoldHandle, [switch]$IncludeParent)
+    Write-Host "opened $($Process.Id)"
+}
+$started = Get-Date
+$root = [pscustomobject]@{ Process = [pscustomobject]@{ Id = 640 }; StartTime = $started }
+foreach ($scan in 1, 2) {
+    Add-ProcessTree -Root $root -Seen @{} -Unidentified @{} -IncludeExitedParents
+}
+exit 0
+"""
+
+
+def test_a_process_older_than_its_recycled_parent_id_is_not_opened(tmp_path: Path) -> None:
+    """A boot process keeps a dead parent's ID, which a vcpkg child can receive."""
+    windows = tmp_path / "windows.ps1"
+    text = SCRIPT.read_text(encoding="utf-8")
+    windows.write_text(text.replace("$IsWindows", "$true"), encoding="utf-8")
+    for name, plant, opened in (
+        ("checked", (), ["900", "901", "902"]),
+        (
+            "unchecked",
+            ((AGE_CHECK, AGE_CHECK.replace("$IsWindows", "$false")),),
+            ["728", "900", "901", "902", "903"],
+        ),
+    ):
+        case = tmp_path / name
+        case.mkdir()
+        plants = tuple((old.replace("$IsWindows", "$true"), new) for old, new in plant)
+        script = mutant(case, ATTEMPT_LOOP, OLDER_CASES + ATTEMPT_LOOP, *plants, source=windows)
+        run = run_script(case, (), script=script)
+        assert (run.returncode, run.calls) == (0, 0), run.output
+        assert re.findall(r"^opened (\d+)$", run.output, re.MULTILINE) == opened * 2
+        reports = run.output.count("Not a child of vcpkg: process 728 was created")
+        assert reports == (1 if name == "checked" else 0), run.output
 
 
 SCAN_DEADLINE = "        if ($Clock.ElapsedMilliseconds -ge $Seconds * 1000) {"
@@ -2123,7 +2174,17 @@ def test_absent_member_with_stale_exit_status_does_not_prevent_retry(tmp_path: P
 
 def test_clean_exit_rechecks_only_missing_child_pids(tmp_path: Path) -> None:
     """An earlier access denial is harmless only after the child is confirmed gone."""
-    for kind in ("gone", "live", "root", "unreadable", "mixed", "limit", "overflow"):
+    for kind in (
+        "gone",
+        "late",
+        "overrun",
+        "live",
+        "root",
+        "unreadable",
+        "mixed",
+        "limit",
+        "overflow",
+    ):
         case = tmp_path / kind
         case.mkdir()
         check_candidate_exit(case, kind)
@@ -2138,6 +2199,10 @@ def check_candidate_exit(tmp_path: Path, kind: str) -> None:
 """
     lookup = {
         "live": "return (Get-Process -Id $PID)",
+        # Still listed at the first two checks, gone at the third.
+        "late": "if (++$script:lookups -le 2) { return (Get-Process -Id $PID) }; return",
+        # Gone, but only seen so after the 4 s stop budget.
+        "overrun": "Start-Sleep -Milliseconds 4100; return",
         "unreadable": "throw 'planted lookup failure'",
     }.get(kind, "return")
     target = "$process.Id" if kind == "root" else "2147483647"
@@ -2158,17 +2223,81 @@ def check_candidate_exit(tmp_path: Path, kind: str) -> None:
     script = mutant(tmp_path, anchor, plant + anchor, (lookup_anchor, lookup_anchor + injected))
     work = tmp_path / "work"
     work.mkdir()
-    run = run_script(work, ("ok", "ok"), script=script)
+    run = run_script(work, ("ok", "ok"), "-StopSeconds", "4", script=script)
     assert run.calls == 1, run.output
-    if kind in ("gone", "limit"):
+    if kind in ("gone", "late", "limit"):
         assert run.returncode == 0 and run.exports, run.output
     else:
         assert run.returncode != 0 and not run.exports, run.output
         assert "planted denied handle" in run.diagnostic
 
 
-def test_missing_candidate_does_not_hide_a_running_child(tmp_path: Path) -> None:
-    """A missing PID must not allow handoff while another tracked process is live."""
+MISSING_CHILDREN = "    if (-not $IsWindows) {\n        return\n    }\n    $timeout = Get-StopScan"
+# A Linux start time is a tick count, the Windows process table has dates.
+MISSING_ROOT = (
+    "@(Get-MissingParentChildren -Root $Root ",
+    "@(Get-MissingParentChildren -Root @{ Process = $Root.Process; StartTime = $script:started } ",
+)
+ORPHAN_ROWS = """$script:tableReads = 0
+$script:started = Get-Date
+function Get-CimInstance {
+    param($ClassName, $Property, $OperationTimeoutSec, $ErrorAction)
+    $script:tableReads++
+    PLAN
+}
+function New-Row {
+    param([int]$Id, [int]$ParentId, [double]$Age)
+    [pscustomobject]@{ ProcessId = $Id; ParentProcessId = $ParentId
+        CreationDate = $script:started.AddSeconds($Age) }
+}
+"""
+
+
+def test_a_child_left_by_a_vanished_candidate_is_waited_for(tmp_path: Path) -> None:
+    """The walk never saw below an unidentified child, so its own children count too."""
+    left = "New-Row -Id 4242 -ParentId 2147483647 -Age 1"
+    cases = {
+        # (process table, step passes)
+        "leaves": (f"if ($script:tableReads -le 2) {{ {left} }}", True),
+        "stays": (left, False),
+        "older": ("New-Row -Id 4242 -ParentId 2147483647 -Age -60", True),
+        "unrelated": ("New-Row -Id 4242 -ParentId 4241 -Age 1", True),
+        "unreadable": ("throw 'planted table failure'", False),
+        # Without the look below the candidate, the process that stays is accepted.
+        "blind": (left, True),
+    }
+    anchor = "        $preStatus = Read-ExitStatus -Process $process"
+    plant = """
+        Add-UnidentifiedReason -Unidentified $unidentified -Id 2147483647 -Reason 'planted denied handle'
+"""
+    for name, (rows, passes) in cases.items():
+        case = tmp_path / name
+        work = case / "work"
+        work.mkdir(parents=True)
+        platform = (
+            ()
+            if name == "blind"
+            else ((MISSING_CHILDREN, MISSING_CHILDREN.replace("-not $IsWindows", "$false")),)
+        )
+        script = mutant(
+            case,
+            anchor,
+            plant + anchor,
+            (ATTEMPT_LOOP, ORPHAN_ROWS.replace("PLAN", rows) + ATTEMPT_LOOP),
+            MISSING_ROOT,
+            *platform,
+        )
+        run = run_script(work, ("ok",), "-StopSeconds", "4", script=script)
+        assert run.calls == 1, run.output
+        assert (run.returncode == 0) == passes, (name, run.output)
+        if name == "stays":
+            assert "its child process 4242 still ran" in run.diagnostic
+        if name == "unreadable":
+            assert "planted table failure" in run.diagnostic
+
+
+def test_missing_candidate_does_not_leave_a_tracked_child_running(tmp_path: Path) -> None:
+    """A missing PID allows handoff only after every tracked child is stopped."""
     anchor = "        $preStatus = Read-ExitStatus -Process $process"
     plant = """
         Add-UnidentifiedReason -Unidentified $unidentified -Id 2147483647 -Reason 'missing candidate'
@@ -2179,11 +2308,70 @@ def test_missing_candidate_does_not_hide_a_running_child(tmp_path: Path) -> None
     run = run_script(work, ("okchild",), script=script)
     try:
         assert len(run.children) == 1, run.output
-        assert run.returncode != 0 and not run.exports, run.output
-        assert "missing candidate" in run.diagnostic
-        assert not running(run.children[0])
+        assert not running(run.children[0]), run.output
+        assert run.returncode == 0 and run.exports, run.output
+        assert run.calls == 1
     finally:
         stop_children(run)
+
+
+def test_missing_candidate_does_not_hide_a_failed_child_stop(tmp_path: Path) -> None:
+    """A stop error of a tracked child still fails a clean exit with a missing PID."""
+    anchor = "        $preStatus = Read-ExitStatus -Process $process"
+    plant = """
+        Add-UnidentifiedReason -Unidentified $unidentified -Id 2147483647 -Reason 'missing candidate'
+"""
+    kill = "            $member.Kill($true)\n"
+    script = mutant(
+        tmp_path, anchor, plant + anchor, (kill, "            throw 'planted stop failure'\n")
+    )
+    work = tmp_path / "work"
+    work.mkdir()
+    run = run_script(work, ("okchild",), "-StopSeconds", "4", script=script)
+    try:
+        assert run.returncode != 0 and not run.exports, run.output
+        assert "planted stop failure" in run.diagnostic
+    finally:
+        stop_children(run)
+
+
+def test_final_scan_candidate_may_vanish_after_a_clean_exit(tmp_path: Path) -> None:
+    """A child first seen, and denied, by the final scan is waited for as well."""
+    plant = """        if ($Phase -eq "final") {
+            Add-UnidentifiedReason -Unidentified $Unidentified -Id 2147483647 -Reason 'denied in scan'
+        }
+"""
+    guard = (
+        "            if (-not $IsWindows -and $seen.Count -eq 0 -and $unidentified.Count -eq 0) {"
+    )
+    script = mutant(
+        tmp_path,
+        STOP_SCAN,
+        plant + STOP_SCAN,
+        # Take the Windows path, which always scans after a clean exit.
+        (guard, guard.replace("-not $IsWindows", "$false")),
+    )
+    work = tmp_path / "work"
+    work.mkdir()
+    run = run_script(work, ("ok",), script=script)
+    assert run.returncode == 0 and run.exports, run.output
+    assert "Final process scan after vcpkg exit 0" in run.output
+    assert run.calls == 1
+
+
+def test_missing_candidate_does_not_forgive_a_failed_install(tmp_path: Path) -> None:
+    """A vanished PID clears nothing when vcpkg itself exited nonzero."""
+    anchor = "        $preStatus = Read-ExitStatus -Process $process"
+    plant = """
+        Add-UnidentifiedReason -Unidentified $unidentified -Id 2147483647 -Reason 'missing candidate'
+"""
+    script = mutant(tmp_path, anchor, plant + anchor)
+    work = tmp_path / "work"
+    work.mkdir()
+    run = run_script(work, ("fail", "ok"), script=script)
+    assert run.returncode != 0 and not run.exports, run.output
+    assert run.calls == 1
+    assert "missing candidate" in run.diagnostic
 
 
 def test_success_does_not_leave_a_tracked_child_alive(tmp_path: Path) -> None:

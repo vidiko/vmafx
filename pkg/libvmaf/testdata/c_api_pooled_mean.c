@@ -20,9 +20,7 @@
  * exit status: 0 on success, 1 on any error (reported on stderr).
  */
 
-/* fdopen() needs the POSIX feature-test macro (ADR-0141). */
-// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp): ADR-0141
-#define _POSIX_C_SOURCE 200809L
+#define _POSIX_C_SOURCE 200809L /* fdopen() */
 
 #include <errno.h>
 #include <stdio.h>

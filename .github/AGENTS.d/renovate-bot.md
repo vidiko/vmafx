@@ -3,6 +3,7 @@ paths:
   - renovate.json
   - scripts/ci/tests/test_renovate_file_patterns.py
   - docs/development/dependency-bot.md
+  - scripts/ci/tests/test_renovate_review_hold.py
   - scripts/ci/test_git_fixture_isolation.py
 invariant: Mend Renovate GitHub App (ADR-0387) reads in-tree renovate.json; dependabot.yml stays disabled.
 ---
@@ -10,9 +11,9 @@ invariant: Mend Renovate GitHub App (ADR-0387) reads in-tree renovate.json; depe
 
 ## Dependency-update bot: Renovate, not Dependabot (ADR-0363)
 
-Fork uses **Mend Renovate** as a GitHub App (ADR-0387), not self-hosted. The
-App reads the in-tree [`renovate.json`](../../renovate.json) and opens grouped
-dependency-update PRs on the configured weekday schedule.
+Fork uses **Mend Renovate** as GitHub App (ADR-0387), not self-hosted.
+App reads in-tree [`renovate.json`](../../renovate.json) and opens grouped
+dependency-update PRs on configured weekday schedule.
 `.github/dependabot.yml` has been removed, content archived as
 `.github/dependabot.yml.disabled`.
 
@@ -38,3 +39,10 @@ package rule disables dep `python` there. Owner: `custom.regex` manager,
 together with `PYTHON_CI_VERSION`, group "CI Python interpreter", `<3.15.0` until
 1.0.0. Fixture: `PythonCiVersionGroup` in
 `scripts/ci/tests/test_renovate_file_patterns.py`.
+
+## Review label: manual-review, never hold
+
+Reviewed package rules (`automerge: false`) set `manual-review` through `addLabels`.
+Never set `hold` in `renovate.json`: landing tools treat `hold` as stop, so every
+update of that group parks. Fixture:
+`ReviewedRulesCarryReviewLabel` in `scripts/ci/tests/test_renovate_review_hold.py`.

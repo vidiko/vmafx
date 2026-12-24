@@ -1428,6 +1428,38 @@ repos:
         additional_dependencies: ["flawfinder==2.0.20", "identify==2.6.20", "pyyaml==6.0.4"]
         files: '^(\.pre-commit-config\.yaml|scripts/(lib/new_scanner_findings\.py|ci/(check_flawfinder_new|tests/(test_check_flawfinder_new|scanner_test_support))\.py))$'
         pass_filenames: false
+      # Windows-only C translation units under core/ (_WIN32-gated or built
+      # inside host_machine.system() == 'windows' in meson.build) are not
+      # compiled by Linux jobs; PR 3725 failed the Windows -Werror build after
+      # review. Compile head and merge-base copies with zig cc for
+      # x86_64-windows-gnu and report added diagnostics. Keep findings visible
+      # and advisory until issue 3854 replaces the reader with Meson introspection.
+      - id: windows-c-syntax-new
+        name: Windows C diagnostics in changed core/*.c files (advisory, issue 3854)
+        entry: python3 scripts/ci/check_windows_c_syntax_new.py
+        verbose: true
+        language: python
+        additional_dependencies: ["ziglang==0.17.1"]
+        types_or: [c]
+        stages: [pre-commit]
+      # Push filenames cover only the previous remote tip and omit paths
+      # absent from the worktree. Always scan the full outgoing merge-base delta.
+      - id: windows-c-syntax-new-push
+        name: Windows C diagnostics in the outgoing merge-base delta (advisory, issue 3854)
+        entry: python3 scripts/ci/check_windows_c_syntax_new.py --outgoing
+        verbose: true
+        language: python
+        additional_dependencies: ["ziglang==0.17.1"]
+        stages: [pre-push]
+        pass_filenames: false
+        always_run: true
+      - id: test-windows-c-syntax-new
+        name: windows-c-syntax-new check (planted-defect recall)
+        entry: python3 -m unittest discover -s scripts/ci/tests -p test_check_windows_c_syntax_new.py
+        language: python
+        additional_dependencies: ["ziglang==0.17.1", "identify==2.6.20", "pyyaml==6.0.4"]
+        files: '^(\.pre-commit-config\.yaml|scripts/(lib/new_scanner_findings\.py|ci/(check_windows_c_syntax_new|tests/(test_check_windows_c_syntax_new|scanner_test_support))\.py))$'
+        pass_filenames: false
       - id: bandit-new
         name: No new Codacy Bandit findings in changed Python files
         entry: python3 scripts/ci/check_bandit_new.py

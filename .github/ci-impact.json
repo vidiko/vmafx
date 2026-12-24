@@ -581,7 +581,6 @@
         "core/test/*adm*",
         "core/test/*gpu*",
         "core/test/*hip*",
-        "core/test/*hsaco*",
         "core/test/*sycl*",
         "core/test/*vulkan*",
         "core/test/dnn/*",

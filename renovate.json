@@ -89,7 +89,7 @@
       "groupName": "Intel NEO compute stack (matched set)",
       "automerge": false,
       "addLabels": [
-        "hold"
+        "manual-review"
       ]
     },
     {
@@ -121,7 +121,7 @@
       "groupName": "GitHub Actions (major)",
       "automerge": false,
       "addLabels": [
-        "hold"
+        "manual-review"
       ]
     },
     {
@@ -139,7 +139,7 @@
       "groupName": "OpenSSF Scorecard action (gate identity)",
       "automerge": false,
       "addLabels": [
-        "hold"
+        "manual-review"
       ]
     },
     {
@@ -191,7 +191,8 @@
         "python-discovery",
         "pyyaml",
         "shellcheck-py",
-        "virtualenv"
+        "virtualenv",
+        "ziglang"
       ],
       "enabled": false
     },
@@ -266,7 +267,7 @@
       "groupName": "Python (minor)",
       "automerge": false,
       "addLabels": [
-        "hold"
+        "manual-review"
       ]
     },
     {
@@ -286,7 +287,7 @@
       "groupName": "numpy (all managers)",
       "automerge": false,
       "addLabels": [
-        "hold"
+        "manual-review"
       ]
     },
     {
@@ -309,7 +310,7 @@
       "minimumGroupSize": 2,
       "automerge": false,
       "addLabels": [
-        "hold"
+        "manual-review"
       ]
     },
     {
@@ -348,7 +349,7 @@
       "groupName": "Go deps (major)",
       "automerge": false,
       "addLabels": [
-        "hold"
+        "manual-review"
       ]
     },
     {
@@ -379,7 +380,7 @@
       "groupName": "Cargo deps (major)",
       "automerge": false,
       "addLabels": [
-        "hold"
+        "manual-review"
       ]
     },
     {
@@ -406,7 +407,7 @@
       "minimumReleaseAgeBehaviour": "timestamp-optional",
       "automerge": false,
       "addLabels": [
-        "hold"
+        "manual-review"
       ],
       "labels": [
         "dependencies",
@@ -422,7 +423,7 @@
       "groupName": "Renovate self-hosted action",
       "automerge": false,
       "addLabels": [
-        "hold"
+        "manual-review"
       ]
     },
     {
@@ -433,7 +434,7 @@
       "groupName": "ROCm (hip runtime)",
       "automerge": false,
       "addLabels": [
-        "hold"
+        "manual-review"
       ],
       "labels": [
         "dependencies",
@@ -474,7 +475,7 @@
       "groupName": "dev-image pinned deps",
       "automerge": false,
       "addLabels": [
-        "hold"
+        "manual-review"
       ],
       "labels": [
         "dependencies",
@@ -619,7 +620,7 @@
       "groupName": "Rust toolchain",
       "automerge": false,
       "addLabels": [
-        "hold"
+        "manual-review"
       ]
     },
     {
@@ -653,7 +654,7 @@
       "groupName": "CI Node.js",
       "automerge": false,
       "addLabels": [
-        "hold"
+        "manual-review"
       ],
       "draftPR": false
     },
@@ -684,7 +685,7 @@
       "minimumReleaseAge": "0 days",
       "automerge": false,
       "addLabels": [
-        "hold"
+        "manual-review"
       ],
       "labels": [
         "dependencies",
