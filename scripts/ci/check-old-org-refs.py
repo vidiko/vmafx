@@ -106,23 +106,6 @@ EXCEPTIONS = (
         mel="D",
     ),
     ExceptionRule(
-        (
-            ".github/workflows/helm-chart.yml",
-            "api/vmafx-platform.toml",
-            "deploy/helm/vmafx/AGENTS.md",
-            "deploy/helm/vmafx/templates/NOTES.txt",
-            "deploy/helm/vmafx/values.yaml",
-            "docs/development/k8s-deployment.md",
-            "scripts/ci/tests/test_helm_controller_auth.py",
-            "scripts/ci/tests/test_helm_controller_workload.py",
-        ),
-        "k8s and chart image references switch once the vidiko image packages are public (issue 3916)",
-        match_pattern=GHCR_REF,
-        expiry=dt.date(2027, 1, 1),
-        entry=dt.date(2026, 12, 22),
-        mel="C",
-    ),
-    ExceptionRule(
         ("docs/usage/tester-image.md",),
         "images published before the move carry the old workflow identity; removed when the guide stops covering them",
         line_pattern=re.compile(

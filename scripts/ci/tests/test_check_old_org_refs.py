@@ -33,7 +33,6 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 DAY = datetime.date(2026, 12, 22)
 ONE_DAY = datetime.timedelta(days=1)
-CATEGORY_C = ("MEL C, 2026-12-22 to 2027-01-01", datetime.date(2027, 1, 1))
 CATEGORY_D = ("MEL D, 2026-12-22 to 2027-04-21", datetime.date(2027, 4, 21))
 OLD_ORG = "VMA" "Fx"
 OLD_TOOL_ORG = "cordana" "LLM"
@@ -57,7 +56,6 @@ DATED = (
     ("lua/standards.lua", f"{OLD_ORG}/x", CATEGORY_D),
     ("tools/markdownlint/package.json", f"{OLD_ORG}/x", CATEGORY_D),
     ("tools/markdownlint/package-lock.json", f"{OLD_ORG}/x", CATEGORY_D),
-    (K8S_VALUES, f"{LEGACY_IMAGE}-operator", CATEGORY_C),
 )
 
 
@@ -177,6 +175,17 @@ class OldOrgTests(unittest.TestCase):
                 line = f'{key}="https://{OLD_HOST}/{OLD_ORG}/ffmpeg-patches"'
                 self.assertTrue(self.hits(line, "build-config.env"))
 
+    def test_chart_images_have_no_exception(self) -> None:
+        """Reject legacy chart and E2E images while preserving state history."""
+        for path in (K8S_VALUES, ".github/workflows/e2e-k8s.yml"):
+            with self.subTest(path=path):
+                self.assertTrue(
+                    self.hits(f"{LEGACY_IMAGE}-operator", path),
+                    f"{path} must report the legacy image on {DAY}",
+                )
+                self.assertEqual([], self.hits(f"{OLD_REGISTRY}/vidiko/vmafx-operator", path))
+        self.assertEqual([], self.hits(f"| **T-X** | {LEGACY_IMAGE}-node:v1 |", "docs/state.md"))
+
     def test_marker_only_line_expires(self) -> None:
         # A marker line without an old-organisation reference reaches only MARKER_RULE; the
         # reference exception for this path cannot make it pass or expire.
@@ -206,7 +215,7 @@ class OldOrgTests(unittest.TestCase):
     def test_each_dated_rule_carries_its_own_category_window(self) -> None:
         intervals = {"C": 10, "D": 120}
         dated = [rule for rule in (*module.EXCEPTIONS, module.MARKER_RULE) if rule.expiry]
-        self.assertEqual(6, len(dated))
+        self.assertEqual(5, len(dated))
         for rule in dated:
             with self.subTest(reason=rule.reason):
                 self.assertIsNotNone(rule.entry)
@@ -226,21 +235,19 @@ class OldOrgTests(unittest.TestCase):
         self.assertIn(CATEGORY_D[0], findings[0])
 
     def test_planted_day_after_expiry_fails(self) -> None:
-        for path, line, window in (
-            ("lua/standards.lua", f"-- {OLD_ORG}/x", CATEGORY_D),
-            (K8S_VALUES, f"{LEGACY_IMAGE}-operator", CATEGORY_C),
-        ):
-            env = git_fixture_env()
-            with self.subTest(path=path), tempfile.TemporaryDirectory() as tmp:
-                planted = Path(tmp) / path
-                planted.parent.mkdir(parents=True, exist_ok=True)
-                planted.write_text(line + "\n")
-                env["OLD_ORG_REFS_TODAY"] = str(window[1])
-                self.assertEqual(0, run_checker(tmp, env, path).returncode)
-                env["OLD_ORG_REFS_TODAY"] = str(window[1] + ONE_DAY)
-                result = run_checker(tmp, env, path)
-                self.assertEqual(1, result.returncode)
-                self.assertIn(window[0], result.stdout)
+        path = "lua/standards.lua"
+        window, last_day = CATEGORY_D
+        env = git_fixture_env()
+        with tempfile.TemporaryDirectory() as tmp:
+            planted = Path(tmp) / path
+            planted.parent.mkdir(parents=True, exist_ok=True)
+            planted.write_text(f"-- {OLD_ORG}/x\n")
+            env["OLD_ORG_REFS_TODAY"] = str(last_day)
+            self.assertEqual(0, run_checker(tmp, env, path).returncode)
+            env["OLD_ORG_REFS_TODAY"] = str(last_day + ONE_DAY)
+            result = run_checker(tmp, env, path)
+            self.assertEqual(1, result.returncode)
+            self.assertIn(window, result.stdout)
 
     def test_obsolete_forms_in_context(self) -> None:
         cases = (

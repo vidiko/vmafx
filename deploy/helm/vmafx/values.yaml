@@ -26,7 +26,7 @@ operator:
   enabled: false
   replicaCount: 1
   image:
-    repository: ghcr.io/vmafx/vmafx-operator
+    repository: ghcr.io/vidiko/vmafx-operator
     tag: ""       # Defaults to v<Chart.AppVersion> when empty.
     pullPolicy: IfNotPresent
   logLevel: info
@@ -103,7 +103,7 @@ mcp:
 controller:
   enabled: false
   image:
-    repository: ghcr.io/vmafx/vmafx-controller
+    repository: ghcr.io/vidiko/vmafx-controller
     tag: ""       # Defaults to v<Chart.AppVersion> when empty.
     pullPolicy: IfNotPresent
   # httpPort serves /healthz, /readyz, /metrics and POST /v1/score;
@@ -179,9 +179,9 @@ controller:
 # ---------------------------------------------------------------------------
 image:
   # vmafx-server is the production Go gRPC + HTTP scoring service (ADR-0703).
-  # The Python vmaf-mcp server image (ghcr.io/vmafx/vmafx) remains available
+  # The Python vmaf-mcp server image (ghcr.io/vidiko/vmafx) remains available
   # for MCP/stdio IDE deployments; see docs/server/grpc.md for the migration guide.
-  repository: ghcr.io/vmafx/vmafx-server
+  repository: ghcr.io/vidiko/vmafx-server
   tag: ""           # Defaults to v<Chart.AppVersion> when empty.
   pullPolicy: IfNotPresent
 
@@ -775,7 +775,7 @@ node:
   # Image overrides for the node binary. The defaults match the canonical
   # repository and v-prefixed tag emitted by docker-publish-operator-node.yml.
   image:
-    repository: ghcr.io/vmafx/vmafx-node
+    repository: ghcr.io/vidiko/vmafx-node
     tag: ""          # Defaults to v<Chart.AppVersion> when empty.
 
   # controllerAddr is the gRPC address (host:port) of the vmafx-controller the
