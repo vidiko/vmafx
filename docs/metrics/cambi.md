@@ -584,7 +584,10 @@ How the device matches `cambi.c`:
   the counts equal the CPU's, and each c-value is `c_value_pixel()`'s formula
   with the same reciprocal table (`vmaf_cambi_reciprocal_lut()`).
 - **Top-K pooling.** `cambi.c` averages the largest `topk` fraction of c-values
-  after a quick-select, summing in `double`. The device finds the same set with
+  after a quick-select, summing in `double`. When every c-value is non-negative
+  and at most `topk` of them are non-zero, the CPU skips the quick-select and
+  divides the plain sum of the array by `topk * n` instead; the summation order
+  differs, which can change the last bits of the score. The device finds the same set with
   a radix select and sums it exactly, as an integer in units of $2^{-24}$ (every
   non-zero c-value is at least 0.5 and below $2^{14}$).
 - **Agreement.** The two agree to the last bit whenever the CPU's own sum is
