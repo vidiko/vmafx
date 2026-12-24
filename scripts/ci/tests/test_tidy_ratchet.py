@@ -70,12 +70,16 @@ class ExceptedMirrors(unittest.TestCase):
 
     MIRRORED = "core/test/test_pelorus_interop.c"
 
+    @staticmethod
+    def declare(root: Path, *paths: str) -> None:
+        listing = root / ".config/lint-exceptions.d/clang-tidy-coverage.toml"
+        listing.parent.mkdir(parents=True)
+        entry = '[[exception]]\npath = "{}"\nreason = "r"\nexpires = 2027-01-04\n'
+        listing.write_text("".join(entry.format(p) for p in paths), encoding="utf-8")
+
     def declared(self, *paths: str) -> frozenset[str]:
         with tempfile.TemporaryDirectory() as tmp:
-            listing = Path(tmp) / ".config/lint-exceptions.d/clang-tidy-coverage.toml"
-            listing.parent.mkdir(parents=True)
-            entry = '[[exception]]\npath = "{}"\nreason = "r"\nexpires = 2027-01-04\n'
-            listing.write_text("".join(entry.format(p) for p in paths), encoding="utf-8")
+            self.declare(Path(tmp), *paths)
             return frozenset(ratchet.excepted_mirrors(Path(tmp)))
 
     def test_only_a_declared_mirror_is_left_out(self) -> None:
@@ -89,13 +93,17 @@ class ExceptedMirrors(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "malformed"):
             self.declared("")
 
-    def test_the_compile_database_and_the_diagnostics_skip_the_file(self) -> None:
-        owned = "core/test/test_owned.c"
+    OWNED = "core/test/test_owned.c"
+
+    def measured(self, *declared: str) -> set[str]:
+        """Files a checkout declaring *declared* measures; every reader must agree."""
+        owned = self.OWNED
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            self.declare(root, *declared)
             (root / "core/test").mkdir(parents=True)
             for name in (self.MIRRORED, owned):
-                (root / name).write_text("int x;\n", encoding="utf-8")
+                (root / name).write_text("int x; // NOLINT\n", encoding="utf-8")
             entries = [
                 {"directory": tmp, "file": name, "arguments": ["cc", name]}
                 for name in (self.MIRRORED, owned)
@@ -104,12 +112,22 @@ class ExceptedMirrors(unittest.TestCase):
             out = "\n".join(
                 f"{root / name}:1:1: warning: w [x-y]" for name in (self.MIRRORED, owned)
             )
-            with mock.patch.object(ratchet, "EXCEPTED_MIRRORS", frozenset({self.MIRRORED})):
-                units = ratchet.load_compile_commands(root, root)
-                diags, _ = ratchet.parse_diagnostics(out, root, root)
-        self.assertNotIn(self.MIRRORED, str(units))
-        self.assertIn(owned, str(units))
-        self.assertEqual(diags, {(owned, 1, 1, "x-y")})
+            units = ratchet.load_compile_commands(root, root)
+            both = [(root / name, root) for name in (self.MIRRORED, owned)]
+            read = {unit.relative_to(root).as_posix() for unit, _ in units}
+            diags, _ = ratchet.parse_diagnostics(out, root, root)
+            nolints = ratchet.scan_nolints(root, both, "cuda")
+        self.assertEqual({diag[0] for diag in diags}, read)
+        self.assertEqual(set(nolints), read)
+        return read
+
+    def test_every_reader_skips_a_declared_file(self) -> None:
+        self.assertEqual(self.measured(self.MIRRORED), {self.OWNED})
+
+    def test_the_measured_checkout_decides_not_the_one_of_the_script(self) -> None:
+        # `--repo-root` may name another checkout. This one declares nothing, so both
+        # files are measured; with the test above, no fixed set can satisfy both.
+        self.assertEqual(self.measured(), {self.MIRRORED, self.OWNED})
 
 
 @unittest.skipUnless(os.name == "posix", SKIP_WINDOWS_REASON)
@@ -432,8 +450,7 @@ class CompileCommands(unittest.TestCase):
                 entries.append({"directory": str(build), "file": str(path), "command": "cc"})
             (build / "compile_commands.json").write_text(json.dumps(entries), encoding="utf-8")
 
-            with mock.patch.object(ratchet, "EXCEPTED_MIRRORS", frozenset()):
-                units = ratchet.load_compile_commands(build, root)
+            units = ratchet.load_compile_commands(build, root)
             self.assertEqual([u[0].relative_to(root).as_posix() for u in units], sources)
 
     def test_omits_sources_generated_into_an_in_tree_build_dir(self) -> None:

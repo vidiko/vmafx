@@ -136,9 +136,10 @@ area: tidy
   measured. `pelorus-mirror-paths.txt` = single exact-path exemption set for
   sync guard, format hooks and changed-file tidy gate; do not restore
   prefix/directory classification. `tidy-ratchet.py` skips mirrored file only
-  while `clang-tidy-coverage.toml` declares it (`excepted_mirrors()`); manifest alone
-  exempts nothing. Fix diagnostics in Pelorus, re-pin, delete entry, add unit to
-  baselines; never renew entry, edit fixture or raise baseline here. Tests:
+  while `clang-tidy-coverage.toml` of `--repo-root` declares it
+  (`excepted_mirrors()`); manifest exempts nothing. Fix in Pelorus,
+  re-pin, delete entry, add unit to baselines; never renew entry, edit fixture
+  or raise baseline. Tests:
   `test_pelorus_mirror.py`, `test_tidy_ratchet.py`, `test_check_tidy_coverage.py`.
 
 ## Tidy ratchet counts headers via an absolute-path-safe filter (ADR-1265)
