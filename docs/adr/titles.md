@@ -10,7 +10,7 @@ hide:
 <!-- markdownlint-disable MD013 MD024 MD025 MD038 -->
 # ADR titles
 
-Every ADR, one heading each (1482), so the site search finds an ADR by its title; ADR bodies are not in the search index ([ADR-1512](1512-docs-search-user-pages-only.md)).
+Every ADR, one heading each (1484), so the site search finds an ADR by its title; ADR bodies are not in the search index ([ADR-1512](1512-docs-search-user-pages-only.md)).
 
 ## ADR-0001: Treat uncommitted benchmark result JSON as noise
 
@@ -5939,3 +5939,11 @@ Every ADR, one heading each (1482), so the site search finds an ADR by its title
 ## ADR-3664: Create the release tag when the release PR merges
 
 [3664-release-tag-at-merge](3664-release-tag-at-merge.md)
+
+## ADR-3665: Strip Renovate's own co-author line on landed commits
+
+[3665-landed-renovate-self-coauthor](3665-landed-renovate-self-coauthor.md)
+
+## ADR-3666: Remove the bot auto-merge sign-off workflow
+
+[3666-remove-bot-automerge-signoff](3666-remove-bot-automerge-signoff.md)
