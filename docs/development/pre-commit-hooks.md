@@ -958,9 +958,9 @@ above its 8 MiB read limit.
 The permanent path allow-list preserves committed historical records: numbered
 ADRs and their numbered index fragments, research and its digest baseline,
 rebase notes, release candidate records, changelog fragments, the changelog and
-its archives. Permanent line exceptions keep the release candidate examples,
-signing provenance, licence records, source offers and dated state ledger rows
-that name pre-move images. Inline exceptions use the marker defined as
+its archives. Permanent line exceptions keep release candidate verification
+commands, signing provenance, licence records, source offers and dated state
+ledger rows that name pre-move images. Inline exceptions use the marker defined as
 `INLINE_MARKER` in `scripts/ci/check-old-org-refs.py`. The scanner honours
 that marker only in the paths listed by `MARKER_RULE` in the same module,
 through 2027-04-21, and refuses it anywhere else.
