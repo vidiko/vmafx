@@ -122,6 +122,7 @@ const workflowRuns = (input.workflowRuns || []).map(withCreatedOffset);
 const laterWorkflowRuns = (input.laterWorkflowRuns || []).map(withCreatedOffset);
 let listings = 0;
 const failures = [];
+const outputs = {};
 const infos = [];
 const apiErrors = input.apiErrors || {};
 const apiAlways = input.apiAlways || {};
@@ -193,6 +194,7 @@ const core = {
   info: message => infos.push(String(message)),
   warning: () => {},
   setFailed: message => failures.push(message),
+  setOutput: (name, value) => { outputs[name] = String(value); },
 };
 const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
 new AsyncFunction('github', 'context', 'core', 'process', 'Date', 'setTimeout', input.script)(
@@ -202,7 +204,7 @@ new AsyncFunction('github', 'context', 'core', 'process', 'Date', 'setTimeout', 
   {env: {GITHUB_RUN_ID: '1', ...(input.env || {})}},
   VirtualDate,
   (callback, milliseconds) => { sleeps.push(milliseconds); if (input.advanceSleep) clock += milliseconds; callback(); },
-).then(() => process.stdout.write(JSON.stringify({failures, infos, sleeps}))).catch(error => {
+).then(() => process.stdout.write(JSON.stringify({failures, infos, sleeps, outputs}))).catch(error => {
   console.error(error);
   process.exitCode = 1;
 });
@@ -213,7 +215,12 @@ def _embedded_script(workflow_text: str) -> str:
     marker = "          script: |\n"
     if workflow_text.count(marker) != 1:
         raise AssertionError("required aggregator must contain exactly one embedded script")
-    return textwrap.dedent(workflow_text.split(marker, 1)[1])
+    block: list[str] = []
+    for line in workflow_text.split(marker, 1)[1].splitlines(keepends=True):
+        if line.strip() and not line.startswith(" " * 12):
+            break  # the next step: outside the block scalar
+        block.append(line)
+    return textwrap.dedent("".join(block))
 
 
 def _javascript_string_list(script: str, array_name: str, description: str) -> list[str]:

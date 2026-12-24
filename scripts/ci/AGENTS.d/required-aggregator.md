@@ -3,6 +3,8 @@ paths:
   - scripts/ci/check-aggregator-names.sh
   - scripts/ci/tests/test-check-aggregator-names.sh
   - scripts/ci/required_aggregator_harness.py
+  - scripts/ci/aggregator_restart.py
+  - scripts/ci/tests/test_aggregator_restart.py
   - scripts/ci/test_go_workflow_contract.py
   - scripts/ci/tests/test_required_release_legs.py
   - scripts/ci/tests/test_aggregator_absent_fails.py
@@ -46,6 +48,18 @@ area: gates
   `AGGREGATOR_UNDER_TEST=<copy>` runs same cases against another copy
   (planted proof: pre-ADR-3293 aggregator fails 9 subtests).
 - `tests/test_aggregator_event_scope.py` exercises event/suite scoping and ADR-3539 checks (`.github/AGENTS.d/required-aggregator.md`) via `required_aggregator_harness.py`.
+
+## Restart after one pass (ADR-3669)
+
+- `aggregator_restart.py`: starts newest aggregator run of head again; never
+  reports verdict, never posts check run or status.
+- Newest run only: ruleset reads newest check run.
+- Loop guard: restart only if sibling `updated_at` >= aggregator
+  `run_started_at`. Sweep adds: marker step ran. Drop neither.
+- `DRAFT_STEP`, `UNDECIDED_STEP` = step names in `required-aggregator.yml`;
+  marker step stays last. Test pins both.
+- `_embedded_script` cuts script at dedent: steps may follow verdict step. Other
+  suites reuse it, no own split.
 
 ## Release legs (ADR-1687)
 
