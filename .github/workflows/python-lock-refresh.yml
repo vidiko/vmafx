@@ -9,8 +9,9 @@ name: python-lock-refresh
 # fails on the PR.  On a push to renovate/** touching a manifest input, this workflow
 # regenerates every lock with `check_python_dependency_locks.py write --keep-pins` (the
 # uv release pinned by the manifest, installed from the hash-locked tooling lock).
-# `--keep-pins` moves only the pins the edited input requires, so releases that Renovate's
-# minimum release age has not cleared stay out of the locks.  The job then mints an
+# `--keep-pins` prevents unrelated upgrades: it moves only the pins the edited input
+# requires.  It is no age filter.  A package that enters a lock for the first time has no
+# pin to keep and resolves to its newest release, so review checks its age.  The job then mints an
 # installation token for the release-bot App (so the pushed commit triggers PR check
 # runs, ADR-1151) and lets scripts/ci/lock_refresh_publish.py commit and push the
 # manifest outputs only when they changed.  The path filter below equals the manifest
