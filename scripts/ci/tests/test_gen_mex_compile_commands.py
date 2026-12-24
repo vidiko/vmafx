@@ -227,6 +227,13 @@ class StubsAreSufficient(unittest.TestCase):
                 # A diagnostic that names a line is a warning about the source itself.
                 self.assertNotRegex(done.stderr, r":\d+:\d+: ", str(src))
 
+    def test_every_job_that_parses_the_windows_getopt_installs_its_headers(self) -> None:
+        """tidy-changed.txt lacked MinGW, so the changed-file job could not parse getopt.c."""
+        for name in ("tidy-changed.txt", "tidy-ratchet.txt", "clang-tidy-full.txt"):
+            with self.subTest(apt_list=name):
+                packages = (REPO / ".github/apt" / name).read_text(encoding="utf-8")
+                self.assertRegex(packages, r"(?m)^gcc-mingw-w64-x86-64-posix$")
+
     def test_a_native_source_is_never_skipped(self) -> None:
         for src in (gen.FAULT_INJECT_SOURCE, gen.HARNESS_SOURCE, gen.POOLED_MEAN_SOURCE):
             self.assertIsNone(_absent_need(src, "cc"))
