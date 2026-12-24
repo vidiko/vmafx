@@ -333,36 +333,6 @@ static char *test_verify_default_registry_no_slash_in_onnx(void)
     mu_assert("no-slash onnx + missing default reg -> negative", err < 0);
     return NULL;
 }
-
-static char *test_verify_registry_no_slash_in_path(void)
-{
-    /* Resolve a registry basename in a known working directory. */
-    char dir[256];
-    mu_assert("setup scratch dir", setup_scratch_dir(dir, sizeof(dir), "noslash") == 0);
-    const char *body = "{\"models\":[{\"id\":\"r\",\"onnx\":\"r.onnx\",\"sha256\":\"00\","
-                       "\"sigstore_bundle\":\"r.onnx.sigstore.json\"}]}";
-    mu_assert("write registry", write_in_dir(dir, "reg_noslash.json", body) == 0);
-
-    /* Save + restore cwd so the test is hermetic. */
-    char cwd_save[512];
-    mu_assert("getcwd", getcwd(cwd_save, sizeof(cwd_save)) != NULL);
-    mu_assert("chdir into scratch", chdir(dir) == 0);
-
-    /* registry_path is a basename only — no '/'. */
-    const int err = vmaf_dnn_verify_signature("/tmp/r.onnx", "reg_noslash.json");
-
-    /* `chdir` is declared `warn_unused_result`, which a `(void)` cast does not
-     * silence under GCC. Restoring the cwd is also load-bearing: every
-     * assertion below, and every later test in this binary, runs relative to
-     * it. Check it. */
-    const int restored = chdir(cwd_save);
-    mu_assert("restore cwd", restored == 0);
-    mu_assert("no-slash registry + missing bundle -> -ENOENT", err == -ENOENT);
-
-    mu_assert("remove fixture file", cleanup_in_dir(dir, "reg_noslash.json") == 0);
-    (void)rmdir(dir);
-    return NULL;
-}
 #endif /* !TINY_VERIFY_UMASK_ONLY */
 
 struct stub_tools {
@@ -2442,6 +2412,47 @@ static char *test_cosign_wait_reaps_child_on_eintr_cap(void)
     return msg;
 }
 
+/* A sibling of @p other is not its parent: terminating it must send nothing. */
+static void run_foreign_terminate_child(pid_t other)
+{
+    _exit(vmaf_dnn_cosign_terminate(other) == -EINTR ? 0 : 1);
+}
+
+/* Live until the write end of @p gate closes, then exit 0; exit 1 after a minute. */
+static void run_gated_bystander(const int gate[2])
+{
+    struct pollfd hangup = {.fd = gate[0], .events = 0, .revents = 0};
+    const int released =
+        close(gate[1]) == 0 && poll(&hangup, 1, 60000) == 1 && (hangup.revents & POLLHUP) != 0;
+    _exit(released ? 0 : 1);
+}
+
+/* The bystander is released only after the call and its exit status is awaited:
+ * a signal sent to it shows there even when it was still pending. */
+static char *test_cosign_terminate_spares_foreign_process(void)
+{
+    int gate[2] = {-1, -1};
+    mu_assert("create the bystander gate", pipe(gate) == 0);
+    const pid_t bystander = fork();
+    if (bystander == 0)
+        run_gated_bystander(gate);
+    const pid_t caller = bystander > 0 ? fork() : -1;
+    if (caller == 0)
+        run_foreign_terminate_child(bystander);
+    int called = 0;
+    const int call_reaped = caller > 0 && waitpid(caller, &called, 0) == caller;
+    const int released = close(gate[1]) == 0;
+    int spared = 0;
+    const int reaped = bystander > 0 && waitpid(bystander, &spared, 0) == bystander;
+    const int closed = close(gate[0]) == 0;
+    mu_assert("run the foreign terminate call", call_reaped && WIFEXITED(called));
+    mu_assert("foreign terminate returns -EINTR", WEXITSTATUS(called) == 0);
+    mu_assert("release and reap the bystander", released && reaped && closed);
+    mu_assert("a process that is not a child gets no signal",
+              WIFEXITED(spared) && WEXITSTATUS(spared) == 0);
+    return NULL;
+}
+
 static char *test_cosign_wait_exit_outcomes(void)
 {
     const pid_t ok_child = fork();
@@ -2503,6 +2514,69 @@ static char *run_custom_registry_case(const char *reg_body, int expected_err,
     free(dir);
     return leave_tmp_env(tmpdir_save, msg);
 }
+
+/* Verify with a registry path that is a basename in the working directory
+ * @p dir. Every later test runs relative to the caller's working directory, so
+ * restoring it is checked. */
+static char *verify_basename_registry(const char *dir, char *cwd_save, int *status)
+{
+    mu_assert("getcwd", getcwd(cwd_save, TEST_BUFFER_4096) != NULL);
+    char *path_save = NULL;
+    mu_assert("save PATH", save_env("PATH", &path_save) == 0);
+    const int entered = setenv("PATH", dir, 1) == 0 && chdir(dir) == 0;
+    if (entered)
+        *status = vmaf_dnn_verify_signature("/tmp/x.onnx", "registry.json");
+    const int cwd_restored = chdir(cwd_save);
+    const int path_restored = restore_env("PATH", path_save);
+    mu_assert("restore cwd", cwd_restored == 0);
+    mu_assert("restore PATH", path_restored == 0);
+    mu_assert("enter the registry directory", entered);
+    return NULL;
+}
+
+static char *check_basename_registry(const char *dir, char *cwd_save, char *path, char *record)
+{
+    int status = -1;
+    mu_assert_msg(verify_basename_registry(dir, cwd_save, &status));
+    mu_assert_msg(check_invocation(dir, SPAWN_ONCE, path, record));
+    mu_assert_msg(check_copy_observation_named(dir, "x.onnx.sigstore.json", NULL));
+    mu_assert("basename registry is opened and its bundle verified", status == 0);
+    return NULL;
+}
+
+static char *run_basename_registry_in_dir(char *dir, char *cwd_save, char *path, char *record)
+{
+    static const char body[] = "{\"models\":[{\"id\":\"x\",\"onnx\":\"x.onnx\",\"sha256\":\"00\","
+                               "\"sigstore_bundle\":\"x.onnx.sigstore.json\"}]}";
+    if (setup_scratch_dir(dir, TEST_BUFFER_256, "noslash") != 0)
+        return "create basename registry directory";
+    const char *missing = NULL;
+    char *msg = stage_fake_cosign_files(dir, body, "x.onnx", "x.onnx.sigstore.json", k_bundle_tag,
+                                        0, &missing);
+    if (!msg && !missing)
+        msg = check_basename_registry(dir, cwd_save, path, record);
+    if (cleanup_fake_cosign_fixture(dir) != 0)
+        return "remove basename registry fixture";
+    return !msg && missing ? skip_missing_stub_tool(missing) : msg;
+}
+
+static char *test_verify_registry_no_slash_in_path(void)
+{
+    char *tmpdir_save = NULL;
+    mu_assert_msg(enter_tmp_env(&tmpdir_save));
+    char *dir = calloc(TEST_BUFFER_256, 1u);
+    char *cwd_save = calloc(TEST_BUFFER_4096, 1u);
+    char *path = calloc(TEST_BUFFER_512, 1u);
+    char *record = calloc(1u, sizeof("1"));
+    char *msg = (dir && cwd_save && path && record) ?
+                    run_basename_registry_in_dir(dir, cwd_save, path, record) :
+                    "allocation failed";
+    free(record);
+    free(path);
+    free(cwd_save);
+    free(dir);
+    return leave_tmp_env(tmpdir_save, msg);
+}
 #endif /* !TINY_VERIFY_UMASK_ONLY */
 #endif /* !_WIN32 */
 
@@ -2533,6 +2607,7 @@ static const MuTest platform_tests[] = {
     MU_TEST(test_sleeper_cleanup_kills_running_child),
     MU_TEST(test_sleeper_cleanup_detects_unreaped_child),
     MU_TEST(test_cosign_wait_reaps_child_on_eintr_cap),
+    MU_TEST(test_cosign_terminate_spares_foreign_process),
     MU_TEST(test_tmpdir_setup_failure_cleans_up_directories),
     MU_TEST(test_child_path_buffer_boundary),
     MU_TEST(test_verify_missing_registry),

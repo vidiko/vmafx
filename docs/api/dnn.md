@@ -516,7 +516,7 @@ The function:
 | `-EIO` | Short read of the registry or bundle file, or short write of the temporary bundle copy. |
 | `-ENOMEM` | Allocation failed while reading or parsing the registry, reading the bundle or preparing the temporary copy. |
 | `-ENAMETOOLONG` | The derived bundle name, registry-directory join or temporary copy path exceeds the path buffer, or `PATH` exceeds the 64 KiB cosign search limit. |
-| `-EINTR` | Waiting on `cosign` hit the signal-interrupt retry cap; the child is terminated and reaped before returning. |
+| `-EINTR` | Waiting on `cosign` hit the signal-interrupt retry cap; the child is terminated and reaped before returning. The calling process must not reap this child itself or ignore `SIGCHLD` during the call. |
 | `-ENOSYS` | Windows build: the supply-chain path needs POSIX process spawning. |
 | `-EINVAL` | `onnx_path` is `NULL` (checked on every platform), the bundle name differs, the bundle is a symlink, the registry or bundle is not a regular file, or `TMPDIR` is relative, missing or not a directory. |
 

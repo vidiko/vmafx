@@ -73,7 +73,10 @@ invariant: Model registry entries must validate against schema and verify Sigsto
   `O_EXCL|O_NOFOLLOW`) under validated `TMPDIR` or `/tmp` (base and
   ancestors up to `/` must belong to root or the effective user, and every
   group- or other-writable directory needs the sticky bit), passed to cosign with anchored `VMAF_DNN_SIGNER_IDENTITY_REGEXP`; C
-  grammar and expression change together. Never pass cosign registry bundle
+  grammar and expression change together. Signal cosign child only after
+  `waitpid(pid, WNOHANG)` reports it running (`vmaf_dnn_cosign_terminate()`);
+  `dnn.h` forbids host reaping. Guard:
+  `test_cosign_terminate_spares_foreign_process`. Never pass cosign registry bundle
   path, unanchored expression, or name-only check. `test_signer_identity`,
   `test_tiny_model_verify` (fake cosign records argv) and
   `test_signer_identity_regexp_contract.py` (every documented expression

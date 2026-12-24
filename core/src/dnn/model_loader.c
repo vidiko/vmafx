@@ -1490,27 +1490,43 @@ static void copy_n_terminated(char *dst, const char *src, size_t len)
     dst[len] = '\0';
 }
 
+/* waitpid() with its interrupted calls repeated up to a bound. */
+static pid_t wait_child_bounded(pid_t pid, int options)
+{
+    enum { MAX_REAP_ATTEMPTS = 4096 };
+    int status = 0;
+    for (unsigned reap = 0u; reap < MAX_REAP_ATTEMPTS; reap++) {
+        const pid_t result = waitpid(pid, &status, options);
+        if (result >= 0 || errno != EINTR)
+            return result;
+    }
+    return -1;
+}
+
 /* Kill cosign and reap it before the caller removes the private copy.
+ *
+ * The signal goes out only while the probe shows cosign as a running child of
+ * this process: an unreaped child keeps its process ID, so the ID cannot name
+ * another process. A child that already ended, or that the host reaped, gets no
+ * signal. The public contract forbids a host reaper during the call, which
+ * covers the instant between the probe and the signal.
  *
  * Every catchable signal stays blocked while the reap runs: a blocked signal
  * runs no handler, so it cannot interrupt waitpid(), and a flood of signals
  * (a profiling timer, say, while the killed child is still being torn down)
  * cannot use up the bounded retries before the child is reaped. The caller's
  * signal mask is restored before this returns. */
-static int terminate_and_reap_cosign(pid_t pid)
+int vmaf_dnn_cosign_terminate(pid_t pid)
 {
     assert(pid > 0);
-    if (kill(pid, SIGKILL) != 0 && errno != ESRCH)
-        vmaf_log(VMAF_LOG_LEVEL_WARNING, "cannot kill interrupted cosign (%d)\n", errno);
-    enum { MAX_REAP_ATTEMPTS = 4096 };
     sigset_t all_signals;
     sigset_t caller_mask;
     const int masked = sigfillset(&all_signals) == 0 &&
                        pthread_sigmask(SIG_BLOCK, &all_signals, &caller_mask) == 0;
-    int status = 0;
-    int reaped = 0;
-    for (unsigned reap = 0u; reap < MAX_REAP_ATTEMPTS && !reaped; reap++)
-        reaped = waitpid(pid, &status, 0) >= 0 || errno != EINTR;
+    const int running = wait_child_bounded(pid, WNOHANG) == 0;
+    if (running && kill(pid, SIGKILL) != 0)
+        vmaf_log(VMAF_LOG_LEVEL_WARNING, "cannot kill interrupted cosign (%d)\n", errno);
+    const int reaped = !running || wait_child_bounded(pid, 0) >= 0 || errno != EINTR;
     if (masked && pthread_sigmask(SIG_SETMASK, &caller_mask, NULL) != 0)
         vmaf_log(VMAF_LOG_LEVEL_WARNING, "cannot restore the signal mask after reaping cosign\n");
     if (!reaped)
@@ -1529,7 +1545,7 @@ int vmaf_dnn_cosign_wait(pid_t pid)
         if (errno != EINTR)
             return -errno;
     }
-    return terminate_and_reap_cosign(pid);
+    return vmaf_dnn_cosign_terminate(pid);
 }
 
 /* Spawn `cosign verify-blob` on @p onnx_path with @p bundle_abs and wait for

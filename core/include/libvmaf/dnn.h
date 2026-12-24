@@ -472,6 +472,11 @@ VMAF_EXPORT const char *vmaf_dnn_session_attached_ep(VmafDnnSession *sess);
  *         is not a regular file, or a `TMPDIR` that is relative, missing or
  *         not a directory.
  *
+ * @note Child processes: the function starts `cosign` and waits for it. While it
+ * runs, the calling process must not reap that child, for example with
+ * `waitpid(-1, ...)` in a `SIGCHLD` handler, and must not ignore `SIGCHLD`.
+ * If the child is reaped elsewhere, verification fails with -ECHILD or -EINTR.
+ *
  * @note Thread safety: Safe to call from any thread; uses no shared mutable state.
  */
 VMAF_DEPRECATED("use vmafx_dnn_verify_signature")

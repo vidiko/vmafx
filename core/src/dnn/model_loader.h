@@ -219,6 +219,11 @@ int vmaf_dnn_temp_dir_mode_ok(uid_t owner, mode_t mode, uid_t euid, int private_
  * child first if interrupted waits hit the retry cap). Internal, declared here
  * for core/test/dnn/test_tiny_model_verify.c. */
 int vmaf_dnn_cosign_wait(pid_t pid);
+
+/* Kill and reap the cosign child @p pid; returns -EINTR. A process that is not
+ * a running child of the caller gets no signal. Internal, declared here for
+ * core/test/dnn/test_tiny_model_verify.c. */
+int vmaf_dnn_cosign_terminate(pid_t pid);
 #endif
 
 #ifdef __cplusplus
