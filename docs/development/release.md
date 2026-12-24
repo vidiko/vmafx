@@ -87,7 +87,7 @@ go to the Code health milestone. The user-facing version of this map is
 | `0.1.0` | First release: the new VMAFx C API with its generated surfaces and the `libvmaf` compatibility library, device-frame import with fences, the VMAFx-named FFmpeg filters, provenance on every score, host input formats, the outside-hardware tester path, packaging and documentation | RC4 (#1723) |
 | `0.2.0` | Foundations and capability tables: reference conformance, deduplication and `libgpudispatch`, the GPU and CPU capability tables with their drift checks and format envelopes, the remaining twin-exactness rows | RC5-A, RC5-B, RC6, RC7, RC3 carry-over |
 | `0.3.0` | VMAFx API, packages and Rust core P1a; benchmarks, profiling and tuning (#1245) | RC4 rest, RC8 |
-| `0.4.0` | Encoder feedback, embedding and platforms; the GStreamer element (#2236) and the OBS-ready API (#2238) | 1.2 |
+| `0.4.0` | Encoder feedback, embedding and platforms; the rest of the GStreamer element (#2236) and the OBS-ready API (#2238) | 1.2 |
 | `0.5.0` | The `vmafx` tool, documentation and Rust core P1b | new |
 | `0.6.0` | Cloud-native platform (#2431), server mode and observability, Rust core P2 | 1.1, RC5-D |
 | `0.7.0` | New metrics with exact twins, HDR checks included | 1.3, RC5-C |
