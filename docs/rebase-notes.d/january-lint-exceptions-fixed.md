@@ -12,3 +12,7 @@
 - `-Dwerror=true` with its two `-Wno-error=` classes on the Netflix parity-pin build of
   `.github/workflows/ffmpeg-integration.yml`. Drop a class once the pinned commit no longer
   raises it.
+- the C sources outside `core/` in the `c_core` patterns of `.github/ci-impact.json`: the
+  ratchet measures them, so a change to one of them alone has to start it.
+- `BPF_OBJECT_SHA256` in `build-config.env`: the lint fixes move lines in the eBPF source,
+  and the object's digest moves with them.
