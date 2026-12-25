@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_suite_registry_python_default.py
   - scripts/ci/suite_registry.py
   - .pre-commit-config.yaml
   - scripts/ci/tests/test_suite_registry.py

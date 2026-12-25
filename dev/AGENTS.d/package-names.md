@@ -1,5 +1,8 @@
 ---
 paths:
+  - scripts/ci/tests/test_suite_registry_python_default.py
+  - scripts/ci/tests/test_dockerfile_sycl_pin_single_source.py
+  - scripts/ci/tests/test_clang_major_single_source.py
   - dev/Containerfile
   - scripts/ci/install-cuda-toolkit.sh
   - scripts/ci/install-intel-oneapi.sh
