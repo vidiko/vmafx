@@ -8,6 +8,7 @@ paths:
   - scripts/ci/tests/test_check_windows_c_syntax_new.py
   - scripts/ci/test_git_fixture_isolation.py
   - scripts/ci/tests/test_semgrep_new_session_leader_kill.py
+  - scripts/ci/test_fail_closed_ci.py
 invariant: Every test file is in one suite with required checks; Tooling Tests runs registry, not hand list.
 area: tests
 ---
