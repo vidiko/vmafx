@@ -64,9 +64,15 @@ The conformance test additionally carries a vmafx-authored
 (`Copyright 2026 Lusoris`) header instead of cloning Pelorus's. From its first
 vendored `#include` onward, its body is exact Pelorus source apart from the same
 include rewrite. The sync script renders that prefix canonically from the pin
-and ABI version, then appends the transformed body. VMAFx format and tidy
-scopes exclude only the manifest-owned fixture path; lint-policy changes belong
-in VMAFx tooling, never in the fixture.
+and ABI version, then appends the transformed body.
+
+VMAFx never reformats or patches the fixture, but it does measure it:
+
+- The clang-format scope and the changed-file clang-tidy gate leave out every
+  path in `scripts/ci/pelorus-mirror-paths.txt`, the fixture included.
+- The full CPU ratchet (`scripts/ci/tidy-ratchet.py`) measures the fixture like
+  any other source. A new finding there is fixed in Pelorus and arrives with the
+  next re-pin.
 
 ### Licence
 
