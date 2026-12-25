@@ -205,7 +205,7 @@ jobs:
         run: |
           git fetch --no-tags --depth=1 origin "$RECIPE_SHA"
           git checkout FETCH_HEAD -- docker/ Dockerfile.go-server ffmpeg-patches/ \
-            tools/rc1-tester/image/ .github/actions/
+            tools/rc1-tester/image/ .github/actions/ core/native/release-hardening.ini
           git status --short
 
       - name: Set up QEMU (cross-arch emulation)
@@ -412,7 +412,7 @@ jobs:
         run: |
           git fetch --no-tags --depth=1 origin "$RECIPE_SHA"
           git checkout FETCH_HEAD -- docker/ Dockerfile.go-server ffmpeg-patches/ \
-            tools/rc1-tester/image/ .github/actions/
+            tools/rc1-tester/image/ .github/actions/ core/native/release-hardening.ini
           git status --short
 
       - name: Set up Docker Buildx
@@ -564,7 +564,7 @@ jobs:
         run: |
           git fetch --no-tags --depth=1 origin "$RECIPE_SHA"
           git checkout FETCH_HEAD -- docker/ Dockerfile.go-server ffmpeg-patches/ \
-            tools/rc1-tester/image/ .github/actions/
+            tools/rc1-tester/image/ .github/actions/ core/native/release-hardening.ini
           git status --short
 
       - name: Set up Docker Buildx
@@ -718,7 +718,7 @@ jobs:
         run: |
           git fetch --no-tags --depth=1 origin "$RECIPE_SHA"
           git checkout FETCH_HEAD -- docker/ Dockerfile.go-server ffmpeg-patches/ \
-            tools/rc1-tester/image/ .github/actions/
+            tools/rc1-tester/image/ .github/actions/ core/native/release-hardening.ini
           git status --short
 
       - name: Set up Docker Buildx
@@ -959,7 +959,7 @@ jobs:
         run: |
           git fetch --no-tags --depth=1 origin "$RECIPE_SHA"
           git checkout FETCH_HEAD -- docker/ Dockerfile.go-server ffmpeg-patches/ \
-            tools/rc1-tester/image/ .github/actions/
+            tools/rc1-tester/image/ .github/actions/ core/native/release-hardening.ini
           git status --short
 
       - name: Set up QEMU

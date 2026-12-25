@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_release_hardening_recipes.py
   - core/meson.build
   - core/tools/meson.build
 invariant: Orientation for core C engine workflows, governing ADRs, backend subtree orientation, and build targets.

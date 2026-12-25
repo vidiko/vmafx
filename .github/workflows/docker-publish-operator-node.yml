@@ -444,7 +444,7 @@ jobs:
         run: |
           git fetch --no-tags --depth=1 origin "$RECIPE_SHA"
           git checkout FETCH_HEAD -- docker/ Dockerfile.go-server ffmpeg-patches/ \
-            tools/rc1-tester/image/ .github/actions/ scripts/ci/record-copied-debian-libs.sh
+            tools/rc1-tester/image/ .github/actions/ scripts/ci/record-copied-debian-libs.sh core/native/release-hardening.ini
           git status --short
 
       - name: Set up Docker Buildx
@@ -741,7 +741,7 @@ jobs:
         run: |
           git fetch --no-tags --depth=1 origin "$RECIPE_SHA"
           git checkout FETCH_HEAD -- docker/ Dockerfile.go-server ffmpeg-patches/ \
-            tools/rc1-tester/image/ .github/actions/ scripts/ci/record-copied-debian-libs.sh
+            tools/rc1-tester/image/ .github/actions/ scripts/ci/record-copied-debian-libs.sh core/native/release-hardening.ini
           git status --short
 
       - name: Set up Docker Buildx
@@ -1036,7 +1036,7 @@ jobs:
         run: |
           git fetch --no-tags --depth=1 origin "$RECIPE_SHA"
           git checkout FETCH_HEAD -- docker/ Dockerfile.go-server ffmpeg-patches/ \
-            tools/rc1-tester/image/ .github/actions/ scripts/ci/record-copied-debian-libs.sh
+            tools/rc1-tester/image/ .github/actions/ scripts/ci/record-copied-debian-libs.sh core/native/release-hardening.ini
           git status --short
 
       - name: Set up Docker Buildx
@@ -1321,7 +1321,7 @@ jobs:
           git fetch --no-tags --depth=1 origin "$RECIPE_SHA"
           git checkout FETCH_HEAD -- docker/ Dockerfile.go-server ffmpeg-patches/ \
             tools/rc1-tester/image/ .github/actions/ scripts/ci/record-copied-debian-libs.sh \
-            scripts/ci/build-oneapi-libvmaf.sh
+            scripts/ci/build-oneapi-libvmaf.sh core/native/release-hardening.ini
           git status --short
 
       - name: Set up Docker Buildx

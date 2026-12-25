@@ -76,6 +76,7 @@ RUN apt-get --error-on=any -o Acquire::Retries=30 update \
         xxd \
         ca-certificates \
         libzimg-dev \
+        patchelf \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
@@ -88,6 +89,7 @@ COPY scripts/ci/check-msvc-clz-shim.sh scripts/ci/check-msvc-clz-shim.sh
 RUN meson setup /build core \
         --buildtype=release \
         --strip \
+        --native-file core/native/release-hardening.ini \
         -Denable_cuda=false \
         -Denable_sycl=false \
         -Denable_dnn=disabled \
@@ -103,6 +105,7 @@ RUN mkdir -p /dist/lib/pkgconfig /dist/bin /dist/model \
     && cp /build/meson-private/libvmaf.pc /dist/lib/pkgconfig/libvmaf.pc \
     && cp /build/meson-private/libvmafx.pc /dist/lib/pkgconfig/libvmafx.pc \
     && cp /build/tools/vmaf /dist/bin/ \
+    && patchelf --remove-rpath /dist/bin/vmaf \
     && ln -s vmaf /dist/bin/vmafx \
     && cp -r model/. /dist/model/
 

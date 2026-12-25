@@ -255,7 +255,7 @@ jobs:
           git fetch --no-tags --depth=1 origin "$RECIPE_SHA"
           git checkout FETCH_HEAD -- docker/Dockerfile.tester tools/rc1-tester \
             scripts/ci docs/hardware-reports python/requirements-test-lock.txt \
-            REUSE.toml LICENSES NOTICE model/other_models/NOTICE-brisque
+            REUSE.toml LICENSES NOTICE model/other_models/NOTICE-brisque core/native/release-hardening.ini
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
       - name: Export the x86_64 scalar scores
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
@@ -311,7 +311,7 @@ jobs:
           git fetch --no-tags --depth=1 origin "$RECIPE_SHA"
           git checkout FETCH_HEAD -- docker/Dockerfile.tester tools/rc1-tester \
             scripts/ci docs/hardware-reports python/requirements-test-lock.txt \
-            REUSE.toml LICENSES NOTICE model/other_models/NOTICE-brisque
+            REUSE.toml LICENSES NOTICE model/other_models/NOTICE-brisque core/native/release-hardening.ini
       - if: ${{ env.GITEA_ACTIONS != 'true' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
@@ -788,7 +788,7 @@ jobs:
           git fetch --no-tags --depth=1 origin "$RECIPE_SHA"
           git checkout FETCH_HEAD -- docker/Dockerfile.tester tools/rc1-tester \
             scripts/ci docs/hardware-reports python/requirements-test-lock.txt \
-            NOTICE
+            NOTICE core/native/release-hardening.ini
       # The GPU SDK build stages need more disk than a hosted runner leaves free.
       - name: Free runner disk
         run: bash scripts/ci/free-runner-disk.sh

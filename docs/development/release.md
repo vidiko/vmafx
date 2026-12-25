@@ -1288,8 +1288,11 @@ The run verifies the published tag, builds the tag's source with `master`'s
 build recipe, and labels every image `io.vmafx.build-recipe=<master commit>`.
 The recipe is `docker/`, `Dockerfile.go-server` and `ffmpeg-patches/`, the
 patch series for the FFmpeg that the node image bundles
-([ADR-1350](../adr/1350-recovery-overlay-ffmpeg-patches.md)). Everything else,
-including all VMAFx and libvmaf code, is the tag's.
+([ADR-1350](../adr/1350-recovery-overlay-ffmpeg-patches.md)). A job whose
+Dockerfile passes `core/native/release-hardening.ini` to Meson (issue 2748)
+takes that file too. Everything else, including all VMAFx and libvmaf code, is
+the tag's. An image recovered for a tag older than the file is therefore
+compiled with `master`'s hardening flags.
 
 #### Making the container images public
 

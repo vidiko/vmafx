@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/release/tests/test-docker-publish-source-binding.sh
   - .github/workflows/docker-publish-production.yml
   - .github/workflows/docker-publish-operator-node.yml
   - .github/workflows/supply-chain.yml

@@ -57,6 +57,9 @@ RECOVERY_CONDITION = "        if: needs.validate-release.outputs.recovery == 'tr
 # runs, the composite actions that collect its licence artifacts and the script
 # that records the Debian libraries an image copies are recipe too. A source
 # tree (core/, model/, ...) never is: the image must package the tag's source.
+# The one file under core/ is the release hardening profile (issue 2748): the
+# overlaid recipes pass it to meson and an older tag does not carry it.
+HARDENING_PROFILE = "core/native/release-hardening.ini"
 RECIPE_BASE = ("docker/", "Dockerfile.go-server", "ffmpeg-patches/")
 RECIPE_PATHS = frozenset(
     RECIPE_BASE
@@ -64,8 +67,42 @@ RECIPE_PATHS = frozenset(
         "tools/rc1-tester/image/",
         ".github/actions/",
         "scripts/ci/record-copied-debian-libs.sh",
+        HARDENING_PROFILE,
     )
 )
+# Scripts a Dockerfile runs that call meson themselves.
+BUILD_SCRIPTS = ("scripts/ci/build-oneapi-libvmaf.sh",)
+
+
+def uses_profile(dockerfile: str) -> bool:
+    """Whether building dockerfile needs the profile, directly or through a script."""
+    text = (root / dockerfile).read_text(encoding="utf-8")
+    sources = [text] + [
+        (root / script).read_text(encoding="utf-8") for script in BUILD_SCRIPTS if script in text
+    ]
+    return any(f"--native-file {HARDENING_PROFILE}" in source for source in sources)
+
+
+def check_profile_overlays() -> None:
+    """Every job that overlays a recipe using the profile overlays the profile too."""
+    for name in ("production", "operator-node", "tester"):
+        relative_path = f".github/workflows/docker-publish-{name}.yml"
+        text = (root / relative_path).read_text(encoding="utf-8")
+        jobs_text = text.split("\njobs:\n", 1)[1]
+        checked = 0
+        for job in re.findall(r"(?m)^  ([a-z0-9-]+):$", jobs_text):
+            block = job_block(jobs_text, job)
+            found = overlays(block)
+            files = set(re.findall(r"(?m)^          file: (\S+)$", block))
+            if not found or not any(uses_profile(dockerfile) for dockerfile in files):
+                continue
+            checked += 1
+            if not any(HARDENING_PROFILE in paths for paths in found):
+                raise AssertionError(f"{relative_path}: {job} overlay lacks {HARDENING_PROFILE}")
+        if not checked:
+            raise AssertionError(f"{relative_path}: no overlay job builds with the profile")
+        print(f"PASS: {relative_path} overlays the hardening profile in {checked} jobs")
+
 
 
 def overlays(block: str) -> list[list[str]]:
@@ -102,6 +139,8 @@ def job_block(jobs_text: str, job_prefix: str) -> str:
         raise AssertionError(f"{job_prefix}* is ambiguous: matched {found}")
     return matches[0].group(2)
 
+
+check_profile_overlays()
 
 for relative_path, build_jobs in workflows.items():
     text = (root / relative_path).read_text(encoding="utf-8")

@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_release_hardening_recipes.py
   - scripts/release/build-native-release-artifacts.sh
   - scripts/release/tests/test-build-native-release-artifacts.sh
   - dev/Containerfile
