@@ -28,7 +28,10 @@ _Updated: 2026-12-24 (the example leak is fixed)._
 | `old-row` | Required with `replaces`: twelve hex digits that identify the text of the row you replace. Leave the key out and run the check below; it prints the value. |
 
 - The row opens with a bug id (`T-...`, `T<n>-<n>` or `Netflix#<n>`) and has as
-  many cells as the header of its section in `docs/state.md`. Write a literal
+  many cells as the header of its section in `docs/state.md`. The live list
+  under `Open bugs` has no header; its rows have six cells: id and symptom,
+  evidence, source, branch or PR, date, status. A row you replace may keep the
+  number of cells it has, as long as it stays in its section. Write a literal
   pipe as `\|`.
 - Relative links are written as seen from `docs/`, because the row ends up in
   `docs/state.md`.

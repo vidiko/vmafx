@@ -108,6 +108,23 @@ class Apply(unittest.TestCase):
         result = apply(fragment("deferred-dataset", "| **T-DATA** | what | when |"))
         self.assertIn("| Bug ID | What | Trigger |\n| **T-DATA** | what | when |", result)
 
+    def test_a_list_without_header_takes_a_row_of_six_cells(self) -> None:
+        header = "| Bug | Summary | Reproducer | Owner | Target |\n|---|---|---|---|---|\n"
+        live = "| **T-LIVE** | a | b | c | 2026-01-01 | open |\n\n"
+        ledger = LEDGER.replace(header, live + header)
+        row = "| **T-NEW** | a | b | c | 2026-12-24 | open |"
+        self.assertIn(f"{row}\n| **T-LIVE**", apply(fragment("open", row), ledger=ledger))
+        with self.assertRaisesRegex(sf.FragmentError, "have 6"):
+            apply(fragment("open", open_row("T-FIVE")), ledger=ledger)
+        kept = open_row("T-OLD-OPEN").replace("symptom", "seen again")
+        text = fragment("open", kept, replaces="T-OLD-OPEN")
+        self.assertIn(f"{kept}\n| **T-LIVE**", apply(text, ledger=ledger))
+
+    def test_a_moved_row_takes_the_shape_of_its_new_section(self) -> None:
+        text = fragment("closed", open_row("T-OLD-OPEN"), replaces="T-OLD-OPEN")
+        with self.assertRaisesRegex(sf.FragmentError, "rows of section closed have 6"):
+            apply(text)
+
     def test_add_then_close_in_one_render(self) -> None:
         result = apply(
             fragment("open", open_row("T-NEW")),
@@ -450,9 +467,29 @@ class MakeTargets(unittest.TestCase):
 
 
 class RealLedger(unittest.TestCase):
+    def test_a_new_open_row_opens_the_live_list(self) -> None:
+        ledger = (ROOT / "docs/state.md").read_text(encoding="utf-8")
+        row = "| **T-PROBE** — symptom | evidence | ADR | `fix/x` | 2026-12-25 | open |"
+        lines = apply(fragment("open", row), ledger=ledger).split("\n")
+        first = next(
+            i for i in range(lines.index("## Open bugs"), len(lines)) if lines[i][:1] == "|"
+        )
+        self.assertEqual(lines[first], row)
+
+    def test_every_open_row_can_be_updated_in_its_own_shape(self) -> None:
+        ledger = (ROOT / "docs/state.md").read_text(encoding="utf-8")
+        body = ledger.split("\n## Open bugs\n")[1].split("\n## ")[0]
+        rows = [line for line in body.split("\n") if sf.row_id(line)]
+        self.assertGreater(len(rows), 1)
+        for row in rows:
+            changed = row.replace("| ", "| updated ", 2).replace("| updated ", "| ", 1)
+            with self.subTest(sf.row_id(row)):
+                text = fragment("open", changed, replaces=sf.row_id(row), old=row)
+                self.assertIn(changed, apply(text, ledger=ledger).split("\n"))
+
     def test_every_section_takes_a_row(self) -> None:
         ledger = (ROOT / "docs/state.md").read_text(encoding="utf-8")
-        cells = {"open": 5, "closed": 6, "not-affected": 3}
+        cells = {"open": 6, "closed": 6, "not-affected": 3}
         cells.update({"deferred-dataset": 3, "deferred-trigger": 4})
         self.assertEqual(set(cells), set(sf.SECTIONS))
         rows = [

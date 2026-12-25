@@ -56,6 +56,9 @@ SECTIONS = {
 }
 # The id that opens a row, as scripts/ci/check-state-md-rows.sh reads it.
 BUG_ID = r"T-[A-Z0-9._-]+|T[0-9]+-[0-9]+|Netflix(?:/vmaf)?#[0-9]+"
+# The live list under "Open bugs" has no header row; its rows have the columns of
+# the "Recently closed" table.
+LIVE_LIST_CELLS = 6
 HEADER_KEYS = ("section", "replaces", "old-row")
 ROW_ID_RE = re.compile(rf"^\| (?:\*\*|\*)?({BUG_ID})")
 SEPARATOR_RE = re.compile(r"^\|\s*:?-+:?\s*\|")
@@ -164,38 +167,53 @@ def refuse_changed_row(frag: Fragment, current: str) -> None:
     )
 
 
-def remove_replaced(lines: list[str], frag: Fragment) -> None:
-    """Take out the row ``replaces`` names; refuse a second row for one id."""
+def section_heading(lines: list[str], index: int) -> str:
+    """The ``## `` heading above a line, or an empty string."""
+    return next((line for line in reversed(lines[:index]) if line.startswith("## ")), "")
+
+
+def remove_replaced(lines: list[str], frag: Fragment) -> int:
+    """Take out the row ``replaces`` names; refuse a second row for one id.
+
+    Returns the cells of a row that stays in its section, so that an update may
+    keep the shape of an older row, else 0.
+    """
     if frag.row_id != frag.replaces and any(row_id(line) == frag.row_id for line in lines):
         raise FragmentError(
             f"{frag.name}: {frag.row_id} already has a row; add 'replaces: {frag.row_id}'"
         )
     if not frag.replaces:
-        return
+        return 0
     old = [i for i, line in enumerate(lines) if row_id(line) == frag.replaces]
     if len(old) != 1:
         raise FragmentError(
             f"{frag.name}: replaces {frag.replaces}, which has {len(old)} rows in {LEDGER}"
         )
-    refuse_changed_row(frag, lines[old[0]])
+    current = lines[old[0]]
+    refuse_changed_row(frag, current)
+    stays = section_heading(lines, old[0]) == f"## {SECTIONS[frag.section]}"
     drop_row(lines, old[0])
+    return cell_count(current) if stays else 0
 
 
-def insertion_point(lines: list[str], section: str) -> tuple[int, str]:
-    """Where a new row goes in a section, and the header row of that table."""
+def insertion_point(lines: list[str], section: str) -> tuple[int, int]:
+    """Where a new row goes in a section, and how many cells its rows have.
+
+    That is the top of the first table. A first line that opens with a bug id is
+    a row of a list without a header.
+    """
     heading = f"## {SECTIONS[section]}"
     if heading not in lines:
         raise FragmentError(f"{LEDGER}: heading {heading!r} is missing")
     start = lines.index(heading) + 1
     end = next((i for i in range(start, len(lines)) if lines[i].startswith("## ")), len(lines))
-    span = range(start, end)
-    separator = next((i for i in span if SEPARATOR_RE.match(lines[i])), None)
-    if separator is not None:
-        return separator + 1, lines[separator - 1]
-    first = next((i for i in span if lines[i].startswith("|")), None)
+    first = next((i for i in range(start, end) if lines[i].startswith("|")), None)
     if first is None:
         raise FragmentError(f"{LEDGER}: no table under {heading!r}")
-    return first + 1, lines[first]
+    if row_id(lines[first]):
+        return first, LIVE_LIST_CELLS
+    has_separator = first + 1 < end and SEPARATOR_RE.match(lines[first + 1])
+    return first + (2 if has_separator else 1), cell_count(lines[first])
 
 
 def add_updated(lines: list[str], updated: str) -> None:
@@ -214,12 +232,13 @@ def add_updated(lines: list[str], updated: str) -> None:
 def apply_fragment(text: str, frag: Fragment) -> str:
     """The ledger text with one fragment applied."""
     lines = text.split("\n")
-    remove_replaced(lines, frag)
-    index, header = insertion_point(lines, frag.section)
-    if cell_count(frag.row) != cell_count(header):
+    kept = remove_replaced(lines, frag)
+    index, cells = insertion_point(lines, frag.section)
+    found = cell_count(frag.row)
+    if found not in (cells, kept):
         raise FragmentError(
-            f"{frag.name}: the row has {cell_count(frag.row)} cells, the table of section "
-            f"{frag.section} has {cell_count(header)}: {header} (write a literal pipe as \\|)"
+            f"{frag.name}: the row has {found} cells, rows of section {frag.section} have "
+            f"{cells} (write a literal pipe as \\|)"
         )
     lines.insert(index, frag.row)
     if frag.updated:
