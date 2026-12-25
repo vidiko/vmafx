@@ -296,6 +296,33 @@ class Repository(unittest.TestCase):
                 else:
                     (directory / name).unlink()
 
+    def test_a_name_git_would_quote_or_hide_is_refused(self) -> None:
+        for name in ("a-\u00fc.md", "two words.md", ".hidden.md"):
+            with self.subTest(name):
+                path = self.root / "docs/state.d" / name
+                path.write_text(fragment("open", open_row("T-NEW")))
+                code, out = self.run_mode("--lint")
+                self.assertEqual(code, 1, out)
+                self.assertIn("name the file with ASCII", out)
+                path.unlink()
+        (self.root / "docs/state.d/a-1_b.c.md").write_text(fragment("open", open_row("T-NEW")))
+        self.assertEqual(self.run_mode("--lint")[0], 0)
+
+    def test_a_fragment_that_changes_nothing_is_refused(self) -> None:
+        row = "| **T-OLD-CLOSED** | done | ADR | PR #1 | 2026-01-01 | closed |"
+        self.add("same.md", fragment("closed", row, replaces="T-OLD-CLOSED"))
+        code, out = self.run_mode("--lint")
+        self.assertEqual(code, 1, out)
+        self.assertIn("same.md: changes nothing", out)
+
+    def test_fragments_that_cancel_each_other_are_refused(self) -> None:
+        row = "| **T-OLD-CLOSED** | done | ADR | PR #1 | 2026-01-01 | closed |"
+        self.add("a.md", fragment("closed", closed_row("T-NEW"), replaces="T-OLD-CLOSED"))
+        self.add("b.md", fragment("closed", row, replaces="T-NEW"))
+        code, out = self.run_mode("--lint")
+        self.assertEqual(code, 1, out)
+        self.assertIn("together change nothing", out)
+
     def test_a_failed_ledger_write_keeps_ledger_and_fragments(self) -> None:
         self.add("new.md", fragment("open", open_row("T-NEW")))
         with (
@@ -317,6 +344,10 @@ class Repository(unittest.TestCase):
         self.add("new.md", fragment("open", open_row("T-NEW")))
         base = str(git(self.root, "rev-parse", "HEAD").stdout).strip()
         self.assertEqual(self.run_mode("--write")[0], 0)
+        self.assertEqual(self.run_mode("--verify-render", base)[0], 0)
+        git(self.root, "checkout", base, "--", "docs/state.d/new.md")
+        self.assertEqual(self.run_mode("--verify-render", base)[0], 1, "a fragment is left")
+        (self.root / "docs/state.d/new.md").unlink()
         self.assertEqual(self.run_mode("--verify-render", base)[0], 0)
         (self.root / "docs/state.md").write_text(self.ledger() + "\nhand edit\n")
         self.assertEqual(self.run_mode("--verify-render", base)[0], 1)

@@ -250,6 +250,20 @@ def is_shallow(root: Path) -> bool:
     return git(root, "rev-parse", "--is-shallow-repository").strip() == "true"
 
 
+def refuse_unusable_name(entry: Path) -> None:
+    """Refuse a file the render would skip, or whose name git prints quoted.
+
+    A quoted name matches no path pattern of the gates that recognise a render.
+    """
+    if entry.is_symlink() or not entry.is_file() or entry.suffix != ".md":
+        raise FragmentError(f"{FRAGMENTS}/{entry.name}: only regular *.md files belong here")
+    if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]*", entry.name):
+        raise FragmentError(
+            f"{FRAGMENTS}/{entry.name}: name the file with ASCII letters, digits, '.', '_' and "
+            "'-', starting with a letter or digit"
+        )
+
+
 def is_fragment_name(name: str) -> bool:
     """A ``*.md`` file of the fragment directory; ``_`` files are not fragments."""
     return name.endswith(".md") and not name.startswith("_")
@@ -259,15 +273,15 @@ def pending(root: Path) -> list[str]:
     """Names of the fragments waiting in the working tree, in no order.
 
     An entry the render would skip without a word (a subdirectory, a symbolic
-    link, another file suffix) is refused; hidden files are left alone.
+    link, another file suffix, a hidden ``*.md`` file) is refused; other hidden
+    files are left alone.
     """
     directory = root / FRAGMENTS
     if not directory.is_dir():
         return []
-    entries = sorted(p for p in directory.iterdir() if not p.name.startswith("."))
+    entries = sorted(p for p in directory.iterdir() if p.suffix == ".md" or p.name[0] != ".")
     for entry in entries:
-        if entry.is_symlink() or not entry.is_file() or entry.suffix != ".md":
-            raise FragmentError(f"{FRAGMENTS}/{entry.name}: only regular *.md files belong here")
+        refuse_unusable_name(entry)
     return [entry.name for entry in entries if is_fragment_name(entry.name)]
 
 
@@ -313,6 +327,23 @@ def render(root: Path, fragments: list[Fragment]) -> str:
     return result
 
 
+def refuse_unchanged(before: str, fragments: list[Fragment], after: str) -> None:
+    """Refuse fragments that leave the ledger as it is.
+
+    Their render would delete files and not touch the ledger, and the gates
+    would not recognise that commit as a render. Only the lint asks this: a
+    render repeated after an interruption finds its rows already in place.
+    """
+    text = before
+    for frag in fragments:
+        applied = apply_fragment(text, frag)
+        if applied == text:
+            raise FragmentError(f"{frag.name}: changes nothing in {LEDGER}; delete the fragment")
+        text = applied
+    if fragments and after == before:
+        raise FragmentError(f"the pending fragments together change nothing in {LEDGER}")
+
+
 def lint(root: Path) -> int:
     """Apply the pending fragments to a copy of the ledger and gate the result."""
     names = pending(root)
@@ -322,7 +353,8 @@ def lint(root: Path) -> int:
         note = " (shallow clone: applied new rows first, by name, not in landing order)"
     else:
         fragments = load(root)
-    render(root, fragments)
+    after = render(root, fragments)
+    refuse_unchanged((root / LEDGER).read_text(encoding="utf-8"), fragments, after)
     print(f"state_fragments: {len(fragments)} pending fragment(s) pass{note}")
     return 0
 

@@ -30,8 +30,11 @@ _Updated: 2026-12-24 (the example leak is fixed)._
   pipe as `\|`.
 - Relative links are written as seen from `docs/`, because the row ends up in
   `docs/state.md`.
-- Name the file after the change, for example `example-leak-closed.md`. Files
-  that start with `_` are not fragments.
+- Name the file after the change, for example `example-leak-closed.md`, with
+  ASCII letters, digits, `.`, `_` and `-`. Do not reuse the name of an earlier
+  fragment: the order of application follows the first commit that added a name.
+  Files that start with `_` are not fragments.
+- A fragment that leaves the ledger as it is fails the check. Delete it.
 - One change that touches two rows adds two files.
 - To change a fragment that has not rendered yet, edit that file.
 - The first-release disposition table has no `section` value; edit
