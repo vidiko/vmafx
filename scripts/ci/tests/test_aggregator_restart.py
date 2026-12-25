@@ -13,13 +13,14 @@ import urllib.error
 from datetime import datetime, timedelta, timezone
 from email.message import Message
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
-import yaml
+import yaml  # type: ignore[import-untyped]  # no PyYAML stubs in the hook environment
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from scripts.ci import aggregator_restart
+from scripts.ci import aggregator_restart, ci_escalate
 from scripts.ci.pr_workflow_budget import pr_workflows
 from scripts.ci.required_aggregator_harness import SimulationControls, run_required_aggregator
 
@@ -256,7 +257,7 @@ class SweepAndMain(unittest.TestCase):
         full = {"GITHUB_REPOSITORY": REPO, **dict.fromkeys(("GH_TOKEN",), "t"), **env}
         with (
             mock.patch.dict("os.environ", full, clear=True),
-            mock.patch.object(aggregator_restart.ci_escalate, "api_call", return_value=api),
+            mock.patch.object(ci_escalate, "api_call", return_value=api),
             mock.patch.object(aggregator_restart, "MAX_AGE", timedelta(days=36500)),
             contextlib.redirect_stdout(out),
             contextlib.redirect_stderr(out),
@@ -264,7 +265,7 @@ class SweepAndMain(unittest.TestCase):
             return aggregator_restart.main(), out.getvalue()
 
     @staticmethod
-    def pulls(count: int) -> list[dict[str, object]]:
+    def pulls(count: int) -> list[dict[str, Any]]:
         return [
             {"number": 3000 + index, "head": {"sha": f"{index:040x}"}, "draft": False}
             for index in range(count)

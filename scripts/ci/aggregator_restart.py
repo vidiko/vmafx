@@ -29,6 +29,7 @@ import sys
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -150,7 +151,7 @@ def sweep_heads(call: ci_escalate.Api, repository: str, now: datetime) -> list[s
     The share follows from the pull request's number alone, so no head can be
     crowded out by others: with N shares every head is read once in N hours.
     """
-    pulls: list[dict[str, object]] = []
+    pulls: list[dict[str, Any]] = []
     for page in range(1, ci_tier.MAX_PAGES + 1):
         path = f"/repos/{repository}/pulls?state=open&per_page={ci_tier.PAGE_SIZE}&page={page}"
         found = call("GET", path)
