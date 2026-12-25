@@ -467,7 +467,7 @@
       "matchPackageNames": [
         "intel/compute-runtime",
         "oneapi-src/level-zero",
-        "microsoft/onnxruntime",
+        "Microsoft.ML.OnnxRuntime",
         "AOMediaCodec/SVT-AV1",
         "fraunhoferhhi/vvenc",
         "GPUOpen-LibrariesAndSDKs/AMF"
@@ -782,18 +782,18 @@
     },
     {
       "customType": "regex",
-      "description": "ONNX Runtime C++ library version in dev/Containerfile and the Go CI job (ADR-1134). Installed via tarball from GitHub releases (not apt). Tracks github.com/microsoft/onnxruntime releases. See ADR-0605.",
+      "description": "ONNX Runtime C++ library version in dev/Containerfile, the build matrix and the Go CI job (ADR-1134). scripts/ci/ort_nuget_install.py installs it from the Microsoft.ML.OnnxRuntime NuGet package, so NuGet is also the version source (ADR-3561). The bot moves the version only: scripts/ci/check_ort_tarball_pins.py keeps its pull request red until a maintainer adds the size and digest of the new version to scripts/ci/ort-nuget-pins.json with ort_nuget_install.py --print-pin. See ADR-0605.",
       "managerFilePatterns": [
         "/^dev/Containerfile$/",
         "/^\\.github/workflows/build\\.yml$/",
         "/^\\.github/workflows/go-ci\\.yml$/"
       ],
       "matchStrings": [
-        "ARG ORT_VERSION=(?<currentValue>[0-9.]+)\\nARG ORT_SHA256=(?<currentDigest>[a-f0-9]{64})",
-        "ORT_VERSION: \"(?<currentValue>[0-9.]+)\"\\n\\s*ORT_SHA256: \"(?<currentDigest>[a-f0-9]{64})\""
+        "ARG ORT_VERSION=(?<currentValue>[0-9.]+)\\n",
+        "ORT_VERSION: \"(?<currentValue>[0-9.]+)\"\\n"
       ],
-      "datasourceTemplate": "github-release-attachments",
-      "depNameTemplate": "microsoft/onnxruntime",
+      "datasourceTemplate": "nuget",
+      "depNameTemplate": "Microsoft.ML.OnnxRuntime",
       "versioningTemplate": "semver"
     },
     {

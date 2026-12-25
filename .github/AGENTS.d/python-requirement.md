@@ -3,6 +3,7 @@ paths:
   - pyproject.toml
   - renovate.json
   - scripts/ci/tests/test_renovate_review_hold.py
+  - scripts/ci/tests/test_renovate_ort_manager.py
   - scripts/ci/test_git_fixture_isolation.py
   - scripts/dev/tests/test_relicense_fork_files.py
   - scripts/ci/test_fail_closed_ci.py

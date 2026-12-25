@@ -7,6 +7,7 @@ paths:
   - scripts/ci/tests/test_renovate_review_hold.py
   - scripts/ci/test_git_fixture_isolation.py
   - scripts/ci/test_fail_closed_ci.py
+  - scripts/ci/tests/test_renovate_ort_manager.py
 invariant: Bot exemption = bot author AND every changed path allowlisted; new pinning surface -> allowlist entry plus fixture.
 area: release
 ---

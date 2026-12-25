@@ -121,3 +121,13 @@ boundary rule above applies to `run: |` lines. The shell of an
 ONNX Runtime step is the step's `shell`, else the job's `defaults.run.shell`,
 else the workflow's; the step is refused when that shell is not `bash` or when
 a `defaults`, `run` or `shell` key on that path repeats.
+
+### Status update 2026-12-24
+
+The follow-up listed under Consequences is done. The Renovate custom manager
+reads versions from the `Microsoft.ML.OnnxRuntime` NuGet package and matches
+`ORT_VERSION` alone in `dev/Containerfile`, `build.yml` and `go-ci.yml`. The
+unused `ARG ORT_SHA256` is removed from `dev/Containerfile`. A Renovate pull
+request changes the version only, so `scripts/ci/check_ort_tarball_pins.py`
+fails on it until a maintainer adds the size and digest that `--print-pin`
+prints to `scripts/ci/ort-nuget-pins.json`.
