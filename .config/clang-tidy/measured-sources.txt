@@ -1,3 +1,4 @@
+cmd/vmafx-node/bpf/rclone_bypass.bpf.c
 compat/python-vmaf/matlab/STMAD_2011_MatlabCode/ical_stat.c
 compat/python-vmaf/matlab/STMAD_2011_MatlabCode/ical_std.c
 compat/python-vmaf/matlab/strred/matlabPyrTools/MEX/convolve.c
@@ -303,6 +304,11 @@ core/src/hip/kernel_template.c
 core/src/hip/picture_hip.c
 core/src/hip/shared_frame.c
 core/src/hip/stubs.c
+core/src/interop/pelorus_deband_params.c
+core/src/interop/pelorus_denoise_params.c
+core/src/interop/pelorus_interop.c
+core/src/interop/pelorus_qp_report_csv.c
+core/src/interop/pelorus_version.c
 core/src/libvmaf.c
 core/src/log.c
 core/src/log.cpp
@@ -453,6 +459,7 @@ core/test/test_cli_option_table.cpp
 core/test/test_cli_parse.c
 core/test/test_cli_parse_long_only_args.c
 core/test/test_collector_owns_mounted_model.c
+core/test/test_colorspace.c
 core/test/test_compat_clz.c
 core/test/test_compat_conformance.c
 core/test/test_compat_conformance_api.c
@@ -602,6 +609,7 @@ core/test/test_hip_vif_min_dim.c
 core/test/test_hip_vif_parity.c
 core/test/test_hip_wavefront_reduce.c
 core/test/test_integer_adm_aim_unclipped.c
+core/test/test_integer_adm_buffer_alloc.c
 core/test/test_integer_adm_cm_budget.c
 core/test/test_integer_adm_cm_row_unsigned.c
 core/test/test_integer_adm_cm_threshold.c
@@ -781,6 +789,7 @@ core/test/test_sycl_cambi_parity.c
 core/test/test_sycl_ciede_math.c
 core/test/test_sycl_ciede_math_probe.cpp
 core/test/test_sycl_ciede_parity.c
+core/test/test_sycl_cuda_serial_upload_lifetime.c
 core/test/test_sycl_dmabuf_fd_ownership.c
 core/test/test_sycl_exact_twins.c
 core/test/test_sycl_float_adm_math.c
@@ -904,6 +913,8 @@ core/test/test_vmafx_window_clock.c
 core/test/test_vmafx_window_live.c
 core/test/test_win32_pthread_timeout.c
 core/test/test_x86_cpu_gate.c
+core/test/test_xxd_extern_types.c
+core/test/test_xxd_hsaco_extern_types.c
 core/test/test_y4m_411_oob.c
 core/test/test_y4m_alloc_failure.c
 core/test/test_y4m_mixed_depth.c
@@ -915,11 +926,13 @@ core/tools/cli_backends.cpp
 core/tools/cli_feature_backend.cpp
 core/tools/cli_parse.cpp
 core/tools/cli_provenance.c
+core/tools/compat/win32/getopt.c
 core/tools/test/test_cli_feature_backend.c
 core/tools/test/test_cli_provenance.c
 core/tools/test/test_vmaf_close_retry.c
 core/tools/test/test_vmaf_per_shot_input.c
 core/tools/test/test_vmaf_vpl_decode_ceiling.c
+core/tools/test/test_vmaf_windows_utf8_argv.cpp
 core/tools/vidinput.c
 core/tools/vmaf.cpp
 core/tools/vmaf_bench.c
@@ -944,6 +957,7 @@ gstreamer/src/gstvmafx_run.c
 gstreamer/src/gstvmafx_util.c
 gstreamer/src/gstvmafx_vulkan.c
 gstreamer/src/gstvmafx_windows.c
+pkg/libvmaf/testdata/c_api_pooled_mean.c
 scripts/dev/compat_abi_consumer.c
 scripts/dev/compat_abi_plant.c
 scripts/dev/hip_dispatch_drop_probe.hip

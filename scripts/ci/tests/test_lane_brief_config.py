@@ -40,11 +40,17 @@ FIX_CLAUSES = (
     "*.md change: markdownlint-cli2",
     "changelog-fragment-no-lint-directive",
 )
+WINDOWS_C_REVIEW = (
+    "Windows-gated C change: python3 -B scripts/ci/check_windows_c_syntax_new.py --strict "
+    "--outgoing --base-branch origin/master; report diagnostics, 'not checked' lines and any "
+    "zero-file message"
+)
 REVIEW_CLAUSES = (
     "Write nothing in the worktree",
     "return: final message only",
     "grep the test tree for each changed literal",
     "build-option change: meson setup",
+    WINDOWS_C_REVIEW,
 )
 MAX_STAGES = 8
 MAX_ENTRIES = 32
@@ -74,6 +80,7 @@ SAFE_REVIEW_BRIEF = (
     "return: final message only. Put the report in the final message.\n"
     "grep the test tree for each changed literal\n"
     "build-option change: meson setup\n"
+    f"{WINDOWS_C_REVIEW}\n"
 )
 FIX_BRIEF = "task: fix\n\nFix the issue.\n"
 IMPL_BRIEF = (
@@ -169,6 +176,11 @@ class LaneBriefConfigShapeTest(unittest.TestCase):
     def test_review_stage_holds_build_option_clause(self) -> None:
         review = load_config()["required_by_stage"]["review"]
         self.assertIn(REVIEW_CLAUSES[3], review)
+
+    def test_review_stage_holds_windows_c_syntax_clause(self) -> None:
+        """Review the committed merge-base delta in strict mode on a detached checkout."""
+        review = load_config()["required_by_stage"]["review"]
+        self.assertIn(WINDOWS_C_REVIEW, review)
 
     def test_config_change_runs_this_file(self) -> None:
         # A change to the config alone must select the suite that holds this file.
@@ -363,6 +375,13 @@ class LaneBriefReplayTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertEqual(result.stdout.strip(), REVIEW_CLAUSES[3])
 
+    def test_review_missing_windows_c_syntax_names_only_it(self) -> None:
+        """Omitting only the Windows-C syntax review clause reports only that clause."""
+        brief = SAFE_REVIEW_BRIEF.replace(REVIEW_CLAUSES[4], "")
+        result = self.required(brief, self.repo_worktree())
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.strip(), REVIEW_CLAUSES[4])
+
     def test_task_line_counts_on_line_20_only(self) -> None:
         on_20 = self.required(FILLER + UNSAFE_REVIEW_BRIEF, self.repo_worktree())
         self.assertEqual(on_20.returncode, 1, on_20.stdout + on_20.stderr)
@@ -411,6 +430,16 @@ class LaneBriefReplayTest(unittest.TestCase):
         data["required_by_stage"]["fix"].remove(FIX_CLAUSES[2])
         mutant = self.worktree(yaml.safe_dump(data, sort_keys=True))
         result = self.required(FIX_BRIEF + "\n".join(FIX_CLAUSES[:2]) + "\n", mutant)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_planted_review_brief_passes_without_the_windows_c_syntax_clause(self) -> None:
+        """Dropping the Windows-C review clause from config lets a brief without it pass."""
+        # Mutation: drop the PR 3725 Windows-C review clause and a brief omitting it passes.
+        data = load_config()
+        data["required_by_stage"]["review"].remove(REVIEW_CLAUSES[4])
+        mutant = self.worktree(yaml.safe_dump(data, sort_keys=True))
+        brief = SAFE_REVIEW_BRIEF.replace(REVIEW_CLAUSES[4], "")
+        result = self.required(brief, mutant)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 

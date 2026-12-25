@@ -98,3 +98,17 @@ refresh again; otherwise rerun it against the current tip.
 
 - [ADR-3555](3555-intel-neo-lock-file.md): asset lock refresh and author handling.
 - [Python dependency locks](../development/python-dependency-locks.md).
+
+### Status update 2026-12-24: The refresh keeps current pins
+
+The refresh runs `write --keep-pins` instead of `write`. Plain `write` resolves
+every lock to the newest releases, so one uv update also moved 52 unrelated
+versions, ten of them younger than the three-day minimum release age of the
+preset that `renovate.json` extends. With `--keep-pins` each compile starts from
+the committed lock and moves only what the edited input requires. `bootstrap-uv`
+starts from the committed lock as well, because the job installs that file.
+
+A cut-off date for every resolution (`uv pip compile --exclude-newer`) was not
+chosen: it would also refuse a security release on the day it appears. A
+package that enters a lock for the first time therefore still resolves to its
+newest release, and review checks its age.

@@ -145,7 +145,12 @@ release assets are attached:
 2. writes `Formula/vmafx.rb` (the generated formula below the tap's licence
    header) with `distribution.py homebrew --version X.Y.Z --source-sha256
    <digest> --out <dir>`;
-3. runs [`publish_homebrew_tap.py`](../../scripts/release/publish_homebrew_tap.py),
+3. installs and tests that formula in a Linux Homebrew container that already
+   has `ffmpeg` and `libvmaf`, with
+   [`prove-homebrew-formula.sh`](../../scripts/release/prove-homebrew-formula.sh).
+   A formula that fails to install, to score a clip or to link stops the job
+   here;
+4. runs [`publish_homebrew_tap.py`](../../scripts/release/publish_homebrew_tap.py),
    which opens a pull request on `Vidiko/homebrew-tap` from branch
    `vmafx-X.Y.Z` with a signed-off commit. The tap's own checks decide the
    merge; nothing is pushed to its default branch.
@@ -168,7 +173,39 @@ installation on the Vidiko organisation with contents and pull-request write
 on `homebrew-tap`; without it the token step fails and names the missing
 installation. apt and rpm repositories are planned for 0.2.0.
 
-The formula's description, licence and test follow the manifest:
+Run the same proof on your machine (needs Docker and the network; it builds
+VMAFx once from the release archive the formula names):
+
+```bash
+scripts/release/prove-homebrew-formula.sh <dir>/Formula/vmafx.rb
+```
+
+It exits 0 when the formula installs, passes its test and links, 1 when a step
+fails or Homebrew's `bin` misses a link to one of the formula's programs (the
+output names it), and 2 when the container cannot judge it. To check that the
+proof still catches a build without the embedded models, delete the
+`uses_from_macos "vim"`
+line from a copy of the formula and run
+`prove-homebrew-formula.sh --expect-failure test "At least one model" <copy>`;
+the text, one line matched literally, keeps a failure with another cause from
+counting.
+
+### What the formula installs
+
+Homebrew's own `libvmaf`, which its `ffmpeg` depends on, already installs
+`vmaf`, `libvmaf`, the headers and `libvmaf.pc`. Two formulae cannot link the
+same file, so the VMAFx formula keeps its whole tree in `libexec` and links only
+the programs `libvmaf` does not have: `vmafx`, `vmaf-perShot` and `vmaf_roi`
+(`HOMEBREW_PROGRAMS` in `scripts/release/distribution.py`). `vmafx` is the
+`vmaf` binary under a second name, which selects
+[its own defaults](../usage/vmafx-cli.md). To compile against the VMAFx library,
+point `pkg-config` at the formula's own tree:
+
+```bash
+export PKG_CONFIG_PATH="$(brew --prefix vmafx)/libexec/lib/pkgconfig"
+```
+
+### What follows the manifest
 
 - The description names GPU backends only when `artifacts.source` lists one.
   The generator accepts only the summary it knows: when `project.summary`
@@ -176,8 +213,12 @@ The formula's description, licence and test follow the manifest:
   `scripts/release/distribution.py` in the same change.
 - The licence lists every SPDX identifier of the source archive. Homebrew does
   not accept a `LicenseRef-` identifier, so `:cannot_represent` stands for those.
-- The formula's test compares the whole output of `vmaf --version` with the
-  formula version.
+- The formula's test checks that the output of `vmafx --version` starts with
+  `VMAFX` and the formula version (the backend and precision follow on the same
+  line), then scores a two-frame clip with the default model. The
+  score is what proves that the models are built in: the build embeds them with
+  `xxd` (from Homebrew's `vim` on Linux) and leaves them out without an error
+  when `xxd` is missing.
 
 ## Adding a channel or an artifact
 

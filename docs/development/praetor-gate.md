@@ -53,9 +53,20 @@ Consequences worth knowing:
 
 - The workflow keeps praetor's name, which is two characters over the
   30-character budget in [CI job display names](ci-job-names.md).
-- Praetor ships its figure player bundle under `tools/figures/player/`, which
-  audit hashes; the repository-wide `dist/` ignore rule no longer covers it, so
-  `.gitignore` carries no re-include for it.
+- The figure player is not committed. `tools/figures/player.lock.json` names
+  the praetor release archive that holds it, with its digest; with an empty
+  `release` the site renders static figures
+  ([ADR-3663](../adr/3663-praetor-pin-d2072cac.md)).
+- The audit reads each workflow file whole and refuses one above
+  `verification.max_file_bytes`, 65,536 bytes by default. Windows checks the
+  files out with CRLF, one byte more per line, so `.standards.yaml` declares
+  262,144. `scripts/ci/tests/test_praetor_hashed_files_lf.py` measures every
+  workflow as Windows checks it out, on any host.
+- `release.test_levels` in `.standards.yaml` binds the `unit` level to the Go
+  and C tests and the `integration` level to the Netflix CPU Golden job. The
+  engine refuses a release when a level has no test file or no CI job.
+- Audit reports every container image reference without a digest. A test fixture
+  that needs a made-up image uses a host under `.invalid`, which audit skips.
 - The repository's own black, ruff and markdownlint pre-commit hooks skip
   `tools/figures/`, since a rewrite there fails the audit
   ([tekmora/praetor#578](https://github.com/tekmora/praetor/issues/578)).
@@ -138,6 +149,10 @@ that engine, and let it regenerate what it owns:
     praetorctl compile-context
     ```
 
+    Copy `tools/jscpd/package.json` and `tools/jscpd/package-lock.json` from the
+    praetor checkout at the same commit. The engine accepts exactly the `jscpd`
+    release those files lock, and `praetorctl adopt` does not copy them.
+
 3. Record the baseline with the new engine, on the final tree:
 
     ```bash
@@ -149,7 +164,6 @@ that engine, and let it regenerate what it owns:
     ```bash
     praetorctl audit
     praetorctl hiss coverage --verify
-    praetorctl dedupe scan .
     make verify-all
     ```
 
@@ -237,9 +251,9 @@ here:
   `.config/agent/hooks/block_evasion.py` are praetor's text at the pin.
 - **Two dated exceptions.** The launcher is not as shfmt writes it, and
   neither it nor `block_evasion.py` carries a licence line (see
-  [Files praetor owns](#files-praetor-owns)). Both exceptions expire on
-  2026-12-31. `block_evasion.py` passes ruff as praetor ships it, so its ruff
-  exception is removed.
+  [Files praetor owns](#files-praetor-owns)). Each exception carries its
+  own expiry in `.config/lint-exceptions.d/`. `block_evasion.py` passes ruff as
+  praetor ships it, so its ruff exception is removed.
 - **Not adopted.** `adopt` also writes pre-tool hook entries into
   `.claude/settings.json`, `.codex/hooks.json` and `.gemini/settings.json`.
   They land in a change of their own after this one.
@@ -320,8 +334,8 @@ changed four things here:
   the form only as a literal on the command (`--werror` or `-Dwerror=true` on
   `meson setup`, `-Werror` in `CGO_CFLAGS`, `RUSTFLAGS: -D warnings`), and
   not what `$(scripts/ci/werror-args.sh ...)`, a step output or a matrix value
-  prints. Since [ADR-2828](../adr/2828-ci-werror-every-lane.md) every one of
-  the 50 lanes it reads spells its switch that way and builds warning-free
+  prints. Since [ADR-2828](../adr/2828-ci-werror-every-lane.md) every
+  lane it reads spells its switch that way and builds warning-free
   ([CI](ci.md#warnings-are-errors-adr-2170-adr-2828)); the 16 workflow entries
   ADR-2784 declared in `.config/lint-exceptions.d/HISS-10.toml` are gone. A
   lane that cannot be gated yet would take an entry there, which

@@ -193,14 +193,26 @@ class PrefetchGoModules(unittest.TestCase):
                 self.assertEqual(command[:2], ["go", "run"])
 
     def test_an_attempt_that_hangs_is_cut_off_and_retried(self) -> None:
+        # The attempts are counted here, not in the stand-in's log: on a loaded
+        # host the cut-off can come before the stand-in has started.
+        errors: list[str | None] = []
+        real_attempt = PREFETCH.attempt
+
+        def recorded_attempt(download: object, root: Path) -> str | None:
+            error: str | None = real_attempt(download, root)
+            errors.append(error)
+            return error
+
         with tempfile.TemporaryDirectory() as tmp:
             go = StandInGo(tmp, sleep=30)
-            with mock.patch.object(PREFETCH, "ATTEMPT_TIMEOUT_S", 0.5):
+            with (
+                mock.patch.object(PREFETCH, "ATTEMPT_TIMEOUT_S", 0.5),
+                mock.patch.object(PREFETCH, "attempt", recorded_attempt),
+            ):
                 status, waits, _, err = run_prefetch(go.environment(), (0.0,))
-            modules = go.calls("mod")
         self.assertEqual(status, 1)
         self.assertEqual(waits, [0.0])
-        self.assertEqual(modules, [["mod", "download", ""]] * 2)
+        self.assertEqual(errors, ["ran over 0.5 s"] * 2)
         self.assertIn("ran over 0.5 s", err)
 
     def test_without_go_nothing_is_downloaded_and_the_reason_is_printed(self) -> None:

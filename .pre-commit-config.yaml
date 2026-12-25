@@ -130,14 +130,14 @@ repos:
         # .config/lint-exceptions.d/black.toml (a reason and an expiry each);
         # scripts/ci/tests/test_python_format_scope.py keeps this regex, the list and
         # pyproject.toml's extend-exclude equal.
-        exclude: '^\.config/hiss/testdata/HISS-02/python/positive/spaced-while-true\.py$'
+        exclude: '^(\.config/hiss/testdata/HISS-02/python/positive/spaced-while-true\.py|\.config/agent/hooks/block_evasion\.py|tools/figures/mkdocs_hook\.py)$'
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.17.6
     hooks:
       - id: ruff-check
         # Same scope rule as black above; list: .config/lint-exceptions.d/ruff.toml.
-        exclude: '^(\.config/hiss/testdata/HISS-04/python/(gap/cyclomatic-high|negative/loc-at-cap-60|positive/loc-def-over-cap)\.py|\.config/hiss/testdata/HISS-08/python/positive/eval-call\.py|tools/figures/mkdocs_hook\.py)$'
+        exclude: '^(\.config/hiss/testdata/HISS-04/python/(gap/cyclomatic-high|negative/loc-at-cap-60|positive/loc-def-over-cap)\.py|\.config/hiss/testdata/HISS-08/python/positive/eval-call\.py|\.config/agent/hooks/block_evasion\.py|tools/figures/mkdocs_hook\.py)$'
         args: ["--fix"]
 
   - repo: https://github.com/scop/pre-commit-shfmt
@@ -336,7 +336,7 @@ repos:
         name: Distribution manifest agrees with the tree and its generators keep their contract (#2314)
         entry: bash -c 'python3 -B scripts/release/distribution.py check && python3 -B -m unittest scripts/release/tests/test_distribution.py'
         language: system
-        files: '^(packaging/|scripts/release/(distribution\.py|lint-distribution-recipes\.sh|tests/test_distribution\.py)|scripts/ci/check_licence_metadata\.py|tools/rc1-tester/image/licensing\.json|REUSE\.toml|mcp-server/vmaf-mcp/pyproject\.toml|bindings/rust/vmafx(-sys)?/Cargo\.toml|\.github/workflows/(supply-chain|windows-tester-bundle|macos-tester-bundle)\.yml|\.pre-commit-config\.yaml)'
+        files: '^(packaging/|core/(meson_options\.txt|tools/meson\.build)$|scripts/release/(distribution\.py|lint-distribution-recipes\.sh|prove-homebrew-formula\.sh|tests/test_distribution\.py)|scripts/ci/check_licence_metadata\.py|tools/rc1-tester/image/licensing\.json|REUSE\.toml|mcp-server/vmaf-mcp/pyproject\.toml|bindings/rust/vmafx(-sys)?/Cargo\.toml|\.github/workflows/(supply-chain|windows-tester-bundle|macos-tester-bundle)\.yml|\.pre-commit-config\.yaml)'
         pass_filenames: false
         stages: [pre-commit, pre-push]
 
@@ -1386,6 +1386,20 @@ repos:
         files: '^(\.semgrep\.yml|\.pre-commit-config\.yaml|scripts/ci/tests/test_semgrep_(cleanup_process_control|vendored_scope)\.py|scripts/lib/safe_subprocess\.py|tools/rc1-tester/src/vmaf_rc1_tester/_safe_subprocess\.py)$'
         pass_filenames: false
 
+      - id: test-semgrep-new-session-leader-kill
+        name: New-session leader-only kill rule reports ungrouped kill and terminate (planted-defect recall)
+        # vmaf-py-new-session-leader-only-kill refuses .kill() and .terminate()
+        # on a child started with start_new_session=True or process_group=...
+        # unless the same function also calls os.killpg or signal_process_group
+        # (PR 3745). This plants positive, negative, boundary, and known-gap
+        # cases, then scans the repository.
+        entry: python3 -m unittest discover -s scripts/ci/tests -p test_semgrep_new_session_leader_kill.py
+        language: python
+        additional_dependencies: ['semgrep>=1.186.0,<2.0; sys_platform != "darwin" or platform_machine != "x86_64"', 'semgrep>=1.186.0,<1.187; sys_platform == "darwin" and platform_machine == "x86_64"', "pyyaml==6.0.4"]
+        require_serial: true
+        files: '^(\.semgrep\.yml|\.semgrepignore|\.pre-commit-config\.yaml|scripts/ci/tests/test_semgrep_(new_session_leader_kill|vendored_scope)\.py|(scripts|tools|\.config|ai|compat|core|dev-llm|mcp-server|python|testdata)/.*\.py)$'
+        pass_filenames: false
+
       # Codacy runs flawfinder on every pull request and fails it on a new
       # finding; nothing ran flawfinder before the push (#3216: two fopen()
       # calls in a Go test harness). This runs the same engine on the changed
@@ -1413,6 +1427,38 @@ repos:
         language: python
         additional_dependencies: ["flawfinder==2.0.20", "identify==2.6.20", "pyyaml==6.0.4"]
         files: '^(\.pre-commit-config\.yaml|scripts/(lib/new_scanner_findings\.py|ci/(check_flawfinder_new|tests/(test_check_flawfinder_new|scanner_test_support))\.py))$'
+        pass_filenames: false
+      # Windows-only C translation units under core/ (_WIN32-gated or built
+      # inside host_machine.system() == 'windows' in meson.build) are not
+      # compiled by Linux jobs; PR 3725 failed the Windows -Werror build after
+      # review. Compile head and merge-base copies with zig cc for
+      # x86_64-windows-gnu and report added diagnostics. Keep findings visible
+      # and advisory until issue 3854 replaces the reader with Meson introspection.
+      - id: windows-c-syntax-new
+        name: Windows C diagnostics in changed core/*.c files (advisory, issue 3854)
+        entry: python3 scripts/ci/check_windows_c_syntax_new.py
+        verbose: true
+        language: python
+        additional_dependencies: ["ziglang==0.17.1"]
+        types_or: [c]
+        stages: [pre-commit]
+      # Push filenames cover only the previous remote tip and omit paths
+      # absent from the worktree. Always scan the full outgoing merge-base delta.
+      - id: windows-c-syntax-new-push
+        name: Windows C diagnostics in the outgoing merge-base delta (advisory, issue 3854)
+        entry: python3 scripts/ci/check_windows_c_syntax_new.py --outgoing
+        verbose: true
+        language: python
+        additional_dependencies: ["ziglang==0.17.1"]
+        stages: [pre-push]
+        pass_filenames: false
+        always_run: true
+      - id: test-windows-c-syntax-new
+        name: windows-c-syntax-new check (planted-defect recall)
+        entry: python3 -m unittest discover -s scripts/ci/tests -p test_check_windows_c_syntax_new.py
+        language: python
+        additional_dependencies: ["ziglang==0.17.1", "identify==2.6.20", "pyyaml==6.0.4"]
+        files: '^(\.pre-commit-config\.yaml|scripts/(lib/new_scanner_findings\.py|ci/(check_windows_c_syntax_new|tests/(test_check_windows_c_syntax_new|scanner_test_support))\.py))$'
         pass_filenames: false
       - id: bandit-new
         name: No new Codacy Bandit findings in changed Python files

@@ -68,7 +68,7 @@ QP_OFFSET_MAX = 12
 # x264 macroblock side in luma samples — fixed by the codec.
 X264_MB_SIDE = 16
 
-# libaom -cpu-used levels at which shared FFmpeg patch 0043 accepts -qpfile
+# libaom -cpu-used levels at which shared FFmpeg patch 0042 accepts -qpfile
 # (realtime usage only; libaom 3.15.3 ignores ROI maps below cpu-used 7).
 _LIBAOM_ROI_CPU_USED = (7, 8)
 
@@ -494,7 +494,7 @@ def augment_extra_params_with_qpfile(base: Sequence[str], qpfile: Path) -> tuple
 
     libx264 has no ``qpfile`` parameter (that is a feature of the x264
     command line), so ``-x264-params qpfile=...`` is refused by libx264 and
-    ignored with a warning. Shared FFmpeg fix series patch 0043
+    ignored with a warning. Shared FFmpeg fix series patch 0042
     exposes a top-level ``-qpfile`` AVOption on ``libx264`` and applies the
     per-macroblock offsets through x264's ``quant_offsets``; stock FFmpeg
     refuses the option, so the encode fails instead of running without the
@@ -552,7 +552,7 @@ def augment_extra_params_with_libaom_qpfile(base: Sequence[str], qpfile: Path) -
     The fork's FFmpeg patch stack exposes a shared top-level ``-qpfile``
     AVOption on ``libaom-av1``. Unlike x264's wrapper, libaom does not
     receive the path through an opaque encoder-params key. Shared patch
-    0043 requires ``-usage realtime`` together with ``-cpu-used 7`` or ``8``;
+    0042 requires ``-usage realtime`` together with ``-cpu-used 7`` or ``8``;
     libaom ignores ROI maps otherwise.
     """
     params: list[str] = list(base)
@@ -731,7 +731,7 @@ def _saliency_augment_x264(
 def _check_libaom_roi_request(request: EncodeRequest) -> None:
     """Refuse a libaom-av1 request whose ROI map libaom would ignore.
 
-    Shared patch 0043 accepts ``-qpfile`` on libaom-av1 only in one-pass
+    Shared patch 0042 accepts ``-qpfile`` on libaom-av1 only in one-pass
     realtime usage at ``-cpu-used`` 7 or 8, because libaom ignores ROI map
     content elsewhere. The last ``-usage`` and ``-cpu-used`` in
     ``extra_params`` count, as FFmpeg applies them. Raising here, before
@@ -771,7 +771,7 @@ def _saliency_augment_libaom(
     The FFmpeg patch stack teaches ``libaom-av1`` to consume the same
     x264-style qpfile saliency.py already emits, mapping each 16x16
     macroblock delta onto libaom's mode-info grid and segment-QP table.
-    Shared patch 0043 requires realtime usage and cpu-used 7 or 8; libaom
+    Shared patch 0042 requires realtime usage and cpu-used 7 or 8; libaom
     ignores ROI maps otherwise. Two-pass is also refused with -qpfile.
     """
     _check_libaom_roi_request(request)
@@ -816,7 +816,7 @@ def _saliency_augment_x265(
 
 
 def augment_extra_params_with_svtav1_qpfile(base: Sequence[str], qpfile: Path) -> tuple[str, ...]:
-    """Append shared fix series patch 0043's SVT-AV1 ``-qpfile`` ROI option.
+    """Append shared fix series patch 0042's SVT-AV1 ``-qpfile`` ROI option.
 
     The bridge consumes x264-style 16x16 macroblocks and maps them to 64x64
     super-blocks with at most eight segments (ADR-3386). Stock FFmpeg
@@ -832,7 +832,7 @@ def _saliency_augment_svtav1(
     duration_frames: int,
     persist: bool,
 ) -> EncodeRequest:
-    """Write a 16x16 x264-style qpfile for the SVT-AV1 ROI bridge (shared patch 0043)."""
+    """Write a 16x16 x264-style qpfile for the SVT-AV1 ROI bridge (shared patch 0042)."""
     block_offsets = reduce_qp_map_to_blocks(qp_map, block=X264_MB_SIDE)
     if persist:
         qpfile = request.output.with_suffix(".svtav1-qpfile.txt")

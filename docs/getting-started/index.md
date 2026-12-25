@@ -127,13 +127,13 @@ available today, and the GPU backends that route ships.
 
 Each release is listed on the
 [releases page](https://github.com/vidiko/vmafx/releases). Until `v1.0.0`, the
-releases are candidates (`v1.0.0-rc.N`); the [roadmap](../roadmap.md) says what
-each candidate covers.
+releases are numbered `v0.x`, starting at `v0.1.0`; the [roadmap](../roadmap.md)
+says what each release covers.
 
 ## Container image
 
 The images are published as `ghcr.io/vidiko/vmafx:<tag>`, where `<tag>` is a
-release tag such as `v1.0.0-rc.2`. The image's entry point is `vmaf`, so the
+release tag such as `v0.1.0`. The image's entry point is `vmaf`, so the
 arguments after the image name go straight to the CLI:
 
 Images published after `v1.0.0-rc.2` have zstd layers and need Docker Engine 23.0 or
@@ -141,7 +141,7 @@ later, Docker Desktop 4.19 or later, Podman or containerd 1.5 or later ([what ca
 them](../usage/docker.md#what-can-pull-the-images)).
 
 ```bash
-docker run --rm ghcr.io/vmafx/vmafx:v1.0.0-rc.2 --version
+docker run --rm ghcr.io/vidiko/vmafx:v0.1.0 --version
 ```
 
 | Tag | Backend | Platforms |

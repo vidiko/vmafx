@@ -49,8 +49,8 @@ Images published after `v1.0.0-rc.2` have zstd layers and need Docker Engine
 ([what can pull them](../usage/docker.md#what-can-pull-the-images)).
 
 ```bash
-docker run --rm ghcr.io/vmafx/vmafx-operator:v1.0.0-rc.2 --version
-# v1.0.0-rc.2
+docker run --rm ghcr.io/vidiko/vmafx-operator:v0.1.0 --version
+# v0.1.0
 ```
 
 Release builds inject the published tag into `pkg/version.version`; an output
@@ -92,7 +92,7 @@ metadata:
 spec:
   gpuVendor: nvidia
   capacity: 4
-  image: ghcr.io/vmafx/vmafx-node:v1.0.0-rc.1  # a release tag; `latest` exists only after a final release
+  image: ghcr.io/vidiko/vmafx-node:v0.1.0  # a release tag
 ```
 
 ```bash

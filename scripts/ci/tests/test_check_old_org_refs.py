@@ -33,7 +33,6 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 DAY = datetime.date(2026, 12, 22)
 ONE_DAY = datetime.timedelta(days=1)
-CATEGORY_C = ("MEL C, 2026-12-22 to 2027-01-01", datetime.date(2027, 1, 1))
 CATEGORY_D = ("MEL D, 2026-12-22 to 2027-04-21", datetime.date(2027, 4, 21))
 OLD_ORG = "VMA" "Fx"
 OLD_TOOL_ORG = "cordana" "LLM"
@@ -54,11 +53,9 @@ DATED = (
     ("core/test/test_pelorus_interop.c", f"{OLD_ORG}/x", CATEGORY_D),
     ("docs/api/pelorus-interop.md", f"{OLD_ORG}/x", CATEGORY_D),
     ("docs/api/pelorus-interop.md", f"{OLD_ORG}/x # {INLINE_MARKER}", CATEGORY_D),
-    ("build-config.env", f"FFMPEG_FIX_SERIES_REPO={OLD_ORG}/x", CATEGORY_C),
     ("lua/standards.lua", f"{OLD_ORG}/x", CATEGORY_D),
     ("tools/markdownlint/package.json", f"{OLD_ORG}/x", CATEGORY_D),
     ("tools/markdownlint/package-lock.json", f"{OLD_ORG}/x", CATEGORY_D),
-    (K8S_VALUES, f"{LEGACY_IMAGE}-operator", CATEGORY_C),
 )
 
 
@@ -102,6 +99,15 @@ class OldOrgTests(unittest.TestCase):
             with self.subTest(letter=letter):
                 self.assertIn(f"({letter})", self.hits(text)[0])
 
+    def test_repository_field(self) -> None:
+        old = f"{OLD_ORG.lower()}/vmafx-gen"
+        for text in (f'  "repository": "{old}",', f"repository: {old}", f"repo: '{old}'"):
+            with self.subTest(text=text):
+                self.assertIn("(j)", self.hits(text)[0])
+        for text in ('"repository": "vidiko/vmafx"', f'"repository": "{OLD_ORG.lower()}-next/x"'):
+            with self.subTest(text=text):
+                self.assertEqual([], self.hits(text))
+
     def test_exempt_forms(self) -> None:
         for value in (
             f"pkg:golang/{OLD_MODULE}",
@@ -112,6 +118,8 @@ class OldOrgTests(unittest.TestCase):
             f"{OLD_DEPS_ORG}/fx",
             "vidiko/vmafx/x",
             f"{OLD_ORG}-next/x",
+            f"{OLD_REGISTRY}/{OLD_ORG.lower()}-next",
+            f"| `{OLD_REGISTRY}` | `vidiko/vmafx-operator` |",
             f"owner: {OLD_ORG}-next",
             f"{OLD_HOST}/{OLD_ORG}-next/x",
             f"owner: {OLD_DEPS_ORG}-x",
@@ -170,7 +178,37 @@ class OldOrgTests(unittest.TestCase):
         with self.subTest(path="example.txt"):
             line = f"{OLD_ORG}/x # {INLINE_MARKER}"
             self.assertIn("(a)", self.hits(line, "example.txt")[0])
-        self.assertTrue(self.hits(f"OTHER={OLD_ORG}/x", "build-config.env"))
+
+    def test_build_config_rejects_old_organisation(self) -> None:
+        """The release repository and unrelated keys are both checked."""
+        for key in ("FFMPEG_FIX_SERIES_REPO", "OTHER"):
+            with self.subTest(key=key):
+                line = f'{key}="https://{OLD_HOST}/{OLD_ORG}/ffmpeg-patches"'
+                self.assertTrue(self.hits(line, "build-config.env"))
+
+    def test_chart_images_have_no_exception(self) -> None:
+        """Reject legacy chart and E2E images while preserving state history."""
+        for path in (K8S_VALUES, ".github/workflows/e2e-k8s.yml"):
+            with self.subTest(path=path):
+                self.assertTrue(
+                    self.hits(f"{LEGACY_IMAGE}-operator", path),
+                    f"{path} must report the legacy image on {DAY}",
+                )
+                self.assertEqual([], self.hits(f"{OLD_REGISTRY}/vidiko/vmafx-operator", path))
+        self.assertEqual([], self.hits(f"| **T-X** | {LEGACY_IMAGE}-node:v1 |", "docs/state.md"))
+
+    def test_user_guides_have_no_release_candidate_exception(self) -> None:
+        """Reject a withdrawn candidate image in the guides whose commands readers copy."""
+        for path in (
+            "docs/development/operator.md",
+            "docs/getting-started/index.md",
+            "docs/server/grpc.md",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(self.hits(f"docker run {LEGACY_IMAGE}:v1.0.0-rc.2", path))
+                self.assertEqual(
+                    [], self.hits(f"docker run {OLD_REGISTRY}/vidiko/vmafx:v0.1.0", path)
+                )
 
     def test_marker_only_line_expires(self) -> None:
         # A marker line without an old-organisation reference reaches only MARKER_RULE; the
@@ -201,11 +239,12 @@ class OldOrgTests(unittest.TestCase):
     def test_each_dated_rule_carries_its_own_category_window(self) -> None:
         intervals = {"C": 10, "D": 120}
         dated = [rule for rule in (*module.EXCEPTIONS, module.MARKER_RULE) if rule.expiry]
-        self.assertEqual(6, len(dated))
+        self.assertEqual(5, len(dated))
         for rule in dated:
             with self.subTest(reason=rule.reason):
                 self.assertIsNotNone(rule.entry)
                 self.assertEqual(intervals[rule.mel], (rule.expiry - rule.entry).days)
+                self.assertRegex(rule.reason, r"\b(?:when|once)\b", "names no trigger")
         self.assertFalse(hasattr(module, "EXPIRY"), "a shared window hides the category")
 
     def test_rule_without_expiry_is_refused(self) -> None:
@@ -220,21 +259,19 @@ class OldOrgTests(unittest.TestCase):
         self.assertIn(CATEGORY_D[0], findings[0])
 
     def test_planted_day_after_expiry_fails(self) -> None:
-        for path, line, window in (
-            ("lua/standards.lua", f"-- {OLD_ORG}/x", CATEGORY_D),
-            ("build-config.env", f"FFMPEG_FIX_SERIES_REPO={OLD_ORG}/x", CATEGORY_C),
-        ):
-            env = git_fixture_env()
-            with self.subTest(path=path), tempfile.TemporaryDirectory() as tmp:
-                planted = Path(tmp) / path
-                planted.parent.mkdir(exist_ok=True)
-                planted.write_text(line + "\n")
-                env["OLD_ORG_REFS_TODAY"] = str(window[1])
-                self.assertEqual(0, run_checker(tmp, env, path).returncode)
-                env["OLD_ORG_REFS_TODAY"] = str(window[1] + ONE_DAY)
-                result = run_checker(tmp, env, path)
-                self.assertEqual(1, result.returncode)
-                self.assertIn(window[0], result.stdout)
+        path = "lua/standards.lua"
+        window, last_day = CATEGORY_D
+        env = git_fixture_env()
+        with tempfile.TemporaryDirectory() as tmp:
+            planted = Path(tmp) / path
+            planted.parent.mkdir(parents=True, exist_ok=True)
+            planted.write_text(f"-- {OLD_ORG}/x\n")
+            env["OLD_ORG_REFS_TODAY"] = str(last_day)
+            self.assertEqual(0, run_checker(tmp, env, path).returncode)
+            env["OLD_ORG_REFS_TODAY"] = str(last_day + ONE_DAY)
+            result = run_checker(tmp, env, path)
+            self.assertEqual(1, result.returncode)
+            self.assertIn(window, result.stdout)
 
     def test_obsolete_forms_in_context(self) -> None:
         cases = (
@@ -249,6 +286,9 @@ class OldOrgTests(unittest.TestCase):
             ("README.md", f"{OLD_REGISTRY}/{OLD_ORG.lower()}/x"),
             ("README.md", f"{OLD_REGISTRY}/{OLD_ORG}/x"),
             ("README.md", f"{OLD_REGISTRY}/{OLD_ORG.lower()}/"),
+            ("README.md", f"IMAGE_REGISTRY={OLD_REGISTRY}/{OLD_ORG.lower()} TAG=v1"),
+            ("README.md", f"push to {OLD_REGISTRY}/{OLD_ORG.lower()}."),
+            ("README.md", f"| `{OLD_REGISTRY}` | `{OLD_ORG.lower()}/vmafx-operator` |"),
         )
         for path, line in cases:
             with self.subTest(path=path, line=line):

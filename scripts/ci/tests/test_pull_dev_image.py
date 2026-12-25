@@ -75,7 +75,7 @@ class PullDevImageTest(unittest.TestCase):
         self.assertIn(IMAGE, result.stdout)
 
     def test_unpinned_image_refused(self) -> None:
-        result, pulls = run(0, image="ghcr.io/vidiko/dev:latest")
+        result, pulls = run(0, image="registry.invalid/dev:latest")
         self.assertEqual(result.returncode, 1)
         self.assertEqual(pulls, 0)
         self.assertIn("pinned by digest", result.stdout)

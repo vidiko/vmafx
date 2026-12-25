@@ -4,6 +4,170 @@
 > entries and Conventional Commits into ordinary SemVer releases.
 
 ## [Unreleased]
+### Added
+
+- **Semgrep rule [`vmaf-py-new-session-leader-only-kill`](.semgrep.yml).** Adds a Semgrep rule that refuses leader-only `.kill()`, `.terminate()`, `.send_signal(...)` and `os.kill(proc.pid, ...)` calls on Python child processes started in their own session (`start_new_session=True`) or process group (`process_group=...`) unless the spawning function also signals that child's process group (`proc.pid`, `os.getpgid(proc.pid)`, or a local variable assigned from either) via [`signal_process_group`](scripts/lib/safe_subprocess.py) or `os.killpg` with a signal other than 0 (a signal-0 probe delivers nothing; every positional and keyword call form counts), so that detached descendants do not outlive the cleanup and hold pipes open. The rule reads one function at a time and needs the literal keyword on the spawn call: cleanup in a helper, on an attribute killed in another method, or behind a keyword dictionary is not reported, which includes the cleanup helpers of [`run_actionlint.py`](scripts/ci/run_actionlint.py) and the hook runner's [`common.py`](.config/lefthook/scripts/common.py) (issue 3935). [`test_semgrep_new_session_leader_kill.py`](scripts/ci/tests/test_semgrep_new_session_leader_kill.py) plants positive, negative, boundary and known-gap cases and requires zero findings across the repository.
+
+
+- **Advisory Windows C syntax check.** The `windows-c-syntax-new` and
+  `windows-c-syntax-new-push` hooks run the
+  [checker](scripts/ci/check_windows_c_syntax_new.py) on changed `core/**/*.c`
+  sources with `_WIN32` tokens or Windows-only targets in `meson.build`.
+  It runs `zig cc` (`ziglang==0.17.1`) for `x86_64-windows-gnu` with
+  `-Wall -Wextra` in the C mode selected by `core/meson.build` and reports
+  diagnostics absent from the merge-base copy. `--strict` exits 1 on new
+  findings. Windows CI remains blocking. Issue 3854 will make the local
+  check blocking when Meson introspection replaces the current reader.
+
+
+### Changed
+
+- **The four Python packages that do not extend the root ruff configuration say
+  why.** `dev-llm`, `tools/rc1-tester`, `tools/vmaf-roi-score` and
+  `tools/vmaf-tune` start from ruff's default rule set, and a comment in each
+  file gives the reason and the number of findings the root configuration
+  reports, for example in
+  [`tools/vmaf-tune/pyproject.toml`](tools/vmaf-tune/pyproject.toml).
+
+
+- Share the Go cgo environment through `GO_CGO_ENV` in the [Makefile](Makefile); `go-build`,
+  `go-test` and `go-ort-runner` no longer repeat the `CGO_LDFLAGS` and
+  `LD_LIBRARY_PATH` assignments (#3083).
+
+
+- **The node's eBPF source is now `EUPL-1.2 OR GPL-2.0-only`.**
+  [`rclone_bypass.bpf.c`](cmd/vmafx-node/bpf/rclone_bypass.bpf.c) is loaded into
+  the Linux kernel, so it carries the kernel's licence as a second choice. The
+  rest of the node stays EUPL-1.2
+  ([ADR-3662](docs/adr/3662-bpf-source-dual-licence.md)).
+
+
+- FFmpeg builds now use `n9.1` with shared fix series `v0.8.0-rc.2`.
+  The nightly refresh passes again.
+  [`Containerfile.vmafx`](Containerfile.vmafx) now follows the
+  [FFmpeg pin](build-config.env) on every refresh.
+  Known limitation, unchanged since 0.1.0: with `udu_sei=1`, `h264_nvenc`
+  and `hevc_nvenc` can write user data SEI of mostly zero bytes that a
+  decoder cannot read. The 0.1.0 notes say that such SEI is dropped; it is not.
+
+
+- **The figures on the documentation site are static for now.** The animated
+  player comes from an engine release that is not out yet; captions, text
+  descriptions and the light and dark versions stay
+  ([docs site design](docs/development/docs-site-design.md)).
+
+
+- **The release tag now exists as soon as the release PR merges.**
+  Publishing the draft release still starts the package builds, but no longer
+  creates the tag. A release that turns out wrong before publication is replaced
+  by the next patch version
+  ([ADR-3664](docs/adr/3664-release-tag-at-merge.md)).
+
+
+### Fixed
+
+- **Windows CUDA OOM test:** the delayed-memory skip path now tolerates only the driver-induced `-ENOMEM` from `vmaf_close()`, logs it, and still exits 77 instead of failing on the pinned-host free that the driver refuses while it holds freed memory; other cleanup failures still fail the test ([test evidence](https://github.com/vidiko/vmafx/pull/3749/files), [VMAFx/vmafx#3277](https://github.com/vidiko/vmafx/issues/3277)) ([`test_cuda_oom_pictures_released.c`](core/test/test_cuda_oom_pictures_released.c)).
+
+
+- **Docs:** the [Python library page](docs/usage/python.md) now activates the virtualenv with the
+  POSIX `.` builtin instead of `source`, which POSIX `sh` does not define;
+  bash and zsh accept either form (follow-up to #3456).
+
+
+- **Rewrote the Renovate agent note for the GitHub App setup.**
+  [`.github/AGENTS.d/renovate-bot.md`](.github/AGENTS.d/renovate-bot.md) still described the self-hosted Renovate
+  workflow that ADR-0387 removed on 2026-05-10: the `invariant:` named the
+  `RENOVATE_TOKEN` repository secret and the body pointed at
+  `workflows/renovate.yml`, which no longer exists. The note now describes the
+  Mend Renovate GitHub App that reads the in-tree `renovate.json` and opens
+  grouped dependency-update PRs, matching the operator playbook in
+  `docs/development/dependency-bot.md`, keeps the upstream-sync guidance, and
+  the generated [`.github/AGENTS.md`](.github/AGENTS.md) invariant row is recompiled to the same
+  text.
+
+
+- **Docs:** every `AGENTS.md` load path, from the repository root down to any directory, now stays within the 30,720-byte working target under the 32,768-byte chain cap, and [`agents_index.py`](scripts/docs/agents_index.py) `--check` fails when an edit pushes a path past the cap, while `--write` then changes no file ([`test_agents_index.py`](scripts/docs/tests/test_agents_index.py)). Oversized `core/`, `scripts/` and `cmd/` guides are split into `AGENTS.d/` topic pages and area sub-indexes (issue 3191).
+
+
+- The Homebrew formula declares `zimg`, without which it did not build, and installs next to Homebrew's `ffmpeg` and `libvmaf`: it links `vmafx`, `vmaf-perShot` and `vmaf_roi` and no longer `vmaf`, the library or the headers. Its build always embeds the VMAF models, and its test scores a clip with the default model ([`prove-homebrew-formula.sh`](scripts/release/prove-homebrew-formula.sh)).
+
+
+- Give each dated old organisation reference exception its own category, expiry
+  and trigger. The shared window ended on 2026-12-22, after which the reference
+  check would have failed on every pull request
+  ([ADR-3642](docs/adr/3642-old-org-exception-renewal.md); checker
+  [`check-old-org-refs.py`](scripts/ci/check-old-org-refs.py), tests
+  [`test_check_old_org_refs.py`](scripts/ci/tests/test_check_old_org_refs.py)).
+
+
+- **CI** The automatic Python lock refresh moves only the pins an updated input requires. It used to
+  resolve all 30 locks to the newest releases, so one uv update carried 52 unrelated version
+  changes, some younger than the three-day minimum release age
+  ([ADR-3560](docs/adr/3560-python-lock-refresh.md),
+  [tests](scripts/ci/tests/test_python_dependency_locks.py)).
+
+
+- Bot pull requests no longer show a failed "Bot auto-merge sign-off" run. The workflow could not
+  start since GitHub blocked its trigger, and bot landings carry their sign-off without it. A test
+  now refuses the `pull_request_target` trigger in every workflow, and a release pull request that
+  changes a workflow runs the full checks, which include that test
+  ([ADR-3666](docs/adr/3666-remove-bot-automerge-signoff.md),
+  [test](scripts/ci/tests/test_no_pull_request_target.py)).
+
+
+- **CI** Renovate offers one Ubuntu snapshot date per week for the development images. The date used
+  to change every day, which closed the open update before it could be merged
+  ([ADR-3541](docs/adr/3541-dev-image-apt-snapshot.md),
+  [test](scripts/ci/test_fail_closed_ci.py)).
+
+
+- Mark dependency updates that need a review with the label `manual-review`
+  instead of `hold`. `hold` stops every landing tool, so each reviewed Renovate
+  pull request stayed parked until a person removed the label. A test now fails
+  when any part of [`renovate.json`](renovate.json) sets `hold`
+  ([`test_renovate_review_hold.py`](scripts/ci/tests/test_renovate_review_hold.py)).
+
+
+- The landed-commit check accepts the one `Co-authored-by:` line that names `renovate[bot]` on
+  its own commit. GitHub's merge queue adds that line, so each Renovate landing turned the check
+  red on master. A second line, another bot, a coding tool or another author stays refused
+  ([ADR-3665](docs/adr/3665-landed-renovate-self-coauthor.md),
+  [tests](scripts/ci/tests/test_check_dco_landed.py)).
+
+
+- The Netflix#1494 watcher now fills in the merge date and shows code names without stray backslashes in the tracking issue it opens; its issue text was passed through a quoted here-document ([`upstream-netflix-955-watcher.yml`](.github/workflows/upstream-netflix-955-watcher.yml)).
+
+
+- **CI** The Windows pre-commit job no longer fails on the size of a workflow
+  file. Windows line endings pushed `docker-publish-operator-node.yml` over the
+  audit's default limit, so
+  [the limit is declared](docs/development/praetor-gate.md) and a test checks
+  every workflow against it.
+
+
+- **CI** now
+  [scans for child processes of vcpkg](scripts/ci/setup-zimg-windows.ps1)
+  after every successful zimg installation on Windows and stops those it can
+  identify. A process whose parent started and ended between two scans can
+  still escape. A child that disappeared after a failed handle read no longer
+  makes the installation fail.
+
+
+- **CI** no longer fails a finished zimg installation on Windows because a
+  child process of vcpkg was still exiting. The
+  [setup script](scripts/ci/setup-zimg-windows.ps1) now waits for such a child
+  and for processes it leaves behind, within its existing stop limit; one
+  that stays still fails the step.
+  It also skips a process that is older than its supposed parent, because
+  Windows can give a vcpkg child the ID of a system process's dead parent.
+
+
+### Security
+
+- **The markdownlint tool locks parse5 8.1.1**, which fixes CVE-2026-133245. The
+  package is used by the repository's documentation check only and ships in no
+  release artifact
+  ([`tools/markdownlint/package-lock.json`](tools/markdownlint/package-lock.json)).
 
 ## [0.1.2] - 2026-12-22
 ### Fixed

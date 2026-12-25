@@ -565,7 +565,7 @@ if is_hipcc_enabled and is_hip_enabled
         'feature/integer_adm.h',
         'feature/adm_cm_accumulator.h',
         'feature/hip/integer_adm_hip.h',
-        'feature/hip/integer_adm/adm_decouple_inline.hip',
+        'feature/hip/integer_adm/adm_decouple_inline.h',
         # ADR-1377 / ADR-1381: tile-load index guard and the ADM scale-0
         # vertical DWT row arithmetic, shared by the kernels and host tests.
         'feature/hip/hip_tile_index.h',

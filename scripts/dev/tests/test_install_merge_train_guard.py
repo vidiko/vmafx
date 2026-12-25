@@ -55,6 +55,10 @@ class MigrationContract(unittest.TestCase):
                 ),
                 GIT_CONFIG_GLOBAL=os.devnull,
                 GIT_CONFIG_NOSYSTEM="1",
+                GIT_AUTHOR_NAME="Migration fixture",
+                GIT_AUTHOR_EMAIL="fixture@example.invalid",
+                GIT_COMMITTER_NAME="Migration fixture",
+                GIT_COMMITTER_EMAIL="fixture@example.invalid",
             )
             kwargs["env"] = env
             return original_run_command(*args, **kwargs)
@@ -72,8 +76,6 @@ class MigrationContract(unittest.TestCase):
         self.source = self.directory / "source"
         self.source.mkdir()
         installer.git(self.source, "init", "--initial-branch=master")
-        installer.git(self.source, "config", "user.name", "Migration fixture")
-        installer.git(self.source, "config", "user.email", "fixture@example.invalid")
         installer.git(self.source, "config", "core.hooksPath", "/dev/null")
         installer.git(self.source, "config", "commit.gpgsign", "false")
         gateway = self.source / installer.SOURCE_PATH

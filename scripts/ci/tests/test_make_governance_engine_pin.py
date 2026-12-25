@@ -37,6 +37,8 @@ ENGINE_VARS: tuple[str, ...] = (
     "$(PRAETOR_ENGINE)",
     "${PRAETOR_ENGINE}",
 )
+# The one recipe that reaches the engine through a script: it provides jscpd first.
+DEDUPE_WRAPPER_CALL = "@bash scripts/git-hooks/dedupe-scan.sh $(PRAETORCTL)"
 MAX_MAKEFILE_LINES = 65_536
 MAX_RECIPE_LINES = 256
 MAX_RECIPE_CLAUSES = 32
@@ -76,6 +78,8 @@ def _check_clause(target: str, lineno: int, line_ok: bool, clause: str) -> tuple
 
 def _check_recipe_line(target: str, lineno: int, body: str) -> tuple[int, list[str]]:
     """Validate one tab-indented recipe line for a governance target."""
+    if target == "dedupe-check" and body == DEDUPE_WRAPPER_CALL:
+        return 1, []
     after_prefix = body.lstrip().lstrip("@-+").lstrip()
     if not after_prefix or after_prefix.startswith("#"):
         return 0, []
@@ -206,6 +210,19 @@ class MakeGovernanceEnginePinTest(unittest.TestCase):
         findings = check_governance_engine_pin(mutated)
         self.assertTrue(any("praetorctl" in item for item in findings), findings)
 
+    def test_dedupe_wrapper_without_pinned_engine_fails(self) -> None:
+        """Negative: only the exact wrapper call that passes $(PRAETORCTL) counts."""
+        call = f"\t{DEDUPE_WRAPPER_CALL}\n"
+        self.assertEqual(self.makefile_text.count(call), 1)
+        wrapper = DEDUPE_WRAPPER_CALL.removesuffix(" $(PRAETORCTL)")
+        for planted in (wrapper, f"{wrapper} praetorctl", f"{DEDUPE_WRAPPER_CALL} || true"):
+            with self.subTest(recipe=planted):
+                mutated = self.makefile_text.replace(call, f"\t{planted}\n")
+                findings = check_governance_engine_pin(mutated)
+                self.assertTrue(any("dedupe-check" in item for item in findings), findings)
+        moved = self.makefile_text.replace("\t@$(PRAETORCTL) audit\n", call, 1)
+        self.assertTrue(any("(audit)" in item for item in check_governance_engine_pin(moved)))
+
     def test_planted_missing_include_fails(self) -> None:
         """Negative: removing -include .config/praetor/engine.mk fails."""
         mutated = self.makefile_text.replace(f"{INCLUDE_LINE}\n", "", 1)
@@ -216,7 +233,7 @@ class MakeGovernanceEnginePinTest(unittest.TestCase):
     def test_planted_include_after_governance_targets_fails(self) -> None:
         """Negative: placing -include after the governance targets fails."""
         without = self.makefile_text.replace(f"{INCLUDE_LINE}\n", "", 1)
-        anchor = "\t@$(PRAETORCTL) dedupe scan .\n"
+        anchor = f"\t{DEDUPE_WRAPPER_CALL}\n"
         mutated = without.replace(anchor, f"{anchor}{INCLUDE_LINE}\n", 1)
         self.assertTrue(mutated != self.makefile_text, "include/dedupe anchor missing")
         findings = check_governance_engine_pin(mutated)
@@ -328,9 +345,9 @@ class MakeGovernanceEnginePinTest(unittest.TestCase):
                 f"{pinned} audit",
                 f"{pinned} compile-context --verify",
                 f"{pinned} hiss coverage --verify",
-                f"{pinned} dedupe scan .",
             ],
         )
+        self.assertIn(f"bash scripts/git-hooks/dedupe-scan.sh {pinned}", clauses)
 
 
 if __name__ == "__main__":

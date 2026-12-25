@@ -4,6 +4,9 @@ paths:
   - .github/workflows/windows-tester-bundle.yml
   - build-config.env
   - scripts/ci/test_windows_sycl_toolset_contract.py
+  - scripts/ci/test_ffmpeg_series_pin.py
+  - scripts/ci/tests/test_check_old_org_refs.py
+  - scripts/ci/tests/test_prefetch_go_modules.py
   - core/test/test_meson_secret_env_sanitization.py
 invariant: Shared Windows SYCL pin in build-config.env. Verify installer size and SHA-256. Probe AOT before configure.
 ---

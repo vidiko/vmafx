@@ -65,7 +65,7 @@ export LC_ALL=C
 
 readonly PROG="ffmpeg-shared-series"
 DOWNLOAD_SECONDS=120
-# Bound for the fallback stream; the v0.7.0 tarball and SUMS are far smaller.
+# Bound for the fallback stream; a release tarball and SUMS are far smaller.
 readonly DOWNLOAD_MAX_BYTES=67108864
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # What this run created and removes on exit.

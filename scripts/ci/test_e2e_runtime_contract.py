@@ -47,16 +47,19 @@ CONFIGMAP_DATA_LIMIT = 1024 * 1024
 CHART_TEMPLATES = REPO_ROOT / "deploy" / "helm" / "vmafx" / "templates"
 NODE_BUILD_STEP = "Build vmafx-node image (cpu variant, e2e tag)"
 SERVER_BUILD_STEP = "Build vmafx-server image (cpu variant, e2e tag)"
-IMAGE_NAMES = (
-    "ghcr.io/vidiko/vmafx-operator:e2e-test",
-    "ghcr.io/vidiko/vmafx-node:e2e-test",
-    "ghcr.io/vidiko/vmafx-server:e2e-test",
-    "ghcr.io/vidiko/vmafx-controller:e2e-test",
-    "ghcr.io/vidiko/vmafx-e2e-driver:e2e-test",
+# The images the workflow builds and loads into kind, all under one local tag.
+LOADED_REPOSITORIES = (
+    "ghcr.io/vidiko/vmafx-operator",
+    "ghcr.io/vidiko/vmafx-node",
+    "ghcr.io/vidiko/vmafx-server",
+    "ghcr.io/vidiko/vmafx-controller",
+    "ghcr.io/vidiko/vmafx-e2e-driver",
 )
+LOADED_TAG = "e2e-test"
+IMAGE_NAMES = tuple(f"{repository}:{LOADED_TAG}" for repository in LOADED_REPOSITORIES)
 # The chart's default repositories name the published release images; the
 # cases point the chart at the loaded images by repository.
-IMAGE_REPOSITORIES = frozenset(name.rsplit(":", 1)[0] for name in IMAGE_NAMES)
+IMAGE_REPOSITORIES = frozenset(LOADED_REPOSITORIES)
 # The workflow step that builds each loaded image, in IMAGE_NAMES order.
 BUILD_STEP_IMAGES = (
     ("Build vmafx-operator image (e2e tag)", IMAGE_NAMES[0]),
