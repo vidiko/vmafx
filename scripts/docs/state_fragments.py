@@ -6,7 +6,8 @@
 A pull request adds one file per bug-state change instead of editing the shared
 ledger. The render at landing (``make docs-render``, ADR-2197) puts each row at
 the top of the table of its section, moves or replaces the row named by
-``replaces:`` and deletes the fragment. Fragments are applied in the order of
+``replaces:`` and deletes the fragment. ``old-row:`` holds a digest of the
+replaced row, so a row that changed meanwhile is refused, not overwritten. Fragments are applied in the order of
 ``scripts/docs/fragment-order.py``, oldest first, so the newest row ends on top.
 
 Modes:
@@ -26,6 +27,7 @@ Exit: 0 ok; 1 a finding; 2 the inputs cannot be read.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import re
 import sys
@@ -51,6 +53,7 @@ SECTIONS = {
 }
 # The id that opens a row, as scripts/ci/check-state-md-rows.sh reads it.
 BUG_ID = r"T-[A-Z0-9._-]+|T[0-9]+-[0-9]+|Netflix(?:/vmaf)?#[0-9]+"
+HEADER_KEYS = ("section", "replaces", "old-row")
 ROW_ID_RE = re.compile(rf"^\| (?:\*\*|\*)?({BUG_ID})")
 SEPARATOR_RE = re.compile(r"^\|\s*:?-+:?\s*\|")
 UPDATED_RE = re.compile(r"^_Updated[ :].*_$")
@@ -69,6 +72,7 @@ class Fragment:
     row: str
     row_id: str
     replaces: str
+    old_row: str
     updated: str
 
 
@@ -76,6 +80,11 @@ def row_id(line: str) -> str:
     """The bug id that opens a table row, or an empty string."""
     match = ROW_ID_RE.match(line)
     return match.group(1) if match else ""
+
+
+def row_digest(row: str) -> str:
+    """The value of ``old-row``: twelve hex digits that identify a row's text."""
+    return hashlib.sha256(row.strip().encode("utf-8")).hexdigest()[:12]
 
 
 def cell_count(row: str) -> int:
@@ -91,8 +100,8 @@ def front_matter(name: str, lines: list[str]) -> tuple[dict[str, str], list[str]
     meta: dict[str, str] = {}
     for line in lines[1:end]:
         key, sep, value = line.partition(":")
-        if not sep or key not in ("section", "replaces") or key in meta:
-            raise FragmentError(f"{name}: header line {line!r}; keys are section, replaces")
+        if not sep or key not in HEADER_KEYS or key in meta:
+            raise FragmentError(f"{name}: header line {line!r}; keys are {', '.join(HEADER_KEYS)}")
         meta[key] = value.strip()
     return meta, lines[end + 1 :]
 
@@ -123,7 +132,10 @@ def parse_fragment(name: str, content: str) -> Fragment:
     replaces = meta.get("replaces", "")
     if "replaces" in meta and not re.fullmatch(BUG_ID, replaces):
         raise FragmentError(f"{name}: replaces must name one bug id, not {replaces!r}")
-    return Fragment(name, meta["section"], row, row_id(row), replaces, updated)
+    old_row = meta.get("old-row", "")
+    if old_row and not replaces:
+        raise FragmentError(f"{name}: old-row goes with replaces")
+    return Fragment(name, meta["section"], row, row_id(row), replaces, old_row, updated)
 
 
 def drop_row(lines: list[str], index: int) -> None:
@@ -131,6 +143,22 @@ def drop_row(lines: list[str], index: int) -> None:
     del lines[index]
     if 0 < index < len(lines) and not lines[index - 1].strip() and not lines[index].strip():
         del lines[index]
+
+
+def refuse_changed_row(frag: Fragment, current: str) -> None:
+    """Refuse to overwrite a row that is not the one the fragment was written against."""
+    digest = row_digest(current)
+    if frag.old_row == digest:
+        return
+    reason = (
+        f"{frag.replaces} changed since this fragment was written (old-row {frag.old_row})"
+        if frag.old_row
+        else f"replaces {frag.replaces} without old-row"
+    )
+    raise FragmentError(
+        f"{frag.name}: {reason}; read the current row, carry over what still holds, then set "
+        f"'old-row: {digest}'"
+    )
 
 
 def remove_replaced(lines: list[str], frag: Fragment) -> None:
@@ -146,6 +174,7 @@ def remove_replaced(lines: list[str], frag: Fragment) -> None:
         raise FragmentError(
             f"{frag.name}: replaces {frag.replaces}, which has {len(old)} rows in {LEDGER}"
         )
+    refuse_changed_row(frag, lines[old[0]])
     drop_row(lines, old[0])
 
 
@@ -284,12 +313,17 @@ def pending(root: Path) -> list[str]:
     return [entry.name for entry in entries if is_fragment_name(entry.name)]
 
 
+def read_fragment(path: Path) -> str:
+    """The text of a fragment; bytes that are not UTF-8 are a finding."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise FragmentError(f"{path.name}: is not UTF-8 text: {exc}") from exc
+
+
 def parse_pending(root: Path, names: list[str]) -> list[Fragment]:
     """The named fragments of the working tree, parsed, in the order given."""
-    return [
-        parse_fragment(name, (root / FRAGMENTS / name).read_text(encoding="utf-8"))
-        for name in names
-    ]
+    return [parse_fragment(name, read_fragment(root / FRAGMENTS / name)) for name in names]
 
 
 def load(root: Path) -> list[Fragment]:

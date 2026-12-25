@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_python_dependency_locks.py
   - scripts/docs/tests/test_state_fragments.py
   - scripts/ci/setup-golden-build.sh
   - scripts/ci/golden-arm64-preflight.sh

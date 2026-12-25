@@ -13,6 +13,7 @@ A header block, an optional `_Updated:` line and exactly one table row:
 ---
 section: closed
 replaces: T-EXAMPLE-LEAK-2026-12-24
+old-row: 3f1c0a9b27de
 ---
 
 _Updated: 2026-12-24 (the example leak is fixed)._
@@ -24,6 +25,7 @@ _Updated: 2026-12-24 (the example leak is fixed)._
 | --- | --- |
 | `section` | `open`, `closed`, `not-affected`, `deferred-dataset` or `deferred-trigger` |
 | `replaces` | The id of a row already in `docs/state.md`. The render removes that row and puts yours in `section`. Required when your row's own id already has a row. |
+| `old-row` | Required with `replaces`: twelve hex digits that identify the text of the row you replace. Leave the key out and run the check below; it prints the value. |
 
 - The row opens with a bug id (`T-...`, `T<n>-<n>` or `Netflix#<n>`) and has as
   many cells as the header of its section in `docs/state.md`. Write a literal
@@ -34,6 +36,9 @@ _Updated: 2026-12-24 (the example leak is fixed)._
   ASCII letters, digits, `.`, `_` and `-`. Do not reuse the name of an earlier
   fragment: the order of application follows the first commit that added a name.
   Files that start with `_` are not fragments.
+- If the check says that the row changed since the fragment was written, another
+  change updated it first. Read the row in `docs/state.md`, carry over what
+  still holds, then set the printed `old-row`.
 - A fragment that leaves the ledger as it is fails the check. Delete it.
 - One change that touches two rows adds two files.
 - To change a fragment that has not rendered yet, edit that file.
@@ -48,7 +53,12 @@ python3 scripts/docs/state_fragments.py --lint
 
 This applies every pending fragment to a copy of the ledger and runs
 `scripts/ci/check-state-md-rows.sh` on the result. Pre-commit and the pull
-request checks run the same command.
+request checks run the same command. It does not check Markdown style, which
+matters because the row ends up on a documentation page. This does:
+
+```bash
+node tools/markdownlint/verify.mjs --changed-since origin/master
+```
 
 ## Render
 

@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: EUPL-1.2
 """A state change is one new file, applied to docs/state.md at landing (ADR-3668).
 
-Cases: a row lands at the top of its section's table, `replaces:` moves a row,
+Cases: a row lands at the top of its section's table, `replaces:` moves a row
+and refuses one that changed since the fragment was written,
 a malformed or colliding fragment is refused, the row gate runs on the result,
 two branches that each add a fragment merge without a conflict while two direct
 edits do not, the render consumes its fragments, and the real ledger takes a
@@ -68,8 +69,17 @@ def closed_row(bug: str) -> str:
     return f"| **{bug}** | fixed | ADR | PR #2 | 2026-12-24 | closed |"
 
 
-def fragment(section: str, row: str, replaces: str = "", updated: str = "") -> str:
-    header = f"---\nsection: {section}\n" + (f"replaces: {replaces}\n" if replaces else "")
+def ledger_row(bug: str) -> str:
+    """The row of ``bug`` in the small ledger, or the open row a test adds for it."""
+    return next((line for line in LEDGER.split("\n") if sf.row_id(line) == bug), open_row(bug))
+
+
+def fragment(section: str, row: str, replaces: str = "", updated: str = "", old: str = "") -> str:
+    """A fragment; ``old`` is the replaced row it was written against."""
+    header = f"---\nsection: {section}\n"
+    if replaces:
+        digest = sf.row_digest(old or ledger_row(replaces))
+        header += f"replaces: {replaces}\nold-row: {digest}\n"
     return header + "---\n\n" + (f"{updated}\n\n" if updated else "") + row + "\n"
 
 
@@ -158,6 +168,21 @@ class Refuse(unittest.TestCase):
         move = fragment("closed", closed_row("T-OLD-OPEN"), replaces="T-OLD-OPEN")
         with self.assertRaisesRegex(sf.FragmentError, "has 2 rows"):
             apply(move, ledger=twice)
+
+    def test_a_changed_row_is_not_overwritten(self) -> None:
+        move = fragment("closed", closed_row("T-OLD-OPEN"), replaces="T-OLD-OPEN")
+        newer = LEDGER.replace("still broken", "still broken, cause found")
+        digest = sf.row_digest(ledger_row("T-OLD-OPEN").replace("broken", "broken, cause found"))
+        with self.assertRaisesRegex(sf.FragmentError, f"changed since.*'old-row: {digest}'"):
+            apply(move, ledger=newer)
+
+    def test_replaces_needs_the_digest_and_the_refusal_prints_it(self) -> None:
+        digest = sf.row_digest(ledger_row("T-OLD-OPEN"))
+        row = closed_row("T-OLD-OPEN")
+        bare = f"---\nsection: closed\nreplaces: T-OLD-OPEN\n---\n{row}\n"
+        self.refused(f"without old-row.*'old-row: {digest}'", bare)
+        self.refused("without old-row", bare.replace("---\n|", "old-row:\n---\n|"))
+        self.refused("goes with replaces", bare.replace("replaces: T-OLD-OPEN", "old-row: 0"))
 
     def test_two_fragments_may_not_replace_one_row(self) -> None:
         move = fragment("closed", closed_row("T-OLD-OPEN"), replaces="T-OLD-OPEN")
@@ -319,7 +344,7 @@ class Repository(unittest.TestCase):
     def test_fragments_that_cancel_each_other_are_refused(self) -> None:
         row = "| **T-OLD-CLOSED** | done | ADR | PR #1 | 2026-01-01 | closed |"
         self.add("a.md", fragment("closed", closed_row("T-NEW"), replaces="T-OLD-CLOSED"))
-        self.add("b.md", fragment("closed", row, replaces="T-NEW"))
+        self.add("b.md", fragment("closed", row, replaces="T-NEW", old=closed_row("T-NEW")))
         code, out = self.run_mode("--lint")
         self.assertEqual(code, 1, out)
         self.assertIn("together change nothing", out)
@@ -349,6 +374,27 @@ class Repository(unittest.TestCase):
         self.assertEqual(self.ledger(), LEDGER)
         self.assertTrue((self.root / "docs/state.d/new.md").is_file())
         self.assertFalse((self.root / "docs/.state.md.tmp").exists())
+
+    def test_two_branches_that_replace_one_row_do_not_lose_the_first(self) -> None:
+        # The first is rendered before the second merges, so git sees no conflict.
+        first = closed_row("T-OLD-OPEN").replace("fixed", "fixed by the first branch")
+        second = closed_row("T-OLD-OPEN").replace("fixed", "fixed by the second branch")
+        self.add("first.md", fragment("closed", first, replaces="T-OLD-OPEN"))
+        self.assertEqual(self.run_mode("--write")[0], 0)
+        self.add("second.md", fragment("closed", second, replaces="T-OLD-OPEN"))
+        for mode in ("--lint", "--write"):
+            with self.subTest(mode=mode):
+                code, out = self.run_mode(mode)
+                self.assertEqual(code, 1, out)
+                self.assertIn("T-OLD-OPEN changed since this fragment was written", out)
+        self.assertIn("fixed by the first branch", self.ledger())
+        self.assertTrue((self.root / "docs/state.d/second.md").is_file())
+
+    def test_a_fragment_that_is_not_utf8_is_named(self) -> None:
+        (self.root / "docs/state.d/latin.md").write_bytes(b"---\nsection: open\n---\n| \xe9 |\n")
+        code, out = self.run_mode("--lint")
+        self.assertEqual(code, 1, out)
+        self.assertIn("latin.md: is not UTF-8", out)
 
     def test_a_direct_edit_of_the_row_is_reported(self) -> None:
         self.add("new.md", fragment("open", open_row("T-OLD-OPEN")))

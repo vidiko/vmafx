@@ -13,6 +13,7 @@ invariant: State fragments are consumed at render; section headings, row id rege
 
 - `SECTIONS` = exact `## ` headings of `docs/state.md`. Rename heading -> change both; `RealLedger` test fails otherwise.
 - `BUG_ID` mirrors id regex of `scripts/ci/check-state-md-rows.sh`; change together.
+- `old-row` digest = sha256 of stripped row, 12 hex. Never make it optional: without it a stale `replaces:` overwrites a newer row, no git conflict, no signal.
 - Render consumes fragments. Never keep them: rolled-off or hand-removed rows would return.
 - `docs/state.md` = hand-edited too -> not in `RENDERED_PATHS`. Render commit = deletes fragment AND changes ledger AND touches rendered outputs only (`check_render_on_master.py::is_state_render`). Deliverables gate proves content (`--verify-render`).
 - `--lint` must pass in a `fetch-depth: 1` checkout (`Docs` job): never make it need history. `--write`, `--verify-render` need full history, fail without.

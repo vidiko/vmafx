@@ -1900,6 +1900,7 @@ UV_VERSION_HISTORY_PREFIXES = (
     "docs/changelog-archive/",
     "docs/rebase-notes.d/",
     "docs/research/",
+    "docs/state.d/",
 )
 # docs/state.md rows and rebase notes are dated records of what happened then;
 # docs/rebase-notes.md is also rendered, so a pull request may not edit it (ADR-2197).

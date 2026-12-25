@@ -30,7 +30,9 @@ from vmaf_rc1_tester.hw_cuda import CUDA
 from vmaf_rc1_tester.hw_hip import HIP
 from vmaf_rc1_tester.hw_sycl import SYCL
 
-STATE = (ROOT / "docs" / "state.md").read_text(encoding="utf-8")
+# A pull request adds or replaces its row as a fragment, so a fragment row comes first (ADR-3668).
+LEDGER = [*sorted((ROOT / "docs" / "state.d").glob("*.md")), ROOT / "docs" / "state.md"]
+STATE = "\n".join(path.read_text(encoding="utf-8") for path in LEDGER)
 MESON = (ROOT / "core" / "test" / "meson.build").read_text(encoding="utf-8")
 IMAGE = ROOT / "tools" / "rc1-tester" / "image"
 BACKENDS = {

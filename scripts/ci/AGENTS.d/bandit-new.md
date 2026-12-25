@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_python_dependency_locks.py
   - scripts/ci/tests/test_markdownlint_fragment_scope.py
   - scripts/ci/check_bandit_new.py
   - scripts/ci/check_flawfinder_new.py

@@ -2300,6 +2300,7 @@ class UvVersionEchoTests(unittest.TestCase):
             "docs/rebase-notes.d/x.md",
             "docs/research/1305-x.md",
             "docs/state.md",
+            "docs/state.d/x.md",
             "a.py",
         ):
             with self.subTest(name=name):

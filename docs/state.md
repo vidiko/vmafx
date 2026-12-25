@@ -3181,7 +3181,7 @@ preserves bit-exactness against._
 When a PR closes / opens / rules out a bug, add one new file under
 `docs/state.d/` instead of editing this page. The file names its section,
 carries the row and, to move or update a row, names the id it replaces
-([format](https://github.com/vidiko/vmafx/blob/master/docs/state.d/_README.md),
+and a digest of the old row, which the check prints ([format](https://github.com/vidiko/vmafx/blob/master/docs/state.d/_README.md),
 [ADR-3668](adr/3668-state-ledger-fragments.md)). The render at landing puts the
 row here, so two pull requests no longer conflict on this page. A direct edit
 of this page is still accepted.

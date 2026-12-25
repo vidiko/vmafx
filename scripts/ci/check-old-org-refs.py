@@ -153,7 +153,7 @@ EXCEPTIONS = (
         expiry=None,
     ),
     ExceptionRule(
-        ("docs/state.md",),
+        ("docs/state.md", "docs/state.d/*.md"),
         "the dated state ledger records historical image names used in prior runs",
         line_pattern=re.compile(r"^(?:\| \*\*T-|_Updated: )"),
         match_pattern=GHCR_REF,

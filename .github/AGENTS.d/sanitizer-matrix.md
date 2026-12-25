@@ -1,5 +1,7 @@
 ---
 paths:
+  - tools/rc1-tester/tests/test_gpu_rows_contract.py
+  - scripts/ci/tests/test_check_old_org_refs.py
   - scripts/ci/tests/test_markdownlint_fragment_scope.py
   - .github/workflows/tests-and-quality-gates.yml
   - docs/state.md

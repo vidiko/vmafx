@@ -6,6 +6,7 @@
 - **Date**: 2026-12-24
 - **Deciders**: lusoris
 - **Tags**: `ci`, `docs`, `process`
+- **Supersedes**: Partially supersedes [ADR-0165](0165-state-md-bug-tracking.md) (only where a pull request records the change: a fragment file instead of a direct edit)
 
 ## Context
 
@@ -13,7 +14,7 @@
 
 ## Decision
 
-A state change is a new file `docs/state.d/<slug>.md` that names its section, carries exactly one table row and optionally one `_Updated:` line. `replaces: <bug id>` moves or updates a row that the ledger already holds. `scripts/docs/state_fragments.py` applies the fragments in the landing order of `scripts/docs/fragment-order.py` as part of `make docs-render`, so the render-only pull request of [ADR-3295](3295-render-only-pull-request.md) carries the result.
+A state change is a new file `docs/state.d/<slug>.md` that names its section, carries exactly one table row and optionally one `_Updated:` line. `replaces: <bug id>` moves or updates a row that the ledger already holds; `old-row:` carries a digest of that row's text, and the lint and the render refuse the fragment when the row has changed since. `scripts/docs/state_fragments.py` applies the fragments in the landing order of `scripts/docs/fragment-order.py` as part of `make docs-render`, so the render-only pull request of [ADR-3295](3295-render-only-pull-request.md) carries the result.
 
 The render **deletes** the fragments it applied. A pull request runs `--lint`, which applies the pending fragments to a copy of the ledger and runs `scripts/ci/check-state-md-rows.sh` on the result, so a bad fragment fails before it lands. The lint also runs in a shallow clone, where the landing order cannot be read: it then applies new rows before replacing ones, by name, and says so. The render needs the full history and refuses without it. Direct edits of `docs/state.md` stay accepted.
 
@@ -30,8 +31,8 @@ The ledger is edited by hand too, so a change to it does not mark a render. `scr
 
 ## Consequences
 
-- **Positive**: two pull requests that add entries merge without a conflict. A wrong section, a wrong cell count, a second row for one id and two moves of one row fail in the pull request.
-- **Negative**: between landing and render a new row is only in `docs/state.d/`. Two pull requests that each add a fragment replacing the same id merge cleanly and then fail `--lint` on master, where one fragment has to be removed. A direct edit that removes a row a pending fragment replaces does the same.
+- **Positive**: two pull requests that add entries merge without a conflict. A wrong section, a wrong cell count, a second row for one id and two moves of one row fail in the pull request. An update of a row never overwrites a newer version of it: the digest no longer matches and the message prints the current one.
+- **Negative**: between landing and render a new row is only in `docs/state.d/`. Two pull requests whose fragments replace the same id, or add the same new id, can both be green and merge cleanly. `--lint` then fails on master and in every open pull request, and the render stops, until one fragment is corrected or removed. A direct edit that changes or removes a row a pending fragment replaces does the same. `--lint` does not check Markdown style: the Documentation Governance job does, on the fragment itself, and that job is not a required check.
 - **Neutral / follow-ups**: the first-release disposition table has no fragment form. Direct edits can be refused once the open pull requests that carry them have landed.
 
 ## References
