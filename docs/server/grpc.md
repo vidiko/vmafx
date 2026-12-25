@@ -21,7 +21,7 @@ interface; see [rest.md](rest.md) for the HTTP endpoints (`/v1/score`,
     ```
 
 2. Or run the published release image (multi-architecture amd64/arm64). Use
-   a release tag such as `v1.0.0-rc.2` or `latest`.
+   a release tag such as `v0.1.0` or `latest`.
    Images published after `v1.0.0-rc.2` have zstd layers and need Docker
    Engine 23.0 or later, Docker Desktop 4.19 or later, Podman or containerd 1.5
    or later ([what can pull them](../usage/docker.md#what-can-pull-the-images)).
@@ -29,13 +29,13 @@ interface; see [rest.md](rest.md) for the HTTP endpoints (`/v1/score`,
     ```bash
     docker run --rm \
         -p 8080:8080 -p 9090:9090 \
-        ghcr.io/vmafx/vmafx-server:v1.0.0-rc.2
+        ghcr.io/vidiko/vmafx-server:v0.1.0
     ```
 
 3. Verify the release version without starting listeners.
 
     ```bash
-    docker run --rm ghcr.io/vmafx/vmafx-server:v1.0.0-rc.2 --version
+    docker run --rm ghcr.io/vidiko/vmafx-server:v0.1.0 --version
     ```
 
 4. To test a local build, build the image and inject the version explicitly

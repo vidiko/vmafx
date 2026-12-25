@@ -70,7 +70,9 @@ PERMANENT = (
     "tools/rc1-tester/image/published-rc/artifacts.json",
 )
 REPO_SUFFIX = r"""(?:[a-z0-9_.-][^\s`"'<>)]*)?"""
-GHCR_REF = re.compile(r"\bghcr\.io/vmafx/" + REPO_SUFFIX, re.I)
+GHCR_REF = re.compile(r"\bghcr\.io/vmafx(?![A-Za-z0-9_-])(?:/" + REPO_SUFFIX + r")?", re.I)
+# A table that gives the registry and the image name in two cells.
+GHCR_CELLS = re.compile(r"`ghcr\.io`\s*\|\s*`(vmafx/[^`]+)`", re.I)
 EXCEPTIONS = (
     ExceptionRule(
         (
@@ -106,23 +108,6 @@ EXCEPTIONS = (
         mel="D",
     ),
     ExceptionRule(
-        (
-            ".github/workflows/helm-chart.yml",
-            "api/vmafx-platform.toml",
-            "deploy/helm/vmafx/AGENTS.md",
-            "deploy/helm/vmafx/templates/NOTES.txt",
-            "deploy/helm/vmafx/values.yaml",
-            "docs/development/k8s-deployment.md",
-            "scripts/ci/tests/test_helm_controller_auth.py",
-            "scripts/ci/tests/test_helm_controller_workload.py",
-        ),
-        "k8s and chart image references switch once the vidiko image packages are public (issue 3916)",
-        match_pattern=GHCR_REF,
-        expiry=dt.date(2027, 1, 1),
-        entry=dt.date(2026, 12, 22),
-        mel="C",
-    ),
-    ExceptionRule(
         ("docs/usage/tester-image.md",),
         "images published before the move carry the old workflow identity; removed when the guide stops covering them",
         line_pattern=re.compile(
@@ -133,12 +118,6 @@ EXCEPTIONS = (
         expiry=dt.date(2027, 3, 20),
         entry=dt.date(2026, 11, 20),
         mel="D",
-    ),
-    ExceptionRule(
-        ("docs/development/operator.md", "docs/getting-started/index.md", "docs/server/grpc.md"),
-        "examples use specific pre-move release candidate images",
-        match_pattern=re.compile(r"ghcr\.io/vmafx/vmafx(?:-[\w-]+)?:v1\.0\.0-rc\.[12]$"),
-        expiry=None,
     ),
     ExceptionRule(
         ("docs/development/release.md",),
@@ -200,6 +179,7 @@ URL_ESCAPE = re.compile(r"%2f|%3a", re.I)
 URL_DELIMITERS = {"%2f": "/", "%3a": ":"}
 PATTERNS = (
     ("h", GHCR_REF),
+    ("k", GHCR_CELLS),
     ("d", re.compile(r"\b(?:https?://)?github\.com/" + ORG + r"/" + REPO_SUFFIX, re.I)),
     ("e", re.compile(ORG_START + ORG + r"\.github\.io\b", re.I)),
     ("f", re.compile(r"\bgithub\.com/orgs/" + ORG + r"/" + REPO_SUFFIX, re.I)),
@@ -213,7 +193,13 @@ PATTERNS = (
     ("a", re.compile(ORG_START + r"VMAFx/[A-Za-z0-9_.-]+")),
     ("b", re.compile(ORG_START + r"(?:cordanaLLM|cordanallm)/[A-Za-z0-9_.-]+")),
     ("c", re.compile(ORG_START + r"golusoris[/]golusoris\b")),
-    ("j", re.compile(r"\brepo:\s*(" + ORG + r"/" + REPO_SUFFIX + r")", re.I)),
+    # YAML or JSON `repo` and `repository` fields that hold owner/name, in any letter case.
+    (
+        "j",
+        re.compile(
+            r"""\b(?:repo:|repository["']?\s*:)\s*["']?(""" + ORG + r"/" + REPO_SUFFIX + r")", re.I
+        ),
+    ),
 )
 GO_IDENTITY = re.compile(
     r"github\.com/(?:VMAFx[/]vmafx|golusoris[/]golusoris|cordanaLLM[/]praetor)(?=[/@;=]|$)"
