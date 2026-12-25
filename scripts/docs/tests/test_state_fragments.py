@@ -287,7 +287,7 @@ class Repository(unittest.TestCase):
         clone = self.shallow_clone()
         result = python(clone, "state_fragments.py", "--lint")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("2 pending fragment(s) pass (shallow clone", result.stdout)
+        self.assertIn("2 pending fragment(s) pass (no history", result.stdout)
         self.assertNotIn("shallow", self.run_mode("--lint")[1])
 
     def test_the_shallow_lint_still_refuses_and_the_render_needs_history(self) -> None:
@@ -343,6 +343,16 @@ class Repository(unittest.TestCase):
 
     def test_a_fragment_that_changes_nothing_is_refused(self) -> None:
         row = "| **T-OLD-CLOSED** | done | ADR | PR #1 | 2026-01-01 | closed |"
+        self.add("same.md", fragment("closed", row, replaces="T-OLD-CLOSED"))
+        code, out = self.run_mode("--lint")
+        self.assertEqual(code, 1, out)
+        self.assertIn("same.md: changes nothing", out)
+
+    def test_a_row_replaced_by_its_own_text_is_refused_although_it_moves(self) -> None:
+        row = "| **T-OLD-CLOSED** | done | ADR | PR #1 | 2026-01-01 | closed |"
+        ledger = self.root / "docs/state.md"
+        text = ledger.read_text()
+        ledger.write_text(text.replace(row, f"{closed_row('T-NEWER')}\n{row}"))
         self.add("same.md", fragment("closed", row, replaces="T-OLD-CLOSED"))
         code, out = self.run_mode("--lint")
         self.assertEqual(code, 1, out)

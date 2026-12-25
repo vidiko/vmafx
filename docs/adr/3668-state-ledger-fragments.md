@@ -18,6 +18,8 @@ A state change is a new file `docs/state.d/<slug>.md` that names its section, ca
 
 The render **deletes** the fragments it applied. A pull request runs `--lint`, which applies the pending fragments to a copy of the ledger and runs `scripts/ci/check-state-md-rows.sh` on the result, so a bad fragment fails before it lands. The required `Markdown Lint` job renders the pending fragments in its own checkout and lints the resulting `docs/state.md`, so a row with a Markdown fault fails there and not in the render-only pull request. The lint also runs in a shallow clone, where the landing order cannot be read: it then applies new rows before replacing ones, by name, and says so. The render needs the full history and refuses without it. Direct edits of `docs/state.md` stay accepted.
 
+Every check that reads rows of the ledger reads one shared view, `ledger_view()` in `scripts/docs/state_fragments.py`: the ledger with the pending fragments applied. A row that waits as a fragment counts, a replaced row does not, and a row that breaks another contract fails in the pull request that adds it. `scripts/docs/tests/test_state_ledger_readers.py` refuses a new script that names the file without a recorded reason.
+
 The ledger is edited by hand too, so a change to it does not mark a render. `scripts/ci/check_render_on_master.py` counts a commit as a render when it deletes a fragment, changes `docs/state.md` and touches nothing but rendered files. The deliverables gate accepts such a diff only when the ledger equals the base ledger with the base fragments applied.
 
 ## Alternatives considered
@@ -32,7 +34,7 @@ The ledger is edited by hand too, so a change to it does not mark a render. `scr
 ## Consequences
 
 - **Positive**: two pull requests that add entries merge without a conflict. A wrong section, a wrong cell count, a second row for one id and two moves of one row fail in the pull request. An update of a row never overwrites a newer version of it: the digest no longer matches and the message prints the current one.
-- **Negative**: between landing and render a new row is only in `docs/state.d/`. Two pull requests whose fragments replace the same id, or add the same new id, can both be green and merge cleanly. `--lint` then fails on master and in every open pull request, and the render stops, until one fragment is corrected or removed. A direct edit that changes or removes a row a pending fragment replaces does the same. `--lint` does not check Markdown style; the `Markdown Lint` job does.
+- **Negative**: between landing and render a new row is only in `docs/state.d/`. Two pull requests whose fragments replace the same id, or add the same new id, can both be green and merge cleanly. `--lint` then fails on master and in every open pull request, and the render stops, until one fragment is corrected or removed. A direct edit that changes or removes a row a pending fragment replaces does the same. The checks that read the view and the required `Markdown Lint` job, which renders before it lints, turn red with it. An edit of another change's pending fragment satisfies the touch check of [ADR-0334](0334-state-md-touch-check-ci-gate.md); a review has to see that. `--lint` does not check Markdown style; the `Markdown Lint` job does.
 - **Neutral / follow-ups**: the first-release disposition table has no fragment form. Direct edits can be refused once the open pull requests that carry them have landed.
 
 ## References

@@ -359,7 +359,7 @@ repos:
         name: RC3 home GPU retest kit regressions (ADR-1386)
         entry: python3 -B -m unittest discover -s scripts/dev/tests -p test_rc3_home_gpu_retest.py
         language: system
-        files: '^(scripts/dev/(rc3-home-gpu-retest\.sh|rc3_retest_helpers\.py|tests/test_rc3_home_gpu_retest\.py)|docs/state\.md)$'
+        files: '^(scripts/dev/(rc3-home-gpu-retest\.sh|rc3_retest_helpers\.py|tests/test_rc3_home_gpu_retest\.py)|docs/state\.md|docs/state\.d/[^/]+\.md)$'
         pass_filenames: false
 
       - id: test-safe-subprocess-boundary

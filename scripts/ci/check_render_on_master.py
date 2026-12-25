@@ -143,9 +143,12 @@ def is_state_render(paths: list[str]) -> bool:
 
     A render changes the ledger and otherwise only what `make docs-render`
     writes. A pull request that withdraws a fragment, edits the ledger by hand
-    and changes other files is none: its tree may owe a render.
+    and changes other files is none: its tree may owe a render. Neither is an
+    edit of the format page, which no render writes.
     """
     outputs = (*RENDERED_PATHS, STATE_LEDGER, CONSUMED_DIR)
+    if any(path.startswith(f"{CONSUMED_DIR}/_") for path in paths):
+        return False
     return STATE_LEDGER in paths and all(
         any(path == output or path.startswith(f"{output}/") for output in outputs) for path in paths
     )

@@ -27,6 +27,7 @@ import yaml  # type: ignore[import-untyped]  # hook environments omit PyYAML stu
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 
+from scripts.ci import check_render_on_master  # noqa: E402
 from scripts.ci import ci_expressions as gx  # noqa: E402
 from scripts.lib.scratch_program import remove_tree  # noqa: E402
 
@@ -169,6 +170,17 @@ class RenderOnMasterTest(unittest.TestCase):
         self.assert_status(
             self.check("--group-base", base), 0, "no render commit in the merge group"
         )
+
+    def test_the_ledger_must_change_and_the_format_page_must_not(self) -> None:
+        ledger, consumed = "docs/state.md", "docs/state.d/x.md"
+        page = "docs/state.d/_README.md"
+        self.assertTrue(check_render_on_master.is_state_render([ledger, consumed]))
+        self.assertTrue(
+            check_render_on_master.is_state_render([ledger, consumed, "docs/adr/titles.md"])
+        )
+        for paths in ([consumed], [consumed, "CHANGELOG.md"], [ledger, consumed, page]):
+            with self.subTest(paths=paths):
+                self.assertFalse(check_render_on_master.is_state_render(paths))
 
     # --- planted negatives ----------------------------------------------
 

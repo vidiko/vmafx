@@ -24,15 +24,14 @@ sys.path.insert(0, str(ROOT / "tools" / "rc1-tester" / "src"))
 sys.path.insert(0, str(ROOT))
 
 from scripts.ci.cross_backend_parity_gate import FEATURE_METRICS
+from scripts.docs.state_fragments import ledger_view
 
 from vmaf_rc1_tester import hw_cudaprobe, hw_hipprobe, hw_l0probe
 from vmaf_rc1_tester.hw_cuda import CUDA
 from vmaf_rc1_tester.hw_hip import HIP
 from vmaf_rc1_tester.hw_sycl import SYCL
 
-# A pull request adds or replaces its row as a fragment, so a fragment row comes first (ADR-3668).
-LEDGER = [*sorted((ROOT / "docs" / "state.d").glob("*.md")), ROOT / "docs" / "state.md"]
-STATE = "\n".join(path.read_text(encoding="utf-8") for path in LEDGER)
+STATE = ledger_view(ROOT)
 MESON = (ROOT / "core" / "test" / "meson.build").read_text(encoding="utf-8")
 IMAGE = ROOT / "tools" / "rc1-tester" / "image"
 BACKENDS = {

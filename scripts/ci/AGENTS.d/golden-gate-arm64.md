@@ -1,5 +1,7 @@
 ---
 paths:
+  - core/test/test_stale_text_contract.py
+  - scripts/docs/tests/test_state_ledger_readers.py
   - scripts/ci/tests/test_python_dependency_locks.py
   - scripts/docs/tests/test_state_fragments.py
   - scripts/ci/setup-golden-build.sh

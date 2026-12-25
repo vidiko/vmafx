@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/docs/tests/test_state_ledger_readers.py
   - scripts/ci/validate-pr-body.sh
   - scripts/ci/deliverables-check.sh
   - scripts/ci/test-validate-pr-body.sh

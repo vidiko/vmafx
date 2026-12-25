@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/docs/tests/test_state_ledger_readers.py
   - .github/workflows/*.yml
   - .github/PULL_REQUEST_TEMPLATE.md
   - scripts/ci/test-state-md-touch-check.sh

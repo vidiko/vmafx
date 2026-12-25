@@ -7,8 +7,10 @@ A pull request adds one file per bug-state change instead of editing the shared
 ledger. The render at landing (``make docs-render``, ADR-2197) puts each row at
 the top of the table of its section, moves or replaces the row named by
 ``replaces:`` and deletes the fragment. ``old-row:`` holds a digest of the
-replaced row, so a row that changed meanwhile is refused, not overwritten. Fragments are applied in the order of
-``scripts/docs/fragment-order.py``, oldest first, so the newest row ends on top.
+replaced row, so a row that changed meanwhile is refused, not overwritten.
+Fragments are applied in the order of ``scripts/docs/fragment-order.py``, oldest
+first, so the newest row ends on top. A check that reads rows of the ledger
+reads ``ledger_view()``, which has the pending fragments applied.
 
 Modes:
   --lint               every pending fragment is well formed, applies, and the
@@ -366,32 +368,61 @@ def render(root: Path, fragments: list[Fragment]) -> str:
     return result
 
 
+def content(text: str) -> list[tuple[str, str]]:
+    """Every line of the ledger with the section it is in, whatever the order."""
+    found = []
+    heading = ""
+    for line in filter(str.strip, text.split("\n")):
+        heading = line if line.startswith("## ") else heading
+        found.append((heading, line))
+    return sorted(found)
+
+
 def refuse_unchanged(before: str, fragments: list[Fragment], after: str) -> None:
     """Refuse fragments that leave the ledger as it is.
 
     Their render would delete files and not touch the ledger, and the gates
-    would not recognise that commit as a render. Only the lint asks this; the
-    render applies what landed.
+    would not recognise that commit as a render. A row replaced by its own text
+    only moves inside its table, which records nothing either. Only the lint
+    asks this; the render applies what landed.
     """
     text = before
     for frag in fragments:
         applied = apply_fragment(text, frag)
-        if applied == text:
+        if content(applied) == content(text):
             raise FragmentError(f"{frag.name}: changes nothing in {LEDGER}; delete the fragment")
         text = applied
     if fragments and after == before:
         raise FragmentError(f"the pending fragments together change nothing in {LEDGER}")
 
 
+def load_without_history(root: Path) -> tuple[list[Fragment], bool]:
+    """The pending fragments, and whether they are in landing order.
+
+    A shallow clone and a source tree without ``.git`` have no landing order:
+    there new rows come before replacing ones, each by name.
+    """
+    names = pending(root)
+    if len(names) <= 1 or ((root / ".git").exists() and not is_shallow(root)):
+        return load(root), True
+    return sorted(parse_pending(root, names), key=lambda f: (bool(f.replaces), f.name)), False
+
+
+def ledger_view(root: Path = REPO_ROOT) -> str:
+    """docs/state.md as it reads once the pending fragments are applied.
+
+    Every check that reads rows of the ledger reads this, so a row that waits as
+    a fragment counts and a faulty one fails in the pull request that adds it,
+    not after the render. ``--lint`` runs the row gate; this does not.
+    """
+    fragments, _ = load_without_history(root)
+    return apply_all((root / LEDGER).read_text(encoding="utf-8"), fragments)
+
+
 def lint(root: Path) -> int:
     """Apply the pending fragments to a copy of the ledger and gate the result."""
-    names = pending(root)
-    note = ""
-    if len(names) > 1 and is_shallow(root):
-        fragments = sorted(parse_pending(root, names), key=lambda f: (bool(f.replaces), f.name))
-        note = " (shallow clone: applied new rows first, by name, not in landing order)"
-    else:
-        fragments = load(root)
+    fragments, ordered = load_without_history(root)
+    note = "" if ordered else " (no history: applied new rows first, by name, not in landing order)"
     after = render(root, fragments)
     refuse_unchanged((root / LEDGER).read_text(encoding="utf-8"), fragments, after)
     print(f"state_fragments: {len(fragments)} pending fragment(s) pass{note}")
