@@ -55,3 +55,6 @@ dae0d43e4e16e0253ffe33314dc6368cec3056c2	not-applicable	fork has no checkasm har
 0fd3081cb0a7c7bd637ecef7dca9e2e3fd63367d	in-fork	#1700 (408dcaad5), decouple_angle_mask_avx512
 5e57ae014f859a6b04bd1b2a1cfc44ab26fc6c35	in-fork	#1711 (5c8b9e9c7), decouple_gain_avx512 uses _mm512_cvttpd_epi64
 f023d6e6d9c41b2b359c0bd1c820ab18cea887b9	not-applicable	compat/msvc/stdatomic.h removed (c66e4780f); MSVC native stdatomic
+684e10087ec03d780fefe9119afaf9dc577b6d30	in-fork	#414 (7ca4dcbbb, ADR-0316): parse_unsigned gets ARG_THREADS/ARG_SUBSAMPLE/ARG_CPUMASK in core/tools/cli_parse.cpp; error() bound-checked past the assert (#1288, ADR-0528)
+3d253a40f2264fdc1dee6a1db2c858e002b0a0a0	in-fork	#414 (7ca4dcbbb): core/test/test_cli_parse_long_only_args.c exits 1 with the "Invalid argument" line for bad --threads/--subsample/--cpumask; ADR-1088 negative/overflow cases; upstream dropped this test again in a599b2b86
+a599b2b8630b742dd52e577ab7f039b3c87114c6	in-fork	#414 (7ca4dcbbb, ADR-0316): upstream's final series shape is the 3-line option-ID fix only; the fork ships exactly that and never carried the harness this commit removes
