@@ -11,7 +11,10 @@ the top of the table of its section, moves or replaces the row named by
 
 Modes:
   --lint               every pending fragment is well formed, applies, and the
-                       result passes scripts/ci/check-state-md-rows.sh
+                       result passes scripts/ci/check-state-md-rows.sh; in a
+                       shallow clone, where the landing order cannot be read,
+                       new rows apply before replacing ones, each by name, and
+                       the output says so
   --check              exit 1 while a fragment waits for the render
   --write              apply the fragments and delete them
   --verify-render BASE docs/state.md equals the fragments of BASE applied to
@@ -108,7 +111,10 @@ def parse_body(name: str, body: list[str]) -> tuple[str, str]:
 
 def parse_fragment(name: str, content: str) -> Fragment:
     """Read one fragment; refuse an unknown section or a row without a bug id."""
-    meta, body = front_matter(name, content.replace("\r\n", "\n").split("\n"))
+    text = content.replace("\r\n", "\n")
+    if "\r" in text:
+        raise FragmentError(f"{name}: holds a carriage return without a line feed")
+    meta, body = front_matter(name, text.split("\n"))
     if meta.get("section") not in SECTIONS:
         raise FragmentError(f"{name}: section must be one of {', '.join(SECTIONS)}")
     updated, row = parse_body(name, body)
@@ -161,7 +167,13 @@ def insertion_point(lines: list[str], section: str) -> tuple[int, str]:
 
 
 def add_updated(lines: list[str], updated: str) -> None:
-    """Put an ``_Updated`` line above the newest one."""
+    """Put an ``_Updated`` line above the newest one, unless the ledger holds it.
+
+    A render that stopped before it deleted its fragments applies them again;
+    the line must not appear twice.
+    """
+    if updated in lines:
+        return
     newest = next((i for i, line in enumerate(lines) if line.startswith("_Updated")), None)
     if newest is None:
         raise FragmentError(f"{LEDGER}: no '_Updated' line to put the new one above")
@@ -233,26 +245,43 @@ def in_landing_order(root: Path, names: list[str]) -> list[str]:
     return first + sorted(set(names) - set(first))
 
 
+def is_shallow(root: Path) -> bool:
+    """Whether ``root`` is a shallow clone, whose history has no landing order."""
+    return git(root, "rev-parse", "--is-shallow-repository").strip() == "true"
+
+
 def is_fragment_name(name: str) -> bool:
     """A ``*.md`` file of the fragment directory; ``_`` files are not fragments."""
     return name.endswith(".md") and not name.startswith("_")
 
 
 def pending(root: Path) -> list[str]:
-    """Names of the fragments waiting in the working tree, in no order."""
+    """Names of the fragments waiting in the working tree, in no order.
+
+    An entry the render would skip without a word (a subdirectory, a symbolic
+    link, another file suffix) is refused; hidden files are left alone.
+    """
     directory = root / FRAGMENTS
     if not directory.is_dir():
         return []
-    return sorted(p.name for p in directory.iterdir() if p.is_file() and is_fragment_name(p.name))
+    entries = sorted(p for p in directory.iterdir() if not p.name.startswith("."))
+    for entry in entries:
+        if entry.is_symlink() or not entry.is_file() or entry.suffix != ".md":
+            raise FragmentError(f"{FRAGMENTS}/{entry.name}: only regular *.md files belong here")
+    return [entry.name for entry in entries if is_fragment_name(entry.name)]
 
 
-def load(root: Path) -> list[Fragment]:
-    """The pending fragments, parsed, in the order they apply."""
-    names = in_landing_order(root, pending(root))
+def parse_pending(root: Path, names: list[str]) -> list[Fragment]:
+    """The named fragments of the working tree, parsed, in the order given."""
     return [
         parse_fragment(name, (root / FRAGMENTS / name).read_text(encoding="utf-8"))
         for name in names
     ]
+
+
+def load(root: Path) -> list[Fragment]:
+    """The pending fragments, parsed, in the order they apply."""
+    return parse_pending(root, in_landing_order(root, pending(root)))
 
 
 def row_gate(text: str) -> None:
@@ -284,12 +313,38 @@ def render(root: Path, fragments: list[Fragment]) -> str:
     return result
 
 
+def lint(root: Path) -> int:
+    """Apply the pending fragments to a copy of the ledger and gate the result."""
+    names = pending(root)
+    note = ""
+    if len(names) > 1 and is_shallow(root):
+        fragments = sorted(parse_pending(root, names), key=lambda f: (bool(f.replaces), f.name))
+        note = " (shallow clone: applied new rows first, by name, not in landing order)"
+    else:
+        fragments = load(root)
+    render(root, fragments)
+    print(f"state_fragments: {len(fragments)} pending fragment(s) pass{note}")
+    return 0
+
+
+def replace_ledger(root: Path, text: str) -> None:
+    """Swap in the new ledger whole, so an interrupted render leaves no partial file."""
+    ledger = root / LEDGER
+    staged = ledger.with_name(f".{ledger.name}.tmp")
+    try:
+        staged.write_text(text, encoding="utf-8")
+        staged.chmod(ledger.stat().st_mode & 0o777)
+        staged.replace(ledger)
+    finally:
+        staged.unlink(missing_ok=True)
+
+
 def write(root: Path) -> int:
     """Apply the pending fragments and consume them; nothing pending changes nothing."""
     fragments = load(root)
     result = render(root, fragments)
     if fragments:
-        (root / LEDGER).write_text(result, encoding="utf-8")
+        replace_ledger(root, result)
     for frag in fragments:
         (root / FRAGMENTS / frag.name).unlink()
     print(f"state_fragments: applied {len(fragments)} fragment(s) to {LEDGER}")
@@ -334,10 +389,7 @@ def run_mode(args: argparse.Namespace, root: Path) -> int:
         return write(root)
     if args.verify_render:
         return verify_render(root, args.verify_render)
-    fragments = load(root)
-    render(root, fragments)
-    print(f"state_fragments: {len(fragments)} pending fragment(s) pass")
-    return 0
+    return lint(root)
 
 
 def main(argv: list[str] | None = None) -> int:

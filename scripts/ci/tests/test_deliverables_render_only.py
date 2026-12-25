@@ -240,6 +240,13 @@ class StateRenderOnlyTest(RenderFixture):
         self.render("| **T-NEW** | edited by hand |")
         self.assert_refused(self.gate(), "not what the consumed fragments render to")
 
+    def test_a_withdrawn_fragment_is_an_ordinary_pull_request(self) -> None:
+        (self.repo / "docs/state.d/x.md").unlink()
+        self.commit({})
+        res = self.gate()
+        self.assertNotIn("not what the consumed fragments", res.stdout + res.stderr)
+        self.assertNotIn("render-only pull request", res.stdout + res.stderr)
+
 
 class RenderOnlyWiringTest(unittest.TestCase):
     def test_gate_runs_the_render_check_on_the_head(self) -> None:

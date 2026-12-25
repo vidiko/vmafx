@@ -59,6 +59,7 @@ RENDERED_PATHS = (
 )
 # docs/state.md is also edited by hand, so it does not mark a render. A render
 # of it is the commit that consumes (deletes) a state fragment (ADR-3668).
+STATE_LEDGER = "docs/state.md"
 CONSUMED_DIR = "docs/state.d"
 CONSUMED_SCAN = 20
 GIT_TIMEOUT_S = 120
@@ -137,11 +138,24 @@ def last_commit(root: Path, *selector: str) -> str:
     return git(root, "log", "--first-parent", "-n", "1", "--format=%H", *selector).strip()
 
 
+def is_state_render(paths: list[str]) -> bool:
+    """Whether a commit that deletes a fragment and changed `paths` is a render.
+
+    A render changes the ledger and otherwise only what `make docs-render`
+    writes. A pull request that withdraws a fragment, edits the ledger by hand
+    and changes other files is none: its tree may owe a render.
+    """
+    outputs = (*RENDERED_PATHS, STATE_LEDGER, CONSUMED_DIR)
+    return STATE_LEDGER in paths and all(
+        any(path == output or path.startswith(f"{output}/") for output in outputs) for path in paths
+    )
+
+
 def last_state_render(root: Path, revision: str) -> str:
     """The last commit that consumed a state fragment into docs/state.md, or "".
 
-    A commit that only deletes a fragment (a revert) is not a render. Only the
-    newest CONSUMED_SCAN deleting commits are read.
+    A commit that only deletes a fragment (a revert) is not a render, see
+    `is_state_render`. Only the newest CONSUMED_SCAN deleting commits are read.
     """
     deleting = git(
         root,
@@ -158,7 +172,8 @@ def last_state_render(root: Path, revision: str) -> str:
         CONSUMED_DIR,
     ).split()
     for commit in deleting:
-        if git(root, "diff", "--name-only", f"{commit}^1", commit, "--", "docs/state.md"):
+        changed = git(root, "diff", "--no-renames", "--name-only", f"{commit}^1", commit)
+        if is_state_render(changed.splitlines()):
             return commit
     return ""
 

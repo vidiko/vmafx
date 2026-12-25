@@ -15,9 +15,9 @@
 
 A state change is a new file `docs/state.d/<slug>.md` that names its section, carries exactly one table row and optionally one `_Updated:` line. `replaces: <bug id>` moves or updates a row that the ledger already holds. `scripts/docs/state_fragments.py` applies the fragments in the landing order of `scripts/docs/fragment-order.py` as part of `make docs-render`, so the render-only pull request of [ADR-3295](3295-render-only-pull-request.md) carries the result.
 
-The render **deletes** the fragments it applied. A pull request runs `--lint`, which applies the pending fragments to a copy of the ledger and runs `scripts/ci/check-state-md-rows.sh` on the result, so a bad fragment fails before it lands. Direct edits of `docs/state.md` stay accepted.
+The render **deletes** the fragments it applied. A pull request runs `--lint`, which applies the pending fragments to a copy of the ledger and runs `scripts/ci/check-state-md-rows.sh` on the result, so a bad fragment fails before it lands. The lint also runs in a shallow clone, where the landing order cannot be read: it then applies new rows before replacing ones, by name, and says so. The render needs the full history and refuses without it. Direct edits of `docs/state.md` stay accepted.
 
-The ledger is edited by hand too, so a change to it does not mark a render. `scripts/ci/check_render_on_master.py` counts a commit that deletes a fragment and changes `docs/state.md` as a render. The deliverables gate accepts such a diff as render-only only when the ledger equals the base ledger with the base fragments applied.
+The ledger is edited by hand too, so a change to it does not mark a render. `scripts/ci/check_render_on_master.py` counts a commit as a render when it deletes a fragment, changes `docs/state.md` and touches nothing but rendered files. The deliverables gate accepts such a diff only when the ledger equals the base ledger with the base fragments applied.
 
 ## Alternatives considered
 

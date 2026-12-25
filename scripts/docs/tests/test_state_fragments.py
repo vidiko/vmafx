@@ -16,14 +16,16 @@ import shutil
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import state_fragments as sf
 
-from scripts.docs.tests.test_render_at_landing import git, init_repository, python
+from scripts.docs.tests.test_render_at_landing import git, init_repository, python, shallow_clone
 
 ROOT = Path(__file__).resolve().parents[3]
 LEDGER = """# State
@@ -73,7 +75,7 @@ def fragment(section: str, row: str, replaces: str = "", updated: str = "") -> s
 
 def apply(*contents: str, ledger: str = LEDGER) -> str:
     parsed = [sf.parse_fragment(f"f{i}.md", text) for i, text in enumerate(contents)]
-    return sf.apply_all(ledger, parsed)
+    return str(sf.apply_all(ledger, parsed))
 
 
 class Apply(unittest.TestCase):
@@ -107,6 +109,19 @@ class Apply(unittest.TestCase):
         row = "| **T-PIPE** | a \\| b | `t` | me | 0.1 |"
         self.assertIn(row, apply(fragment("open", row)))
 
+    def test_the_same_updated_line_is_not_added_twice(self) -> None:
+        # A render that stopped before deleting its fragments applies them again.
+        line = "_Updated: 2026-12-24 (closed)._"
+        move = fragment("closed", closed_row("T-OLD-OPEN"), replaces="T-OLD-OPEN", updated=line)
+        once = apply(move)
+        self.assertEqual(apply(move, ledger=once), once)
+
+    def test_windows_line_ends_are_read(self) -> None:
+        text = fragment("open", open_row("T-NEW"))
+        self.assertEqual(
+            sf.parse_fragment("f.md", text.replace("\n", "\r\n")), sf.parse_fragment("f.md", text)
+        )
+
 
 class Refuse(unittest.TestCase):
     def refused(self, needle: str, *contents: str) -> None:
@@ -123,6 +138,7 @@ class Refuse(unittest.TestCase):
         self.refused("exactly one", fragment("open", "| **T-X** | unterminated"))
         self.refused("bug id", fragment("open", "| no id | a | b | c | d |"))
         self.refused("replaces must", fragment("open", row, replaces="T-A, T-B"))
+        self.refused("carriage return", fragment("open", row.replace("symptom", "a\rb")))
 
     def test_cell_count_at_the_boundary(self) -> None:
         self.refused("4 cells", fragment("open", "| **T-X** | a | b | c |"))
@@ -133,6 +149,14 @@ class Refuse(unittest.TestCase):
 
     def test_replaces_must_name_a_row(self) -> None:
         self.refused("has 0 rows", fragment("closed", closed_row("T-X"), replaces="T-GONE"))
+
+    def test_replaces_refuses_an_id_with_two_rows(self) -> None:
+        twice = LEDGER.replace(
+            "| **T-OLD-CLOSED**", f"{closed_row('T-OLD-OPEN')}\n| **T-OLD-CLOSED**"
+        )
+        move = fragment("closed", closed_row("T-OLD-OPEN"), replaces="T-OLD-OPEN")
+        with self.assertRaisesRegex(sf.FragmentError, "has 2 rows"):
+            apply(move, ledger=twice)
 
     def test_two_fragments_may_not_replace_one_row(self) -> None:
         move = fragment("closed", closed_row("T-OLD-OPEN"), replaces="T-OLD-OPEN")
@@ -176,7 +200,7 @@ class Repository(unittest.TestCase):
     def ledger(self) -> str:
         return (self.root / "docs/state.md").read_text()
 
-    def branches(self, change) -> int:
+    def branches(self, change: Callable[[str], None]) -> int:
         """Two branches from master each run `change`; the exit code of their merge."""
         for bug in ("T-LEFT", "T-RIGHT"):
             git(self.root, "switch", "-q", "-c", bug, "master")
@@ -222,6 +246,66 @@ class Repository(unittest.TestCase):
         self.assertEqual(self.ledger(), LEDGER)
         self.assertEqual(self.run_mode("--write")[0], 1)
         self.assertTrue((self.root / "docs/state.d/wrong.md").is_file())
+
+    def shallow_clone(self) -> Path:
+        temporary = tempfile.TemporaryDirectory(prefix="vmafx-state-shallow-")
+        self.addCleanup(temporary.cleanup)
+        clone = Path(temporary.name) / "clone"
+        shallow_clone(self.root, clone)
+        return clone
+
+    def test_lint_passes_in_a_shallow_clone_and_says_which_order_it_used(self) -> None:
+        # The Docs job checks out one commit. "a-" closes the bug "z-" opened.
+        self.add("z-open.md", fragment("open", open_row("T-NEW")))
+        self.add("a-close.md", fragment("closed", closed_row("T-NEW"), replaces="T-NEW"))
+        clone = self.shallow_clone()
+        result = python(clone, "state_fragments.py", "--lint")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("2 pending fragment(s) pass (shallow clone", result.stdout)
+        self.assertNotIn("shallow", self.run_mode("--lint")[1])
+
+    def test_the_shallow_lint_still_refuses_and_the_render_needs_history(self) -> None:
+        self.add("a.md", fragment("open", open_row("T-NEW")))
+        self.add("b.md", fragment("open", open_row("T-NEW")))
+        clone = self.shallow_clone()
+        lint = python(clone, "state_fragments.py", "--lint")
+        self.assertEqual(lint.returncode, 1, lint.stdout + lint.stderr)
+        self.assertIn("T-NEW already has a row", lint.stderr)
+        render = python(clone, "state_fragments.py", "--write")
+        self.assertEqual(render.returncode, 1, render.stdout + render.stderr)
+        self.assertIn("the history is shallow", render.stderr)
+        self.assertEqual((clone / "docs/state.md").read_text(), LEDGER)
+
+    def test_an_entry_the_render_would_skip_is_refused(self) -> None:
+        directory = self.root / "docs/state.d"
+        (directory / ".hidden").write_text("left alone\n")
+        self.assertEqual(self.run_mode("--lint")[0], 0)
+        entries: tuple[tuple[str, Callable[[Path], object]], ...] = (
+            ("sub.md", lambda path: path.mkdir()),
+            ("link.md", lambda path: path.symlink_to("_README.md")),
+            ("row.txt", lambda path: path.write_text("row\n")),
+        )
+        for name, make in entries:
+            with self.subTest(name):
+                make(directory / name)
+                code, out = self.run_mode("--lint")
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"docs/state.d/{name}: only regular", out)
+                if name == "sub.md":
+                    (directory / name).rmdir()
+                else:
+                    (directory / name).unlink()
+
+    def test_a_failed_ledger_write_keeps_ledger_and_fragments(self) -> None:
+        self.add("new.md", fragment("open", open_row("T-NEW")))
+        with (
+            mock.patch.object(Path, "replace", side_effect=OSError("disk full")),
+            self.assertRaises(OSError),
+        ):
+            sf.write(self.root)
+        self.assertEqual(self.ledger(), LEDGER)
+        self.assertTrue((self.root / "docs/state.d/new.md").is_file())
+        self.assertFalse((self.root / "docs/.state.md.tmp").exists())
 
     def test_a_direct_edit_of_the_row_is_reported(self) -> None:
         self.add("new.md", fragment("open", open_row("T-OLD-OPEN")))

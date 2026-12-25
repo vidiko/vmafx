@@ -164,6 +164,11 @@ got=$(run_gate "fix: real fix that closes a bug" "Body with no opt-out.")
 expect "F3. placeholder ref in a fragment" "FAIL" "$got"
 
 reset_repo
+make_commit "docs(state): record fix" "docs/state.d/sub/fix.md" "| **T-X** | fixed |"
+got=$(run_gate "fix: real fix that closes a bug" "Body with no opt-out.")
+expect "F5. a file in a subdirectory is no fragment" "FAIL" "$got"
+
+reset_repo
 make_commit "docs(state): landed" "docs/state.d/old.md" "| **T-X** | fixed |"
 fragment_base="$BASE_SHA"
 BASE_SHA="$(git -C "$REPO" rev-parse HEAD)"

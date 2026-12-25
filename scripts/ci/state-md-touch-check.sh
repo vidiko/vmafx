@@ -177,7 +177,7 @@ echo "state-md-touch-check: triggered (${trigger_reason})."
 # 4a. docs/state.md, or an added or edited state fragment (docs/state.d/*.md,
 # ADR-3668), appears in the diff → check for placeholder refs first, then PASS
 # if none were found. A deleted fragment alone is no state delta.
-state_paths=(docs/state.md 'docs/state.d/*.md' ':(exclude)docs/state.d/_*')
+state_paths=(docs/state.md ':(glob)docs/state.d/*.md' ':(exclude)docs/state.d/_*')
 fragments="$(git diff --no-renames --diff-filter=AM --name-only "${diff_base}..${diff_head}" \
   -- "${state_paths[@]:1}")"
 if grep -qxF 'docs/state.md' "$tmp_diff" || [ -n "$fragments" ]; then

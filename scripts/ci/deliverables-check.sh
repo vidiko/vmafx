@@ -174,11 +174,11 @@ order_path='^docs/adr/_index_fragments/_order\.txt$'
 # frozen and never rendered, so it is refused below even alone; a rendered
 # file next to any other file is refused below too.
 # The render of docs/state.md (ADR-3668) consumes its fragments. A diff that
-# deletes one may also carry docs/state.md; a hand edit of the ledger alone is
-# an ordinary pull request.
+# deletes one and changes docs/state.md is held to that render. A hand edit of
+# the ledger alone, or a withdrawn fragment alone, is an ordinary pull request.
 consumed=""
-if grep -qE '^docs/state\.d/' "$tmp_diff"; then
-  consumed="$(git diff --no-renames --diff-filter=D --name-only "${diff_base}..${diff_head}" -- 'docs/state.d/*.md')"
+if grep -qxF 'docs/state.md' "$tmp_diff" && grep -qE '^docs/state\.d/' "$tmp_diff"; then
+  consumed="$(git diff --no-renames --diff-filter=D --name-only "${diff_base}..${diff_head}" -- ':(glob)docs/state.d/*.md')"
 fi
 render_only_allowed="${rendered_paths}"
 if [ -n "$consumed" ]; then

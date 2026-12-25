@@ -151,6 +151,15 @@ class RenderOnMasterTest(unittest.TestCase):
 
         self.assert_status(self.check("--group-base", base), 0, f"render {render[:12]} is exact")
 
+    def test_withdrawing_a_fragment_in_an_ordinary_change_is_no_render(self) -> None:
+        # The tree owes a changelog render, so counting it as one would be red.
+        self.commit({"docs/state.d/x.md": "row\n"}, age_h=3)
+        base = self.git("rev-parse", "HEAD").strip()
+        (self.repo / "docs/state.d/x.md").unlink()
+        self.commit({"docs/state.md": "row\n", "changelog.d/fixed/b.md": "- fixed b\n"}, age_h=2)
+
+        self.assert_status(self.check("--group-base", base), 0, "no render commit")
+
     def test_deleting_a_state_fragment_without_the_ledger_is_no_render(self) -> None:
         self.commit({"docs/state.d/x.md": "row\n", "changelog.d/fixed/b.md": "- b\n"}, age_h=2)
         base = self.git("rev-parse", "HEAD").strip()
