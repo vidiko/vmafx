@@ -17,7 +17,7 @@ Parent: [../AGENTS.md](../AGENTS.md). HIP backend runtime lives at
 | --- | --- | --- |
 | `integer_adm_hip.c`, `integer_adm_hip.h` | [adm-buffer-pointer](AGENTS.d/adm-buffer-pointer.md) | AdmBufferHip must be passed by pointer across HIP ADM helpers. |
 | `integer_adm_hip.c`, `integer_adm_hip.h`, `integer_adm/adm_cm.hip`, `integer_adm/adm_csf.hip`, `integer_adm/adm_dwt2.hip`, `integer_adm/adm_decouple_inline.h` | [adm](AGENTS.d/adm.md) | Integer ADM maintains exact CPU parity, staging buffer rules, int64 vertical sums, and single reflection clamping. |
-| `/core/src/meson.build`, `/core/meson.build` | [build-wiring-extractor](AGENTS.d/build-wiring-extractor.md) | Wire new HIP extractors into Meson source lists and library declarations cleanly. |
+| `/scripts/ci/tests/test_nvtx_include_single_source.py`, `/core/src/meson.build`, `/core/meson.build` | [build-wiring-extractor](AGENTS.d/build-wiring-extractor.md) | Wire new HIP extractors into Meson source lists and library declarations cleanly. |
 | `integer_cambi_hip.c`, `integer_cambi_hip.h`, `integer_cambi/cambi_score.hip` | [cambi](AGENTS.d/cambi.md) | CAMBI uses the shared TVI helper, CPU border rules, and device-resident single-wait execution. |
 | `ciede_hip.c`, `ciede_hip.h`, `integer_ciede/ciede_score.hip` | [ciede](AGENTS.d/ciede.md) | ciede_hip performs CPU arithmetic in fp32 pairs with libm residual handling. |
 | `integer_adm_hip.c`, `integer_cambi_hip.c` | [comment-globs](AGENTS.d/comment-globs.md) | Prohibit path globs inside block comments to avoid tooling and lint false positives. |
@@ -31,7 +31,7 @@ Parent: [../AGENTS.md](../AGENTS.md). HIP backend runtime lives at
 | `float_psnr_hip.c`, `float_psnr_hip.h`, `float_psnr/float_psnr_score.hip` | [float-psnr](AGENTS.d/float-psnr.md) | float_psnr_hip reproduces CPU reference bits identically, past 2^53 units too. |
 | `float_vif_hip.c`, `float_vif_hip.h`, `float_vif/float_vif_score.hip` | [float-vif](AGENTS.d/float-vif.md) | float_vif options must be kernel arguments and match CPU reference bits. |
 | `integer_adm_hip.c`, `integer_cambi_hip.c` | [frame-order-lifecycle](AGENTS.d/frame-order-lifecycle.md) | Maintain strict frame lifecycle order of upload, clear, and kernel execution. |
-| `/core/src/meson.build`, `/core/meson.build` | [hip-platform-amd](AGENTS.d/hip-platform-amd.md) | HIP_PLATFORM_AMD macro definition originates solely from build system. |
+| `/scripts/ci/tests/test_nvtx_include_single_source.py`, `/core/src/meson.build`, `/core/meson.build` | [hip-platform-amd](AGENTS.d/hip-platform-amd.md) | HIP_PLATFORM_AMD macro definition originates solely from build system. |
 | `integer_adm_hip.c`, `hip_hsaco_stubs.c` | [hsaco-symbol-naming](AGENTS.d/hsaco-symbol-naming.md) | HSACO symbol kernel keys must match host translation unit consumers exactly. |
 | `hip_hsaco_stubs.c`, `integer_adm_hip.c` | [hsaco-weak-stubs](AGENTS.d/hsaco-weak-stubs.md) | Remove weak HSACO stub symbols when real HIP kernels land. |
 | `integer_ssim_hip.c`, `integer_ssim_hip.h`, `integer_ssim/integer_ssim_score.hip` | [integer-ssim](AGENTS.d/integer-ssim.md) | Integer SSIM satisfies the CPU contract and identical window accumulation. |
@@ -53,6 +53,6 @@ Parent: [../AGENTS.md](../AGENTS.md). HIP backend runtime lives at
 | `speed_hip_pipeline.c`, `speed_hip_pipeline.h`, `speed/speed_pipeline.hip`, `speed/speed_hip_device.h` | [speed](AGENTS.d/speed.md) | SpEED singular-covariance contract and device-resident CPU fp32 arithmetic flags must hold. |
 | `ssimulacra2_hip.c`, `ssimulacra2_hip.h`, `ssimulacra2/ssimulacra2_device.hip` | [ssimulacra2](AGENTS.d/ssimulacra2.md) | ssimulacra2_hip produces bit-exact CPU results. |
 | `integer_adm_hip.c`, `integer_ssim_hip.c` | [static-const-device-upload](AGENTS.d/static-const-device-upload.md) | Static const lookup tables must be uploaded to device memory before kernel launch. |
-| `/core/meson.build`, `/core/src/meson.build` | [strict-fp](AGENTS.d/strict-fp.md) | Every HIP kernel builds with strict IEEE-754 floating-point argument flags. |
+| `/scripts/ci/tests/test_nvtx_include_single_source.py`, `/core/meson.build`, `/core/src/meson.build` | [strict-fp](AGENTS.d/strict-fp.md) | Every HIP kernel builds with strict IEEE-754 floating-point argument flags. |
 | `integer_adm_hip.c`, `integer_cambi_hip.c`, `integer_ssim_hip.c` | [unwind-helpers](AGENTS.d/unwind-helpers.md) | HISS-21 unwind helpers must release allocated device resources in reverse allocation order. |
 | `integer_vif_hip.c`, `integer_vif_hip.h`, `integer_vif/vif_statistics.hip` | [vif](AGENTS.d/vif.md) | vif_hip produces exact CPU bits and enforces 16x16 minimum frame dimensions. |

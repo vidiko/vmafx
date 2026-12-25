@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_nvtx_include_single_source.py
   - core/src/meson.build
   - core/test/meson.build
   - dev/Containerfile

@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_nvtx_include_single_source.py
   - core/src/meson.build
   - scripts/ci/check_msvc_library_names.py
 invariant: Static MSVC-like builds install vmaf.lib / vmafx.lib via vmaf_static_name_kwargs; other builds keep Meson names.

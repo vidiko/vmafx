@@ -4,16 +4,16 @@ paths:
   - scripts/ci/install-cuda-toolkit.*
   - scripts/ci/tests/test_cuda_pin_single_source.py
   - scripts/ci/tests/test_install_cuda_toolkit.py
-invariant: One CUDA release = seven literals owned by `build-config.env` `CUDA_VERSION`; never narrow residual sweep.
+invariant: One CUDA release = eight literals owned by `build-config.env` `CUDA_VERSION`; never narrow residual sweep.
 area: release
 ---
 <!-- markdownlint-disable MD013 MD060 -->
 # CUDA coordinated pin (ADR-1285)
 
-One CUDA release = seven literals across two files. Authority =
+One CUDA release = eight literals across two files. Authority =
 `build-config.env` `CUDA_VERSION`; that file also records apt package
-series, release-review latch, and exact toolkit/nvcc/cudart Debian versions.
-`check-cuda-pin-lockstep.py` checks all seven, `--write` derives only apt
+series, release-review latch, and exact toolkit/nvcc/cudart/nvtx Debian versions.
+`check-cuda-pin-lockstep.py` checks all eight, `--write` derives only apt
 series and OCI-description spellings, and residual sweep fails on any CUDA
 release literal in unrecognised spelling.
 Never narrow sweep to silence new site: teach gate its shape and

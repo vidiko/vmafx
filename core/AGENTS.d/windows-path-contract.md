@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_nvtx_include_single_source.py
   - core/meson.build
   - core/src/meson.build
 invariant: Windows internal paths enforce UTF-8 normalization and runtime shims.

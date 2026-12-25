@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_nvtx_include_single_source.py
   - core/src/meson.build
   - core/src/hip/meson.build
 invariant: All HIP HSACO custom targets bind depend_files and compiler depfiles covering include closures.

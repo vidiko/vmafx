@@ -156,21 +156,22 @@ CUDA image and the NVIDIA GPU tester image build on the release track's Debian 1
 NVIDIA's `debian13` repository, and their runtimes hold no NVIDIA file
 ([ADR-1517](../adr/1517-gpu-image-licensing.md)).
 
-#### One release, seven spellings
+#### One release, eight spellings
 
-One release is named in seven places across two files:
+One release is named in eight places across two files:
 
 | Spelling | Where | Owner |
 | --- | --- | --- |
-| `CUDA_VERSION="13.4.2"` | `build-config.env` | Renovate |
+| `CUDA_VERSION="13.4.3"` | `build-config.env` | Renovate |
 | `cuda-toolkit-13-4` | `CUDA_APT_PACKAGE` in `build-config.env` | `make cuda-pin-sync` |
-| `CUDA_APT_LOCK_RELEASE="13.4.2"` | `build-config.env` | manual live-metadata review |
-| `CUDA_APT_TOOLKIT_VERSION="13.4.2-1"` | `build-config.env` | manual live-metadata review |
+| `CUDA_APT_LOCK_RELEASE="13.4.3"` | `build-config.env` | manual live-metadata review |
+| `CUDA_APT_TOOLKIT_VERSION="13.4.3-1"` | `build-config.env` | manual live-metadata review |
 | `CUDA_APT_NVCC_VERSION="13.4.92-1"` | `build-config.env` | manual live-metadata review |
 | `CUDA_APT_CUDART_VERSION="13.4.92-1"` | `build-config.env` | manual live-metadata review |
-| `"VMAFX production CUDA 13.4.2 runtime"` | the OCI description label on the CUDA runtime image | `make cuda-pin-sync` |
+| `CUDA_APT_NVTX_VERSION="13.4.92-1"` | `build-config.env` | manual live-metadata review |
+| `"VMAFX production CUDA 13.4.3 runtime"` | the OCI description label on the CUDA runtime image | `make cuda-pin-sync` |
 
-`scripts/ci/check-cuda-pin-lockstep.py` inventories all seven on every commit,
+`scripts/ci/check-cuda-pin-lockstep.py` inventories all eight on every commit,
 checks the release-valued sites against `CUDA_VERSION`, requires the component
 versions to remain in its major/minor series, and fails on a CUDA release
 literal
@@ -197,7 +198,7 @@ To move the release:
     ```
 
 2. Verify NVIDIA's redist manifest and the `ubuntu2604` Packages index, then
-   update `CUDA_APT_LOCK_RELEASE` and the three exact `*_VERSION` values by
+   update `CUDA_APT_LOCK_RELEASE` and the four exact `*_VERSION` values by
    hand.
 3. Synchronise the Dockerfile mirrors, which ensures they match
    `build-config.env`:

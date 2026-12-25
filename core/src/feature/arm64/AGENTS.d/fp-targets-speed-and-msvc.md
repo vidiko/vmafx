@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_nvtx_include_single_source.py
   - core/src/feature/arm64/speed_neon.c
   - core/src/feature/arm64/psnr_hvs_neon.c
   - core/src/meson.build

@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_nvtx_include_single_source.py
   - core/src/meson.build
   - core/src/cuda/common.c
   - core/src/cuda/picture_cuda.c

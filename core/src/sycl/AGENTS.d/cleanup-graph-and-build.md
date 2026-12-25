@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_nvtx_include_single_source.py
   - core/src/sycl/common.cpp
   - core/src/meson.build
 invariant: Goto-free shared-frame cleanup, sticky graph_wait error handling, graph_register order, ADRs, and SYCL builds.

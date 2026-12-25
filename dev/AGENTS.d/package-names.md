@@ -1,5 +1,7 @@
 ---
 paths:
+  - scripts/ci/tests/test_install_cuda_toolkit.py
+  - scripts/ci/tests/test_cuda_pin_single_source.py
   - dev/Containerfile
   - scripts/ci/install-cuda-toolkit.sh
   - scripts/ci/install-intel-oneapi.sh

@@ -1,5 +1,7 @@
 ---
 paths:
+  - scripts/ci/tests/test_cuda_pin_single_source.py
+  - scripts/ci/tests/test_nvtx_include_single_source.py
   - .github/workflows/libvmaf-build-matrix.yml
   - core/test/test_meson_secret_env_sanitization.py
 invariant: Triple condition on tmate step (failure, macOS, workflow_dispatch) stays intact; step placed after Run tests.
