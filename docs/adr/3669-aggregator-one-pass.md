@@ -36,10 +36,12 @@ request starts a new `Rules` run on the same head, and the result of the one
 before it is not owed. An older run counts again while a required check still
 runs, because that check may be its own.
 
-`.github/workflows/aggregator-restart.yml` starts the newest aggregator run of
-the head again when a pull-request workflow completes
+`.github/workflows/aggregator-restart.yml` starts the aggregator run of the head
+that started last again when a pull-request workflow completes
 (`scripts/ci/aggregator_restart.py`). An hourly sweep does the same for heads
-whose event was lost. It reads the open pull requests in shares of at most about
+whose event was lost, and for runs that ended without a verdict. The aggregator
+marks a verdict, not its absence, so a run that broke off is looked at again. The
+sweep reads the open pull requests in shares of at most about
 40, so with 110 of them every head is read once in four hours; reading all of
 them each hour would take a third of the token's 1000 calls. The number of
 shares is a power of two, so that a changing number of pull requests cannot make
@@ -84,13 +86,20 @@ an hour for its merge gate can not.
   edit of the pull request starts a new run.
 - **Neutral**: two pull requests with the same head commit share one check. GitHub
   attaches a check run to the commit, and the ruleset reads the newest one, so
-  only the newest aggregator run of a commit is started again. Measured on
+  only the aggregator run that started last is started again. If a draft started
+  it, the run before it is taken, even a green one, because the draft's red result
+  hides it. At most ten runs of drafts are passed over. Measured on
   2026-12-25: #3747, #3926, #3948, #3952 and #3858 merged with an older red
   aggregator suite and a newer green one on the same head. A run of one of the two
   can therefore delay the restart for the other until it ends. The runs API names
   no pull request for a run from a fork, so the runs cannot be told apart. If the
   pull request of the newest run is closed, any open one with the commit is enough
   for a restart.
+- **Negative**: the restart counts two runs of a sibling workflow, the one with
+  the highest number and the one that started last. The aggregator counts any
+  older active run while a required check runs. With three or more runs of one
+  workflow on a commit the restart can therefore start a pass that ends undecided
+  again; the 45 attempts bound that.
 - **Neutral**: a run that waits for the approval of a fork's workflows is left
   alone. The completion of the approved workflows starts the aggregator again.
 - **Neutral**: `workflow_run` and `schedule` read the default branch, so the

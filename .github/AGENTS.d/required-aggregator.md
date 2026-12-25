@@ -53,7 +53,7 @@ workflows can put full run above API's 100-item page size.
 ## One pass on pull requests (ADR-3669)
 
 `pull_request`: sibling workflow active + owed check missing or running ->
-end red, output `undecided`, no sleep. Never poll there while sibling is active:
+end red, no `judged` output, no sleep. Never poll there while sibling is active:
 waiting jobs held 25 slots with 568 jobs queued (2026-12-24). `merge_group`,
 push, dispatch still poll. `aggregator-restart.yml` (`workflow_run` + hourly)
 starts run again; default branch checkout only, no PR code, head SHA only via

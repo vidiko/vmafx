@@ -591,7 +591,6 @@ jobs:
                     // A wait ending exactly at the budget is allowed.
                     if (rateLimitWaits >= 6 || rateLimitWaitedSeconds + rateLimitSeconds > 5400 ||
                         Date.now() + rateLimitSeconds * 1000 > budgetEndMs) {
-                      core.setOutput('undecided', 'true');
                       core.setFailed(
                         `GitHub API rate limit: ${label} still answers HTTP ${error.status}. ` +
                         'No check result was judged; rerun this job. This is not a code failure.'
@@ -607,7 +606,6 @@ jobs:
                   }
                   if (!(error.status >= 500)) throw error;
                   if (attempt === apiBackoffSeconds.length) {
-                    core.setOutput('undecided', 'true');
                     core.setFailed(
                       `Transient GitHub API failure: ${label} still answers HTTP ${error.status} ` +
                       'after 15 minutes. No check result was judged; rerun this job. ' +
@@ -957,7 +955,7 @@ jobs:
               .filter(name => isPullRequest && !hardwareLanes[name].enabled));
 
             // ADR-3669 — a pull request never holds a runner for its siblings: with
-            // a sibling run active this check ends red as undecided, and
+            // a sibling run active this check ends red with no verdict, and
             // aggregator-restart.yml starts it again when the last one completes.
             // With none active it settles (registration, uploads) in few passes.
             // Merge groups and master pushes poll for up to 240 minutes: an active
@@ -965,6 +963,7 @@ jobs:
             const ownWorkflowPath = '.github/workflows/required-aggregator.yml';
             const maxSettlePasses = 15;
             let settlePasses = 0;
+            let judged = false;
             const deadline = Math.min(Date.now() + 240 * 60 * 1000, budgetEndMs);
             let byName = {};
             let missingEditedWorkflows = [];
@@ -993,6 +992,7 @@ jobs:
                 if (!workflowRuns) return;
                 const editedState = classifyEditedRerunSuites(workflowRuns);
                 if (editedState.ambiguousWorkflows.length > 0) {
+                  core.setOutput('judged', 'true');
                   core.setFailed(
                     'Ambiguous edited-event workflow runs share edit stamp ' +
                     `${editStampPrefix.trim()}: ${editedState.ambiguousWorkflows.join(', ')}. ` +
@@ -1043,7 +1043,10 @@ jobs:
                   (missing.length === 0 || graceExpired) &&
                   (missingEditedWorkflows.length === 0 || graceExpired) &&
                   editedListedAfterGrace;
-              if (settled && (!isPullRequest || missing.length === 0)) break;
+              if (settled && (!isPullRequest || missing.length === 0)) {
+                judged = true;
+                break;
+              }
               if (tierPending) core.info('Waiting for the CI tier decisions of the workflows');
               if (missingEditedWorkflows.length > 0 && !graceExpired) {
                 core.info(
@@ -1087,7 +1090,6 @@ jobs:
                 if (active.length > 0) {
                   const red = required.filter(n => !notOwed.has(n) && byName[n] &&
                     ['failure', 'cancelled', 'timed_out'].includes(byName[n].conclusion));
-                  core.setOutput('undecided', 'true');
                   core.setFailed(
                     `Not decided yet, ${active.length} workflow(s) of this head still run: ` +
                     `${active.map(run => run.name || run.path).join(', ')}. ` +
@@ -1096,15 +1098,9 @@ jobs:
                   );
                   return;
                 }
-                if (settled) {
-                  core.setOutput('undecided', 'true');
-                  break;
-                }
+                if (settled) break;
                 settlePasses += 1;
-                if (settlePasses > maxSettlePasses) {
-                  core.setOutput('undecided', 'true');
-                  break;
-                }
+                if (settlePasses > maxSettlePasses) break;
                 pollIntervalSeconds = Math.min(pollIntervalSeconds, 60);
               }
               pollIntervalSeconds = Math.min(pollIntervalSeconds, Math.max(0, deadline - nowMs) / 1000);
@@ -1132,6 +1128,7 @@ jobs:
                   'Edited-event required workflow did not start within registration grace: ' +
                   `${notStarted.join(', ')} (the Rules workflow did not start for this edit).`
                 );
+                if (judged) core.setOutput('judged', 'true');
                 core.setFailed(failureParts.join(' '));
                 return;
               }
@@ -1234,12 +1231,13 @@ jobs:
             }
 
             if (failed.length > 0) {
+              if (judged) core.setOutput('judged', 'true');
               core.setFailed(`Required checks did not pass:\n  - ${failed.join('\n  - ')}`);
             } else {
               core.info('All owed required checks reported success; tier, event and disabled-lane exemptions are listed above.');
             }
 
-      # aggregator_restart.py reads this step: it ran = look again.
-      - name: Undecided, starts again by itself
-        if: failure() && steps.verdict.outputs.undecided == 'true'
-        run: echo "Restarted by aggregator-restart.yml when the last workflow of this head completes."
+      # aggregator_restart.py reads this step: skipped = no verdict, look again.
+      - name: Judged, starts again only after another workflow
+        if: failure() && steps.verdict.outputs.judged == 'true'
+        run: echo "Restarted by aggregator-restart.yml when a workflow of this head completes."

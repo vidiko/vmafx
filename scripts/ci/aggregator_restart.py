@@ -10,17 +10,21 @@ calls this script when a pull-request workflow completes. In case an event was
 lost, an hourly sweep reads the open pull requests in turn, about 40 an hour.
 
 The script starts a run and never reports a verdict: the aggregator judges the
-head by itself each time. It acts on the newest aggregator run of a head only,
-because the newest check run is the one the ruleset reads, and only when
+head by itself each time. It acts on the aggregator run of a head that started
+last, because the newest check run is the one the ruleset reads. When a draft
+pull request started that run, the one before it is taken: a ready pull request
+can have the same commit, and its result is hidden behind the draft's. A run is
+started only when
 
 - the newest run of no sibling workflow of the head is still active,
 - the head is the current head of an open pull request that is no draft,
 - the run ended without success, and not because it waits for an approval, and
-- a sibling ended after the run began. The hourly sweep also takes a run that
-  marked itself undecided: a sibling was active, or an owed check never came.
-  A red verdict on a finished head with every owed check present is therefore
-  left alone. A check that never comes is looked for again at each sweep, up to
-  MAX_ATTEMPTS, so no head starts itself in a loop.
+- a sibling ended after the run began, or a draft's run hides it. The hourly
+  sweep also takes a run that judged nothing: a sibling was active, an owed
+  check never came, or the run broke off. A red verdict on a finished head with
+  every owed check present is therefore left alone. A check that never comes is
+  looked for again at each sweep, up to MAX_ATTEMPTS, so no head starts itself
+  in a loop.
 """
 
 from __future__ import annotations
@@ -28,7 +32,7 @@ from __future__ import annotations
 import math
 import os
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -41,14 +45,17 @@ from scripts.ci import ci_escalate, ci_tier
 AGGREGATOR_FILE = "required-aggregator.yml"
 AGGREGATOR_PATH = f".github/workflows/{AGGREGATOR_FILE}"
 DRAFT_STEP = "Block draft PRs from satisfying the required check"
-UNDECIDED_STEP = "Undecided, starts again by itself"
+VERDICT_STEP = "Wait for sibling workflows + verify required-check outcomes"
+JUDGED_STEP = "Judged, starts again only after another workflow"
 ACTIVE = frozenset({"queued", "in_progress", "requested", "waiting", "pending"})
 RESTARTABLE = ("failure", "cancelled", "timed_out", "startup_failure")
 # GitHub refuses the 51st attempt of a run and any re-run after 30 days.
 MAX_ATTEMPTS = 45
 MAX_AGE = timedelta(days=29)
-# Up to three calls a head; the repository token allows 1000 an hour.
+# Four calls for most heads; the repository token allows 1000 an hour.
 SWEEP_SHARE = 40
+# So many runs of drafts on one commit are passed over, one call each.
+OWN_RUNS = 10
 # A broken HTTP answer is a TierError, which is no ValueError.
 API_ERRORS = (*ci_escalate.API_ERRORS, ci_tier.TierError)
 
@@ -63,46 +70,71 @@ def _runs(data: object) -> list[dict[str, object]]:
     return list(data.get("workflow_runs", [])) if isinstance(data, dict) else []
 
 
-def head_runs(call: ci_escalate.Api, repository: str, head_sha: str) -> list[dict[str, object]]:
-    """Every pull-request run of one commit."""
-    found: list[dict[str, object]] = []
-    for page in range(1, ci_tier.MAX_PAGES + 1):
-        query = f"?head_sha={head_sha}&event=pull_request&per_page={ci_tier.PAGE_SIZE}&page={page}"
-        runs = _runs(call("GET", f"/repos/{repository}/actions/runs{query}"))
-        found.extend(runs)
-        if len(runs) < ci_tier.PAGE_SIZE:
+def read_pages(
+    call: ci_escalate.Api, path: str, read: Callable[[object], list[dict[str, Any]]]
+) -> list[dict[str, Any]]:
+    """Every entry of a list; one longer than MAX_PAGES is refused, not cut short."""
+    found: list[dict[str, Any]] = []
+    for page in range(1, ci_tier.MAX_PAGES + 2):
+        entries = read(call("GET", f"{path}&per_page={ci_tier.PAGE_SIZE}&page={page}"))
+        if entries and page > ci_tier.MAX_PAGES:
+            raise ValueError(f"{path.split('?', 1)[0]} has more than {len(found)} entries")
+        found.extend(entries)
+        if len(entries) < ci_tier.PAGE_SIZE:
             break
     return found
 
 
-def split_runs(runs: Sequence[Run]) -> tuple[Run | None, list[Run]]:
-    """The newest aggregator run of a head, and the runs of every other workflow."""
+def head_runs(call: ci_escalate.Api, repository: str, head_sha: str) -> list[dict[str, Any]]:
+    """Every pull-request run of one commit."""
+    path = f"/repos/{repository}/actions/runs?head_sha={head_sha}&event=pull_request"
+    return read_pages(call, path, _runs)
+
+
+def _began(run: Run) -> datetime:
+    """The start of the run's latest attempt."""
+    return _time(run.get("run_started_at") or run["created_at"])
+
+
+def _start_order(run: Run) -> tuple[datetime, int]:
+    return _began(run), int(str(run["id"]))
+
+
+def split_runs(runs: Sequence[Run]) -> tuple[list[Run], list[Run]]:
+    """The aggregator runs of a head, last started first, and the runs of every other workflow."""
     own = [run for run in runs if run.get("path") == AGGREGATOR_PATH]
     siblings = [run for run in runs if run.get("path") != AGGREGATOR_PATH]
-    newest = max(own, key=lambda run: int(str(run["id"])), default=None)
-    return newest, siblings
+    return sorted(own, key=_start_order, reverse=True), siblings
 
 
-def reason_to_leave(run: Run | None, siblings: Sequence[Run], now: datetime) -> str | None:
-    """Why this head needs no new pass, from the run list alone; None = look further.
+def still_running(siblings: Sequence[Run]) -> str | None:
+    """Which workflows of the head still run; None = all have ended.
 
     Only the newest run of a workflow counts: an edit of the pull request starts
-    a new Rules run, and nothing owes the result of the one before it.
+    a new Rules run, and nothing owes the result of the one before it. An older
+    run that somebody started again owns the check from then on, so the run that
+    started last counts beside the one with the highest number.
     """
-    newest = {run["path"]: run for run in sorted(siblings, key=lambda r: int(str(r["id"])))}
-    active = [ci_escalate.run_label(r) for r in newest.values() if r.get("status") in ACTIVE]
+    counted: dict[object, Run] = {}
+    for order in (lambda run: int(str(run["id"])), _start_order):
+        newest = {run["path"]: run for run in sorted(siblings, key=order)}
+        counted.update({run["id"]: run for run in newest.values()})
+    active = {ci_escalate.run_label(r) for r in counted.values() if r.get("status") in ACTIVE}
     if active:
         return f"{len(active)} workflow(s) still run: {', '.join(sorted(active))}"
-    if run is None:
-        return "the head has no aggregator run"
-    return run_blocker(run, now)
+    return None
 
 
-def run_blocker(run: Run, now: datetime) -> str | None:
-    """Why this aggregator run cannot be started again; None = it can."""
+def run_blocker(run: Run, now: datetime, *, hidden: bool = False) -> str | None:
+    """Why this aggregator run cannot be started again; None = it can.
+
+    A green run needs no new pass, unless a draft's red one hides it.
+    """
     if run.get("status") != "completed":
         return "the aggregator run has not ended"
-    if run.get("conclusion") not in RESTARTABLE:
+    if run.get("conclusion") not in RESTARTABLE and not (
+        hidden and run.get("conclusion") == "success"
+    ):
         return f"the aggregator run ended as {run.get('conclusion')}"
     if int(str(run.get("run_attempt", 1))) >= MAX_ATTEMPTS:
         return f"the aggregator run had {MAX_ATTEMPTS} attempts; push or edit the pull request"
@@ -113,16 +145,13 @@ def run_blocker(run: Run, now: datetime) -> str | None:
 
 def open_pulls(call: ci_escalate.Api, repository: str) -> list[dict[str, Any]]:
     """Every open pull request."""
-    pulls: list[dict[str, Any]] = []
-    for page in range(1, ci_tier.MAX_PAGES + 1):
-        path = f"/repos/{repository}/pulls?state=open&per_page={ci_tier.PAGE_SIZE}&page={page}"
-        found = call("GET", path)
-        if not isinstance(found, list):
+
+    def read(data: object) -> list[dict[str, Any]]:
+        if not isinstance(data, list):
             raise ValueError("the pull-request list is not a list")
-        pulls.extend(found)
-        if len(found) < ci_tier.PAGE_SIZE:
-            break
-    return pulls
+        return data
+
+    return read_pages(call, f"/repos/{repository}/pulls?state=open", read)
 
 
 def is_current_head(call: ci_escalate.Api, repository: str, run: Run) -> bool:
@@ -155,25 +184,52 @@ def step_conclusions(call: ci_escalate.Api, repository: str, run: Run) -> dict[s
     return {step["name"]: step.get("conclusion") for job in jobs for step in job.get("steps", [])}
 
 
+def has_judged(steps: Mapping[str, object]) -> bool:
+    """Whether the run's latest attempt gave a verdict.
+
+    A run of the workflow before ADR-3669 has no such step; its red result counts.
+    """
+    if JUDGED_STEP in steps:
+        return steps[JUDGED_STEP] == "success"
+    return steps.get(VERDICT_STEP) == "failure"
+
+
+def choose_run(
+    call: ci_escalate.Api, repository: str, own: Sequence[Run], *, due: bool, now: datetime
+) -> tuple[Run | None, str]:
+    """The run to start again, or None with the reason why there is none."""
+    for run in own[:OWN_RUNS]:
+        hidden = run is not own[0]
+        reason = run_blocker(run, now, hidden=hidden)
+        if reason is not None:
+            return None, reason
+        steps = step_conclusions(call, repository, run)
+        if steps.get(DRAFT_STEP) == "failure":
+            continue
+        if not due and not hidden and has_judged(steps):
+            return None, "the aggregator has judged this head"
+        return run, ""
+    return None, f"the last {min(len(own), OWN_RUNS)} aggregator run(s) were started for a draft"
+
+
 def restart_head(
     call: ci_escalate.Api, repository: str, head_sha: str, *, sweep: bool, now: datetime
 ) -> str:
     """Start the aggregator of one head again when it is due; returns what was done."""
-    run, siblings = split_runs(head_runs(call, repository, head_sha))
-    reason = reason_to_leave(run, siblings, now)
-    if reason is not None or run is None:
+    own, siblings = split_runs(head_runs(call, repository, head_sha))
+    if not own:
+        return "left alone, the head has no aggregator run"
+    reason = still_running(siblings) or run_blocker(own[0], now)
+    if reason is not None:
         return f"left alone, {reason}"
-    began = _time(run.get("run_started_at") or run["created_at"])
-    due = any(_time(item["updated_at"]) >= began for item in siblings)
+    due = any(_time(item["updated_at"]) >= _began(own[0]) for item in siblings)
     if not due and not sweep:
         return "left alone, every workflow ended before the aggregator run began"
-    if not is_current_head(call, repository, run):
+    if not is_current_head(call, repository, own[0]):
         return "left alone, not the head of an open pull request that is ready for review"
-    steps = step_conclusions(call, repository, run)
-    if steps.get(DRAFT_STEP) == "failure":
-        return "left alone, the run was started for a draft"
-    if not due and steps.get(UNDECIDED_STEP) != "success":
-        return "left alone, the aggregator has judged this head"
+    run, reason = choose_run(call, repository, own, due=due, now=now)
+    if run is None:
+        return f"left alone, {reason}"
     call("POST", f"/repos/{repository}/actions/runs/{run['id']}/rerun")
     return f"started aggregator run {run['id']} again"
 

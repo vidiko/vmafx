@@ -51,21 +51,28 @@ area: gates
 
 ## Restart after one pass (ADR-3669)
 
-- `aggregator_restart.py`: starts newest aggregator run of head again; never
-  reports verdict, never posts check run or status.
-- Newest run only: ruleset reads newest check run of commit, also when two pull
-  requests share it.
+- `aggregator_restart.py`: starts aggregator run of head that started last
+  again; never reports verdict, never posts check run or status.
+- Last started (`run_started_at`, then id), not highest id: ruleset reads newest
+  check run of commit, also when two pull requests share it.
+- Run of a draft (`DRAFT_STEP` failed): never rerun, look at run before it, at
+  most `OWN_RUNS`. Run behind it is rerun even when green: draft's red hides it.
 - Sibling active = its newest run per path active, in workflow script and in
-  `aggregator_restart.py` alike. Change both together. Workflow script only:
-  older active run counts while a required check runs.
+  `aggregator_restart.py` alike. Change both together. Restart also counts run
+  per path that started last. Workflow script only: any older active run counts
+  while a required check runs.
 - Eligible = any open non-draft pull request with the commit, not only the one
   of the run's branch. `commits/{sha}/pulls` misses fork heads: not usable.
 - Sweep share count = power of two: changing pull-request count skips no head.
 - Catch `API_ERRORS` of this module (with `TierError`), not `ci_escalate`'s.
-- Loop guard: restart only if sibling `updated_at` >= aggregator
-  `run_started_at`. Sweep adds: marker step ran. Drop neither.
-- `DRAFT_STEP`, `UNDECIDED_STEP` = step names in `required-aggregator.yml`;
-  marker step stays last. Test pins both.
+- Loop guard, `workflow_run`: restart only if a sibling `updated_at` >=
+  aggregator `run_started_at`, or run hidden behind a draft's. Sweep: that, or
+  run judged nothing. `MAX_ATTEMPTS` bounds both. Drop none.
+- Marker is positive: `JUDGED_STEP` ran = verdict given. Broken-off run has no
+  marker, sweep takes it. New final `core.setFailed` in script sets `judged`.
+- List longer than `ci_tier.MAX_PAGES` pages = error, never a short list.
+- `DRAFT_STEP`, `VERDICT_STEP`, `JUDGED_STEP` = step names in
+  `required-aggregator.yml`; `JUDGED_STEP` stays last. Test pins all three.
 - `_embedded_script` cuts script at dedent: steps may follow verdict step. Other
   suites reuse it, no own split.
 

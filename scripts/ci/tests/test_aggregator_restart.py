@@ -15,6 +15,7 @@ from email.message import Message
 from pathlib import Path
 from typing import Any
 from unittest import mock
+from urllib.parse import parse_qs, urlsplit
 
 import yaml  # type: ignore[import-untyped]  # no PyYAML stubs in the hook environment
 
@@ -65,7 +66,8 @@ class FakeApi:
         self.runs = runs
         self.pulls = answers.get("pulls", [{"head": {"sha": SHA}, "draft": False}])
         self.own_pulls = answers.get("own_pulls", self.pulls)
-        self.steps = answers.get("steps", {aggregator_restart.UNDECIDED_STEP: "success"})
+        self.steps = answers.get("steps", ended())
+        self.run_steps = answers.get("run_steps", {})
         self.refuse_post = bool(answers.get("refuse_post"))
         self.broken = str(answers.get("broken", "no path"))
         self.calls: list[tuple[str, str]] = []
@@ -80,16 +82,36 @@ class FakeApi:
             return {}
         if "&head=" in path:
             return self.own_pulls
-        if "/pulls?" in path:
-            return self.pulls
         if "/jobs?" in path:
-            assert isinstance(self.steps, dict)
-            steps = [{"name": name, "conclusion": end} for name, end in self.steps.items()]
-            return {"jobs": [{"steps": steps}]}
-        return {"workflow_runs": self.runs}
+            assert isinstance(self.steps, dict) and isinstance(self.run_steps, dict)
+            steps = self.run_steps.get(int(path.split("/")[-2]), self.steps)
+            return {"jobs": [{"steps": [{"name": n, "conclusion": c} for n, c in steps.items()]}]}
+        if "/pulls?" in path:
+            return self.page(self.pulls, path) if isinstance(self.pulls, list) else self.pulls
+        return {"workflow_runs": self.page(self.runs, path)}
+
+    @staticmethod
+    def page(entries: list[Any], path: str) -> list[Any]:
+        """The part of a list that the ``page`` of the query names."""
+        query = parse_qs(urlsplit(path).query)
+        size, number = int(query["per_page"][0]), int(query["page"][0])
+        return entries[(number - 1) * size : number * size]
 
     def started(self) -> list[str]:
         return [path for method, path in self.calls if method == "POST"]
+
+
+def ended(judged: str = "skipped", **steps: str) -> dict[str, str]:
+    """The step conclusions of a red run; it judged nothing unless told so."""
+    return {
+        aggregator_restart.VERDICT_STEP: "failure",
+        aggregator_restart.JUDGED_STEP: judged,
+        **steps,
+    }
+
+
+JUDGED = ended("success")
+DRAFT = {aggregator_restart.DRAFT_STEP: "failure"}
 
 
 def restart(api: FakeApi, *, sweep: bool = False) -> str:
@@ -189,10 +211,22 @@ class OnePassOnPullRequests(unittest.TestCase):
         grace_over = SimulationControls(advance_sleep=True, clock_step_ms=0)
         failures = run_required_aggregator(CHECK, None, controls=grace_over, outputs=marks)
         self.assertIn(CHECK, failures[0])
-        self.assertEqual(marks.get("undecided"), "true")
-        marks.clear()
+        self.assertNotIn("judged", marks)
         self.assertTrue(run_required_aggregator(CHECK, "failure", outputs=marks))
-        self.assertNotIn("undecided", marks)
+        self.assertEqual(marks.get("judged"), "true")
+
+    def test_an_active_sibling_or_an_unsettled_head_is_no_verdict(self) -> None:
+        tier = {"name": "Decide the CI tier", "status": "in_progress", "conclusion": None}
+        build = {"path": ".github/workflows/build.yml", "event": "pull_request"}
+        cases: list[dict[str, Any]] = [
+            {"workflow_runs": [{**build, "status": "queued"}], "extra_checks": [tier]},
+            {"extra_checks": [tier]},
+        ]
+        for case in cases:
+            with self.subTest(case=case):
+                marks: dict[str, str] = {}
+                self.assertTrue(run_required_aggregator(CHECK, "success", outputs=marks, **case))
+                self.assertNotIn("judged", marks)
 
     def test_an_older_run_of_the_same_workflow_does_not_count(self) -> None:
         rules = {"path": ".github/workflows/rule-enforcement.yml", "event": "pull_request"}
@@ -245,7 +279,7 @@ class RestartDecision(unittest.TestCase):
         self.assertEqual(api.started(), [f"/repos/{REPO}/actions/runs/50/rerun"])
 
     def test_red_verdict_is_read_again_after_a_sibling_was_repeated(self) -> None:
-        api = FakeApi([aggregator(), run(1, "build.yml")], steps={})
+        api = FakeApi([aggregator(), run(1, "build.yml")], steps=JUDGED)
         restart(api)
         self.assertEqual(len(api.started()), 1)
 
@@ -268,6 +302,56 @@ class RestartDecision(unittest.TestCase):
         api = FakeApi([aggregator(50), aggregator(70), aggregator(60), run(1, "build.yml")])
         restart(api)
         self.assertEqual(api.started(), [f"/repos/{REPO}/actions/runs/70/rerun"])
+
+    def test_an_older_run_that_started_last_holds_the_head_and_is_the_newest(self) -> None:
+        again = {"run_started_at": at(-8)}
+        old = run(1, "build.yml", status="queued", conclusion=None, **again)
+        api = FakeApi([aggregator(), old, run(2, "build.yml")])
+        self.assertIn("1 workflow(s) still run", restart(api))
+        api = FakeApi([aggregator(50, **again), aggregator(70), run(1, "build.yml")])
+        restart(api, sweep=True)
+        self.assertEqual(api.started(), [f"/repos/{REPO}/actions/runs/50/rerun"])
+
+    def test_a_drafts_run_does_not_hide_the_ready_pull_request(self) -> None:
+        """Two pull requests share the commit; the draft's run started last."""
+        late = {"run_started_at": at(-5)}
+        for end in ("failure", "success"):
+            for sweep, extra in ((False, {}), (True, late)):
+                with self.subTest(end=end, sweep=sweep):
+                    api = FakeApi(
+                        [
+                            aggregator(50, conclusion=end),
+                            aggregator(60, **extra),
+                            aggregator(70, **extra),
+                            run(1, "build.yml"),
+                        ],
+                        run_steps={50: JUDGED, 60: DRAFT, 70: DRAFT},
+                    )
+                    self.assertIn("run 50 again", restart(api, sweep=sweep))
+                    self.assertEqual(api.started(), [f"/repos/{REPO}/actions/runs/50/rerun"])
+
+    def test_the_run_behind_a_drafts_run_keeps_the_other_guards(self) -> None:
+        cases: dict[str, dict[str, object]] = {
+            "has not ended": {"status": "in_progress", "conclusion": None},
+            "ended as action_required": {"conclusion": "action_required"},
+            "attempts": {"run_attempt": aggregator_restart.MAX_ATTEMPTS},
+        }
+        for reason, extra in cases.items():
+            with self.subTest(reason=reason):
+                runs = [aggregator(50, **extra), aggregator(70), run(1, "build.yml")]
+                api = FakeApi(runs, run_steps={70: DRAFT})
+                self.assertIn(reason, restart(api))
+                self.assertEqual(api.started(), [])
+
+    def test_the_walk_over_drafts_runs_is_bounded(self) -> None:
+        count = aggregator_restart.OWN_RUNS
+        drafts = [aggregator(100 + index) for index in range(count)]
+        api = FakeApi(
+            [aggregator(50), *drafts, run(1, "build.yml")],
+            run_steps={100 + index: DRAFT for index in range(count)},
+        )
+        self.assertIn(f"the last {count} aggregator run(s) were started for a draft", restart(api))
+        self.assertEqual(api.started(), [])
 
     def test_newer_green_run_is_left_alone(self) -> None:
         api = FakeApi([aggregator(50), aggregator(70, conclusion="success"), run(1, "build.yml")])
@@ -310,19 +394,24 @@ class RestartDecision(unittest.TestCase):
         self.assertIn("started", restart(FakeApi([gone, run(1, "build.yml")])))
 
     def test_draft_block_is_left_alone(self) -> None:
-        steps = {aggregator_restart.DRAFT_STEP: "failure"}
-        api = FakeApi([aggregator(), run(1, "build.yml")], steps=steps)
+        api = FakeApi([aggregator(), run(1, "build.yml")], steps=DRAFT)
         self.assertIn("draft", restart(api))
         self.assertEqual(api.started(), [])
 
-    def test_sweep_starts_an_undecided_run_and_leaves_a_verdict(self) -> None:
+    def test_sweep_starts_a_run_without_a_verdict_and_leaves_a_verdict(self) -> None:
+        """A run that broke off before its verdict judged nothing (no step, cancelled step)."""
+        verdict = aggregator_restart.VERDICT_STEP
         runs = [aggregator(run_started_at=at(-5)), run(1, "build.yml")]
-        undecided = FakeApi(runs)
-        restart(undecided, sweep=True)
-        self.assertEqual(len(undecided.started()), 1)
-        judged = FakeApi(runs, steps={})
-        self.assertIn("has judged this head", restart(judged, sweep=True))
-        self.assertEqual(judged.started(), [])
+        for steps in (ended(), {}, {verdict: "cancelled"}):
+            with self.subTest(steps=steps):
+                api = FakeApi(runs, steps=steps)
+                restart(api, sweep=True)
+                self.assertEqual(len(api.started()), 1)
+        for steps in (JUDGED, {verdict: "failure"}):
+            with self.subTest(steps=steps):
+                api = FakeApi(runs, steps=steps)
+                self.assertIn("has judged this head", restart(api, sweep=True))
+                self.assertEqual(api.started(), [])
 
 
 class SweepAndMain(unittest.TestCase):
@@ -386,12 +475,21 @@ class SweepAndMain(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("broken HTTP answer", text)
 
+    def test_a_list_longer_than_the_page_budget_is_refused(self) -> None:
+        full = ci_tier.MAX_PAGES * ci_tier.PAGE_SIZE
+        for count in (250, full):
+            found = aggregator_restart.open_pulls(FakeApi([], pulls=self.pulls(count)), REPO)
+            self.assertEqual(found, self.pulls(count))
+        code, text = self.main(FakeApi([], pulls=self.pulls(full + 1)))
+        self.assertEqual(code, 1)
+        self.assertIn(f"more than {full} entries", text)
+
     def test_sweep_refuses_an_answer_that_is_no_list(self) -> None:
         code, text = self.main(FakeApi([], pulls={"message": "no"}))
         self.assertEqual(code, 1)
         self.assertIn("not a list", text)
 
-    def test_sweep_starts_an_undecided_head(self) -> None:
+    def test_sweep_starts_a_head_without_a_verdict(self) -> None:
         pulls = [{"number": 1, "head": {"sha": SHA}, "draft": False}]
         api = FakeApi([aggregator(run_started_at=at(-5)), run(1, "build.yml")], pulls=pulls)
         self.assertEqual(self.main(api)[0], 0)
@@ -454,8 +552,9 @@ class WorkflowContract(unittest.TestCase):
         steps = yaml.safe_load(text)["jobs"]["aggregator"]["steps"]
         names = [step.get("name") for step in steps]
         self.assertIn(aggregator_restart.DRAFT_STEP, names)
-        self.assertEqual(names[-1], aggregator_restart.UNDECIDED_STEP)
-        self.assertEqual(steps[-1]["if"], "failure() && steps.verdict.outputs.undecided == 'true'")
+        self.assertIn(aggregator_restart.VERDICT_STEP, names)
+        self.assertEqual(names[-1], aggregator_restart.JUDGED_STEP)
+        self.assertEqual(steps[-1]["if"], "failure() && steps.verdict.outputs.judged == 'true'")
 
 
 if __name__ == "__main__":

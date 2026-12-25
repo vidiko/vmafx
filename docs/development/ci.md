@@ -779,9 +779,15 @@ completes. It leaves these alone and prints the reason:
 - a run with 45 attempts or older than 29 days. Push a commit or edit the pull
   request to get a new run.
 
+Two pull requests can have the same commit. If a draft's run started last, the
+restart takes the run before it, also a green one: GitHub shows the newest result
+of a commit, and that would stay the draft's red one.
+
 In case GitHub lost an event, an hourly sweep reads the open pull requests in
 shares of at most about 40. The number of shares is 1, 2, 4 and so on: with 110
 open pull requests it is 4, and each one is read every fourth hour.
+The sweep also starts a run that broke off before it gave a verdict. It fails,
+rather than leaving some out, when there are more than 3000 open pull requests.
 A new workflow with a `pull_request` trigger must be added to the list in
 `aggregator-restart.yml`; `scripts/ci/tests/test_aggregator_restart.py` fails
 until it is.
