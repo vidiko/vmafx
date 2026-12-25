@@ -1625,6 +1625,7 @@ jobs:
             "retry after success": pair.replace("!= 'success'", "== 'success'"),
             "retry of another step": pair.replace("steps.checkout.", "steps.other."),
             "retry elsewhere": pair[:run] + "          path: other\n" + pair[run:],
+            "retry with less history": pair[:run].removesuffix("0\n") + "1\n" + pair[run:],
             "work between": pair[:again] + pair[run:] + pair[again:run],
         }
         path = Path(".github/workflows/test.yml")
@@ -1637,6 +1638,13 @@ jobs:
                     with self.subTest(name, yaml=bool(parser)):
                         found = self.checker.scan_workflow_checkout_ordering(path, text, root=ROOT)
                         self.assertEqual(len(found), 1, found)
+        block = "          sparse-checkout: |\n            {}\n"
+        sparse = pair[:again] + block.format("one") + pair[again:run] + block.format("two")
+        with mock.patch.object(self.checker, "yaml", None):
+            found = self.checker.scan_workflow_checkout_ordering(
+                path, sparse + pair[run:], root=ROOT
+            )
+        self.assertEqual(len(found), 1, found)
 
     def test_precheckout_requirements_lockfile_rejected(self) -> None:
         text = """

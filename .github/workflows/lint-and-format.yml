@@ -35,8 +35,8 @@ jobs:
     # required-aggregator
     name: Pre-Commit
     runs-on: ubuntu-26.04
-    # Two 3-minute checkouts and nine minutes of hooks, measured 402 s (ADR-3671).
-    timeout-minutes: 15
+    # Two 3-minute checkouts and the hooks: 574 s measured, times 1.25 (ADR-3671).
+    timeout-minutes: 20
     steps:
       - name: Check out the full history
         id: checkout
@@ -1203,7 +1203,7 @@ jobs:
     # required-aggregator
     name: Markdown Lint
     runs-on: ubuntu-26.04
-    # Two 3-minute checkouts and the work after them, at most 22 s in 336 jobs (ADR-3671).
+    # Two 3-minute checkouts and the work after them, at most 22 s measured (ADR-3671).
     timeout-minutes: 7
     steps:
       - name: Check out the full history

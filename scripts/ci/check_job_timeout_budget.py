@@ -117,8 +117,8 @@ def fetches_apt(step: dict[str, Any]) -> bool:
 
 
 def is_checkout(step: Any) -> bool:
-    """True when a step runs actions/checkout."""
-    return isinstance(step, dict) and str(step.get("uses", "")).startswith(CHECKOUT_ACTION)
+    """True when a step runs actions/checkout; GitHub ignores the case of the name."""
+    return isinstance(step, dict) and str(step.get("uses", "")).lower().startswith(CHECKOUT_ACTION)
 
 
 def full_history(step: dict[str, Any]) -> bool:

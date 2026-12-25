@@ -115,8 +115,14 @@ class CheckoutRuleTest(unittest.TestCase):
         for change in retries:
             with self.subTest(again=change):
                 self.assertTrue(self.findings(checkout_steps(**change)))
+        unbounded = {name: value for name, value in again.items() if name != "timeout-minutes"}
+        self.assertTrue(self.findings([first, unbounded]))
         self.assertTrue(self.findings([first]))
         self.assertTrue(self.findings([first, {"run": "true"}, again]))
+
+    def test_the_action_name_is_read_in_any_letter_case(self) -> None:
+        step = {"uses": "Actions/Checkout@abc", "with": {"fetch-depth": 0}}
+        self.assertEqual(len(self.findings([step])), 1)
 
     def test_shallow_checkouts_and_longer_jobs_are_not_held(self) -> None:
         shallow = {"uses": "actions/checkout@abc", "with": {"fetch-depth": 1}}
@@ -140,6 +146,27 @@ class CheckoutRuleTest(unittest.TestCase):
                     self.assertEqual(run_job(steps, [99, 1, 1], 0, limit), "success")
                     self.assertEqual(run_job(steps, [99, 1, 1], 1, limit), "failure")
         self.assertEqual(jobs, 30)
+
+    def test_the_landed_commit_check_gets_every_old_file(self) -> None:
+        """``check-dco.py --landed`` reads an old manifest and forbids a later fetch of it."""
+        readers = [
+            path.name
+            for path in sorted((budget.ROOT / "scripts" / "ci").glob("*.py"))
+            if "--no-lazy-fetch" in path.read_text(encoding="utf-8")
+        ]
+        self.assertEqual(readers, ["check-dco.py"], "a new reader needs an unfiltered checkout")
+        jobs = 0
+        for path in sorted(budget.WORKFLOW_DIR.glob("*.yml")):
+            doc = budget.yaml.safe_load(path.read_text(encoding="utf-8"))
+            for job_id, body in doc["jobs"].items():
+                steps = body.get("steps") or []
+                if not any("check-dco.py --landed" in str(step.get("run")) for step in steps):
+                    continue
+                jobs += 1
+                for step in filter(budget.is_checkout, steps):
+                    with self.subTest(job=f"{path.name}:{job_id}", step=step["name"]):
+                        self.assertNotIn("filter", step["with"])
+        self.assertEqual(jobs, 1)
 
     def locked_findings(self, day: str) -> list[str]:
         """The checkout findings of the tree on ``day``, declared exceptions applied."""

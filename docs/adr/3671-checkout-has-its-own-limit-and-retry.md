@@ -18,22 +18,25 @@ On the same day the plan job of `Tidy Metal` (job 160217760116, run 51823255933)
 was cancelled after ten minutes, also inside its checkout.
 
 Thirty-one jobs had this shape: a full-history checkout with no limit of its own
-in a job that may run at most ten minutes. Eighteen of them had five or eight
-minutes, thirteen had ten.
+in a job that may run at most ten minutes. Eighteen of them had five minutes,
+thirteen had ten.
 
-Measured on 2026-12-25 over 336 finished jobs of this kind:
+Measured on 2026-12-25 over 336 finished jobs that check out the repository, one
+to six runs of each job changed here:
 
 | Part | Longest run |
 | --- | --- |
 | Checkout, without the outlier | 37 s |
 | Checkout, one outlier (job 160166378144) | 1336 s |
 | Work after the checkout, `ADR Collision Guard` | 78 s |
+| Work after the checkout, `Pre-Commit` | 574 s |
+| Work after the checkout, `DCO Sign-off` | 59 s |
 | Work after the checkout, `Gitleaks` | 45 s |
-| Work after the checkout, every other job | 22 s |
+| Work after the checkout, `CodeQL (Actions)` | 39 s |
+| Work after the checkout, every other measured job | 22 s |
 
-The thirteen jobs with ten minutes, measured over their last successful runs (three
-to five each), work at most 45 s after the checkout. `Pre-Commit` is the
-exception with 402 s.
+Five jobs had no run in the sample: the landed-commit check, three jobs that
+validate a source, and the release dry-run plan.
 
 The slow checkout is rare and does not depend on the change under test.
 
@@ -44,11 +47,13 @@ The slow checkout is rare and does not depend on the change under test.
   step uses `continue-on-error`, so only the second one can fail the job.
 - The job limit covers both checkouts and the measured work: seven minutes, or
   eight for `Python Lint` and `ADR Collision Guard`. The jobs with ten minutes
-  keep them, and `Pre-Commit` gets fifteen.
+  keep them, and `Pre-Commit` gets twenty.
 - The checkout fetches all commits and trees but no old file contents
   (`filter: blob:none`). Git loads a missing file when a check reads it. The
   secret scan, the silent-revert guard and `Pre-Commit` keep the full fetch,
-  because they read many files or old versions of them.
+  because they read many files or old versions of them. The landed-commit check
+  keeps it too: `check-dco.py --landed` reads an old lock manifest and forbids
+  Git to fetch it later, so a missing file would refuse a correct commit.
 - `scripts/ci/check_job_timeout_budget.py` refuses a full-history checkout in a
   job of up to ten minutes without this limit and retry.
 - `praetor-docs.yml` is the one job of the thirty-one that keeps its checkout.

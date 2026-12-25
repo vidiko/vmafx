@@ -16,6 +16,7 @@ jobs:
     name: Landed commit messages
     runs-on: ubuntu-26.04
     # Two 3-minute checkouts and one minute for the check, not measured (ADR-3671).
+    # No blob filter: check-dco.py --landed reads an old manifest with --no-lazy-fetch.
     timeout-minutes: 7
     steps:
       - name: Check out the full history
@@ -25,7 +26,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
-          filter: blob:none
           persist-credentials: false
       - name: Check out again after a failed or slow checkout
         if: steps.checkout.outcome != 'success'
@@ -33,7 +33,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
-          filter: blob:none
           persist-credentials: false
 
       - name: Verify landed commit messages

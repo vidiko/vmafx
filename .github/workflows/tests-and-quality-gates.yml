@@ -1410,7 +1410,7 @@ jobs:
     # required-aggregator
     name: Assertion Density
     runs-on: ubuntu-26.04
-    # Two 3-minute checkouts and the work after them, at most 3 s in 336 jobs (ADR-3671).
+    # Two 3-minute checkouts and the work after them, at most 3 s measured (ADR-3671).
     timeout-minutes: 7
     steps:
       - name: Check out the full history

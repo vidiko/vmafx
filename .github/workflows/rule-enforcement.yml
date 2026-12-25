@@ -47,7 +47,7 @@ jobs:
     # required-aggregator
     name: Deliverables Checklist
     runs-on: ubuntu-26.04
-    # Two 3-minute checkouts and the work after them, at most 16 s in 336 jobs (ADR-3671).
+    # Two 3-minute checkouts and the work after them, at most 16 s measured (ADR-3671).
     timeout-minutes: 7
     steps:
       - name: Check out the full history
@@ -167,7 +167,7 @@ jobs:
     # required-aggregator
     name: Doc-Substance Gate
     runs-on: ubuntu-26.04
-    # Two 3-minute checkouts and the work after them, at most 10 s in 336 jobs (ADR-3671).
+    # Two 3-minute checkouts and the work after them, at most 10 s measured (ADR-3671).
     timeout-minutes: 7
     # ADR-0167 (2026-04-25): promoted from advisory to blocking and
     # tightened to require a *path-mapped* docs hit. ADR additions
@@ -355,7 +355,7 @@ jobs:
     # required-aggregator
     name: docs/state.md Gate
     runs-on: ubuntu-26.04
-    # Two 3-minute checkouts and the work after them, at most 6 s in 336 jobs (ADR-3671).
+    # Two 3-minute checkouts and the work after them, at most 6 s measured (ADR-3671).
     timeout-minutes: 7
     # ADR-0334 (2026-05-08): promotes CLAUDE.md §12 rule 13 (the
     # docs/state.md update discipline) from reviewer-enforced to
@@ -618,7 +618,7 @@ jobs:
     # required-aggregator
     name: FFmpeg-Patches Surface Sync
     runs-on: ubuntu-26.04
-    # Two 3-minute checkouts and the work after them, at most 10 s in 336 jobs (ADR-3671).
+    # Two 3-minute checkouts and the work after them, at most 10 s measured (ADR-3671).
     timeout-minutes: 7
     # Blocking gate: every PR that changes a libvmaf public-surface
     # symbol consumed by ffmpeg-patches/*.patch must update at least
@@ -680,7 +680,7 @@ jobs:
     # ADR-0106
     name: ADR-Backfill Advisory
     runs-on: ubuntu-26.04
-    # Two 3-minute checkouts and the work after them, at most 3 s in 336 jobs (ADR-3671).
+    # Two 3-minute checkouts and the work after them, at most 3 s measured (ADR-3671).
     timeout-minutes: 7
     continue-on-error: true
     steps:
@@ -745,7 +745,7 @@ jobs:
     # required-aggregator
     name: ADR Collision Guard
     runs-on: ubuntu-26.04
-    # Two 3-minute checkouts and the work after them, at most 78 s in 336 jobs (ADR-3671).
+    # Two 3-minute checkouts and the work after them, at most 78 s measured (ADR-3671).
     timeout-minutes: 8
     # Blocking gate: every ADR file added in this PR must have a 4-digit prefix
     # that does NOT already exist on origin/master AND does NOT collide with any

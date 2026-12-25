@@ -182,7 +182,7 @@ jobs:
     if: needs.tier.outputs.light == 'true'
     name: Plan Doxygen impact
     runs-on: ubuntu-26.04
-    # Two 3-minute checkouts and the work after them, at most 6 s in 336 jobs (ADR-3671).
+    # Two 3-minute checkouts and the work after them, at most 6 s measured (ADR-3671).
     timeout-minutes: 7
     permissions:
       contents: read

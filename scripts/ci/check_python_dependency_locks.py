@@ -1824,6 +1824,9 @@ def _retries_checkout(step: dict[str, Any], first: Any) -> bool:
     condition = str(step.get("if") or "").strip("\"'")
     if condition != f"steps.{first['id']}.outcome != 'success'".strip("\"'"):
         return False
+    inputs = first.get("with") or {}
+    if any(str(value).startswith(("|", ">")) for value in inputs.values()):
+        return False  # the fallback parser drops the lines of a block value: not comparable
     plain_first = {key: val for key, val in first.items() if key != "continue-on-error"}
     plain_step = {key: val for key, val in step.items() if key != "if"}
     return (

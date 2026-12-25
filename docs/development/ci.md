@@ -1354,12 +1354,13 @@ Two hours later the plan job of `Tidy Metal` spent its ten minutes the same way
 
 A job of up to ten minutes with `fetch-depth: 0` therefore has two checkout
 steps. The first may take three minutes and may fail; the second runs only then,
-with the same limit. The slowest normal checkout took 37 seconds in 336 jobs
-measured on 2026-12-25.
+with the same limit. The slowest normal checkout measured on 2026-12-25 took
+37 seconds.
 
 `filter: blob:none` leaves old file contents out of the fetch. A check that reads
 an old version of a file downloads it at that moment. The secret scan reads all
-of them; it, `Pre-Commit` and the silent-revert guard keep the full fetch.
+of them; it, `Pre-Commit`, the silent-revert guard and the landed-commit check
+keep the full fetch. The last one forbids Git to fetch a missing file later.
 
 `scripts/ci/check_job_timeout_budget.py` names every checkout that lacks the
 limit or the retry, and every retry that differs from its first step.
