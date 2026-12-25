@@ -169,8 +169,7 @@ def insertion_point(lines: list[str], section: str) -> tuple[int, str]:
 def add_updated(lines: list[str], updated: str) -> None:
     """Put an ``_Updated`` line above the newest one, unless the ledger holds it.
 
-    A render that stopped before it deleted its fragments applies them again;
-    the line must not appear twice.
+    Two fragments of one render may carry the same line; it appears once.
     """
     if updated in lines:
         return
@@ -331,8 +330,8 @@ def refuse_unchanged(before: str, fragments: list[Fragment], after: str) -> None
     """Refuse fragments that leave the ledger as it is.
 
     Their render would delete files and not touch the ledger, and the gates
-    would not recognise that commit as a render. Only the lint asks this: a
-    render repeated after an interruption finds its rows already in place.
+    would not recognise that commit as a render. Only the lint asks this; the
+    render applies what landed.
     """
     text = before
     for frag in fragments:
@@ -372,7 +371,12 @@ def replace_ledger(root: Path, text: str) -> None:
 
 
 def write(root: Path) -> int:
-    """Apply the pending fragments and consume them; nothing pending changes nothing."""
+    """Apply the pending fragments and consume them; nothing pending changes nothing.
+
+    A render that stopped between the two steps is not resumed: the next one
+    refuses a new row that is already in the ledger. Restore both paths from git
+    (``git restore docs/state.md docs/state.d``) and render again.
+    """
     fragments = load(root)
     result = render(root, fragments)
     if fragments:

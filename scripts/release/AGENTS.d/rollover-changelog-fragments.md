@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_markdownlint_fragment_scope.py
   - scripts/release/rollover-changelog-fragments.sh
   - scripts/release/tests/test-rollover-changelog-fragments.sh
   - .pre-commit-config.yaml

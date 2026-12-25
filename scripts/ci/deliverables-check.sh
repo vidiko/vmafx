@@ -210,6 +210,7 @@ if [ -s "$tmp_diff" ] && ! grep -qE "${order_path}" "$tmp_diff" &&
     ! env "${git_env_unset[@]}" python3 "$render_wt/scripts/docs/state_fragments.py" \
       --root "$render_wt" --verify-render "${diff_base}"; then
     echo "::error title=ADR-3668 render-only pull request::docs/state.md is not what the consumed fragments render to."
+    echo "  To withdraw a fragment, delete it and leave docs/state.md alone; a ledger edit is its own pull request."
     exit 1
   fi
   echo "deliverables-check: render-only pull request (ADR-3295); make docs-render-check passed on ${diff_head}"

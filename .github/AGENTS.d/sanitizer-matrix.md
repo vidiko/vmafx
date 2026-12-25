@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_markdownlint_fragment_scope.py
   - .github/workflows/tests-and-quality-gates.yml
   - docs/state.md
   - core/test/test_meson_secret_env_sanitization.py

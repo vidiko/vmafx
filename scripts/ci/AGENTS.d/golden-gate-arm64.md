@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/docs/tests/test_state_fragments.py
   - scripts/ci/setup-golden-build.sh
   - scripts/ci/golden-arm64-preflight.sh
   - scripts/ci/tests/test_golden_gate_makefile_contract.py

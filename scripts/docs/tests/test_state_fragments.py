@@ -110,11 +110,12 @@ class Apply(unittest.TestCase):
         self.assertIn(row, apply(fragment("open", row)))
 
     def test_the_same_updated_line_is_not_added_twice(self) -> None:
-        # A render that stopped before deleting its fragments applies them again.
-        line = "_Updated: 2026-12-24 (closed)._"
-        move = fragment("closed", closed_row("T-OLD-OPEN"), replaces="T-OLD-OPEN", updated=line)
-        once = apply(move)
-        self.assertEqual(apply(move, ledger=once), once)
+        line = "_Updated: 2026-12-24 (two bugs)._"
+        result = apply(
+            fragment("open", open_row("T-ONE"), updated=line),
+            fragment("open", open_row("T-TWO"), updated=line),
+        )
+        self.assertEqual(result.count(line), 1)
 
     def test_windows_line_ends_are_read(self) -> None:
         text = fragment("open", open_row("T-NEW"))
@@ -323,6 +324,21 @@ class Repository(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("together change nothing", out)
 
+    def test_an_interrupted_render_is_refused_until_git_restores_it(self) -> None:
+        self.add("new.md", fragment("open", open_row("T-NEW")))
+        with (
+            mock.patch.object(Path, "unlink", side_effect=OSError("stopped")),
+            self.assertRaises(OSError),
+        ):
+            sf.write(self.root)
+        self.assertIn("T-NEW", self.ledger())
+        code, out = self.run_mode("--write")
+        self.assertEqual(code, 1, out)
+        self.assertIn("T-NEW already has a row", out)
+        git(self.root, "restore", "docs/state.md", "docs/state.d")
+        self.assertEqual(self.run_mode("--write")[0], 0)
+        self.assertEqual(self.ledger().count("**T-NEW**"), 1)
+
     def test_a_failed_ledger_write_keeps_ledger_and_fragments(self) -> None:
         self.add("new.md", fragment("open", open_row("T-NEW")))
         with (
@@ -351,6 +367,23 @@ class Repository(unittest.TestCase):
         self.assertEqual(self.run_mode("--verify-render", base)[0], 0)
         (self.root / "docs/state.md").write_text(self.ledger() + "\nhand edit\n")
         self.assertEqual(self.run_mode("--verify-render", base)[0], 1)
+
+
+class MakeTargets(unittest.TestCase):
+    """Each documentation target runs the mode it stands for."""
+
+    def test_the_targets_call_the_script(self) -> None:
+        makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+        modes = {
+            "docs-render": "--write",
+            "docs-render-check": "--check",
+            "docs-fragments-check": "--lint",
+        }
+        for target, mode in modes.items():
+            with self.subTest(target):
+                recipe = makefile.split(f"\n{target}:", 1)[1].split("\n\n", 1)[0]
+                called = f"\t@python3 scripts/docs/state_fragments.py {mode}"
+                self.assertIn(called, recipe.split("\n"))
 
 
 class RealLedger(unittest.TestCase):

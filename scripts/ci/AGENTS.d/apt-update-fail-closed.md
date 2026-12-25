@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_markdownlint_fragment_scope.py
   - scripts/ci/test_fail_closed_ci.py
   - scripts/ci/apt-install-cached.sh
   - scripts/ci/tests/test-apt-install-cached.sh

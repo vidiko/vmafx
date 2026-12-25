@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-FRAGMENT_DIRS = ("docs/rebase-notes.d/", "docs/adr/_index_fragments/")
+FRAGMENT_DIRS = ("docs/rebase-notes.d/", "docs/adr/_index_fragments/", "docs/state.d/")
 
 
 def exclusion_filters(text: str) -> list[str]:
@@ -40,6 +40,21 @@ class MarkdownLintFragmentScope(unittest.TestCase):
         cfg = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
         for d in FRAGMENT_DIRS:
             self.assertIn(d, cfg)
+
+    def test_state_rows_are_skipped_and_the_format_page_is_linted(self) -> None:
+        # docs/state.d/_README.md is a page, a sibling fragment is one table row (ADR-3668).
+        cfg = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+        (hook,) = [
+            line.split("exclude:", 1)[1].strip().strip("'")
+            for line in cfg.splitlines()
+            if "exclude:" in line and r"docs/state\.d/" in line
+        ]
+        patterns = [f"^({flt})" for flt in exclusion_filters(self.text)] + [hook]
+        self.assertGreaterEqual(len(patterns), 5)
+        for pattern in patterns:
+            self.assertRegex("docs/state.d/T-EXAMPLE.md", pattern)
+            self.assertNotRegex("docs/state.d/_README.md", pattern)
+            self.assertNotRegex("docs/state.md", pattern)
 
     def test_filter_extraction_refuses_a_missing_dir(self) -> None:
         planted = "keep -vE '^(docs/adr/README\\.md|docs/adr/_index_fragments/)'"

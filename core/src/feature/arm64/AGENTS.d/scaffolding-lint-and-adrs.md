@@ -1,5 +1,7 @@
 ---
 paths:
+  - scripts/ci/tests/test_markdownlint_fragment_scope.py
+  - scripts/ci/tests/test_check_render_on_master.py
   - core/src/feature/arm64/**
   - .github/workflows/lint-and-format.yml
 invariant: New NEON/SVE2 TU scaffolding, arm64-only clang-tidy ratchet measurement, upstream sync, and governing ADRs.

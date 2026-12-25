@@ -1,5 +1,7 @@
 ---
 paths:
+  - scripts/ci/tests/test_check_render_on_master.py
+  - scripts/ci/tests/test_markdownlint_fragment_scope.py
   - .github/workflows/tests-and-quality-gates.yml
   - .github/workflows/lint-and-format.yml
   - scripts/ci/test_self_hosted_runner_workflow_contract.py
