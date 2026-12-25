@@ -118,7 +118,7 @@ class Apply(unittest.TestCase):
             apply(fragment("open", open_row("T-FIVE")), ledger=ledger)
         kept = open_row("T-OLD-OPEN").replace("symptom", "seen again")
         text = fragment("open", kept, replaces="T-OLD-OPEN")
-        self.assertIn(f"{kept}\n| **T-LIVE**", apply(text, ledger=ledger))
+        self.assertIn(f"{header}{kept}\n", apply(text, ledger=ledger))
 
     def test_a_moved_row_takes_the_shape_of_its_new_section(self) -> None:
         text = fragment("closed", open_row("T-OLD-OPEN"), replaces="T-OLD-OPEN")
@@ -485,7 +485,12 @@ class RealLedger(unittest.TestCase):
             changed = row.replace("| ", "| updated ", 2).replace("| updated ", "| ", 1)
             with self.subTest(sf.row_id(row)):
                 text = fragment("open", changed, replaces=sf.row_id(row), old=row)
-                self.assertIn(changed, apply(text, ledger=ledger).split("\n"))
+                result = apply(text, ledger=ledger).split("\n")
+                self.assertEqual(result.count(changed), 1)
+                if sf.cell_count(row) == sf.LIVE_LIST_CELLS:
+                    self.assertLess(result.index(changed), result.index(rows[-1]))
+                else:
+                    self.assertEqual(result.index(changed), ledger.split("\n").index(row))
 
     def test_every_section_takes_a_row(self) -> None:
         ledger = (ROOT / "docs/state.md").read_text(encoding="utf-8")

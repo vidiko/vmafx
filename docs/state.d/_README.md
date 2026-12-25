@@ -31,8 +31,9 @@ _Updated: 2026-12-24 (the example leak is fixed)._
   many cells as the header of its section in `docs/state.md`. The live list
   under `Open bugs` has no header; its rows have six cells: id and symptom,
   evidence, source, branch or PR, date, status. A row you replace may keep the
-  number of cells it has, as long as it stays in its section. Write a literal
-  pipe as `\|`.
+  number of cells it has, as long as it stays in its section; if that number
+  differs from the first table there, the row also stays at its place. Write a
+  literal pipe as `\|`.
 - Relative links are written as seen from `docs/`, because the row ends up in
   `docs/state.md`.
 - Name the file after the change, for example `example-leak-closed.md`, with

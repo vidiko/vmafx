@@ -132,7 +132,8 @@ class Readers(Tree):
         shutil.copyfile(ROOT / sf.LEDGER, self.root / sf.LEDGER)
         for path in (ROOT / sf.FRAGMENTS).glob("*.md"):
             shutil.copyfile(path, self.root / sf.FRAGMENTS / path.name)
-        self.add("probe.md", f"| **{bug}** | **RC3 (Metal only)** symptom | `t` | me | 0.1 |")
+        cells = "**RC3 (Metal only)** symptom | `t` | ADR | 2026-12-25 | open"
+        self.add("probe.md", f"| **{bug}** | {cells} |")
         module = load("core/test/test_metal_report_rows_contract.py")
         self.assertIn(bug, module.METAL_ONLY_ROW.findall(sf.ledger_view(self.root)))
         case = module.MetalReportRowsContract("test_every_open_metal_only_row_is_measured")

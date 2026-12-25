@@ -172,28 +172,52 @@ def section_heading(lines: list[str], index: int) -> str:
     return next((line for line in reversed(lines[:index]) if line.startswith("## ")), "")
 
 
-def remove_replaced(lines: list[str], frag: Fragment) -> int:
-    """Take out the row ``replaces`` names; refuse a second row for one id.
-
-    Returns the cells of a row that stays in its section, so that an update may
-    keep the shape of an older row, else 0.
-    """
+def replaced_index(lines: list[str], frag: Fragment) -> int | None:
+    """The line of the row ``replaces`` names; refuse a second row for one id."""
     if frag.row_id != frag.replaces and any(row_id(line) == frag.row_id for line in lines):
         raise FragmentError(
             f"{frag.name}: {frag.row_id} already has a row; add 'replaces: {frag.row_id}'"
         )
     if not frag.replaces:
-        return 0
+        return None
     old = [i for i, line in enumerate(lines) if row_id(line) == frag.replaces]
     if len(old) != 1:
         raise FragmentError(
             f"{frag.name}: replaces {frag.replaces}, which has {len(old)} rows in {LEDGER}"
         )
-    current = lines[old[0]]
-    refuse_changed_row(frag, current)
-    stays = section_heading(lines, old[0]) == f"## {SECTIONS[frag.section]}"
-    drop_row(lines, old[0])
-    return cell_count(current) if stays else 0
+    refuse_changed_row(frag, lines[old[0]])
+    return old[0]
+
+
+def update_in_place(lines: list[str], frag: Fragment, old: int) -> bool:
+    """Update a row whose table is not the first one of its section and has its own shape.
+
+    Such a row cannot move to the top of the section, so it stays where it is.
+    """
+    if section_heading(lines, old) != f"## {SECTIONS[frag.section]}":
+        return False
+    cells = cell_count(lines[old])
+    if cell_count(frag.row) != cells or cells == insertion_point(lines, frag.section)[1]:
+        return False
+    lines[old] = frag.row
+    return True
+
+
+def put_row(lines: list[str], frag: Fragment) -> None:
+    """Take out the replaced row and put the new one on top of its section."""
+    old = replaced_index(lines, frag)
+    if old is not None and update_in_place(lines, frag, old):
+        return
+    if old is not None:
+        drop_row(lines, old)
+    index, cells = insertion_point(lines, frag.section)
+    found = cell_count(frag.row)
+    if found != cells:
+        raise FragmentError(
+            f"{frag.name}: the row has {found} cells, rows of section {frag.section} have "
+            f"{cells} (write a literal pipe as \\|)"
+        )
+    lines.insert(index, frag.row)
 
 
 def insertion_point(lines: list[str], section: str) -> tuple[int, int]:
@@ -232,15 +256,7 @@ def add_updated(lines: list[str], updated: str) -> None:
 def apply_fragment(text: str, frag: Fragment) -> str:
     """The ledger text with one fragment applied."""
     lines = text.split("\n")
-    kept = remove_replaced(lines, frag)
-    index, cells = insertion_point(lines, frag.section)
-    found = cell_count(frag.row)
-    if found not in (cells, kept):
-        raise FragmentError(
-            f"{frag.name}: the row has {found} cells, rows of section {frag.section} have "
-            f"{cells} (write a literal pipe as \\|)"
-        )
-    lines.insert(index, frag.row)
+    put_row(lines, frag)
     if frag.updated:
         add_updated(lines, frag.updated)
     return "\n".join(lines)
