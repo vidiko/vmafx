@@ -858,6 +858,7 @@ core/test/test_vmafx_exactness.c
 core/test/test_vmafx_fence_kinds.c
 core/test/test_vmafx_frame.c
 core/test/test_vmafx_frame_input.c
+core/test/test_vmafx_frame_input_cuda.c
 core/test/test_vmafx_host_fence_wait.c
 core/test/test_vmafx_import_api.c
 core/test/test_vmafx_import_bitexact.c
