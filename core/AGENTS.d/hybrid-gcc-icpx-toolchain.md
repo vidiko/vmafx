@@ -1,5 +1,7 @@
 ---
 paths:
+  - scripts/ci/test_e2e_runtime_contract.py
+  - scripts/ci/test_ffmpeg_patch_workflow_contract.py
   - core/src/meson.build
   - core/test/meson.build
   - dev/Containerfile

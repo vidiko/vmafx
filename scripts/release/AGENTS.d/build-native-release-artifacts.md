@@ -1,5 +1,7 @@
 ---
 paths:
+  - scripts/ci/test_e2e_runtime_contract.py
+  - scripts/ci/test_ffmpeg_patch_workflow_contract.py
   - scripts/release/build-native-release-artifacts.sh
   - scripts/release/tests/test-build-native-release-artifacts.sh
   - dev/Containerfile

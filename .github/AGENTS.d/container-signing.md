@@ -4,6 +4,8 @@ paths:
   - .github/workflows/docker-publish-operator-node.yml
   - .github/workflows/supply-chain.yml
   - scripts/release/tests/test_distribution.py
+  - scripts/release/tests/test-docker-publish-source-binding.sh
+  - scripts/ci/test_ffmpeg_patch_workflow_contract.py
 invariant: Every container image dual-signed with cosign and attest-build-provenance; SBOM attached; smoke verifies cosign.
 ---
 # Signing + attestation chain invariants (ADR-0902)

@@ -64,8 +64,33 @@ RECIPE_PATHS = frozenset(
         "tools/rc1-tester/image/",
         ".github/actions/",
         "scripts/ci/record-copied-debian-libs.sh",
+        "scripts/ci/check-ffmpeg-build-warnings.sh",
     )
 )
+# The node recipe copies single scripts out of the packaged source. Every
+# release a recovery can rebuild holds these; the overlay must bring any other,
+# or the image build stops at a COPY of a file the tag does not have.
+NODE_SCRIPTS_IN_EVERY_RELEASE = frozenset(
+    {
+        "scripts/ci/check-msvc-clz-shim.sh",
+        "scripts/ci/checkout-annotated-tag.sh",
+        "scripts/ci/ffmpeg-shared-series.sh",
+        "scripts/ci/install-cuda-toolkit.sh",
+        "scripts/ci/install-intel-ocloc.sh",
+        "scripts/ci/install-intel-oneapi.sh",
+    }
+)
+
+
+def copied_scripts(dockerfile: str) -> set[str]:
+    """The scripts/ sources of every COPY from the build context."""
+    copies = re.findall(r"(?m)^COPY (?!.*--from=)(.+)$", dockerfile)
+    return {
+        source
+        for copy in copies
+        for source in copy.split()[:-1]
+        if source.startswith("scripts/")
+    }
 
 
 def overlays(block: str) -> list[list[str]]:
@@ -146,6 +171,14 @@ for relative_path, build_jobs in workflows.items():
             raise AssertionError(f"{relative_path}: {job} overlays {paths}, not the build recipe only")
 
     if relative_path.endswith("docker-publish-operator-node.yml"):
+        node_recipe = (root / "docker/Dockerfile.node").read_text(encoding="utf-8")
+        needed = copied_scripts(node_recipe) - NODE_SCRIPTS_IN_EVERY_RELEASE
+        if not needed:
+            raise AssertionError("docker/Dockerfile.node: found no script the overlay must bring")
+        for job in ("build-node", "publish-node-sycl"):
+            for paths in overlays(job_block(jobs_text, job)) or [[]]:
+                if missing := sorted(needed - set(paths)):
+                    raise AssertionError(f"{relative_path}: {job} overlay lacks {missing}")
         # ADR-1349: every Go service image builds each architecture on a native
         # runner and merges the two digests; under QEMU the arm64 builds outran
         # (node) or neared (server, operator) their limits.

@@ -1,5 +1,7 @@
 ---
 paths:
+  - scripts/ci/test_e2e_runtime_contract.py
+  - scripts/ci/test_ffmpeg_patch_workflow_contract.py
   - scripts/ci/test_fail_closed_ci.py
   - scripts/ci/apt-install-cached.sh
   - scripts/ci/tests/test-apt-install-cached.sh

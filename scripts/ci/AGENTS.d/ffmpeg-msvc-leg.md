@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/test_ffmpeg_patch_workflow_contract.py
   - ffmpeg-patches/test/build-and-run.sh
   - scripts/ci/upstream-consumer-lib.sh
   - scripts/ci/test_ffmpeg_patch_smoke_safety.py

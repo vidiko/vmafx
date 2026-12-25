@@ -181,9 +181,17 @@ RUN --mount=type=cache,target=/root/.cache/ccache,sharing=locked \
         echo "FATAL: derived no patched-file list; the warning gate would pass vacuously" >&2; \
         exit 1; \
     fi && \
-    if grep -Ei '(^|[[:space:]])warning([[:space:]#:])' /tmp/ffmpeg-build.log \
-        | grep -Ff /tmp/ffmpeg-patched-files.txt; then \
-        echo "FATAL: a file this fork patches emitted compiler warnings" >&2; \
+    echo "warning gate covers $(wc -l < /tmp/ffmpeg-patched-files.txt) fork-patched file(s)" && \
+    if bash /vmaf/scripts/ci/check-ffmpeg-build-warnings.sh \
+        /tmp/ffmpeg-build.log /tmp/ffmpeg-patched-files.txt; then \
+        :; \
+    else \
+        status=$?; \
+        if [ "$status" -eq 1 ]; then \
+            echo "FATAL: a file this fork patches emitted compiler warnings" >&2; \
+        else \
+            echo "FATAL: the warning scan failed to read the build log or patched-file list" >&2; \
+        fi; \
         exit 1; \
     fi && \
     rm /tmp/ffmpeg-build.log && \

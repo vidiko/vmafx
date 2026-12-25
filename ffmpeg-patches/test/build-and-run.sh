@@ -221,13 +221,21 @@ msvc_findings() {
 }
 if [[ "$FFMPEG_TOOLCHAIN" == msvc ]]; then
   warnings="$(msvc_findings "$build_log")"
+  if [[ -n "$warnings" ]]; then
+    printf '%s\n' "$warnings" >&2
+    echo "FFmpeg emitted compiler warnings" >&2
+    exit 1
+  fi
 else
-  warnings="$(grep -Ei '(^|[[:space:]])warning([[:space:]#:])' "$build_log" || [[ $? -eq 1 ]])"
-fi
-if [[ -n "$warnings" ]]; then
-  printf '%s\n' "$warnings" >&2
-  echo "FFmpeg emitted compiler warnings" >&2
-  exit 1
+  status=0
+  bash "$PATCHES_DIR/../scripts/ci/check-ffmpeg-build-warnings.sh" "$build_log" >&2 || status=$?
+  if ((status == 1)); then
+    echo "FFmpeg emitted compiler warnings" >&2
+    exit 1
+  elif ((status != 0)); then
+    echo "FATAL: the warning scan failed" >&2
+    exit 1
+  fi
 fi
 rm "$build_log"
 

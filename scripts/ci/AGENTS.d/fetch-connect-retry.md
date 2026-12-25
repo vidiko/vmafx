@@ -1,5 +1,7 @@
 ---
 paths:
+  - scripts/ci/test_e2e_runtime_contract.py
+  - scripts/ci/test_ffmpeg_patch_workflow_contract.py
   - scripts/ci/tests/test_fetch_connect_retry.py
   - scripts/ci/install-rocm-from-image.sh
   - scripts/dev/tidy-lane.sh

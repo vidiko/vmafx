@@ -56,6 +56,7 @@ else
         LICENSES/* | build-config.env | scripts/ci/install-cuda-toolkit.sh | \
         scripts/ci/install-intel-oneapi.sh | scripts/ci/checkout-annotated-tag.sh | \
         scripts/ci/record-copied-debian-libs.sh | scripts/ci/check-msvc-clz-shim.sh | \
+        scripts/ci/check-ffmpeg-build-warnings.sh | \
         scripts/ci/release-image-smoke.sh | .github/workflows/docker-publish-production.yml | \
         .github/workflows/docker-publish-operator-node.yml | \
         .github/workflows/release-dry-run.yml | scripts/ci/release-dry-run-plan.sh)
