@@ -28,10 +28,10 @@ import (
 // Image is the PostgreSQL release the chart deploys (ADR-2350 D1). golusoris
 // testutil/pg refuses a test image without a digest (since v0.13.0), so both
 // images are pinned as tag@sha256 of the multi-platform index.
-const Image = "postgres:18.6-alpine@sha256:9ba53c7d41ea093baf5c1ba635ba5434c4f979880527d49bb7d9237d3193085b"
+const Image = "postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5"
 
 // OldestImage is the oldest release external servers may run.
-const OldestImage = "postgres:16.15-alpine@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139"
+const OldestImage = "postgres:16.16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93"
 
 // setupTimeout bounds every database call of the helpers (HISS-02).
 const setupTimeout = 2 * time.Minute

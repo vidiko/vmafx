@@ -13,7 +13,7 @@ authors = [
   { name = "Lusoris", email = "lusoris@pm.me" },
 ]
 dependencies = [
-  "torch>=2.15.0,<3.0",
+  "torch>=2.16.0,<3.0",
   # torchvision must be pinned as a direct dep to enforce ABI compatibility with
   # the torch floor declared above.  pytorch-lightning → torchmetrics 1.9+
   # eagerly imports `torchvision.transforms` for its arniqa metric; an older
@@ -40,19 +40,19 @@ dependencies = [
   # together with an onnxruntime that reads the newer IR.
   "onnx>=1.22.0,<1.23",
   # Python runtime floor; the native libvmaf ORT library is installed separately.
-  "onnxruntime>=1.31.1,<2.0",
+  "onnxruntime>=1.32.0,<2.0",
   "onnxscript>=0.7.2",
-  "numpy>=2.5.3,<3.0",
-  "pandas>=3.1.0,<3.2",
+  "numpy>=2.5.5,<3.0",
+  "pandas>=3.1.2,<3.2",
   "pyarrow>=25.0.1",
   "Pillow>=13.0.0,<14.0",
   "scipy>=1.18.1",
-  "scikit-learn>=1.9.1",
-  "pydantic>=2.14.2",
-  "pyyaml>=6.0.3",
-  "typer>=0.27.3",
+  "scikit-learn>=1.10.0",
+  "pydantic>=2.14.4",
+  "pyyaml>=6.0.5",
+  "typer>=0.29.5",
   "rich>=15.0.0",
-  "tqdm>=4.70.1",
+  "tqdm>=4.70.2",
   # PyTorch deprecated `torch.ao.quantization` wholesale in 2.14 and removes it
   # in 2.10 of the torchao series; torchao is the successor PyTorch itself names
   # in the warning text. `ai/train/qat.py` uses its pt2e QAT API
@@ -61,16 +61,16 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-tune = ["optuna>=5.0.0", "ray[tune]>=2.59.0"]
+tune = ["optuna>=5.1.0", "ray[tune]>=2.61.0"]
 gpu  = []
 viz  = ["matplotlib>=3.11.2", "seaborn>=0.13.2"]
 dev  = [
   "pytest>=9.2.0",
   "pytest-timeout>=2.4.0",
-  "ruff>=0.17.3",
-  "mypy>=2.4.1",
-  "types-PyYAML>=6.0.12.20261030",
-  "pandas-stubs>=3.1.0.261029",
+  "ruff>=0.17.8",
+  "mypy>=2.5.0",
+  "types-PyYAML>=6.0.12.20261220",
+  "pandas-stubs>=3.1.2.261202",
   "jsonschema==4.26.0",
 ]
 

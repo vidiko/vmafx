@@ -27,7 +27,7 @@ operator:
   replicaCount: 1
   image:
     repository: ghcr.io/vidiko/vmafx-operator
-    tag: ""       # Defaults to v<Chart.AppVersion> when empty.
+    tag: "@sha256:2ff845dc47780ed1d91e2b89ea1f011303fb611ca672f404725a162dd047e0de"       # Defaults to v<Chart.AppVersion> when empty.
     pullPolicy: IfNotPresent
   logLevel: info
   # Enable leader election for HA (≥2 replicas).
@@ -104,7 +104,7 @@ controller:
   enabled: false
   image:
     repository: ghcr.io/vidiko/vmafx-controller
-    tag: ""       # Defaults to v<Chart.AppVersion> when empty.
+    tag: "@sha256:a14fdb03c5471842cb612501099d5e1b4a82aa7011f567f544d53bfbf6fdd560"       # Defaults to v<Chart.AppVersion> when empty.
     pullPolicy: IfNotPresent
   # httpPort serves /healthz, /readyz, /metrics and POST /v1/score;
   # grpcPort serves VmafxScoring and VmafxController (nodes, operator, clients).
@@ -182,7 +182,7 @@ image:
   # The Python vmaf-mcp server image (ghcr.io/vidiko/vmafx) remains available
   # for MCP/stdio IDE deployments; see docs/server/grpc.md for the migration guide.
   repository: ghcr.io/vidiko/vmafx-server
-  tag: ""           # Defaults to v<Chart.AppVersion> when empty.
+  tag: "@sha256:3aa9d276efcf72164525fbf83b188984885009465a3d4b193fafb49f3c3cfa7c"           # Defaults to v<Chart.AppVersion> when empty.
   pullPolicy: IfNotPresent
 
 imagePullSecrets: []
@@ -776,7 +776,7 @@ node:
   # repository and v-prefixed tag emitted by docker-publish-operator-node.yml.
   image:
     repository: ghcr.io/vidiko/vmafx-node
-    tag: ""          # Defaults to v<Chart.AppVersion> when empty.
+    tag: "@sha256:c31fd5fb20d2400014ba764257c84c7285869a7461e58d3e08b2a0ac05e6c274"          # Defaults to v<Chart.AppVersion> when empty.
 
   # controllerAddr is the gRPC address (host:port) of the vmafx-controller the
   # nodes register with and pull jobs from; it becomes VMAFX_CONTROLLER_ADDR.
@@ -1032,7 +1032,7 @@ otelCollector:
 
   image:
     repository: otel/opentelemetry-collector-contrib
-    tag: "0.164.0@sha256:340c9ca6a36617084c6661bdc4f0fe92b7cda5a805d61673ec8db375fddc522b"
+    tag: "0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0"
     pullPolicy: IfNotPresent
 
   # OTLP gRPC listen address inside the pod.
