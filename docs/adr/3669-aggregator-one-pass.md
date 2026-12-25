@@ -27,15 +27,17 @@ On `pull_request` the aggregator takes one pass and ends:
 - Every sibling has ended: it judges, with the same names and rules as before.
 - Every sibling has ended but GitHub has not registered a dependent check yet:
   it polls at most 15 times, at most 60 seconds apart. If the checks still do
-  not settle, it fails.
+  not settle, it fails. An owed check has two minutes to appear in every
+  attempt; a hardware lane whose switch is off is not waited for.
 
 `.github/workflows/aggregator-restart.yml` starts the newest aggregator run of
 the head again when a pull-request workflow completes
 (`scripts/ci/aggregator_restart.py`). An hourly sweep does the same for heads
-whose event was lost. It reads the open pull requests in shares of about 40, so
-with 110 of them every head is read once in three hours; reading all of them
-each hour would take a third of the token's 1000 calls. It starts runs and never
-reports a verdict.
+whose event was lost. It reads the open pull requests in shares of at most about
+40, so with 110 of them every head is read once in four hours; reading all of
+them each hour would take a third of the token's 1000 calls. The number of
+shares is a power of two, so that a changing number of pull requests cannot make
+a head miss its turn. It starts runs and never reports a verdict.
 
 On `merge_group`, on a master push and on a manual start the aggregator waits as
 before: those runs have no restart, and a queue entry must get its verdict from
@@ -74,6 +76,9 @@ an hour for its merge gate can not.
 - **Negative**: GitHub refuses a 51st attempt of a run and a re-run after 30
   days. The restart stops at 45 attempts and 29 days and says so; a push or an
   edit of the pull request starts a new run.
+- **Neutral**: two pull requests with the same head commit share one check. GitHub
+  attaches a check run to the commit, and the ruleset reads the newest one, so
+  only the newest aggregator run of a commit is started again.
 - **Neutral**: a run that waits for the approval of a fork's workflows is left
   alone. The completion of the approved workflows starts the aggregator again.
 - **Neutral**: `workflow_run` and `schedule` read the default branch, so the
@@ -81,6 +86,10 @@ an hour for its merge gate can not.
 
 ## References
 
+- `req` (2026-12-24, ledger `vmafx-aggregator-no-runner-wait-20261224`): the
+  aggregator shall hold no runner while it waits on a pull request, and shall
+  start again when the last sibling workflow of the head completes; names and
+  tier rules stay, merge groups may keep waiting (paraphrased).
 - [ADR-3293](3293-aggregator-owed-contexts-must-succeed.md): owed contexts must
   succeed.
 - [ADR-3551](3551-aggregator-edited-window.md): the window for edited pull requests.

@@ -53,7 +53,10 @@ area: gates
 
 - `aggregator_restart.py`: starts newest aggregator run of head again; never
   reports verdict, never posts check run or status.
-- Newest run only: ruleset reads newest check run.
+- Newest run only: ruleset reads newest check run of commit, also when two pull
+  requests share it.
+- Sweep share count = power of two: changing pull-request count skips no head.
+- Catch `API_ERRORS` of this module (with `TierError`), not `ci_escalate`'s.
 - Loop guard: restart only if sibling `updated_at` >= aggregator
   `run_started_at`. Sweep adds: marker step ran. Drop neither.
 - `DRAFT_STEP`, `UNDECIDED_STEP` = step names in `required-aggregator.yml`;

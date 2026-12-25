@@ -20,7 +20,7 @@ import yaml  # type: ignore[import-untyped]  # no PyYAML stubs in the hook envir
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from scripts.ci import aggregator_restart, ci_escalate
+from scripts.ci import aggregator_restart, ci_escalate, ci_tier
 from scripts.ci.pr_workflow_budget import pr_workflows
 from scripts.ci.required_aggregator_harness import SimulationControls, run_required_aggregator
 
@@ -66,10 +66,13 @@ class FakeApi:
         self.pulls = answers.get("pulls", [{"head": {"sha": SHA}, "draft": False}])
         self.steps = answers.get("steps", {aggregator_restart.UNDECIDED_STEP: "success"})
         self.refuse_post = bool(answers.get("refuse_post"))
+        self.broken = str(answers.get("broken", "no path"))
         self.calls: list[tuple[str, str]] = []
 
     def __call__(self, method: str, path: str) -> object:
         self.calls.append((method, path))
+        if self.broken in path:
+            raise ci_tier.TierError("broken HTTP answer")
         if method == "POST":
             if self.refuse_post:
                 raise urllib.error.HTTPError(path, 403, "refused", Message(), None)
@@ -152,23 +155,36 @@ class OnePassOnPullRequests(unittest.TestCase):
         self.assertEqual(len(failures), 1, failures)
         self.assertIn("did not settle", failures[0])
 
-    def test_a_rerun_has_no_registration_grace_left(self) -> None:
-        polls = {}
-        for attempt in ("1", "2"):
-            sleeps: list[int] = []
-            failures = run_required_aggregator(
-                CHECK,
-                None,
-                env={"GITHUB_RUN_ATTEMPT": attempt},
-                controls=SimulationControls(
-                    advance_sleep=True, clock_step_ms=0, start_delay_ms=600_000
-                ),
-                sleeps=sleeps,
-            )
-            self.assertTrue(failures)
-            polls[attempt] = len(sleeps)
-        self.assertGreater(polls["1"], 0)
-        self.assertEqual(polls["2"], 0)
+    def attempt(self, status: str | None, absent: tuple[str, ...], **env: str) -> list[int]:
+        """The sleeps of one run that starts ten minutes after its creation."""
+        sleeps: list[int] = []
+        event = env.pop("event", "pull_request")
+        failures = run_required_aggregator(
+            CHECK,
+            status,
+            event=event,
+            env=env,
+            absent_checks=absent,
+            controls=SimulationControls(
+                advance_sleep=True, clock_step_ms=0, start_delay_ms=600_000
+            ),
+            sleeps=sleeps,
+        )
+        self.assertEqual(bool(failures), status is None or "true" in env.values(), failures)
+        return sleeps
+
+    def test_every_attempt_waits_for_an_owed_check_to_register(self) -> None:
+        for event in ("pull_request", "merge_group", "push"):
+            for number in ("1", "2"):
+                with self.subTest(event=event, attempt=number):
+                    sleeps = self.attempt(None, (), event=event, GITHUB_RUN_ATTEMPT=number)
+                    self.assertGreaterEqual(sum(sleeps), 120_000)
+                    self.assertLessEqual(sum(sleeps), 240_000)
+
+    def test_a_switched_off_lane_is_not_waited_for(self) -> None:
+        lane = ("Coverage GPU",)
+        self.assertEqual(self.attempt("success", lane), [])
+        self.assertTrue(self.attempt("success", lane, GPU_COVERAGE_ENABLED="true"))
 
     def test_merge_group_and_master_push_still_wait(self) -> None:
         for event in ("merge_group", "push"):
@@ -284,12 +300,33 @@ class SweepAndMain(unittest.TestCase):
 
     def test_sweep_reads_every_head_within_its_shares(self) -> None:
         pulls = self.pulls(95)
-        shares = [self.sweep(pulls, hour) for hour in range(3)]
+        shares = [self.sweep(pulls, hour) for hour in range(4)]
         self.assertEqual(
             sorted(sha for share in shares for sha in share),
             [pull["head"]["sha"] for pull in pulls],
         )
         self.assertLessEqual(max(map(len, shares)), aggregator_restart.SWEEP_SHARE)
+
+    def test_a_changing_count_makes_no_head_miss_its_turn(self) -> None:
+        few, many = self.pulls(70), self.pulls(95)
+        for start in range(12):
+            read = {
+                sha
+                for hour in range(start, start + 4)
+                for sha in self.sweep(few if hour % 2 else many, hour)
+            }
+            self.assertLessEqual({pull["head"]["sha"] for pull in few}, read)
+
+    def test_a_broken_answer_does_not_stop_the_other_heads(self) -> None:
+        api = FakeApi([aggregator(), run(1, "build.yml")], broken="b" * 40)
+        with contextlib.redirect_stdout(io.StringIO()):
+            failed = aggregator_restart.restart_heads(
+                api, REPO, ["b" * 40, SHA], sweep=True, now=NOW
+            )
+        self.assertEqual((failed, len(api.started())), (1, 1))
+        code, text = self.main(FakeApi([], broken="/pulls?"))
+        self.assertEqual(code, 1)
+        self.assertIn("broken HTTP answer", text)
 
     def test_sweep_refuses_an_answer_that_is_no_list(self) -> None:
         code, text = self.main(FakeApi([], pulls={"message": "no"}))

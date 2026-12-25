@@ -762,7 +762,8 @@ queued or running ([ADR-3669](../adr/3669-aggregator-one-pass.md)). It looks onc
 | --- | --- |
 | A required check is missing or running, and a workflow is still active | Red, "Not decided yet", with the names of the active workflows and of the checks that failed so far |
 | Every required check has reported | The verdict, by the rules above |
-| Every workflow has ended, a check is not registered yet | Up to 15 more looks, at most 60 seconds apart, then the verdict |
+| Every workflow has ended, an owed check is not registered yet | Two minutes for it to appear, in every attempt, then the verdict |
+| Every workflow has ended, the checks do not settle | Up to 15 more looks, at most 60 seconds apart, then red |
 
 So a red aggregator on a pull request with running checks is normal. You do not
 have to re-run it: `aggregator-restart.yml` does that when the last workflow
@@ -775,8 +776,8 @@ completes. It leaves these alone and prints the reason:
   request to get a new run.
 
 In case GitHub lost an event, an hourly sweep reads the open pull requests in
-shares of about 40. With 110 open pull requests each one is read every third
-hour.
+shares of at most about 40. The number of shares is 1, 2, 4 and so on: with 110
+open pull requests it is 4, and each one is read every fourth hour.
 A new workflow with a `pull_request` trigger must be added to the list in
 `aggregator-restart.yml`; `scripts/ci/tests/test_aggregator_restart.py` fails
 until it is.

@@ -715,11 +715,8 @@ jobs:
             const anchorMs = await windowAnchorMs();
             if (anchorMs === null) return;
             const minCreatedMs = anchorMs - 2 * 60 * 1000;
-            // A re-run keeps its created_at: its registration grace is long over.
             const isPullRequest = context.eventName === 'pull_request';
-            const isRerun = Number(process.env.GITHUB_RUN_ATTEMPT) > 1;
-            const registrationGraceDeadline =
-              (isRerun ? ownCreatedMs : Date.now()) + 2 * 60 * 1000;
+            const registrationGraceDeadline = Date.now() + 2 * 60 * 1000;
             const registrationPropagationMs = 2 * 60 * 1000;
             const activeStatuses = new Set([
               'queued', 'in_progress', 'requested', 'waiting', 'pending',
@@ -938,6 +935,27 @@ jobs:
               });
             }
 
+            // ADR-1177 / ADR-1319 — hardware lanes are admitted by an explicit
+            // operator switch plus a hosted live-runner probe. Disabled means
+            // absence or skip is permitted. Enabled means the hardware job must
+            // report success; absence, skip, neutral or failure is blocking.
+            const hardwareLanes = {
+              'Coverage GPU': {
+                enabled: (process.env.GPU_COVERAGE_ENABLED || '').trim() === 'true',
+                switchName: 'GPU_COVERAGE_ENABLED',
+              },
+              'SYCL Parity (Arc A380)': {
+                enabled: (process.env.SYCL_ARC_RUNNER_ENABLED || '').trim() === 'true',
+                switchName: 'SYCL_ARC_RUNNER_ENABLED',
+              },
+            };
+            for (const [name, lane] of Object.entries(hardwareLanes)) {
+              core.info(`${lane.switchName}=${lane.enabled} (${name})`);
+            }
+            // Absent for good: a pull request does not wait for these to register.
+            const switchedOff = new Set(Object.keys(hardwareLanes)
+              .filter(name => isPullRequest && !hardwareLanes[name].enabled));
+
             // ADR-3669 — a pull request never holds a runner for its siblings: with
             // a sibling run active this check ends red as undecided, and
             // aggregator-restart.yml starts it again when the last one completes.
@@ -1001,7 +1019,8 @@ jobs:
               pollIntervalSeconds = fingerprint === previousFingerprint
                 ? Math.min(pollIntervalSeconds * 2, 240) : 30;
               previousFingerprint = fingerprint;
-              const missing = required.filter(n => !byName[n] && !notOwed.has(n) && !eventExempt.has(n));
+              const missing = required.filter(n => !byName[n] && !notOwed.has(n) &&
+                !eventExempt.has(n) && !switchedOff.has(n));
               const stillRunning = required.filter(n => {
                 const run = byName[n];
                 return run && activeStatuses.has(run.status);
@@ -1123,24 +1142,6 @@ jobs:
                 `Ignored ${ignoredNames.length - maxLoggedForeignNames} ` +
                 'additional foreign-producer check names'
               );
-            }
-
-            // ADR-1177 / ADR-1319 — hardware lanes are admitted by an explicit
-            // operator switch plus a hosted live-runner probe. Disabled means
-            // absence or skip is permitted. Enabled means the hardware job must
-            // report success; absence, skip, neutral or failure is blocking.
-            const hardwareLanes = {
-              'Coverage GPU': {
-                enabled: (process.env.GPU_COVERAGE_ENABLED || '').trim() === 'true',
-                switchName: 'GPU_COVERAGE_ENABLED',
-              },
-              'SYCL Parity (Arc A380)': {
-                enabled: (process.env.SYCL_ARC_RUNNER_ENABLED || '').trim() === 'true',
-                switchName: 'SYCL_ARC_RUNNER_ENABLED',
-              },
-            };
-            for (const [name, lane] of Object.entries(hardwareLanes)) {
-              core.info(`${lane.switchName}=${lane.enabled} (${name})`);
             }
 
             const failed = settlePasses > maxSettlePasses

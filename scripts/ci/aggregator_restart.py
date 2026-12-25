@@ -47,6 +47,8 @@ MAX_ATTEMPTS = 45
 MAX_AGE = timedelta(days=29)
 # Up to three calls a head; the repository token allows 1000 an hour.
 SWEEP_SHARE = 40
+# A broken HTTP answer is a TierError, which is no ValueError.
+API_ERRORS = (*ci_escalate.API_ERRORS, ci_tier.TierError)
 
 Run = Mapping[str, object]
 
@@ -149,7 +151,9 @@ def sweep_heads(call: ci_escalate.Api, repository: str, now: datetime) -> list[s
     """The share of the open pull-request heads that this hour reads.
 
     The share follows from the pull request's number alone, so no head can be
-    crowded out by others: with N shares every head is read once in N hours.
+    crowded out by others. The number of shares is a power of two: the hour that
+    reads a pull request with N shares also reads it with N/2, N/4 and so on, so
+    a changing count of pull requests cannot make a head miss its turn.
     """
     pulls: list[dict[str, Any]] = []
     for page in range(1, ci_tier.MAX_PAGES + 1):
@@ -161,7 +165,8 @@ def sweep_heads(call: ci_escalate.Api, repository: str, now: datetime) -> list[s
         if len(found) < ci_tier.PAGE_SIZE:
             break
     ready = [pull for pull in pulls if not pull.get("draft")]
-    shares = max(1, math.ceil(len(ready) / SWEEP_SHARE))
+    needed = max(1, math.ceil(len(ready) / SWEEP_SHARE))
+    shares = 1 << (needed - 1).bit_length()
     turn = int(now.timestamp() // 3600) % shares
     due = [pull for pull in ready if int(str(pull["number"])) % shares == turn]
     print(f"aggregator-restart: {len(due)} of {len(ready)} heads, share {turn + 1} of {shares}")
@@ -176,7 +181,7 @@ def restart_heads(
     for head_sha in heads:
         try:
             done = restart_head(call, repository, head_sha, sweep=sweep, now=now)
-        except ci_escalate.API_ERRORS as exc:
+        except API_ERRORS as exc:
             failed += 1
             done = ci_escalate.failure({"name": "aggregator"}, exc)
         print(f"aggregator-restart: {head_sha}: {done}", flush=True)
@@ -195,7 +200,7 @@ def main() -> int:
     now = datetime.now(timezone.utc)
     try:
         heads = [head_sha] if head_sha else sweep_heads(call, repository, now)
-    except ci_escalate.API_ERRORS as exc:
+    except API_ERRORS as exc:
         print(f"aggregator-restart: {exc}", file=sys.stderr)
         return 1
     failed = restart_heads(call, repository, heads, sweep=not head_sha, now=now)
