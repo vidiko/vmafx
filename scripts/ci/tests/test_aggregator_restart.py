@@ -242,6 +242,14 @@ class RestartDecision(unittest.TestCase):
         newer = run(3, "rule-enforcement.yml", status="queued", conclusion=None)
         self.assertIn("still run", restart(FakeApi([aggregator(), newer, old])))
 
+    def test_only_pull_request_runs_of_the_head_are_read(self) -> None:
+        api = FakeApi([aggregator(), run(1, "build.yml")])
+        restart(api)
+        reads = [path for _, path in api.calls if "/actions/runs?" in path]
+        self.assertTrue(reads)
+        for path in reads:
+            self.assertIn(f"head_sha={SHA}&event=pull_request&", path)
+
     def test_only_the_newest_aggregator_run_is_started(self) -> None:
         api = FakeApi([aggregator(50), aggregator(70), aggregator(60), run(1, "build.yml")])
         restart(api)
@@ -404,6 +412,12 @@ class WorkflowContract(unittest.TestCase):
         self.assertNotIn("repository", job["steps"][0]["with"])
         for step in job["steps"]:
             self.assertNotIn("${{", step.get("run", ""))
+
+    def test_job_starts_for_the_sweep_and_pull_request_runs_only(self) -> None:
+        self.assertEqual(
+            self.workflow["jobs"]["restart"]["if"],
+            "github.event_name == 'schedule' || github.event.workflow_run.event == 'pull_request'",
+        )
 
     def test_a_rerun_has_its_own_concurrency_group(self) -> None:
         text = (WORKFLOWS / "required-aggregator.yml").read_text(encoding="utf-8")

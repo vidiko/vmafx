@@ -1238,7 +1238,7 @@ jobs:
               core.info('All owed required checks reported success; tier, event and disabled-lane exemptions are listed above.');
             }
 
-      # aggregator_restart.py reads this step: it ran = nothing was judged.
+      # aggregator_restart.py reads this step: it ran = look again.
       - name: Undecided, starts again by itself
         if: failure() && steps.verdict.outputs.undecided == 'true'
         run: echo "Restarted by aggregator-restart.yml when the last workflow of this head completes."

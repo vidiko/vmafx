@@ -17,8 +17,10 @@ because the newest check run is the one the ruleset reads, and only when
 - the head is the current head of an open pull request that is no draft,
 - the run ended without success, and not because it waits for an approval, and
 - a sibling ended after the run began. The hourly sweep also takes a run that
-  says it judged nothing. A red verdict on a finished head is therefore left
-  alone and cannot start itself in a loop.
+  marked itself undecided: a sibling was active, or an owed check never came.
+  A red verdict on a finished head with every owed check present is therefore
+  left alone. A check that never comes is looked for again at each sweep, up to
+  MAX_ATTEMPTS, so no head starts itself in a loop.
 """
 
 from __future__ import annotations
