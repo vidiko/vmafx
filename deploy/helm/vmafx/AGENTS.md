@@ -30,7 +30,7 @@ verbatim**; never omit `seccompProfile`. ADR-0969, ADR-0930.
 image: {{ include "vmafx.nodeImage" . }}
 ```
 
-Values name `ghcr.io/vmafx/vmafx-node`. Helper retains `<image.repository>-node`
+Values name `ghcr.io/vidiko/vmafx-node`. Helper retains `<image.repository>-node`
 fallback if `node.image.repository` empty; tag defaults `v<Chart.AppVersion>`.
 Never replace helper with inline expression.
 

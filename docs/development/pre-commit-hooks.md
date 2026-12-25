@@ -958,9 +958,9 @@ above its 8 MiB read limit.
 The permanent path allow-list preserves committed historical records: numbered
 ADRs and their numbered index fragments, research and its digest baseline,
 rebase notes, release candidate records, changelog fragments, the changelog and
-its archives. Permanent line exceptions keep the release candidate examples,
-signing provenance, licence records, source offers and dated state ledger rows
-that name pre-move images. Inline exceptions use the marker defined as
+its archives. Permanent line exceptions keep release candidate verification
+commands, signing provenance, licence records, source offers and dated state
+ledger rows that name pre-move images. Inline exceptions use the marker defined as
 `INLINE_MARKER` in `scripts/ci/check-old-org-refs.py`. The scanner honours
 that marker only in the paths listed by `MARKER_RULE` in the same module,
 through 2027-04-21, and refuses it anywhere else.
@@ -975,7 +975,6 @@ references with the reason. The rules entered on 2026-12-22 are:
 | --- | --- | --- |
 | Vendored Pelorus files, their interoperability guide and its inline markers | D, 2027-04-21 | Pelorus is re-vendored from vidiko/pelorus |
 | `lua/standards.lua` and the two `tools/markdownlint` package files | D, 2027-04-21 | Praetor, which renders them, uses the new names |
-| `ghcr.io/` image references in Kubernetes manifests, chart configuration and the workflows, docs and tests that use them | C, 2027-01-01 | the vidiko image packages are public ([issue 3916](https://github.com/vidiko/vmafx/issues/3916)) |
 
 The tester guide's pre-move signing identity uses a MEL category D exception
 from 2026-11-20 through 2027-03-20. It goes when the guide stops covering images
