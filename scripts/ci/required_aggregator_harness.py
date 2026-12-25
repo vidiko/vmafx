@@ -398,6 +398,7 @@ def _run_driver(
     driver_input: Mapping[str, object],
     info_logs: list[str] | None = None,
     sleeps: list[int] | None = None,
+    outputs: dict[str, str] | None = None,
 ) -> list[str]:
     node = shutil.which("node")
     if node is None:
@@ -412,6 +413,8 @@ def _run_driver(
         check=True,
         timeout_seconds=SUBPROCESS_TIMEOUT_S,
     )
+    if outputs is not None:
+        outputs.update(json.loads(result.stdout)["outputs"])
     return _decode_driver_output(result.stdout, info_logs, sleeps)
 
 
@@ -466,6 +469,7 @@ def run_required_aggregator(
     api_error_detail: Mapping[str, Mapping[str, object]] | None = None,
     sleeps: list[int] | None = None,
     controls: SimulationControls | None = None,
+    outputs: dict[str, str] | None = None,
 ) -> list[str]:
     """Run the real Actions JavaScript; the module docstring lists the inputs."""
     script = _embedded_script(AGGREGATOR_PATH.read_text(encoding="utf-8"))
@@ -478,7 +482,7 @@ def run_required_aggregator(
     history = (timeline_events, later_workflow_runs, later_checks)
     faults = (controls or SimulationControls(), api_errors, api_always, api_error_detail)
     driver_input = _build_driver_input(script, checks, runs, ctx, pr, history, faults)
-    return _run_driver(driver_input, info_logs, sleeps)
+    return _run_driver(driver_input, info_logs, sleeps, outputs)
 
 
 def _build_driver_input(

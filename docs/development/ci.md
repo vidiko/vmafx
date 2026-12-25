@@ -762,8 +762,11 @@ queued or running ([ADR-3669](../adr/3669-aggregator-one-pass.md)). It looks onc
 | --- | --- |
 | A required check is missing or running, and a workflow is still active | Red, "Not decided yet", with the names of the active workflows and of the checks that failed so far |
 | Every required check has reported | The verdict, by the rules above |
-| Every workflow has ended, an owed check is not registered yet | Two minutes for it to appear, in every attempt, then the verdict |
+| Every workflow has ended, an owed check is not registered yet | Two minutes for it to appear, in every attempt, then red; the hourly sweep looks again |
 | Every workflow has ended, the checks do not settle | Up to 15 more looks, at most 60 seconds apart, then red |
+
+A workflow counts as active by its newest run on the head; an older `Rules` run
+that an edit has replaced holds nothing up.
 
 So a red aggregator on a pull request with running checks is normal. You do not
 have to re-run it: `aggregator-restart.yml` does that when the last workflow

@@ -13,7 +13,7 @@ The script starts a run and never reports a verdict: the aggregator judges the
 head by itself each time. It acts on the newest aggregator run of a head only,
 because the newest check run is the one the ruleset reads, and only when
 
-- no sibling workflow of the head is still active,
+- the newest run of no sibling workflow of the head is still active,
 - the head is the current head of an open pull request that is no draft,
 - the run ended without success, and not because it waits for an approval, and
 - a sibling ended after the run began. The hourly sweep also takes a run that
@@ -82,8 +82,13 @@ def split_runs(runs: Sequence[Run]) -> tuple[Run | None, list[Run]]:
 
 
 def reason_to_leave(run: Run | None, siblings: Sequence[Run], now: datetime) -> str | None:
-    """Why this head needs no new pass, from the run list alone; None = look further."""
-    active = [ci_escalate.run_label(item) for item in siblings if item.get("status") in ACTIVE]
+    """Why this head needs no new pass, from the run list alone; None = look further.
+
+    Only the newest run of a workflow counts: an edit of the pull request starts
+    a new Rules run, and nothing owes the result of the one before it.
+    """
+    newest = {run["path"]: run for run in sorted(siblings, key=lambda r: int(str(r["id"])))}
+    active = [ci_escalate.run_label(r) for r in newest.values() if r.get("status") in ACTIVE]
     if active:
         return f"{len(active)} workflow(s) still run: {', '.join(sorted(active))}"
     if run is None:

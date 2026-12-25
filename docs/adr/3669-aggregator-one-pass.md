@@ -28,7 +28,12 @@ On `pull_request` the aggregator takes one pass and ends:
 - Every sibling has ended but GitHub has not registered a dependent check yet:
   it polls at most 15 times, at most 60 seconds apart. If the checks still do
   not settle, it fails. An owed check has two minutes to appear in every
-  attempt; a hardware lane whose switch is off is not waited for.
+  attempt; a hardware lane whose switch is off is not waited for. A check that
+  is still absent then fails the run, and the hourly sweep looks again.
+
+Only the newest run of a sibling workflow counts as active. An edit of the pull
+request starts a new `Rules` run on the same head, and the result of the one
+before it is not owed.
 
 `.github/workflows/aggregator-restart.yml` starts the newest aggregator run of
 the head again when a pull-request workflow completes
@@ -78,7 +83,9 @@ an hour for its merge gate can not.
   edit of the pull request starts a new run.
 - **Neutral**: two pull requests with the same head commit share one check. GitHub
   attaches a check run to the commit, and the ruleset reads the newest one, so
-  only the newest aggregator run of a commit is started again.
+  only the newest aggregator run of a commit is started again. Measured on
+  2026-12-25: #3747, #3926, #3948, #3952 and #3858 merged with an older red
+  aggregator suite and a newer green one on the same head.
 - **Neutral**: a run that waits for the approval of a fork's workflows is left
   alone. The completion of the approved workflows starts the aggregator again.
 - **Neutral**: `workflow_run` and `schedule` read the default branch, so the

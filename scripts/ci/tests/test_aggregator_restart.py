@@ -181,6 +181,26 @@ class OnePassOnPullRequests(unittest.TestCase):
                     self.assertGreaterEqual(sum(sleeps), 120_000)
                     self.assertLessEqual(sum(sleeps), 240_000)
 
+    def test_a_check_that_never_came_leaves_the_mark_for_the_sweep(self) -> None:
+        marks: dict[str, str] = {}
+        grace_over = SimulationControls(advance_sleep=True, clock_step_ms=0)
+        failures = run_required_aggregator(CHECK, None, controls=grace_over, outputs=marks)
+        self.assertIn(CHECK, failures[0])
+        self.assertEqual(marks.get("undecided"), "true")
+        marks.clear()
+        self.assertTrue(run_required_aggregator(CHECK, "failure", outputs=marks))
+        self.assertNotIn("undecided", marks)
+
+    def test_an_older_run_of_the_same_workflow_does_not_count(self) -> None:
+        rules = {"path": ".github/workflows/rule-enforcement.yml", "event": "pull_request"}
+        old = {**rules, "id": 1, "status": "queued"}
+        new = {**rules, "id": 2, "status": "completed"}
+        failures = run_required_aggregator(CHECK, None, workflow_runs=[new, old])
+        self.assertNotIn("Not decided yet", failures[0])
+        new, old = {**new, "status": "queued"}, {**old, "status": "completed"}
+        failures = run_required_aggregator(CHECK, None, workflow_runs=[new, old])
+        self.assertIn("Not decided yet, 1 workflow(s)", failures[0])
+
     def test_a_switched_off_lane_is_not_waited_for(self) -> None:
         lane = ("Coverage GPU",)
         self.assertEqual(self.attempt("success", lane), [])
@@ -214,6 +234,13 @@ class RestartDecision(unittest.TestCase):
         api = FakeApi([aggregator(), run(1, "build.yml")], steps={})
         restart(api)
         self.assertEqual(len(api.started()), 1)
+
+    def test_an_older_run_of_the_same_workflow_does_not_hold_the_head(self) -> None:
+        old = run(1, "rule-enforcement.yml", status="queued", conclusion=None)
+        api = FakeApi([aggregator(), run(2, "rule-enforcement.yml"), old])
+        self.assertIn("started aggregator run 50 again", restart(api))
+        newer = run(3, "rule-enforcement.yml", status="queued", conclusion=None)
+        self.assertIn("still run", restart(FakeApi([aggregator(), newer, old])))
 
     def test_only_the_newest_aggregator_run_is_started(self) -> None:
         api = FakeApi([aggregator(50), aggregator(70), aggregator(60), run(1, "build.yml")])
