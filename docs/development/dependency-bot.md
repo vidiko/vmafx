@@ -238,8 +238,19 @@ Patch updates in `Python (patch)` merge by themselves once their checks pass.
 This now includes the floors of a `pyproject.toml`, such as `torch` or
 `onnxruntime`. Minor updates and every numpy update need a review.
 
+`python/requirements.txt` repeats the floors of `python/pyproject.toml`, and
+`scripts/ci/check-python-requirements-single-source.sh` fails when only one of
+them moves. Renovate therefore reads both files, and the same groups move them
+together.
+
+`tools/rc1-tester` still supports Python 3.10, but newer black releases need
+3.11. The marker on its black pin limits black to Python 3.11 and later, so an
+update leaves the 3.10 floor resolvable.
+
 `test_python_floor_and_lock_share_a_group` in
-`scripts/ci/tests/test_renovate_file_patterns.py` checks the groups.
+`scripts/ci/tests/test_renovate_file_patterns.py` checks the groups;
+`test_derived_requirements_move_with_their_owner` and
+`test_tester_black_keeps_the_python_floor` check the other two.
 
 ### CUDA release
 

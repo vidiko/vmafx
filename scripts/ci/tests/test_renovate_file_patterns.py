@@ -16,10 +16,13 @@ import os
 import re
 import shutil
 import sys
+import tomllib
 import unittest
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, ClassVar
+
+import yaml  # type: ignore[import-untyped]  # hook environments omit PyYAML stubs
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
@@ -32,6 +35,7 @@ GIT = shutil.which("git") or "/usr/bin/git"
 CONFIG = "build-config.env"
 CONFIG_LINE = re.compile(r'^([A-Z][A-Z0-9_]*)="([^"]*)"', re.MULTILINE)
 DOCKERFILE = re.compile(r"^(?:Dockerfile[^/]*|docker/Dockerfile[^/]*|dev/Containerfile[^/]*)$")
+MAX_CHART_NODES = 20_000
 CUDA_COMPAT = "docker/dev/ubuntu-26.04-cuda.Dockerfile"
 # The controller store tests' PostgreSQL images (#2656): Go string constants
 # of the form postgres:<tag>@sha256:<digest>, read by a custom manager.
@@ -493,32 +497,39 @@ def _rule_matches(index: int, rule: dict[str, Any], dependency: dict[str, str]) 
 
 
 def chart_images(values: str) -> list[tuple[str, str]]:
-    """(repository, tag) of every image block of the chart values; "" for no tag."""
+    """(image, tag) of every image of the chart values; "" for no tag.
+
+    Reads the forms of Renovate's helm-values manager: a mapping with `repository`
+    and an optional `registry` and `tag`, and a one-line `image: name:tag`."""
     images: list[tuple[str, str]] = []
-    lines = values.splitlines()
-    for number, line in enumerate(lines):
-        head = re.match(r"^(\s*)repository:(.*)$", line)
-        if head is None:
-            continue
-        tag = ""
-        for sibling in lines[number + 1 :]:
-            text = sibling.strip()
-            if not text or text.startswith("#"):
-                continue
-            if len(sibling) - len(sibling.lstrip()) < len(head[1]):
-                break
-            key = re.match(rf"^{head[1]}tag:(.*)$", sibling)
-            if key is not None:
-                tag = _yaml_scalar(key[1])
-                break
-        images.append((_yaml_scalar(head[2]), tag))
-    return images
+    pending: list[Any] = [yaml.safe_load(values)]
+    for _ in range(MAX_CHART_NODES):
+        if not pending:
+            return images
+        node = pending.pop()
+        if isinstance(node, list):
+            pending.extend(reversed(node))
+        elif isinstance(node, dict):
+            images.extend(_node_images(node))
+            pending.extend(reversed(list(node.values())))
+    raise AssertionError(f"the chart values hold more than {MAX_CHART_NODES} nodes")
 
 
-def _yaml_scalar(text: str) -> str:
-    """The plain or quoted one-line YAML value, without its comment."""
-    match = re.match(r"""^\s*(?:"([^"]*)"|'([^']*)'|([^\s#]*))""", text)
-    return next((group for group in match.groups() if group), "") if match else ""
+def _node_images(node: dict[Any, Any]) -> list[tuple[str, str]]:
+    """The images one mapping names itself."""
+    found: list[tuple[str, str]] = []
+    if isinstance(node.get("repository"), str):
+        registry = node.get("registry")
+        prefix = f"{registry}/" if registry else ""
+        tag = node.get("tag")
+        found.append((prefix + node["repository"], "" if tag is None else str(tag)))
+    if isinstance(node.get("image"), str):
+        name, digest_mark, digest = node["image"].partition("@")
+        head, colon, tag_text = name.rpartition(":")
+        if not colon or "/" in tag_text:
+            head, tag_text = name, ""
+        found.append((head, tag_text + digest_mark + digest))
+    return found
 
 
 def matching_package_rules(config: dict[str, Any], dependency: dict[str, str]) -> list[int]:
@@ -624,7 +635,6 @@ class CoupledPinGroups(unittest.TestCase):
         the image reference. Images with a real tag stay under Renovate."""
         values = (ROOT / "deploy/helm/vmafx/values.yaml").read_text(encoding="utf-8")
         images = chart_images(values)
-        self.assertEqual(len(images), len(re.findall(r"^\s*repository:", values, re.MULTILINE)))
         empty = {name for name, tag in images if name and not tag}
         tagged = {name for name, tag in images if tag}
         self.assertTrue(empty)
@@ -647,16 +657,65 @@ class CoupledPinGroups(unittest.TestCase):
                     self.assertEqual(bool(states) and states[-1] is False, name in empty)
 
     def test_chart_images_reads_every_tag_form(self) -> None:
-        """A quoted, unquoted or missing value and a comment line must not hide an image."""
-        text = (
-            "a:\n  repository: one\n  tag: ''\n"
-            "b:\n  repository: two\n  # note\n  tag:   # default\n"
-            'c:\n  repository: "three"\n  tag: "1.2"  # note\n'
-            "d:\n  repository: four\n  pullPolicy: Always\n"
+        """No spelling of an image may hide it from the check of the empty tags."""
+        cases = (
+            ("a:\n  repository: one\n  tag: ''\n", ("one", "")),
+            ("a:\n  repository: one\n  # note\n  tag:   # default\n", ("one", "")),
+            ('a:\n  repository: "one"\n  tag: "1.2"  # note\n', ("one", "1.2")),
+            ("a:\n  repository: one\n  pullPolicy: Always\n", ("one", "")),
+            ("a:\n  tag: '1.2'\n  repository: one\n", ("one", "1.2")),
+            ("a:\n  - repository: one\n    tag: ''\n", ("one", "")),
+            ("a:\n  registry: ghcr.io\n  repository: x/one\n", ("ghcr.io/x/one", "")),
+            ("a: {repository: one, tag: ''}\n", ("one", "")),
+            ("a:\n  image: one:1.2\n", ("one", "1.2")),
+            ("a:\n  image: host:5000/one\n", ("host:5000/one", "")),
+            ("a:\n  image: one:1.2@sha256:ab\n", ("one", "1.2@sha256:ab")),
         )
-        self.assertEqual(
-            chart_images(text), [("one", ""), ("two", ""), ("three", "1.2"), ("four", "")]
-        )
+        for text, image in cases:
+            with self.subTest(text=text):
+                self.assertEqual(chart_images(text), [image])
+
+    def test_derived_requirements_move_with_their_owner(self) -> None:
+        """python/requirements.txt repeats the floors of python/pyproject.toml, and
+        check-python-requirements-single-source.sh fails when only one of them moves."""
+        copy = "python/requirements.txt"
+        self.assertIs(_is_ignored_by_renovate(copy, self.config["ignorePaths"]), False)
+        self.assertEqual(self.config["rangeStrategy"], "bump")
+        patterns = self.config["pip_requirements"]["managerFilePatterns"]
+        self.assertTrue(any(re.search(to_python(p.strip("/")), copy) for p in patterns))
+        floors = tomllib.loads((ROOT / "python/pyproject.toml").read_text(encoding="utf-8"))
+        names = [
+            re.split(r"[^A-Za-z0-9._-]", line, maxsplit=1)[0]
+            for line in floors["project"]["dependencies"]
+        ]
+        self.assertTrue(names)
+        for name in names:
+            for update_type in ("minor", "patch", "major"):
+                with self.subTest(package=name, update_type=update_type):
+                    dep = {
+                        "matchDatasources": "pypi",
+                        "matchPackageNames": name,
+                        "matchDepNames": name,
+                        "matchUpdateTypes": update_type,
+                    }
+                    owner = {
+                        "matchManagers": "poetry",
+                        "matchFileNames": "python/pyproject.toml",
+                    }
+                    derived = {"matchManagers": "pip_requirements", "matchFileNames": copy}
+                    self.assertEqual(self.group(dep | derived), self.group(dep | owner))
+
+    def test_tester_black_keeps_the_python_floor(self) -> None:
+        """black dropped Python 3.10 after 26.10.1; without a marker its next bump makes
+        the 3.10 floor of the tester package unresolvable."""
+        text = (ROOT / "tools/rc1-tester/pyproject.toml").read_text(encoding="utf-8")
+        project = tomllib.loads(text)["project"]
+        self.assertTrue(project["requires-python"].startswith(">=3.10,"))
+        pins = [
+            line for line in project["optional-dependencies"]["dev"] if line.startswith("black==")
+        ]
+        self.assertEqual(len(pins), 1)
+        self.assertEqual(pins[0].partition(";")[2].strip(), "python_version >= '3.11'")
 
     def test_collector_pins_move_together(self) -> None:
         """api/vmafx-platform.toml generates the chart value, so the chart test fails when

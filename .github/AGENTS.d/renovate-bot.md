@@ -47,6 +47,8 @@ together with `PYTHON_CI_VERSION`, group "CI Python interpreter", `<3.15.0` unti
 - Python group rules list `poetry` beside `pep621`: Renovate reads
   `pyproject.toml` dependencies with `poetry`. Without it floor and lock split
   over two PRs, lock job red.
+- `python/requirements.txt` stays out of `ignorePaths`: copy of
+  `python/pyproject.toml` floors, single-source gate red when one moves alone.
 - `nvidia-cuda-redist` has own group; needs coupled pins by hand.
 - `helm-values`: images with empty tag disabled; empty tag = `v<Chart.AppVersion>`.
 - `api/vmafx-platform.toml` generates chart values: image tag there needs custom

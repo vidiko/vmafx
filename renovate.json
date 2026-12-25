@@ -32,7 +32,6 @@
   "osvVulnerabilityAlerts": true,
   "prCreation": "immediate",
   "ignorePaths": [
-    "python/requirements.txt",
     "requirements/locks/*.txt",
     "**/*-lock.txt",
     "subprojects/**",
