@@ -510,6 +510,11 @@ Entries today: ten files of the Pelorus mirror (`spdx`, until the line exists in
 Pelorus and the mirror is re-vendored), two praetor-managed files (`spdx`) and
 eight third-party MEX sources of the Netflix MATLAB harness (`copyright`).
 
+A code-scanning finding with no file at all has its entry in [`exceptions.yaml`](../../exceptions.yaml)
+at the repository root, because every entry of this list needs a path. `CITestsID` is the only one:
+Scorecard reads the first 30 check suites of a merged head, and a head pushed as a draft fills them with
+skipped runs. The entry ends on its `expires` date; the alert stays open.
+
 The `codeql-include-non-header` entries are not file standards: they name the two tests that compile a
 device source (the CUDA / HIP decouple header, the Metal kernels) for the host, where CodeQL's
 `cpp/include-non-header` finding is the test's purpose. The dismissal of its code-scanning alerts cites the entry.
