@@ -1642,7 +1642,7 @@ def _parse_step_scalar(prop: str, val: str, step: dict[str, Any]) -> None:
     if raw.startswith(("[", "{", "*", "&", "!")):
         raise ContractError(f"fallback parser: unsupported flow-style {prop} value")
     clean = raw.strip("\"'")
-    if prop in {"uses", "if", "continue-on-error"}:
+    if prop in {"uses", "if", "continue-on-error", "id"}:
         step[prop] = clean
 
 
@@ -1677,7 +1677,7 @@ def _parse_step_entry(
     if entry is None:
         return "", 0
     prop, val = entry
-    if prop in {"uses", "if", "continue-on-error"}:
+    if prop in {"uses", "if", "continue-on-error", "id"}:
         _parse_step_scalar(prop, val, step)
         return "", 0
     if prop in {"with", "run"}:
@@ -1817,15 +1817,32 @@ def _load_workflow_jobs(text: str) -> dict[str, Any]:
     return _parse_workflow_jobs_fallback(text)
 
 
+def _retries_checkout(step: dict[str, Any], first: Any) -> bool:
+    """True when ``step`` repeats the advisory checkout ``first`` after it failed (ADR-3671)."""
+    if not isinstance(first, dict) or not first.get("id"):
+        return False
+    condition = str(step.get("if") or "").strip("\"'")
+    if condition != f"steps.{first['id']}.outcome != 'success'".strip("\"'"):
+        return False
+    plain_first = {key: val for key, val in first.items() if key != "continue-on-error"}
+    plain_step = {key: val for key, val in step.items() if key != "if"}
+    return (
+        _is_checkout_step(plain_first)
+        and _is_checkout_step(plain_step)
+        and str(first["uses"]).split("#", 1)[0] == str(step["uses"]).split("#", 1)[0]
+        and first.get("with") == step.get("with")
+    )
+
+
 def _scan_job_checkout_ordering(path: Path, job_id: str, raw_steps: Any, root: Path) -> list[str]:
     if not isinstance(raw_steps, list):
         return []
     findings: list[str] = []
     checked_out = False
-    for step in raw_steps:
+    for before, step in zip([None, *raw_steps], raw_steps, strict=False):
         if not isinstance(step, dict):
             continue
-        if _is_checkout_step(step):
+        if _is_checkout_step(step) or _retries_checkout(step, before):
             checked_out = True
         elif not checked_out:
             for reason in _step_consumes_repo_resources(step, root):

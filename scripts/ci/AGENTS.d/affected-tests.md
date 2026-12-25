@@ -1,5 +1,7 @@
 ---
 paths:
+  - scripts/ci/tests/test_python_dependency_locks.py
+  - scripts/ci/test_fail_closed_ci.py
   - scripts/ci/run_affected_suites.py
   - scripts/ci/tests/test_run_affected_suites.py
   - scripts/lib/push_head.py

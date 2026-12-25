@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/test_fail_closed_ci.py
   - scripts/ci/check_python_dependency_locks.py
   - scripts/ci/tests/test_python_dependency_locks.py
   - scripts/ci/check_python_floors.py

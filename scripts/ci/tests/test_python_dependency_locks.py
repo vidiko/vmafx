@@ -1597,6 +1597,47 @@ class WorkflowCheckoutOrderingTests(unittest.TestCase):
                 f"Workflow {workflow.name} consumes repo resources before actions/checkout: {findings}",
             )
 
+    def test_a_retried_checkout_counts_only_as_an_exact_pair(self) -> None:
+        pair = """
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: First
+        id: checkout
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Again
+        if: steps.checkout.outcome != 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+      - run: python3 scripts/ci/plan-ci-impact.py
+"""
+        again = pair.index("      - name: Again")
+        run = pair.index("      - run:")
+        broken = {
+            "no retry": pair[:again] + pair[run:],
+            "no first step": pair[: pair.index("      - name: First")] + pair[again:],
+            "retry may fail": pair[:run] + "        continue-on-error: true\n" + pair[run:],
+            "retry after success": pair.replace("!= 'success'", "== 'success'"),
+            "retry of another step": pair.replace("steps.checkout.", "steps.other."),
+            "retry elsewhere": pair[:run] + "          path: other\n" + pair[run:],
+            "work between": pair[:again] + pair[run:] + pair[again:run],
+        }
+        path = Path(".github/workflows/test.yml")
+        for parser in (self.checker.yaml, None):
+            with mock.patch.object(self.checker, "yaml", parser):
+                with self.subTest("pair", yaml=bool(parser)):
+                    found = self.checker.scan_workflow_checkout_ordering(path, pair, root=ROOT)
+                    self.assertEqual(found, [])
+                for name, text in broken.items():
+                    with self.subTest(name, yaml=bool(parser)):
+                        found = self.checker.scan_workflow_checkout_ordering(path, text, root=ROOT)
+                        self.assertEqual(len(found), 1, found)
+
     def test_precheckout_requirements_lockfile_rejected(self) -> None:
         text = """
 jobs:

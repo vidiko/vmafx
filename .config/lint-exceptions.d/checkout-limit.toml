@@ -1,0 +1,10 @@
+# Copyright 2026 Lusoris
+# SPDX-License-Identifier: EUPL-1.2
+
+# Declared exceptions to the checkout rule of scripts/ci/check_job_timeout_budget.py
+# (ADR-3671). Format and rules: scripts/ci/lint_exceptions.py.
+
+[[exception]]
+path = ".github/workflows/praetor-docs.yml"
+reason = "Category D, entered 2026-12-25. The engine writes this file and praetorctl audit locks it byte for byte, so its one full-history checkout has no own limit and no retry. The job is not required. Remove this entry with the pin move that brings an engine whose template bounds the checkout."
+expires = 2027-04-24

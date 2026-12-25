@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/test_fail_closed_ci.py
   - .github/workflows/build.yml
   - .github/workflows/helm-chart.yml
   - .github/workflows/e2e-k8s.yml

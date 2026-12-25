@@ -278,9 +278,21 @@ jobs:
       contents: read
       security-events: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Check out the full history
+        id: checkout
+        continue-on-error: true  # one retry follows (ADR-3671)
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
+          filter: blob:none
+      - name: Check out again after a failed or slow checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
       - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
         with:
           languages: actions
@@ -296,12 +308,23 @@ jobs:
     # required-aggregator
     name: Gitleaks
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    # Two 3-minute checkouts and the work after them, at most 45 s in 336 jobs (ADR-3671).
+    timeout-minutes: 7
     permissions:
       contents: read
       security-events: write   # upload-sarif to Security tab
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Check out the full history
+        id: checkout
+        continue-on-error: true  # one retry follows (ADR-3671)
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Check out again after a failed or slow checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
       # Run gitleaks CLI directly to avoid the GITLEAKS_LICENSE org-repo
