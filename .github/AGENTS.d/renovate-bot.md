@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/test-classify-dependency-pr.sh
   - scripts/ci/tests/test_cuda_pin_single_source.py
   - renovate.json
   - scripts/ci/tests/test_renovate_file_patterns.py

@@ -500,7 +500,8 @@ def chart_images(values: str) -> list[tuple[str, str]]:
     """(image, tag) of every image of the chart values; "" for no tag.
 
     Reads the forms of Renovate's helm-values manager: a mapping with `repository`
-    and an optional `registry` and `tag`, and a one-line `image: name:tag`."""
+    and an optional `registry` and `tag`, and a one-line `image: name:tag`, for every key
+    that ends in `image`, in any case."""
     images: list[tuple[str, str]] = []
     pending: list[Any] = [yaml.safe_load(values)]
     for _ in range(MAX_CHART_NODES):
@@ -523,8 +524,10 @@ def _node_images(node: dict[Any, Any]) -> list[tuple[str, str]]:
         prefix = f"{registry}/" if registry else ""
         tag = node.get("tag")
         found.append((prefix + node["repository"], "" if tag is None else str(tag)))
-    if isinstance(node.get("image"), str):
-        name, digest_mark, digest = node["image"].partition("@")
+    for key, value in node.items():
+        if not str(key).lower().endswith("image") or not isinstance(value, str):
+            continue
+        name, digest_mark, digest = value.partition("@")
         head, colon, tag_text = name.rpartition(":")
         if not colon or "/" in tag_text:
             head, tag_text = name, ""
@@ -670,6 +673,7 @@ class CoupledPinGroups(unittest.TestCase):
             ("a:\n  image: one:1.2\n", ("one", "1.2")),
             ("a:\n  image: host:5000/one\n", ("host:5000/one", "")),
             ("a:\n  image: one:1.2@sha256:ab\n", ("one", "1.2@sha256:ab")),
+            ("a:\n  sidecarImage: one\n", ("one", "")),
         )
         for text, image in cases:
             with self.subTest(text=text):

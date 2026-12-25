@@ -273,7 +273,9 @@ that tag and generates the value in the chart, and
 reads the TOML file, and the group `OpenTelemetry collector (all pins)` moves all
 three in one reviewed pull request. `test_collector_pins_move_together` checks
 the group. An image tag that you add to `api/vmafx-platform.toml` needs the same
-two parts: a manager and a group.
+two parts: a manager and a group. The file is allowlisted by its exact path in
+`scripts/ci/classify-dependency-pr.sh` (ADR-1152), so the group qualifies for the
+dependency-only deliverables exemption; other files under `api/` do not.
 
 ### Helm subchart archives
 

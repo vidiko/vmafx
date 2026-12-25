@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/test-classify-dependency-pr.sh
   - scripts/ci/pr-diff-base.sh
   - scripts/ci/classify-dependency-pr.sh
   - scripts/ci/release-pr-exempt.sh
