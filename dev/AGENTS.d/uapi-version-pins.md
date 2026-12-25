@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_cosign_version_single_source.py
   - scripts/ci/tests/test_intel_oneapi_lock.py
   - dev/Containerfile
   - dev/scripts/dev-mcp-entrypoint.sh
