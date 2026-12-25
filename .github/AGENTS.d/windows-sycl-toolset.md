@@ -1,5 +1,7 @@
 ---
 paths:
+  - scripts/ci/tests/test_ci_impact.py
+  - scripts/ci/tests/test_shfmt_setup_pin.py
   - .github/workflows/libvmaf-build-matrix.yml
   - .github/workflows/windows-tester-bundle.yml
   - build-config.env

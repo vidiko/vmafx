@@ -1,5 +1,7 @@
 ---
 paths:
+  - scripts/ci/tests/test_ci_impact.py
+  - scripts/ci/tests/test_shfmt_setup_pin.py
   - scripts/ci/tests/test_intel_oneapi_lock.py
   - dev/Containerfile
   - dev/scripts/dev-mcp-entrypoint.sh

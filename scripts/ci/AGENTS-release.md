@@ -16,7 +16,7 @@ relative; leading `/` = repo root. New invariant -> `AGENTS.d/` page
 
 | Touching | Read first | Invariant |
 | --- | --- | --- |
-| `check-base-image-single-source.sh`, `check-container-image-references.py`, `tests/test_base_image_single_source.py`, `/docker/dev/ubuntu-26.04-cuda.Dockerfile` | [base-images](AGENTS.d/base-images.md) | One FROM/COPY parser; shared FROM arguments default from `build-config.env`; CUDA bases equal `DEV_BASE` with digest. |
+| `tests/test_ci_impact.py`, `check-base-image-single-source.sh`, `check-container-image-references.py`, `tests/test_base_image_single_source.py`, `/docker/dev/ubuntu-26.04-cuda.Dockerfile` | [base-images](AGENTS.d/base-images.md) | One FROM/COPY parser; shared FROM arguments default from `build-config.env`; CUDA bases equal `DEV_BASE` with digest. |
 | `check-container-build.sh`, `tests/test-check-container-build.sh` | [container-build-provenance](AGENTS.d/container-build-provenance.md) | One accepted image identity, `vmaf-dev-mcp`, written in two roots of `dev/Containerfile`; new identity = ADR + marker. |
 | `check-cuda-pin-lockstep.py`, `install-cuda-toolkit.*`, `tests/test_cuda_pin_single_source.py`, `tests/test_install_cuda_toolkit.py` | [cuda-pin](AGENTS.d/cuda-pin.md) | One CUDA release = seven literals owned by `build-config.env` `CUDA_VERSION`; never narrow residual sweep. |
 | `check-dev-container-build-secret.py`, `build-dev-container-stage.sh`, `tests/test_dev_container_build_secret.py` | [dev-container-build-secret](AGENTS.d/dev-container-build-secret.md) | `github_token` secret reaches exactly stages built on `gpu-sdks`, step-scoped; never `ARG` / `ENV`; no cache flags. |
