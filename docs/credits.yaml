@@ -144,6 +144,18 @@ entries:
   evidence:
   - docs/usage/python.md
   note: luoye-cpu replaced the bash-only `source` with the POSIX `.` builtin in the virtualenv steps, in PR 3530.
+- id: contribution-luoye-cpu-glossary-link-check
+  name: luoye-cpu's glossary-link checker
+  url: https://github.com/vidiko/vmafx/issues/2332
+  kind: code
+  relation: used-by-CI
+  license: EUPL-1.2
+  paths:
+  - scripts/docs/check_glossary_links.py
+  - scripts/docs/tests/test_check_glossary_links.py
+  evidence:
+  - scripts/docs/check_glossary_links.py
+  note: "luoye-cpu wrote the docs check that holds the metric pages to the glossary, in the concept-guide work for #2332."
 - id: libsvm
   name: libsvm
   url: https://github.com/cjlin1/libsvm
