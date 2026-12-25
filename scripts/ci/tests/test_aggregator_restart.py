@@ -215,6 +215,14 @@ class OnePassOnPullRequests(unittest.TestCase):
         self.assertTrue(run_required_aggregator(CHECK, "failure", outputs=marks))
         self.assertEqual(marks.get("judged"), "true")
 
+    def test_every_final_failure_of_the_script_leaves_the_mark(self) -> None:
+        """The mark stands before both edited-event failures and before the verdict."""
+        text = (WORKFLOWS / "required-aggregator.yml").read_text(encoding="utf-8")
+        mark = r"core\.setOutput\('judged', 'true'\);\s+core\.setFailed\(\s*"
+        self.assertRegex(text, mark + "'Ambiguous edited-event workflow runs")
+        self.assertRegex(text, mark + r"failureParts\.join\(")
+        self.assertEqual(text.count("core.setOutput('judged', 'true')"), 3)
+
     def test_an_active_sibling_or_an_unsettled_head_is_no_verdict(self) -> None:
         tier = {"name": "Decide the CI tier", "status": "in_progress", "conclusion": None}
         build = {"path": ".github/workflows/build.yml", "event": "pull_request"}
@@ -303,55 +311,31 @@ class RestartDecision(unittest.TestCase):
         restart(api)
         self.assertEqual(api.started(), [f"/repos/{REPO}/actions/runs/70/rerun"])
 
-    def test_an_older_run_that_started_last_holds_the_head_and_is_the_newest(self) -> None:
-        again = {"run_started_at": at(-8)}
-        old = run(1, "build.yml", status="queued", conclusion=None, **again)
+    def test_an_older_sibling_run_that_started_last_holds_the_head(self) -> None:
+        old = run(1, "build.yml", status="queued", conclusion=None, run_started_at=at(-8))
         api = FakeApi([aggregator(), old, run(2, "build.yml")])
         self.assertIn("1 workflow(s) still run", restart(api))
-        api = FakeApi([aggregator(50, **again), aggregator(70), run(1, "build.yml")])
-        restart(api, sweep=True)
-        self.assertEqual(api.started(), [f"/repos/{REPO}/actions/runs/50/rerun"])
 
-    def test_a_drafts_run_does_not_hide_the_ready_pull_request(self) -> None:
-        """Two pull requests share the commit; the draft's run started last."""
-        late = {"run_started_at": at(-5)}
-        for end in ("failure", "success"):
-            for sweep, extra in ((False, {}), (True, late)):
+    def test_a_repeated_older_run_does_not_hide_the_newest(self) -> None:
+        """The state of #3808: the older run was repeated later and is green."""
+        for end in ("success", "failure"):
+            for sweep in (False, True):
                 with self.subTest(end=end, sweep=sweep):
-                    api = FakeApi(
-                        [
-                            aggregator(50, conclusion=end),
-                            aggregator(60, **extra),
-                            aggregator(70, **extra),
-                            run(1, "build.yml"),
-                        ],
-                        run_steps={50: JUDGED, 60: DRAFT, 70: DRAFT},
-                    )
-                    self.assertIn("run 50 again", restart(api, sweep=sweep))
-                    self.assertEqual(api.started(), [f"/repos/{REPO}/actions/runs/50/rerun"])
+                    old = aggregator(50, conclusion=end, run_started_at=at(-8))
+                    api = FakeApi([old, aggregator(70), run(1, "build.yml")])
+                    restart(api, sweep=sweep)
+                    self.assertEqual(api.started(), [f"/repos/{REPO}/actions/runs/70/rerun"])
 
-    def test_the_run_behind_a_drafts_run_keeps_the_other_guards(self) -> None:
-        cases: dict[str, dict[str, object]] = {
-            "has not ended": {"status": "in_progress", "conclusion": None},
-            "ended as action_required": {"conclusion": "action_required"},
-            "attempts": {"run_attempt": aggregator_restart.MAX_ATTEMPTS},
-        }
-        for reason, extra in cases.items():
-            with self.subTest(reason=reason):
-                runs = [aggregator(50, **extra), aggregator(70), run(1, "build.yml")]
-                api = FakeApi(runs, run_steps={70: DRAFT})
-                self.assertIn(reason, restart(api))
+    def test_the_run_behind_a_drafts_run_is_not_started(self) -> None:
+        """A new pass of the older run could not replace the draft's red result."""
+        for sweep in (False, True):
+            with self.subTest(sweep=sweep):
+                api = FakeApi(
+                    [aggregator(50), aggregator(70), run(1, "build.yml")],
+                    run_steps={50: ended(), 70: DRAFT},
+                )
+                self.assertIn("edit the ready pull request", restart(api, sweep=sweep))
                 self.assertEqual(api.started(), [])
-
-    def test_the_walk_over_drafts_runs_is_bounded(self) -> None:
-        count = aggregator_restart.OWN_RUNS
-        drafts = [aggregator(100 + index) for index in range(count)]
-        api = FakeApi(
-            [aggregator(50), *drafts, run(1, "build.yml")],
-            run_steps={100 + index: DRAFT for index in range(count)},
-        )
-        self.assertIn(f"the last {count} aggregator run(s) were started for a draft", restart(api))
-        self.assertEqual(api.started(), [])
 
     def test_newer_green_run_is_left_alone(self) -> None:
         api = FakeApi([aggregator(50), aggregator(70, conclusion="success"), run(1, "build.yml")])
@@ -533,6 +517,19 @@ class WorkflowContract(unittest.TestCase):
         self.assertNotIn("repository", job["steps"][0]["with"])
         for step in job["steps"]:
             self.assertNotIn("${{", step.get("run", ""))
+
+    def test_one_group_per_head_and_an_hourly_sweep(self) -> None:
+        """A shared group would drop a head; a cancelled run could leave one unread."""
+        self.assertEqual(
+            self.workflow["concurrency"],
+            {
+                "group": "aggregator-restart-${{ github.event.workflow_run.event }}-"
+                "${{ github.event.workflow_run.head_sha || 'sweep' }}",
+                "cancel-in-progress": False,
+            },
+        )
+        ((entry),) = self.triggers["schedule"]
+        self.assertRegex(entry["cron"], r"^[0-9]+ \* \* \* \*$")
 
     def test_job_starts_for_the_sweep_and_pull_request_runs_only(self) -> None:
         self.assertEqual(

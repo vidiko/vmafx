@@ -36,8 +36,8 @@ request starts a new `Rules` run on the same head, and the result of the one
 before it is not owed. An older run counts again while a required check still
 runs, because that check may be its own.
 
-`.github/workflows/aggregator-restart.yml` starts the aggregator run of the head
-that started last again when a pull-request workflow completes
+`.github/workflows/aggregator-restart.yml` starts the newest aggregator run of the
+head, the one with the highest number, again when a pull-request workflow completes
 (`scripts/ci/aggregator_restart.py`). An hourly sweep does the same for heads
 whose event was lost, and for runs that ended without a verdict. The aggregator
 marks a verdict, not its absence, so a run that broke off is looked at again. The
@@ -84,17 +84,19 @@ an hour for its merge gate can not.
 - **Negative**: GitHub refuses a 51st attempt of a run and a re-run after 30
   days. The restart stops at 45 attempts and 29 days and says so; a push or an
   edit of the pull request starts a new run.
-- **Neutral**: two pull requests with the same head commit share one check. GitHub
-  attaches a check run to the commit, and the ruleset reads the newest one, so
-  only the aggregator run that started last is started again. If a draft started
-  it, the run before it is taken, even a green one, because the draft's red result
-  hides it. At most ten runs of drafts are passed over. Measured on
-  2026-12-25: #3747, #3926, #3948, #3952 and #3858 merged with an older red
-  aggregator suite and a newer green one on the same head. A run of one of the two
-  can therefore delay the restart for the other until it ends. The runs API names
-  no pull request for a run from a fork, so the runs cannot be told apart. If the
-  pull request of the newest run is closed, any open one with the commit is enough
-  for a restart.
+- **Neutral**: the restart takes the aggregator run that was created last, not the
+  one that started last. Measured on #3808 on 2026-12-10: the older run was
+  repeated and ended green at 09:49, the newer one had ended red at 09:38, and
+  the pull request stayed blocked with both in its status rollup. #3747, #3926,
+  #3948, #3952 and #3858 merged with an older red run and a newer green one.
+  GitHub does not document the rule; both observations fit this one.
+- **Negative**: two pull requests with the same head commit share one check. If
+  a draft created the newest run, its red result stands and no restart can change
+  it. The restart says so; an edit of the ready pull request creates a newer run.
+  A run of one of the two can also delay the restart for the other until it ends.
+  The runs API names no pull request for a run from a fork, so the runs cannot be
+  told apart. If the pull request of the newest run is closed, any open one with
+  the commit is enough for a restart.
 - **Negative**: the restart counts two runs of a sibling workflow, the one with
   the highest number and the one that started last. The aggregator counts any
   older active run while a required check runs. With three or more runs of one

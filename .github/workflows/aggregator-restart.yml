@@ -50,9 +50,10 @@ permissions:
   contents: read
 
 # One run per head, one waiting: completions that arrive together collapse into
-# the newest, which sees the state after all of them.
+# the newest, which sees the state after all of them. The event is part of the
+# group, so that a push run on the same commit cannot replace a waiting restart.
 concurrency:
-  group: aggregator-restart-${{ github.event.workflow_run.head_sha || 'sweep' }}
+  group: aggregator-restart-${{ github.event.workflow_run.event }}-${{ github.event.workflow_run.head_sha || 'sweep' }}
   cancel-in-progress: false
 
 jobs:

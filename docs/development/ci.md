@@ -779,9 +779,10 @@ completes. It leaves these alone and prints the reason:
 - a run with 45 attempts or older than 29 days. Push a commit or edit the pull
   request to get a new run.
 
-Two pull requests can have the same commit. If a draft's run started last, the
-restart takes the run before it, also a green one: GitHub shows the newest result
-of a commit, and that would stay the draft's red one.
+The newest aggregator run of a commit decides, by the time it was created. A
+re-run of an older one does not replace its result, so re-run the newest. Two pull
+requests can have the same commit: if a draft created the newest run, its red
+result stands, and an edit of the ready pull request creates a newer run.
 
 In case GitHub lost an event, an hourly sweep reads the open pull requests in
 shares of at most about 40. The number of shares is 1, 2, 4 and so on: with 110

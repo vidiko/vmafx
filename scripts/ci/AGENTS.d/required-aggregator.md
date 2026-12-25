@@ -51,12 +51,12 @@ area: gates
 
 ## Restart after one pass (ADR-3669)
 
-- `aggregator_restart.py`: starts aggregator run of head that started last
-  again; never reports verdict, never posts check run or status.
-- Last started (`run_started_at`, then id), not highest id: ruleset reads newest
-  check run of commit, also when two pull requests share it.
-- Run of a draft (`DRAFT_STEP` failed): never rerun, look at run before it, at
-  most `OWN_RUNS`. Run behind it is rerun even when green: draft's red hides it.
+- `aggregator_restart.py`: starts newest aggregator run of head again; never
+  reports verdict, never posts check run or status.
+- Newest = highest run id, not last started: measured on #3808, repeated older
+  green run did not displace newer red one.
+- Newest run by a draft (`DRAFT_STEP` failed): left alone, older run not rerun
+  either (result would not count). Way out = edit of ready pull request.
 - Sibling active = its newest run per path active, in workflow script and in
   `aggregator_restart.py` alike. Change both together. Restart also counts run
   per path that started last. Workflow script only: any older active run counts
@@ -66,8 +66,7 @@ area: gates
 - Sweep share count = power of two: changing pull-request count skips no head.
 - Catch `API_ERRORS` of this module (with `TierError`), not `ci_escalate`'s.
 - Loop guard, `workflow_run`: restart only if a sibling `updated_at` >=
-  aggregator `run_started_at`, or run hidden behind a draft's. Sweep: that, or
-  run judged nothing. `MAX_ATTEMPTS` bounds both. Drop none.
+  aggregator `run_started_at`. Sweep: that, or run judged nothing. `MAX_ATTEMPTS` bounds both. Drop none.
 - Marker is positive: `JUDGED_STEP` ran = verdict given. Broken-off run has no
   marker, sweep takes it. New final `core.setFailed` in script sets `judged`.
 - List longer than `ci_tier.MAX_PAGES` pages = error, never a short list.

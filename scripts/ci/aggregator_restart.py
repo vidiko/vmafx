@@ -10,17 +10,16 @@ calls this script when a pull-request workflow completes. In case an event was
 lost, an hourly sweep reads the open pull requests in turn, about 40 an hour.
 
 The script starts a run and never reports a verdict: the aggregator judges the
-head by itself each time. It acts on the aggregator run of a head that started
-last, because the newest check run is the one the ruleset reads. When a draft
-pull request started that run, the one before it is taken: a ready pull request
-can have the same commit, and its result is hidden behind the draft's. A run is
-started only when
+head by itself each time. It acts on the aggregator run of a head that was
+created last, the one with the highest number. The ruleset goes by that run: a
+re-run of an older one does not replace its result (ADR-3669). A run is started
+only when
 
 - the newest run of no sibling workflow of the head is still active,
 - the head is the current head of an open pull request that is no draft,
-- the run ended without success, and not because it waits for an approval, and
-- a sibling ended after the run began, or a draft's run hides it. The hourly
-  sweep also takes a run that judged nothing: a sibling was active, an owed
+- the run ended without success, not because it waits for an approval, and not
+  because a draft started it, and
+- a sibling ended after the run began. The hourly sweep also takes a run that judged nothing: a sibling was active, an owed
   check never came, or the run broke off. A red verdict on a finished head with
   every owed check present is therefore left alone. A check that never comes is
   looked for again at each sweep, up to MAX_ATTEMPTS, so no head starts itself
@@ -54,8 +53,6 @@ MAX_ATTEMPTS = 45
 MAX_AGE = timedelta(days=29)
 # Four calls for most heads; the repository token allows 1000 an hour.
 SWEEP_SHARE = 40
-# So many runs of drafts on one commit are passed over, one call each.
-OWN_RUNS = 10
 # A broken HTTP answer is a TierError, which is no ValueError.
 API_ERRORS = (*ci_escalate.API_ERRORS, ci_tier.TierError)
 
@@ -96,15 +93,19 @@ def _began(run: Run) -> datetime:
     return _time(run.get("run_started_at") or run["created_at"])
 
 
+def _number(run: Run) -> int:
+    return int(str(run["id"]))
+
+
 def _start_order(run: Run) -> tuple[datetime, int]:
-    return _began(run), int(str(run["id"]))
+    return _began(run), _number(run)
 
 
-def split_runs(runs: Sequence[Run]) -> tuple[list[Run], list[Run]]:
-    """The aggregator runs of a head, last started first, and the runs of every other workflow."""
+def split_runs(runs: Sequence[Run]) -> tuple[Run | None, list[Run]]:
+    """The aggregator run of a head that was created last, and the runs of other workflows."""
     own = [run for run in runs if run.get("path") == AGGREGATOR_PATH]
     siblings = [run for run in runs if run.get("path") != AGGREGATOR_PATH]
-    return sorted(own, key=_start_order, reverse=True), siblings
+    return max(own, key=_number, default=None), siblings
 
 
 def still_running(siblings: Sequence[Run]) -> str | None:
@@ -116,7 +117,7 @@ def still_running(siblings: Sequence[Run]) -> str | None:
     started last counts beside the one with the highest number.
     """
     counted: dict[object, Run] = {}
-    for order in (lambda run: int(str(run["id"])), _start_order):
+    for order in (_number, _start_order):
         newest = {run["path"]: run for run in sorted(siblings, key=order)}
         counted.update({run["id"]: run for run in newest.values()})
     active = {ci_escalate.run_label(r) for r in counted.values() if r.get("status") in ACTIVE}
@@ -125,16 +126,11 @@ def still_running(siblings: Sequence[Run]) -> str | None:
     return None
 
 
-def run_blocker(run: Run, now: datetime, *, hidden: bool = False) -> str | None:
-    """Why this aggregator run cannot be started again; None = it can.
-
-    A green run needs no new pass, unless a draft's red one hides it.
-    """
+def run_blocker(run: Run, now: datetime) -> str | None:
+    """Why this aggregator run cannot be started again; None = it can."""
     if run.get("status") != "completed":
         return "the aggregator run has not ended"
-    if run.get("conclusion") not in RESTARTABLE and not (
-        hidden and run.get("conclusion") == "success"
-    ):
+    if run.get("conclusion") not in RESTARTABLE:
         return f"the aggregator run ended as {run.get('conclusion')}"
     if int(str(run.get("run_attempt", 1))) >= MAX_ATTEMPTS:
         return f"the aggregator run had {MAX_ATTEMPTS} attempts; push or edit the pull request"
@@ -194,22 +190,15 @@ def has_judged(steps: Mapping[str, object]) -> bool:
     return steps.get(VERDICT_STEP) == "failure"
 
 
-def choose_run(
-    call: ci_escalate.Api, repository: str, own: Sequence[Run], *, due: bool, now: datetime
-) -> tuple[Run | None, str]:
-    """The run to start again, or None with the reason why there is none."""
-    for run in own[:OWN_RUNS]:
-        hidden = run is not own[0]
-        reason = run_blocker(run, now, hidden=hidden)
-        if reason is not None:
-            return None, reason
-        steps = step_conclusions(call, repository, run)
-        if steps.get(DRAFT_STEP) == "failure":
-            continue
-        if not due and not hidden and has_judged(steps):
-            return None, "the aggregator has judged this head"
-        return run, ""
-    return None, f"the last {min(len(own), OWN_RUNS)} aggregator run(s) were started for a draft"
+def verdict_blocker(steps: Mapping[str, object], *, due: bool) -> str | None:
+    """Why the steps of a red run speak against a new pass; None = they do not."""
+    if steps.get(DRAFT_STEP) == "failure":
+        return (
+            "a draft started the newest aggregator run; edit the ready pull request for a new one"
+        )
+    if not due and has_judged(steps):
+        return "the aggregator has judged this head"
+    return None
 
 
 def restart_head(
@@ -217,21 +206,21 @@ def restart_head(
 ) -> str:
     """Start the aggregator of one head again when it is due; returns what was done."""
     own, siblings = split_runs(head_runs(call, repository, head_sha))
-    if not own:
+    if own is None:
         return "left alone, the head has no aggregator run"
-    reason = still_running(siblings) or run_blocker(own[0], now)
+    reason = still_running(siblings) or run_blocker(own, now)
     if reason is not None:
         return f"left alone, {reason}"
-    due = any(_time(item["updated_at"]) >= _began(own[0]) for item in siblings)
+    due = any(_time(item["updated_at"]) >= _began(own) for item in siblings)
     if not due and not sweep:
         return "left alone, every workflow ended before the aggregator run began"
-    if not is_current_head(call, repository, own[0]):
+    if not is_current_head(call, repository, own):
         return "left alone, not the head of an open pull request that is ready for review"
-    run, reason = choose_run(call, repository, own, due=due, now=now)
-    if run is None:
+    reason = verdict_blocker(step_conclusions(call, repository, own), due=due)
+    if reason is not None:
         return f"left alone, {reason}"
-    call("POST", f"/repos/{repository}/actions/runs/{run['id']}/rerun")
-    return f"started aggregator run {run['id']} again"
+    call("POST", f"/repos/{repository}/actions/runs/{own['id']}/rerun")
+    return f"started aggregator run {own['id']} again"
 
 
 def sweep_heads(call: ci_escalate.Api, repository: str, now: datetime) -> list[str]:
