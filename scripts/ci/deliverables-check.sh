@@ -182,7 +182,7 @@ if grep -qxF 'docs/state.md' "$tmp_diff" && grep -qE '^docs/state\.d/' "$tmp_dif
 fi
 render_only_allowed="${rendered_paths}"
 if [ -n "$consumed" ]; then
-  render_only_allowed="${rendered_paths}|^docs/state\.md$|^docs/state\.d/[^/]+\.md$"
+  render_only_allowed="${rendered_paths}|^docs/state\.md$|^docs/state\.d/[^_/][^/]*\.md$"
 fi
 
 if [ -s "$tmp_diff" ] && ! grep -qE "${order_path}" "$tmp_diff" &&

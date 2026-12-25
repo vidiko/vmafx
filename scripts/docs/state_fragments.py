@@ -42,6 +42,7 @@ from scripts.lib.safe_subprocess import run as run_command  # noqa: E402
 
 LEDGER = "docs/state.md"
 FRAGMENTS = "docs/state.d"
+FORMAT_PAGE = "_README.md"
 ROW_GATE = REPO_ROOT / "scripts" / "ci" / "check-state-md-rows.sh"
 TIMEOUT_S = 120
 SECTIONS = {
@@ -290,6 +291,11 @@ def refuse_unusable_name(entry: Path) -> None:
             f"{FRAGMENTS}/{entry.name}: name the file with ASCII letters, digits, '.', '_' and "
             "'-', starting with a letter or digit"
         )
+    if entry.name.startswith("_") and entry.name != FORMAT_PAGE:
+        raise FragmentError(
+            f"{FRAGMENTS}/{entry.name}: the render skips names that start with '_'; "
+            f"only {FORMAT_PAGE} has one"
+        )
 
 
 def is_fragment_name(name: str) -> bool:
@@ -301,8 +307,8 @@ def pending(root: Path) -> list[str]:
     """Names of the fragments waiting in the working tree, in no order.
 
     An entry the render would skip without a word (a subdirectory, a symbolic
-    link, another file suffix, a hidden ``*.md`` file) is refused; other hidden
-    files are left alone.
+    link, another file suffix, a hidden ``*.md`` file, a ``_`` name other than
+    the format page) is refused; other hidden files are left alone.
     """
     directory = root / FRAGMENTS
     if not directory.is_dir():

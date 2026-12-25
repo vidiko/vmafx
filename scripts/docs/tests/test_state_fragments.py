@@ -334,6 +334,13 @@ class Repository(unittest.TestCase):
         (self.root / "docs/state.d/a-1_b.c.md").write_text(fragment("open", open_row("T-NEW")))
         self.assertEqual(self.run_mode("--lint")[0], 0)
 
+    def test_an_underscore_name_other_than_the_format_page_is_refused(self) -> None:
+        self.assertEqual(self.run_mode("--lint")[0], 0)
+        (self.root / "docs/state.d/_fix.md").write_text(fragment("open", open_row("T-NEW")))
+        code, out = self.run_mode("--lint")
+        self.assertEqual(code, 1, out)
+        self.assertIn("_fix.md: the render skips names that start with '_'", out)
+
     def test_a_fragment_that_changes_nothing_is_refused(self) -> None:
         row = "| **T-OLD-CLOSED** | done | ADR | PR #1 | 2026-01-01 | closed |"
         self.add("same.md", fragment("closed", row, replaces="T-OLD-CLOSED"))

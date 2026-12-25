@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_markdownlint_fragment_scope.py
   - scripts/docs/state_fragments.py
   - scripts/docs/tests/test_state_fragments.py
   - docs/state.d/**

@@ -176,6 +176,12 @@ git -C "$REPO" rm -q docs/state.d/old.md
 git -C "$REPO" commit -q -m "drop fragment"
 got=$(run_gate "fix: real fix that closes a bug" "Body with no opt-out.")
 expect "F4. a deleted fragment alone is no state delta" "FAIL" "$got"
+
+git -C "$REPO" reset -q --hard "$BASE_SHA"
+git -C "$REPO" mv docs/state.d/old.md docs/state.d/renamed.md
+git -C "$REPO" commit -q -m "rename fragment"
+got=$(run_gate "fix: real fix that closes a bug" "Body with no opt-out.")
+expect "F6. a renamed fragment alone is no state delta" "FAIL" "$got"
 BASE_SHA="$fragment_base"
 
 # Case 4: neutral title, UNCHECKED Bug-status checkbox → FAIL --------

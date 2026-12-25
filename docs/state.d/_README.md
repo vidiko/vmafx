@@ -35,7 +35,7 @@ _Updated: 2026-12-24 (the example leak is fixed)._
 - Name the file after the change, for example `example-leak-closed.md`, with
   ASCII letters, digits, `.`, `_` and `-`. Do not reuse the name of an earlier
   fragment: the order of application follows the first commit that added a name.
-  Files that start with `_` are not fragments.
+  A name that starts with `_` is refused; only this page has one.
 - If the check says that the row changed since the fragment was written, another
   change updated it first. Read the row in `docs/state.md`, carry over what
   still holds, then set the printed `old-row`.
@@ -53,8 +53,9 @@ python3 scripts/docs/state_fragments.py --lint
 
 This applies every pending fragment to a copy of the ledger and runs
 `scripts/ci/check-state-md-rows.sh` on the result. Pre-commit and the pull
-request checks run the same command. It does not check Markdown style, which
-matters because the row ends up on a documentation page. This does:
+request checks run the same command. It does not check Markdown style. The required
+`Markdown Lint` job does: it renders the pending fragments in its own checkout
+and lints the resulting `docs/state.md`. To see such a finding before you push:
 
 ```bash
 node tools/markdownlint/verify.mjs --changed-since origin/master

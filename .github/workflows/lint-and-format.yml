@@ -1237,6 +1237,11 @@ jobs:
               | keep -vE '^(subprojects/|core/test/data/|python/test/resource/|compat/python-vmaf/resource/|compat/python-vmaf/matlab/|model/|testdata/)' \
               | keep -vE '^(docs/adr/README\.md|docs/adr/_index_fragments/|docs/rebase-notes\.d/|docs/state\.d/[^_])')
           fi
+          # A state fragment is one table row: lint the ledger it renders into (ADR-3668).
+          if compgen -G 'docs/state.d/[!_]*.md' >/dev/null; then
+            python3 scripts/docs/state_fragments.py --write
+            files="$(printf '%s\ndocs/state.md\n' "$files" | sed '/^$/d' | sort -u)"
+          fi
           {
             echo 'files<<EOF'
             echo "$files"

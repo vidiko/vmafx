@@ -240,6 +240,13 @@ class StateRenderOnlyTest(RenderFixture):
         self.render("| **T-NEW** | edited by hand |")
         self.assert_refused(self.gate(), "not what the consumed fragments render to")
 
+    def test_a_render_that_also_edits_the_format_page_is_refused(self) -> None:
+        (self.repo / "docs/state.d/_README.md").write_text("# edited\n")
+        self.render(self.ROW)
+        res = self.gate()
+        self.assertNotEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertNotIn("render-only pull request (ADR-3295)", res.stdout)
+
     def test_a_withdrawn_fragment_is_an_ordinary_pull_request(self) -> None:
         (self.repo / "docs/state.d/x.md").unlink()
         self.commit({})
