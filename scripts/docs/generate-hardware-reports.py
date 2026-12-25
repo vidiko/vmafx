@@ -225,7 +225,9 @@ def needs_problems(needs: dict[str, Any]) -> list[str]:
             f"{backend} family {f} of {NEEDS.name} is in no row map"
             for f in sorted(listed - mapped)
         ]
-    state = STATE.read_text(encoding="utf-8")
+    # A pull request adds its row as a fragment; the ledger gets it at landing (ADR-3668).
+    pending = sorted(STATE.parent.joinpath("state.d").glob("*.md"))
+    state = "".join(path.read_text(encoding="utf-8") for path in [STATE, *pending])
     ids = {i for row in needs["rows"] for i in row["state"]}
     problems += [
         f"state id {i} is not in docs/state.md" for i in sorted(ids) if f"**{i}**" not in state

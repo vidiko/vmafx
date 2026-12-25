@@ -8,6 +8,7 @@ paths:
   - scripts/ci/check-toolchain-claims.sh
   - scripts/ci/.shellcheckrc
   - scripts/ci/tests/test-pr-body-input-selection.sh
+  - scripts/ci/tests/test_deliverables_render_only.py
 invariant: Five gates source `pr-body-input.sh` from their own directory: classify stdin, read, close; never test `[ ! -t 0 ]`.
 area: gates
 ---

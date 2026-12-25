@@ -73,6 +73,11 @@ def git(root: Path, *args: str, check: bool = True) -> CommandResult:
     )
 
 
+def init_repository(root: Path) -> None:
+    """A new repository at ``root`` under the isolated environment above."""
+    git(root, "init", "-q", "-b", "master")
+
+
 def shell(root: Path, script: str, *args: str) -> CommandResult:
     assert BASH is not None
     return run_command(

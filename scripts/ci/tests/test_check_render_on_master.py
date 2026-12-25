@@ -139,6 +139,28 @@ class RenderOnMasterTest(unittest.TestCase):
         self.check()
         self.assertEqual(self.git("worktree", "list", "--porcelain").count("worktree "), 1)
 
+    def test_consuming_a_state_fragment_is_a_render(self) -> None:
+        # A render of docs/state.md alone touches none of the rendered paths.
+        self.commit({"changelog.d/fixed/b.md": "- fixed b\n"}, age_h=40)
+        self.commit({"CHANGELOG.md": "- fixed a\n- fixed b\n"}, age_h=39)
+        self.commit({"docs/state.d/x.md": "row\n"}, age_h=30)
+        (self.repo / "docs/state.d/x.md").unlink()
+        self.commit({"docs/state.md": "row\n"}, age_h=29)
+        render = self.git("rev-parse", "HEAD").strip()
+        base = self.git("rev-parse", "HEAD~1").strip()
+
+        self.assert_status(self.check("--group-base", base), 0, f"render {render[:12]} is exact")
+
+    def test_deleting_a_state_fragment_without_the_ledger_is_no_render(self) -> None:
+        self.commit({"docs/state.d/x.md": "row\n", "changelog.d/fixed/b.md": "- b\n"}, age_h=2)
+        base = self.git("rev-parse", "HEAD").strip()
+        (self.repo / "docs/state.d/x.md").unlink()
+        self.commit({"notes.txt": "revert\n"}, age_h=1)
+
+        self.assert_status(
+            self.check("--group-base", base), 0, "no render commit in the merge group"
+        )
+
     # --- planted negatives ----------------------------------------------
 
     def test_owed_render_past_the_bound_fails(self) -> None:

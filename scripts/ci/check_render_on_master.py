@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright 2026 Lusoris
 # SPDX-License-Identifier: EUPL-1.2
-"""Check the rendered changelog, ADR index and rebase notes (ADR-3295, ADR-3627).
+"""Check the rendered changelog, ADR index, rebase notes and state ledger (ADR-3295, ADR-3668).
 
 A pull request carries fragments, never the render (ADR-2197). Since ADR-3295
 the render lands as its own render-only pull request after a batch, so master
@@ -57,6 +57,10 @@ RENDERED_PATHS = (
     "docs/adr/by-tag",
     "docs/rebase-notes.md",
 )
+# docs/state.md is also edited by hand, so it does not mark a render. A render
+# of it is the commit that consumes (deletes) a state fragment (ADR-3668).
+CONSUMED_DIR = "docs/state.d"
+CONSUMED_SCAN = 20
 GIT_TIMEOUT_S = 120
 RENDER_TIMEOUT_S = 900
 DEFAULT_BOUND_HOURS = 24.0
@@ -128,21 +132,45 @@ def render_check_at(root: Path, commit: str) -> tuple[bool, str]:
         git(root, "worktree", "prune")
 
 
-def last_render_commit(root: Path, revision: str = "HEAD") -> str:
-    """The last first-parent commit in a revision or range that touched a rendered file."""
-    out = git(
+def last_commit(root: Path, *selector: str) -> str:
+    """The last first-parent commit that `selector` picks, or an empty string."""
+    return git(root, "log", "--first-parent", "-n", "1", "--format=%H", *selector).strip()
+
+
+def last_state_render(root: Path, revision: str) -> str:
+    """The last commit that consumed a state fragment into docs/state.md, or "".
+
+    A commit that only deletes a fragment (a revert) is not a render. Only the
+    newest CONSUMED_SCAN deleting commits are read.
+    """
+    deleting = git(
         root,
         "log",
         "--first-parent",
         "-n",
-        "1",
+        str(CONSUMED_SCAN),
         "--format=%H",
+        "--no-renames",
+        "--diff-filter=D",
         "--end-of-options",
         revision,
         "--",
-        *RENDERED_PATHS,
-    )
-    return out.strip()
+        CONSUMED_DIR,
+    ).split()
+    for commit in deleting:
+        if git(root, "diff", "--name-only", f"{commit}^1", commit, "--", "docs/state.md"):
+            return commit
+    return ""
+
+
+def last_render_commit(root: Path, revision: str = "HEAD") -> str:
+    """The last first-parent commit that touched a rendered file or consumed a fragment."""
+    paths = last_commit(root, "--end-of-options", revision, "--", *RENDERED_PATHS)
+    consumed = last_state_render(root, revision)
+    if not paths or not consumed:
+        return paths or consumed
+    newest = git(root, "rev-list", "--first-parent", "--topo-order", "-n", "1", paths, consumed)
+    return newest.strip()
 
 
 def first_commit_after(root: Path, commit: str) -> tuple[str, int] | None:

@@ -9,6 +9,8 @@ paths:
   - scripts/ci/tests/test_make_governance_engine_pin.py
   - scripts/ci/tests/test_tidy_lane_container.py
   - scripts/ci/tests/test_tidy_ratchet.py
+  - scripts/ci/tests/test_check_render_on_master.py
+  - scripts/ci/tests/test_deliverables_render_only.py
 invariant: Golden gate builds: one profile (`setup-golden-build.sh`), native and aarch64 cross; preflight before any configure.
 area: tests
 ---

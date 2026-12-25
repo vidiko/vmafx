@@ -4,6 +4,11 @@ paths:
   - docs/state.md
   - core/test/test_meson_secret_env_sanitization.py
   - scripts/ci/tests/test_python_dependency_locks.py
+  - scripts/ci/test-state-md-touch-check.sh
+  - scripts/ci/tests/test_check_render_on_master.py
+  - scripts/ci/tests/test_deliverables_render_only.py
+  - scripts/ci/tests/test_open_render_pr.py
+  - scripts/docs/tests/test_state_fragments.py
 invariant: Enumerate tests via meson introspect; per-sanitizer exclusions track real open bugs; never widen without ADR.
 ---
 # Sanitizer matrix test-set scope (ADR-0347)

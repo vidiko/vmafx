@@ -2,6 +2,8 @@
 paths:
   - .github/workflows/*.yml
   - .github/PULL_REQUEST_TEMPLATE.md
+  - scripts/ci/test-state-md-touch-check.sh
+  - scripts/ci/tests/test_deliverables_render_only.py
 invariant: Preserve fork-added workflows; prefer fork version on clashes; never overwrite PULL_REQUEST_TEMPLATE.md.
 ---
 # Upstream-merge guidance

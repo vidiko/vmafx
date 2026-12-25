@@ -1,0 +1,364 @@
+#!/usr/bin/env python3
+# Copyright 2026 Lusoris
+# SPDX-License-Identifier: EUPL-1.2
+"""Apply the state fragments of ``docs/state.d/`` to ``docs/state.md`` (ADR-3668).
+
+A pull request adds one file per bug-state change instead of editing the shared
+ledger. The render at landing (``make docs-render``, ADR-2197) puts each row at
+the top of the table of its section, moves or replaces the row named by
+``replaces:`` and deletes the fragment. Fragments are applied in the order of
+``scripts/docs/fragment-order.py``, oldest first, so the newest row ends on top.
+
+Modes:
+  --lint               every pending fragment is well formed, applies, and the
+                       result passes scripts/ci/check-state-md-rows.sh
+  --check              exit 1 while a fragment waits for the render
+  --write              apply the fragments and delete them
+  --verify-render BASE docs/state.md equals the fragments of BASE applied to
+                       the docs/state.md of BASE, and none of them is left
+
+Exit: 0 ok; 1 a finding; 2 the inputs cannot be read.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import re
+import sys
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO_ROOT))
+
+from scripts.lib.safe_subprocess import run as run_command  # noqa: E402
+
+LEDGER = "docs/state.md"
+FRAGMENTS = "docs/state.d"
+ROW_GATE = REPO_ROOT / "scripts" / "ci" / "check-state-md-rows.sh"
+TIMEOUT_S = 120
+SECTIONS = {
+    "open": "Open bugs",
+    "closed": "Recently closed",
+    "not-affected": "Confirmed not-affected (or already-fixed upstream of the fork's master)",
+    "deferred-dataset": "Deferred (waiting on external dataset access)",
+    "deferred-trigger": "Deferred (waiting on external trigger)",
+}
+# The id that opens a row, as scripts/ci/check-state-md-rows.sh reads it.
+BUG_ID = r"T-[A-Z0-9._-]+|T[0-9]+-[0-9]+|Netflix(?:/vmaf)?#[0-9]+"
+ROW_ID_RE = re.compile(rf"^\| (?:\*\*|\*)?({BUG_ID})")
+SEPARATOR_RE = re.compile(r"^\|\s*:?-+:?\s*\|")
+UPDATED_RE = re.compile(r"^_Updated[ :].*_$")
+
+
+class FragmentError(ValueError):
+    """A fragment, or the ledger it applies to, cannot be used."""
+
+
+@dataclass(frozen=True)
+class Fragment:
+    """One pending state change."""
+
+    name: str
+    section: str
+    row: str
+    row_id: str
+    replaces: str
+    updated: str
+
+
+def row_id(line: str) -> str:
+    """The bug id that opens a table row, or an empty string."""
+    match = ROW_ID_RE.match(line)
+    return match.group(1) if match else ""
+
+
+def cell_count(row: str) -> int:
+    """Cells of a table row; an escaped pipe is text, not a boundary."""
+    return row.strip().replace("\\|", "").count("|") - 1
+
+
+def front_matter(name: str, lines: list[str]) -> tuple[dict[str, str], list[str]]:
+    """Split a fragment into its ``key: value`` header and its body."""
+    if not lines or lines[0] != "---" or "---" not in lines[1:]:
+        raise FragmentError(f"{name}: starts without a '---' header block")
+    end = lines.index("---", 1)
+    meta: dict[str, str] = {}
+    for line in lines[1:end]:
+        key, sep, value = line.partition(":")
+        if not sep or key not in ("section", "replaces") or key in meta:
+            raise FragmentError(f"{name}: header line {line!r}; keys are section, replaces")
+        meta[key] = value.strip()
+    return meta, lines[end + 1 :]
+
+
+def parse_body(name: str, body: list[str]) -> tuple[str, str]:
+    """The optional ``_Updated`` line and the one table row of a fragment."""
+    text = [line.rstrip() for line in body if line.strip()]
+    updated = text.pop(0) if text and UPDATED_RE.match(text[0]) else ""
+    if len(text) != 1 or not text[0].startswith("| ") or not text[0].endswith("|"):
+        raise FragmentError(
+            f"{name}: the body is an optional '_Updated: ..._' line and exactly one "
+            "table row '| ... |' on one line"
+        )
+    return updated, text[0]
+
+
+def parse_fragment(name: str, content: str) -> Fragment:
+    """Read one fragment; refuse an unknown section or a row without a bug id."""
+    meta, body = front_matter(name, content.replace("\r\n", "\n").split("\n"))
+    if meta.get("section") not in SECTIONS:
+        raise FragmentError(f"{name}: section must be one of {', '.join(SECTIONS)}")
+    updated, row = parse_body(name, body)
+    if not row_id(row):
+        raise FragmentError(f"{name}: the row must open with a bug id, '| **T-NAME-DATE** ...'")
+    replaces = meta.get("replaces", "")
+    if "replaces" in meta and not re.fullmatch(BUG_ID, replaces):
+        raise FragmentError(f"{name}: replaces must name one bug id, not {replaces!r}")
+    return Fragment(name, meta["section"], row, row_id(row), replaces, updated)
+
+
+def drop_row(lines: list[str], index: int) -> None:
+    """Remove a row without leaving two blank lines behind."""
+    del lines[index]
+    if 0 < index < len(lines) and not lines[index - 1].strip() and not lines[index].strip():
+        del lines[index]
+
+
+def remove_replaced(lines: list[str], frag: Fragment) -> None:
+    """Take out the row ``replaces`` names; refuse a second row for one id."""
+    if frag.row_id != frag.replaces and any(row_id(line) == frag.row_id for line in lines):
+        raise FragmentError(
+            f"{frag.name}: {frag.row_id} already has a row; add 'replaces: {frag.row_id}'"
+        )
+    if not frag.replaces:
+        return
+    old = [i for i, line in enumerate(lines) if row_id(line) == frag.replaces]
+    if len(old) != 1:
+        raise FragmentError(
+            f"{frag.name}: replaces {frag.replaces}, which has {len(old)} rows in {LEDGER}"
+        )
+    drop_row(lines, old[0])
+
+
+def insertion_point(lines: list[str], section: str) -> tuple[int, str]:
+    """Where a new row goes in a section, and the header row of that table."""
+    heading = f"## {SECTIONS[section]}"
+    if heading not in lines:
+        raise FragmentError(f"{LEDGER}: heading {heading!r} is missing")
+    start = lines.index(heading) + 1
+    end = next((i for i in range(start, len(lines)) if lines[i].startswith("## ")), len(lines))
+    span = range(start, end)
+    separator = next((i for i in span if SEPARATOR_RE.match(lines[i])), None)
+    if separator is not None:
+        return separator + 1, lines[separator - 1]
+    first = next((i for i in span if lines[i].startswith("|")), None)
+    if first is None:
+        raise FragmentError(f"{LEDGER}: no table under {heading!r}")
+    return first + 1, lines[first]
+
+
+def add_updated(lines: list[str], updated: str) -> None:
+    """Put an ``_Updated`` line above the newest one."""
+    newest = next((i for i, line in enumerate(lines) if line.startswith("_Updated")), None)
+    if newest is None:
+        raise FragmentError(f"{LEDGER}: no '_Updated' line to put the new one above")
+    lines[newest:newest] = [updated, ""]
+
+
+def apply_fragment(text: str, frag: Fragment) -> str:
+    """The ledger text with one fragment applied."""
+    lines = text.split("\n")
+    remove_replaced(lines, frag)
+    index, header = insertion_point(lines, frag.section)
+    if cell_count(frag.row) != cell_count(header):
+        raise FragmentError(
+            f"{frag.name}: the row has {cell_count(frag.row)} cells, the table of section "
+            f"{frag.section} has {cell_count(header)}: {header} (write a literal pipe as \\|)"
+        )
+    lines.insert(index, frag.row)
+    if frag.updated:
+        add_updated(lines, frag.updated)
+    return "\n".join(lines)
+
+
+def apply_all(text: str, fragments: list[Fragment]) -> str:
+    """Apply fragments in order; two may not replace the same row."""
+    replaced: dict[str, str] = {}
+    for frag in fragments:
+        if frag.replaces and frag.replaces in replaced:
+            raise FragmentError(
+                f"{frag.name} and {replaced[frag.replaces]} both replace {frag.replaces}; "
+                "keep one fragment"
+            )
+        if frag.replaces:
+            replaced[frag.replaces] = frag.name
+        text = apply_fragment(text, frag)
+    return text
+
+
+def git(root: Path, *args: str) -> str:
+    """Run git in ``root``; a failure raises."""
+    result = run_command(
+        ["git", "-C", str(root), *args],
+        allowed_executables=("git",),
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout_seconds=TIMEOUT_S,
+    )
+    if result.returncode != 0:
+        raise FragmentError(f"git {' '.join(args)}: {result.stderr.strip()}")
+    return str(result.stdout)
+
+
+def in_landing_order(root: Path, names: list[str]) -> list[str]:
+    """``names`` oldest first (fragment-order.py); uncommitted ones last, by name."""
+    if len(names) <= 1:
+        return names
+    source = Path(__file__).resolve().with_name("fragment-order.py")
+    spec = importlib.util.spec_from_file_location("fragment_order", source)
+    if spec is None or spec.loader is None:
+        raise FragmentError(f"cannot load {source}")
+    order = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(order)
+    try:
+        landed = order.landing_order(root, root / FRAGMENTS)
+    except order.OrderError as exc:
+        raise FragmentError(str(exc)) from exc
+    known = [Path(p).name for p in landed if Path(p).parent.as_posix() == FRAGMENTS]
+    first = [name for name in known if name in names]
+    return first + sorted(set(names) - set(first))
+
+
+def is_fragment_name(name: str) -> bool:
+    """A ``*.md`` file of the fragment directory; ``_`` files are not fragments."""
+    return name.endswith(".md") and not name.startswith("_")
+
+
+def pending(root: Path) -> list[str]:
+    """Names of the fragments waiting in the working tree, in no order."""
+    directory = root / FRAGMENTS
+    if not directory.is_dir():
+        return []
+    return sorted(p.name for p in directory.iterdir() if p.is_file() and is_fragment_name(p.name))
+
+
+def load(root: Path) -> list[Fragment]:
+    """The pending fragments, parsed, in the order they apply."""
+    names = in_landing_order(root, pending(root))
+    return [
+        parse_fragment(name, (root / FRAGMENTS / name).read_text(encoding="utf-8"))
+        for name in names
+    ]
+
+
+def row_gate(text: str) -> None:
+    """Run the row gate (ids, duplicates, status against section, markup) on ``text``."""
+    with tempfile.TemporaryDirectory(prefix="state-fragments-") as scratch:
+        result_file = Path(scratch) / "state.md"
+        result_file.write_text(text, encoding="utf-8")
+        result = run_command(
+            ["bash", str(ROW_GATE), str(result_file)],
+            allowed_executables=("bash",),
+            capture_output=True,
+            stderr_to_stdout=True,
+            text=True,
+            check=False,
+            timeout_seconds=TIMEOUT_S,
+        )
+    if result.returncode != 0:
+        raise FragmentError(
+            f"{LEDGER} with the fragments applied fails check-state-md-rows.sh:\n{result.stdout}"
+        )
+
+
+def render(root: Path, fragments: list[Fragment]) -> str:
+    """The ledger with every pending fragment applied, gated."""
+    text = (root / LEDGER).read_text(encoding="utf-8")
+    result = apply_all(text, fragments)
+    if fragments:
+        row_gate(result)
+    return result
+
+
+def write(root: Path) -> int:
+    """Apply the pending fragments and consume them; nothing pending changes nothing."""
+    fragments = load(root)
+    result = render(root, fragments)
+    if fragments:
+        (root / LEDGER).write_text(result, encoding="utf-8")
+    for frag in fragments:
+        (root / FRAGMENTS / frag.name).unlink()
+    print(f"state_fragments: applied {len(fragments)} fragment(s) to {LEDGER}")
+    return 0
+
+
+def check(root: Path) -> int:
+    """Fail while a fragment waits for the render."""
+    waiting = pending(root)
+    if not waiting:
+        print(f"state_fragments: {LEDGER} is current")
+        return 0
+    print(f"state_fragments: {LEDGER} is stale, {len(waiting)} fragment(s) not applied:")
+    for name in waiting:
+        print(f"  {FRAGMENTS}/{name}")
+    print("Run 'make docs-render' on a render-only branch (pull requests leave them).")
+    return 1
+
+
+def verify_render(root: Path, base: str) -> int:
+    """The head ledger is exactly the render of the fragments on ``base``."""
+    listed = git(root, "ls-tree", "--name-only", base, f"{FRAGMENTS}/").splitlines()
+    names = [Path(p).name for p in listed if is_fragment_name(Path(p).name)]
+    fragments = [
+        parse_fragment(name, git(root, "show", f"{base}:{FRAGMENTS}/{name}"))
+        for name in in_landing_order(root, names)
+    ]
+    expected = apply_all(git(root, "show", f"{base}:{LEDGER}"), fragments)
+    left = sorted(set(names) & set(pending(root)))
+    if left or expected != (root / LEDGER).read_text(encoding="utf-8"):
+        print(f"state_fragments: {LEDGER} is not the render of the fragments on {base}")
+        return 1
+    print(f"state_fragments: {LEDGER} is the render of {len(names)} fragment(s) on {base}")
+    return 0
+
+
+def run_mode(args: argparse.Namespace, root: Path) -> int:
+    """Run the mode the arguments select."""
+    if args.check:
+        return check(root)
+    if args.write:
+        return write(root)
+    if args.verify_render:
+        return verify_render(root, args.verify_render)
+    fragments = load(root)
+    render(root, fragments)
+    print(f"state_fragments: {len(fragments)} pending fragment(s) pass")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Parse the arguments and report a refusal as a CI annotation."""
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--lint", action="store_true")
+    mode.add_argument("--check", action="store_true")
+    mode.add_argument("--write", action="store_true")
+    mode.add_argument("--verify-render", metavar="BASE")
+    parser.add_argument("--root", type=Path, default=REPO_ROOT)
+    args = parser.parse_args(argv)
+    try:
+        return run_mode(args, args.root.resolve())
+    except FragmentError as exc:
+        print(f"::error title=ADR-3668 state fragment::{exc}", file=sys.stderr)
+        return 1
+    except OSError as exc:
+        print(f"state_fragments: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
