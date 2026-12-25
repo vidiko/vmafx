@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_ort_tarball_single_source.py
   - scripts/ci/tests/test_intel_oneapi_lock.py
   - dev/Containerfile
   - build-config.env

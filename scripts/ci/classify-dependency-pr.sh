@@ -128,6 +128,8 @@ is_allowed_dependency_path() {
   # reach this, so a human editing chart logic is still fully gated.
   # ADR-1231's root build config owns the pins mirrored into Dockerfiles.
   # Keep it an exact path: other env files are not dependency manifests.
+  # scripts/ci/ort-nuget-pins.json holds the Renovate anchors of the ONNX
+  # Runtime NuGet packages (ADR-3561). Exact path only.
   # The root Makefile carries RUFF_VERSION / BLACK_VERSION, which Renovate's
   # custom.regex manager bumps together with the pre-commit hook revs (the
   # formatter single-source gate needs both files to agree). Without it every
@@ -146,6 +148,7 @@ is_allowed_dependency_path() {
     renovate.json | \
       build-config.env | \
       Makefile | \
+      scripts/ci/ort-nuget-pins.json | \
       rust-toolchain.toml | \
       .node-version | \
       cmd/vmafx-controller/internal/storetest/storetest.go | \

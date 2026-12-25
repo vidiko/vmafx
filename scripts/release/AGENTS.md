@@ -13,7 +13,7 @@ Fork-local release utilities. Nothing here merges from upstream Netflix/vmaf.
 
 | Touching | Read first | Invariant |
 | --- | --- | --- |
-| `build-native-release-artifacts.sh`, `tests/test-build-native-release-artifacts.sh`, `/dev/Containerfile`, `/.github/workflows/supply-chain.yml`, `tests/test_distribution.py` | [build-native-release-artifacts](AGENTS.d/build-native-release-artifacts.md) | Compile inside Debian 13 release-build stage only; patchelf $ORIGIN on staged CLI copy. |
+| `/scripts/ci/tests/test_ort_tarball_single_source.py`, `build-native-release-artifacts.sh`, `tests/test-build-native-release-artifacts.sh`, `/dev/Containerfile`, `/.github/workflows/supply-chain.yml`, `tests/test_distribution.py` | [build-native-release-artifacts](AGENTS.d/build-native-release-artifacts.md) | Compile inside Debian 13 release-build stage only; patchelf $ORIGIN on staged CLI copy. |
 | `check-release-bot-secrets.sh`, `tests/test-check-release-bot-secrets.sh`, `/.github/workflows/release-please.yml` | [check-release-bot-secrets](AGENTS.d/check-release-bot-secrets.md) | Require RELEASE_BOT_APP_ID and RELEASE_BOT_PRIVATE_KEY; never add GITHUB_TOKEN fallback. |
 | `concat-changelog-fragments.sh`, `tests/test-concat-changelog-fragments.sh`, `/changelog.d/**` | [concat-changelog-fragments](AGENTS.d/concat-changelog-fragments.md) | EXIT trap immediately after both mktemp calls; sole CHANGELOG.md owner; preserve header. |
 | `distribution.py`, `lint-distribution-recipes.sh`, `tests/test_distribution.py`, `/packaging/manifest.toml` | [distribution](AGENTS.d/distribution.md) | packaging/manifest.toml = single source for Homebrew, conda-forge, winget; never hand-write. |

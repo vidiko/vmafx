@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -15,8 +16,10 @@ from typing import Any
 import yaml  # type: ignore[import-untyped]  # PyYAML ships no stubs in the hook env
 
 from scripts.ci import check_ort_tarball_pins as guard
+from scripts.lib.safe_subprocess import run as run_command
 
 ROOT = Path(__file__).resolve().parents[3]
+BASH = shutil.which("bash") or "/bin/bash"
 SHAPE_FINDING = "container ort_nuget_install.py instruction violates canonical RUN shape"
 ORT_CI_STEP_NAME = "ONNX Runtime C tarballs have verified sha256 pins (ADR-3334)"
 ORT_GUARD_RUN = '"$RUNNER_TEMP/dist/bin/python" -B scripts/ci/check_ort_tarball_pins.py'
@@ -984,6 +987,243 @@ class TestOrtGuard(unittest.TestCase):
         self.assertIn(
             "invalid size", "\n".join(guard.check_tarball_pins(root=root, files=[workflow])[1])
         )
+
+    def test_tracked_version_without_pin_fails(self) -> None:
+        root = Path(self.temp.name)
+        pins = root / "scripts/ci/ort-nuget-pins.json"
+        pins.parent.mkdir(parents=True)
+        data = json.loads((ROOT / "scripts/ci/ort-nuget-pins.json").read_text(encoding="utf-8"))
+        self.assertNotIn("1.99.0", data["packages"]["cpu"]["versions"])
+        data["tracked"]["cpu"] = "1.99.0"
+        pins.write_text(json.dumps(data), encoding="utf-8")
+        rc, findings = guard.check_tarball_pins(root=root)
+        self.assertEqual(rc, 1)
+        self.assertIn(
+            "tracked cpu version '1.99.0' has no sha256/size pin; "
+            "run scripts/ci/ort_nuget_install.py --package cpu --print-pin 1.99.0",
+            "\n".join(findings),
+        )
+
+    def test_tracked_gpu_version_without_pin_names_package(self) -> None:
+        root = Path(self.temp.name)
+        pins = root / "scripts/ci/ort-nuget-pins.json"
+        pins.parent.mkdir(parents=True)
+        data = json.loads((ROOT / "scripts/ci/ort-nuget-pins.json").read_text(encoding="utf-8"))
+        self.assertNotIn("1.99.0", data["packages"]["gpu"]["versions"])
+        data["tracked"]["gpu"] = "1.99.0"
+        pins.write_text(json.dumps(data), encoding="utf-8")
+        rc, findings = guard.check_tarball_pins(root=root)
+        self.assertEqual(rc, 1)
+        self.assertIn(
+            "tracked gpu version '1.99.0' has no sha256/size pin; "
+            "run scripts/ci/ort_nuget_install.py --package gpu --print-pin 1.99.0",
+            "\n".join(findings),
+        )
+
+    def test_unknown_tracked_package_fails(self) -> None:
+        root = Path(self.temp.name)
+        pins = root / "scripts/ci/ort-nuget-pins.json"
+        pins.parent.mkdir(parents=True)
+        data = json.loads((ROOT / "scripts/ci/ort-nuget-pins.json").read_text(encoding="utf-8"))
+        data["tracked"]["npu"] = "1.30.0"
+        pins.write_text(json.dumps(data), encoding="utf-8")
+        rc, findings = guard.check_tarball_pins(root=root)
+        self.assertEqual(rc, 1)
+        self.assertIn(
+            f"{pins}: tracked package 'npu' is not in packages",
+            "\n".join(findings),
+        )
+
+    def test_non_string_tracked_version_names_the_type_problem(self) -> None:
+        root = Path(self.temp.name)
+        pins = root / "scripts/ci/ort-nuget-pins.json"
+        pins.parent.mkdir(parents=True)
+        source = (ROOT / "scripts/ci/ort-nuget-pins.json").read_text(encoding="utf-8")
+        values: tuple[Any, ...] = (None, 1, [])
+        for value in values:
+            with self.subTest(value=value):
+                data = json.loads(source)
+                data["tracked"]["cpu"] = value
+                pins.write_text(json.dumps(data), encoding="utf-8")
+                rc, findings = guard.check_tarball_pins(root=root)
+                self.assertEqual(rc, 1)
+                self.assertIn(
+                    f"{pins}: tracked cpu version {value!r} is not a string",
+                    "\n".join(findings),
+                )
+
+    def test_each_package_requires_tracked_anchor(self) -> None:
+        root = Path(self.temp.name)
+        pins = root / "scripts/ci/ort-nuget-pins.json"
+        pins.parent.mkdir(parents=True)
+        source = (ROOT / "scripts/ci/ort-nuget-pins.json").read_text(encoding="utf-8")
+        for name in ("cpu", "gpu"):
+            with self.subTest(package=name):
+                data = json.loads(source)
+                del data["tracked"][name]
+                pins.write_text(json.dumps(data), encoding="utf-8")
+                self.assertEqual(
+                    guard.check_tarball_pins(root=root),
+                    (1, [f"{pins}: missing tracked version for package '{name}'"]),
+                )
+        pins.write_text(source, encoding="utf-8")
+        self.assertEqual(guard.check_tarball_pins(root=root), (0, []))
+
+    def test_missing_or_malformed_tracked_table_fails(self) -> None:
+        root = Path(self.temp.name)
+        pins = root / "scripts/ci/ort-nuget-pins.json"
+        pins.parent.mkdir(parents=True)
+        data = json.loads((ROOT / "scripts/ci/ort-nuget-pins.json").read_text(encoding="utf-8"))
+        values: tuple[Any, ...] = (None, {}, [], "1.30.0")
+        for value in values:
+            with self.subTest(tracked=value):
+                data["tracked"] = value
+                pins.write_text(json.dumps(data), encoding="utf-8")
+                self.assertEqual(
+                    guard.check_tarball_pins(root=root),
+                    (1, [f"{pins}: missing tracked table for Renovate"]),
+                )
+        del data["tracked"]
+        pins.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(
+            guard.check_tarball_pins(root=root),
+            (1, [f"{pins}: missing tracked table for Renovate"]),
+        )
+
+    def _consumer_tree(self) -> tuple[Path, dict[str, Any]]:
+        """Copy the pin file, installer and every declared consumer."""
+        root = Path(self.temp.name)
+        pins = json.loads((ROOT / "scripts/ci/ort-nuget-pins.json").read_text(encoding="utf-8"))
+        rels = {"scripts/ci/ort-nuget-pins.json", "scripts/ci/ort_nuget_install.py"}
+        for entry in pins["consumers"].values():
+            rels.update(entry["follows"], entry["held"])
+        for rel in sorted(rels):
+            target = root / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text((ROOT / rel).read_text(encoding="utf-8"), encoding="utf-8")
+        return root, pins
+
+    def _write_anchor(self, root: Path, pins: dict[str, Any], name: str) -> None:
+        versions = pins["packages"][name]["versions"]
+        versions["1.99.0"] = dict(versions[pins["tracked"][name]])
+        pins["tracked"][name] = "1.99.0"
+        (root / "scripts/ci/ort-nuget-pins.json").write_text(json.dumps(pins), encoding="utf-8")
+
+    def _raise_consumers(self, root: Path, rels: list[str], old: str) -> None:
+        for rel in rels:
+            text = (root / rel).read_text(encoding="utf-8")
+            for prefix, suffix in (('ORT_VERSION: "', '"'), ("ARG ORT_VERSION=", "")):
+                text = text.replace(f"{prefix}{old}{suffix}", f"{prefix}1.99.0{suffix}")
+            (root / rel).write_text(text, encoding="utf-8")
+
+    def test_consumer_tree_matches_declarations(self) -> None:
+        root, _ = self._consumer_tree()
+        self.assertEqual(guard.check_tarball_pins(root=root), (0, []))
+
+    def test_anchor_only_bump_fails(self) -> None:
+        for name in ("cpu", "gpu"):
+            root, pins = self._consumer_tree()
+            self._write_anchor(root, pins, name)
+            rc, findings = guard.check_tarball_pins(root=root)
+            self.assertEqual(rc, 1)
+            self.assertEqual(len(findings), len(pins["consumers"][name]["follows"]))
+            self.assertIn("raise ORT_VERSION here", findings[0])
+
+    def test_consumer_only_bump_fails(self) -> None:
+        root, pins = self._consumer_tree()
+        old = pins["tracked"]["cpu"]
+        versions = pins["packages"]["cpu"]["versions"]
+        versions["1.99.0"] = dict(versions[old])
+        (root / "scripts/ci/ort-nuget-pins.json").write_text(json.dumps(pins), encoding="utf-8")
+        self._raise_consumers(root, ["dev/Containerfile"], old)
+        rc, findings = guard.check_tarball_pins(root=root)
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(findings), 1)
+        self.assertIn("dev/Containerfile: ONNX Runtime cpu consumer has 1.99.0", findings[0])
+
+    def test_matched_bump_passes(self) -> None:
+        for name in ("cpu", "gpu"):
+            root, pins = self._consumer_tree()
+            old = pins["tracked"][name]
+            follows = pins["consumers"][name]["follows"]
+            self._write_anchor(root, pins, name)
+            if name == "gpu":
+                text = (root / follows[0]).read_text(encoding="utf-8")
+                head, step, tail = text.partition("- name: Install ONNX Runtime (GPU build")
+                tail = tail.replace(f'ORT_VERSION: "{old}"', 'ORT_VERSION: "1.99.0"', 1)
+                (root / follows[0]).write_text(head + step + tail, encoding="utf-8")
+            else:
+                self._raise_consumers(root, follows, old)
+            self.assertEqual(guard.check_tarball_pins(root=root), (0, []))
+
+    def test_consumer_declarations_fail_closed(self) -> None:
+        build = ".github/workflows/build.yml"
+        # The held version must equal whatever is tracked, or a real bump turns this red.
+        tracked = json.loads((ROOT / "scripts/ci/ort-nuget-pins.json").read_text())["tracked"][
+            "cpu"
+        ]
+        cases: tuple[tuple[str, Any], ...] = (
+            ("undeclared ONNX Runtime cpu consumer", lambda c: c["cpu"]["held"].pop(build)),
+            ("move it to follows", lambda c: c["cpu"]["held"][build].update(version=tracked)),
+            ("needs version and reason", lambda c: c["cpu"]["held"][build].update(reason=" ")),
+            ("declares '1.0.0'", lambda c: c["cpu"]["held"][build].update(version="1.0.0")),
+            ("no helper call", lambda c: c["gpu"]["follows"].append(build)),
+            ("non-empty follows", lambda c: c["gpu"].update(follows=[])),
+        )
+        for expected, mutate in cases:
+            root, pins = self._consumer_tree()
+            mutate(pins["consumers"])
+            (root / "scripts/ci/ort-nuget-pins.json").write_text(json.dumps(pins), encoding="utf-8")
+            rc, findings = guard.check_tarball_pins(root=root)
+            self.assertEqual(rc, 1, expected)
+            self.assertIn(expected, "\n".join(findings))
+
+    def test_renovate_raises_every_following_consumer(self) -> None:
+        config = json.loads((ROOT / "renovate.json").read_text(encoding="utf-8"))
+        pins = json.loads((ROOT / "scripts/ci/ort-nuget-pins.json").read_text(encoding="utf-8"))
+        names = {"Microsoft.ML.OnnxRuntime": "cpu", "Microsoft.ML.OnnxRuntime.Gpu.Linux": "gpu"}
+        managers = [m for m in config["customManagers"] if m.get("depNameTemplate") in names]
+        self.assertEqual(len(managers), 2)
+        for manager in managers:
+            name = names[manager["depNameTemplate"]]
+            patterns = [re.compile(p[1:-1]) for p in manager["managerFilePatterns"]]
+            for rel in pins["consumers"][name]["follows"]:
+                self.assertTrue(any(p.search(rel) for p in patterns), rel)
+                text = (ROOT / rel).read_text(encoding="utf-8")
+                found = [
+                    match.group("currentValue")
+                    for raw in manager["matchStrings"][1:]
+                    for match in re.finditer(raw.replace("(?<", "(?P<"), text)
+                ]
+                self.assertEqual(found, [pins["tracked"][name]], rel)
+
+    def test_renovate_tracks_each_ort_nuget_package(self) -> None:
+        data = json.loads((ROOT / "renovate.json").read_text(encoding="utf-8"))
+        pins_text = (ROOT / "scripts/ci/ort-nuget-pins.json").read_text(encoding="utf-8")
+        pins = json.loads(pins_text)
+        managers = [
+            item
+            for item in data["customManagers"]
+            if "ort-nuget-pins" in json.dumps(item.get("managerFilePatterns", []))
+        ]
+        self.assertEqual(
+            {item["depNameTemplate"] for item in managers},
+            {"Microsoft.ML.OnnxRuntime", "Microsoft.ML.OnnxRuntime.Gpu.Linux"},
+        )
+        expected_versions = {
+            "Microsoft.ML.OnnxRuntime": pins["tracked"]["cpu"],
+            "Microsoft.ML.OnnxRuntime.Gpu.Linux": pins["tracked"]["gpu"],
+        }
+        for item in managers:
+            self.assertEqual(item["datasourceTemplate"], "nuget")
+            pattern = item["matchStrings"][0].replace("(?<currentValue>", "(?P<currentValue>")
+            match = re.compile(pattern).search(pins_text)
+            if match is None:
+                self.fail(f"{item['depNameTemplate']} matchStrings did not match the pin file")
+            self.assertEqual(
+                match.group("currentValue"),
+                expected_versions[item["depNameTemplate"]],
+            )
 
     def test_comments_and_unrelated_packages(self) -> None:
         workflow = Path(self.temp.name) / "test.yml"
@@ -2583,3 +2823,54 @@ class TestOrtGuard(unittest.TestCase):
             with self.subTest(case=label):
                 workflow.write_text(text, encoding="utf-8")
                 self.assertEqual(guard.check_tarball_pins(files=[workflow]), expected)
+
+
+class PinTableIsADependencyPath(unittest.TestCase):
+    """A bot update of the pin table must reach the dependency-only exemption."""
+
+    CLASSIFIER = ROOT / "scripts/ci/classify-dependency-pr.sh"
+    PINS = "scripts/ci/ort-nuget-pins.json"
+
+    def _classify(self, author: str, branch: str, *paths: str) -> int:
+        with tempfile.TemporaryDirectory() as tmp:
+            diff = Path(tmp) / "changed.txt"
+            diff.write_text("".join(f"{path}\n" for path in paths), encoding="utf-8")
+            result = run_command(
+                [
+                    BASH,
+                    str(self.CLASSIFIER),
+                    "--author",
+                    author,
+                    "--branch",
+                    branch,
+                    "--diff",
+                    str(diff),
+                ],
+                capture_output=True,
+                text=True,
+                allowed_executables=[BASH],
+                timeout_seconds=60,
+            )
+        return result.returncode
+
+    def test_bot_update_with_its_consumers_is_exempt(self) -> None:
+        followers = json.loads((ROOT / self.PINS).read_text(encoding="utf-8"))["consumers"]["cpu"][
+            "follows"
+        ]
+        self.assertEqual(
+            self._classify("renovate[bot]", "renovate/onnxruntime", self.PINS, *followers), 0
+        )
+
+    def test_human_edit_is_not_exempt(self) -> None:
+        self.assertEqual(self._classify("developer", "feat/ort-pin", self.PINS), 1)
+
+    def test_installer_source_next_to_it_is_not_exempt(self) -> None:
+        self.assertEqual(
+            self._classify(
+                "renovate[bot]",
+                "renovate/onnxruntime",
+                self.PINS,
+                "scripts/ci/ort_nuget_install.py",
+            ),
+            1,
+        )

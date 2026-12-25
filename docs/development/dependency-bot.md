@@ -195,6 +195,31 @@ cases:
 - the `github-actions` or `nodenv` rule is turned back on;
 - the group rule is removed.
 
+### ONNX Runtime
+
+The NuGet packages `Microsoft.ML.OnnxRuntime` (CPU) and
+`Microsoft.ML.OnnxRuntime.Gpu.Linux` (GPU) have their size and SHA-256 pins in
+`scripts/ci/ort-nuget-pins.json` ([ADR-3561](../adr/3561-ort-nuget.md)). Its
+`tracked` block holds one anchor per package, and `consumers` says which
+workflow and container files install which version:
+
+- `follows`: the file installs the anchor. Renovate raises the anchor and
+  `ORT_VERSION` there in one pull request.
+- `held`: the file stays on another version, recorded with a reason. Change it
+  by hand, together with its `ORT_VERSION`.
+
+An update pull request is red until its version has a pin. To finish it:
+
+1. Run `python3 scripts/ci/ort_nuget_install.py --package cpu --print-pin <version>`
+   (`--package gpu` for the GPU package).
+2. Add the printed entry under `packages.<package>.versions`.
+3. Run `python3 scripts/ci/check_ort_tarball_pins.py`; it names every file
+   whose `ORT_VERSION` differs from its declaration.
+
+The pin file is on the dependency-only allowlist of
+`scripts/ci/classify-dependency-pr.sh`, so a bot pull request that touches only
+allowlisted paths needs no deliverables checklist.
+
 ### Images pinned in Go source
 
 The controller store tests start PostgreSQL from two Go constants in

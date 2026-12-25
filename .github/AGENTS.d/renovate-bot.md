@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_ort_tarball_single_source.py
   - renovate.json
   - scripts/ci/tests/test_renovate_file_patterns.py
   - docs/development/dependency-bot.md

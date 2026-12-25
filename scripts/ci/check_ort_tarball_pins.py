@@ -712,7 +712,35 @@ def _validate_pin_table(pin_file: Path) -> tuple[dict[str, dict[str, Any]], list
         valid[pkg_name] = pkg_data
         for version, pin in versions.items():
             findings.extend(_check_pin_entry(pin_file, pkg_name, str(version), pin))
+    findings.extend(_check_tracked_versions(pin_file, raw, valid))
     return valid, findings
+
+
+def _check_tracked_versions(
+    pin_file: Path, raw: dict[str, Any], valid: dict[str, dict[str, Any]]
+) -> list[str]:
+    """Every Renovate-tracked package version must already have a digest pin."""
+    tracked = raw.get("tracked")
+    if not isinstance(tracked, dict) or not tracked:
+        return [f"{pin_file}: missing tracked table for Renovate"]
+    findings = [
+        f"{pin_file}: missing tracked version for package '{name}'"
+        for name in valid
+        if name not in tracked
+    ]
+    for name, version in tracked.items():
+        if name not in valid:
+            findings.append(f"{pin_file}: tracked package '{name}' is not in packages")
+            continue
+        if not isinstance(version, str):
+            findings.append(f"{pin_file}: tracked {name} version {version!r} is not a string")
+            continue
+        if version not in valid[name].get("versions", {}):
+            findings.append(
+                f"{pin_file}: tracked {name} version '{version}' has no sha256/size pin; "
+                f"run scripts/ci/ort_nuget_install.py --package {name} --print-pin {version}"
+            )
+    return findings
 
 
 def _strip_workflow_comment(line: str) -> str:
@@ -1129,7 +1157,7 @@ def _container_helper_calls(lines: list[str], site_idx: int) -> list[str] | None
       "${ORT_VERSION}", "$ORT_VERSION", or a matched quote pair around a numeric --version literal
     - helper simple command matches fullmatch:
       python3 [/build/vmaf/]scripts/ci/ort_nuget_install.py <flags>
-      (/build/vmaf/ allowed for dev/Containerfile:745), with flags from ort_nuget_install.py
+      (/build/vmaf/ allowed for dev/Containerfile), with flags from ort_nuget_install.py
       (--package, --version, --prefix, --pkgconfig-dir, --cache-dir, --print-pin), each at
       most once, and --version in {<literal>, "<literal>", '<literal>', $ORT_VERSION,
       ${ORT_VERSION}, "${ORT_VERSION}", "$ORT_VERSION"}
@@ -1227,6 +1255,25 @@ def _resolve_helper_version(
     return version, ""
 
 
+def _helper_target(
+    block_lines: list[str],
+    call_text: str,
+    is_workflow: bool,
+    start_idx: int = 0,
+    enclosing_first_line: int = 0,
+) -> tuple[str, str | None, str]:
+    """Return the package, the resolved version and any problem of one helper call."""
+    _, sep, tail = call_text.partition("ort_nuget_install.py")
+    if not sep or not _valid_container_helper_flags(tail):
+        return "", None, "invalid ort_nuget_install.py arguments in step"
+    pairs = dict(_parse_helper_flag_pairs(tail) or ())
+    pkg_name = pairs.get("--package", "cpu").strip("\"'")
+    version, message = _resolve_helper_version(
+        block_lines, pairs.get("--version"), is_workflow, start_idx, enclosing_first_line
+    )
+    return pkg_name, version, message
+
+
 def _check_helper_call(
     block_lines: list[str],
     call_text: str,
@@ -1236,13 +1283,8 @@ def _check_helper_call(
     enclosing_first_line: int = 0,
 ) -> str:
     """Verify the package and version of a single helper invocation."""
-    _, sep, tail = call_text.partition("ort_nuget_install.py")
-    if not sep or not _valid_container_helper_flags(tail):
-        return "invalid ort_nuget_install.py arguments in step"
-    pairs = dict(_parse_helper_flag_pairs(tail) or ())
-    pkg_name = pairs.get("--package", "cpu").strip("\"'")
-    version, message = _resolve_helper_version(
-        block_lines, pairs.get("--version"), is_workflow, start_idx, enclosing_first_line
+    pkg_name, version, message = _helper_target(
+        block_lines, call_text, is_workflow, start_idx, enclosing_first_line
     )
     if message:
         return message
@@ -1255,6 +1297,19 @@ def _check_helper_call(
     return ""
 
 
+def _helper_step_context(
+    lines: list[str], site_idx: int, is_workflow: bool, command: str | None = None
+) -> tuple[list[str] | None, list[str], int, int]:
+    """Return the helper calls on site_idx with the lines that may bind their version."""
+    start_idx, end_idx = find_block_for_site(lines, site_idx, is_workflow)
+    calls = _helper_command(lines, site_idx, end_idx, is_workflow, command)
+    if not is_workflow:
+        run_idx = _container_instruction(lines, site_idx)[0]
+        return calls, lines[start_idx:run_idx], start_idx, 0
+    enclosing_first = _workflow_enclosing_first_line(lines, site_idx, start_idx)
+    return calls, lines[start_idx : end_idx + 1], start_idx, enclosing_first
+
+
 def _check_helper_step(
     lines: list[str],
     site_idx: int,
@@ -1264,21 +1319,15 @@ def _check_helper_step(
     command: str | None = None,
 ) -> list[str]:
     """Verify helper invocation(s) whose token is on site_idx."""
-    start_idx, end_idx = find_block_for_site(lines, site_idx, is_workflow)
-    calls = _helper_command(lines, site_idx, end_idx, is_workflow, command)
+    calls, block_lines, start_idx, enclosing_first = _helper_step_context(
+        lines, site_idx, is_workflow, command
+    )
     line_no = site_idx + 1
     if calls is None:
         msg = (
             "helper command continuation exceeds limit" if is_workflow else CONTAINER_SHAPE_FINDING
         )
         return [f"{path}:{line_no}: {msg}"]
-    enclosing_first = 0
-    if is_workflow:
-        block_lines = lines[start_idx : end_idx + 1]
-        enclosing_first = _workflow_enclosing_first_line(lines, site_idx, start_idx)
-    else:
-        run_idx = _container_instruction(lines, site_idx)[0]
-        block_lines = lines[start_idx:run_idx]
     findings: list[str] = []
     for call_text in calls[:MAX_STEP_LINES]:
         message = _check_helper_call(
@@ -1286,6 +1335,113 @@ def _check_helper_step(
         )
         if message:
             findings.append(f"{path}:{line_no}: {message}")
+    return findings
+
+
+def _helper_consumers(path: Path) -> set[tuple[str, str]]:
+    """Return every (package, version) the helper calls in path install."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    is_workflow = path.suffix in (".yml", ".yaml")
+    found: set[tuple[str, str]] = set()
+    for idx, line in enumerate(lines[:MAX_RUN_LINES]):
+        if "ort_nuget_install.py" not in line or line.lstrip().startswith("#"):
+            continue
+        calls, block_lines, start_idx, first = _helper_step_context(lines, idx, is_workflow)
+        for call_text in (calls or [])[:MAX_STEP_LINES]:
+            package, version, message = _helper_target(
+                block_lines, call_text, is_workflow, start_idx, first
+            )
+            if version is not None and not message:
+                found.add((package, version))
+    return found
+
+
+def _consumer_versions(root: Path, target_files: list[Path]) -> dict[tuple[str, str], set[str]]:
+    """Map (package, repository path) to the versions installed there."""
+    found: dict[tuple[str, str], set[str]] = {}
+    for path in target_files:
+        for package, version in _helper_consumers(path):
+            key = (package, path.relative_to(root).as_posix())
+            found.setdefault(key, set()).add(version)
+    return found
+
+
+def _check_following(
+    name: str, anchor: str, follows: list[str], found: dict[tuple[str, str], set[str]]
+) -> list[str]:
+    """Every consumer that follows the anchor must install exactly the anchor."""
+    findings = []
+    for rel in follows:
+        versions = found.get((name, rel), set())
+        if versions != {anchor}:
+            used = ", ".join(sorted(versions)) or "no helper call"
+            findings.append(
+                f"{rel}: ONNX Runtime {name} consumer has {used}, tracked.{name} is "
+                f"'{anchor}'; raise ORT_VERSION here and tracked.{name} together"
+            )
+    return findings
+
+
+def _check_held(
+    name: str, anchor: str, held: dict[str, Any], found: dict[tuple[str, str], set[str]]
+) -> list[str]:
+    """Every held consumer declares a version other than the anchor, with a reason."""
+    findings = []
+    for rel, raw in held.items():
+        entry = raw if isinstance(raw, dict) else {}
+        version, reason = entry.get("version"), entry.get("reason")
+        used = found.get((name, rel), set())
+        if not isinstance(version, str) or not isinstance(reason, str) or not reason.strip():
+            findings.append(f"{rel}: held ONNX Runtime {name} entry needs version and reason")
+        elif version == anchor:
+            findings.append(
+                f"{rel}: held ONNX Runtime {name} version equals tracked.{name} "
+                f"'{anchor}'; move it to follows"
+            )
+        elif used != {version}:
+            findings.append(
+                f"{rel}: held ONNX Runtime {name} consumer has "
+                f"{', '.join(sorted(used)) or 'no helper call'}, "
+                f"consumers.{name}.held declares '{version}'; change ORT_VERSION and the entry together"
+            )
+    return findings
+
+
+def _check_package_consumers(
+    name: str, anchor: str, entry: Any, found: dict[tuple[str, str], set[str]]
+) -> list[str]:
+    """Check one package's declared consumers, then report undeclared ones."""
+    entry = entry if isinstance(entry, dict) else {}
+    follows, held = entry.get("follows"), entry.get("held", {})
+    if not isinstance(follows, list) or not follows or not isinstance(held, dict):
+        return [f"consumers.{name} needs a non-empty follows list and a held object"]
+    findings = [f"{rel}: listed in both follows and held" for rel in follows if rel in held]
+    findings.extend(_check_following(name, anchor, follows, found))
+    findings.extend(_check_held(name, anchor, held, found))
+    for (package, rel), versions in sorted(found.items()):
+        if package == name and rel not in follows and rel not in held:
+            findings.append(
+                f"{rel}: undeclared ONNX Runtime {name} consumer "
+                f"({', '.join(sorted(versions))}); add it to consumers.{name}.follows or .held"
+            )
+    return findings
+
+
+def _check_consumers(root: Path, target_files: list[Path]) -> list[str]:
+    """Tie each Renovate anchor to the workflow and container files that install it."""
+    pin_file = root / "scripts/ci/ort-nuget-pins.json"
+    raw = json.loads(pin_file.read_text(encoding="utf-8"))
+    tracked = raw.get("tracked") if isinstance(raw, dict) else None
+    if not isinstance(tracked, dict):
+        return []
+    table = raw.get("consumers")
+    if not isinstance(table, dict):
+        return [f"{pin_file}: missing consumers table"]
+    found = _consumer_versions(root, target_files)
+    findings: list[str] = []
+    for name, anchor in tracked.items():
+        if isinstance(anchor, str):
+            findings.extend(_check_package_consumers(name, anchor, table.get(name), found))
     return findings
 
 
@@ -1899,6 +2055,16 @@ def _check_cross_site_digests(
     return findings
 
 
+def _check_tree_consumers(
+    root: Path | None, files: list[Path] | None, target_files: list[Path]
+) -> list[str]:
+    """Run the consumer rule on a whole tree that ships the installer."""
+    base = root if root is not None else DEFAULT_ROOT
+    if files or not (base / "scripts/ci/ort_nuget_install.py").is_file():
+        return []
+    return _check_consumers(base, target_files)
+
+
 def check_tarball_pins(
     root: Path | None = None,
     files: list[Path] | None = None,
@@ -1918,6 +2084,7 @@ def check_tarball_pins(
 
     all_findings.extend(scan_findings)
     all_findings.extend(_check_cross_site_digests(all_sites))
+    all_findings.extend(_check_tree_consumers(root, files, target_files))
     if all_findings:
         return EXIT_FINDINGS, all_findings
     return EXIT_SUCCESS, []

@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_ort_tarball_single_source.py
   - scripts/ci/tests/test_fetch_connect_retry.py
   - scripts/ci/install-rocm-from-image.sh
   - scripts/dev/tidy-lane.sh

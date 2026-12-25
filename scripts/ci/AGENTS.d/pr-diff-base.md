@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_ort_tarball_single_source.py
   - scripts/ci/pr-diff-base.sh
   - scripts/ci/classify-dependency-pr.sh
   - scripts/ci/release-pr-exempt.sh

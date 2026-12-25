@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_ort_tarball_single_source.py
   - scripts/ci/classify-dependency-pr.sh
   - scripts/ci/test-classify-dependency-pr.sh
   - scripts/ci/tests/test_renovate_file_patterns.py
@@ -41,6 +42,10 @@ pre-commit revs (#1588). Nested Makefiles, `*.mk` stay gated.
 path match (#3039): Renovate's custom regex manager updates PostgreSQL
 `Image` and `OldestImage` digest constants there (#2656). Sibling Go files
 and other code under `cmd/` stay gated.
+
+`scripts/ci/ort-nuget-pins.json` allowance = exact path (ADR-3561). Its
+`tracked` anchors move with `ORT_VERSION` in the `consumers.*.follows` files;
+`check_ort_tarball_pins.py` refuses any difference and undeclared consumers.
 
 CI Python interpreter = one group PR across `build-config.env` +
 `.github/workflows/*` (ADR-3312); both paths already allowlisted, group PR

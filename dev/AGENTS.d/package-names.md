@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_ort_tarball_single_source.py
   - dev/Containerfile
   - scripts/ci/install-cuda-toolkit.sh
   - scripts/ci/install-intel-oneapi.sh
