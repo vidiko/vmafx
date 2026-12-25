@@ -1720,9 +1720,12 @@ curl version/unsupported flag to the table; give each loop-protected download
 an exact URL exemption with its retry bound. Keep the planted rejection,
 compatible-loop acceptance and next-stage boundary tests with this check.
 
-**Not covered:** `git clone` and APT calls outside the tidy lane. Follow-up
-issue #3392 tracks these gaps; the tests whose docstrings start
-`Known gap (#3392):` replay both forms so the scanner's limits stay explicit.
+Network `git clone` goes through `scripts/ci/git_clone_retry.py`; the same
+audit refuses a raw network clone.
+
+**Not covered:** APT calls outside the tidy lane. Issue #3548 tracks this gap;
+the test whose docstring starts `Known gap (#3392):` replays it so the
+scanner's limit stays explicit.
 
 ## Apt archive cache
 

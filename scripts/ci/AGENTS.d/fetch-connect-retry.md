@@ -1,6 +1,9 @@
 ---
 paths:
+  - scripts/ci/tests/test_level_zero_single_source.py
   - scripts/ci/tests/test_fetch_connect_retry.py
+  - scripts/ci/git_clone_retry.py
+  - scripts/ci/tests/test_git_clone_retry.py
   - scripts/ci/install-rocm-from-image.sh
   - scripts/dev/tidy-lane.sh
   - dev/Containerfile
@@ -35,5 +38,8 @@ area: gates
   retry appends partial bytes.
 - Tidy-lane APT `update`/`install`: `-o Acquire::Retries=30` literal; value =
   `APT_ACQUIRE_RETRIES` from `scripts/ci/test_fail_closed_ci.py` (ADR-3660).
-- Known gaps #3392: `git clone`, APT outside tidy lane; `Known gap (#3392):` fixtures.
+- Network `git clone` (incl. `-c`/`-C` forms) -> `scripts/ci/git_clone_retry.py`.
+  Network = URL scheme but `file://`, scp `[user@]host:path`, `$VAR`, `%VAR%`,
+  `!VAR!`; `--shared` and `GIT_CLONE_LOCAL` paths exempt.
+- Known gap: APT outside tidy lane (#3548); `Known gap (#3392):` fixtures.
 - Test: `scripts/ci/tests/test_fetch_connect_retry.py`; offline source reads only.
