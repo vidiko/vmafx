@@ -554,6 +554,68 @@ class CoupledPinGroups(unittest.TestCase):
                     group,
                 )
 
+    def test_python_floor_and_lock_share_a_group(self) -> None:
+        """Renovate reads the dependencies of pyproject.toml with its poetry manager
+        and the .in inputs with pip_requirements. A lock resolves only when both move
+        in one pull request, so every Python manager must reach the same group."""
+        cases = (
+            ("numpy", "minor", "numpy (all managers)"),
+            ("numpy", "patch", "numpy (all managers)"),
+            ("requests", "minor", "Python (minor)"),
+            ("requests", "patch", "Python (patch)"),
+        )
+        for package, update_type, group in cases:
+            for manager in ("poetry", "pep621", "pip_requirements"):
+                with self.subTest(package=package, update_type=update_type, manager=manager):
+                    dep = {
+                        "matchManagers": manager,
+                        "matchDatasources": "pypi",
+                        "matchPackageNames": package,
+                        "matchDepNames": package,
+                        "matchUpdateTypes": update_type,
+                    }
+                    self.assertEqual(self.group(dep), group)
+
+    def test_cuda_release_travels_alone(self) -> None:
+        """check-cuda-pin-lockstep.py fails a CUDA_VERSION bump until a person moves the
+        coupled pins, so the bump must not hold the catch-all group back."""
+        for update_type in ("minor", "patch"):
+            with self.subTest(update_type=update_type):
+                dep = {
+                    "matchManagers": "custom.regex",
+                    "matchDatasources": "custom.nvidia-cuda-redist",
+                    "matchPackageNames": "nvidia-cuda-redist",
+                    "matchDepNames": "nvidia-cuda-redist",
+                    "matchUpdateTypes": update_type,
+                }
+                self.assertEqual(self.group(dep), "CUDA toolkit (coordinated pin)")
+
+    def test_empty_chart_tags_are_left_alone(self) -> None:
+        """An empty image tag means v<Chart.AppVersion>; a digest pinned into it breaks
+        the image reference. Images with a real tag stay under Renovate."""
+        values = (ROOT / "deploy/helm/vmafx/values.yaml").read_text(encoding="utf-8")
+        images = re.findall(r'^\s+repository: (\S+)\n\s+tag: "([^"]*)"', values, re.MULTILINE)
+        empty = {name for name, tag in images if name != '""' and not tag}
+        tagged = {name for name, tag in images if tag}
+        self.assertTrue(empty)
+        self.assertTrue(tagged)
+        for name in sorted(empty | tagged):
+            for update_type in ("pinDigest", "digest", "minor", "patch"):
+                with self.subTest(image=name, update_type=update_type):
+                    dep = {
+                        "matchManagers": "helm-values",
+                        "matchDatasources": "docker",
+                        "matchPackageNames": name,
+                        "matchDepNames": name,
+                        "matchUpdateTypes": update_type,
+                    }
+                    states = [
+                        self.config["packageRules"][index]["enabled"]
+                        for index in matching_package_rules(self.config, dep)
+                        if "enabled" in self.config["packageRules"][index]
+                    ]
+                    self.assertEqual(bool(states) and states[-1] is False, name in empty)
+
     def test_rust_custom_group_and_actions_exclusion(self) -> None:
         dep = {
             "matchManagers": "custom.regex",

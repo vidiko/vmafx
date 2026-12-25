@@ -226,6 +226,7 @@
       "description": "Python patch updates auto-merge; minor + major need review.",
       "matchManagers": [
         "pep621",
+        "poetry",
         "pip_requirements",
         "pip_setup",
         "setup-cfg"
@@ -257,6 +258,7 @@
       "description": "Python minor grouped, manual review.",
       "matchManagers": [
         "pep621",
+        "poetry",
         "pip_requirements",
         "pip_setup",
         "setup-cfg"
@@ -271,9 +273,10 @@
       ]
     },
     {
-      "description": "Group numpy across Python managers (pep621 + pip_requirements + pip_setup + setup-cfg) from PyPI into ONE PR. numpy is pinned in ai/, mcp-server/, python/, ensemble-kit/, roi-score/ via a mix of pyproject.toml, setup.py and requirements*.txt, so the per-manager Python groups split a single numpy bump into two PRs (e.g. #1040 pep621/setup.py + #1041 pip_requirements). This package rule overrides the group for numpy so future bumps land together. Minor needs review (NaN/dtype ABI risk in the DNN + AI stack).",
+      "description": "Group numpy across Python managers (pep621 + poetry + pip_requirements + pip_setup + setup-cfg) from PyPI into ONE PR. numpy is pinned in ai/, mcp-server/, python/, ensemble-kit/, roi-score/ via a mix of pyproject.toml, setup.py and requirements*.txt, so the per-manager Python groups split a single numpy bump into two PRs (e.g. #1040 pep621/setup.py + #1041 pip_requirements). This package rule overrides the group for numpy so future bumps land together. Minor needs review (NaN/dtype ABI risk in the DNN + AI stack).",
       "matchManagers": [
         "pep621",
+        "poetry",
         "pip_requirements",
         "pip_setup",
         "setup-cfg"
@@ -397,6 +400,19 @@
       "draftPR": false
     },
     {
+      "description": "The chart leaves the tag of the project's own images empty, so each one follows v<Chart.AppVersion>. Renovate would pin a digest into the empty tag, which breaks that default and the image reference; no update of these values is wanted.",
+      "matchManagers": [
+        "helm-values"
+      ],
+      "matchPackageNames": [
+        "ghcr.io/vidiko/vmafx-controller",
+        "ghcr.io/vidiko/vmafx-node",
+        "ghcr.io/vidiko/vmafx-operator",
+        "ghcr.io/vidiko/vmafx-server"
+      ],
+      "enabled": false
+    },
+    {
       "description": "CUDA_VERSION resolves from NVIDIA's official redist HTML index, which exposes versions but no release timestamps. Keep the global three-day age policy for timestamped dependencies, but permit this manually reviewed source to update instead of leaving every CUDA release pending forever.",
       "matchDatasources": [
         "custom.nvidia-cuda-redist"
@@ -404,6 +420,7 @@
       "matchPackageNames": [
         "nvidia-cuda-redist"
       ],
+      "groupName": "CUDA toolkit (coordinated pin)",
       "minimumReleaseAgeBehaviour": "timestamp-optional",
       "automerge": false,
       "addLabels": [

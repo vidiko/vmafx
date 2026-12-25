@@ -224,6 +224,35 @@ stops matching the oldest image.
 requests bumping these image digests qualify for the dependency-only
 deliverables checklist exemption without admitting other Go files under `cmd/`.
 
+### Python floors and their locks
+
+Renovate reads the dependencies in a `pyproject.toml` with its
+[`poetry` manager](https://docs.renovatebot.com/modules/manager/poetry/) and the
+`.in` inputs of the locks with `pip_requirements`. The rules `Python (patch)`,
+`Python (minor)` and `numpy (all managers)` name both, so the floor in a
+`pyproject.toml` and the pin in the lock move in one pull request. When a rule
+names only one of them, the floor goes to `Other dependencies (minor + patch)`
+without its lock, and the lock job fails with "No solution found".
+
+`test_python_floor_and_lock_share_a_group` in
+`scripts/ci/tests/test_renovate_file_patterns.py` checks the groups.
+
+### CUDA release
+
+A new `CUDA_VERSION` gets its own reviewed pull request, group
+`CUDA toolkit (coordinated pin)`. Its checks stay red until a maintainer moves
+the coupled pins, as [Base images](base-images.md) describes. In its own group it
+does not hold back other updates.
+
+### Image tags of the chart
+
+`deploy/helm/vmafx/values.yaml` leaves the tag of the project's own images empty,
+which means `v<Chart.AppVersion>`. A package rule turns Renovate off for these
+images, because it would pin a digest into the empty tag and break the image
+reference. Images with a tag of their own, such as the OpenTelemetry collector,
+still get updates. When you add an image with an empty tag, add its name to that
+rule; `test_empty_chart_tags_are_left_alone` fails until you do.
+
 ### Helm subchart archives
 
 When Helm charts retain packaged subcharts in git (`deploy/helm/.../charts/*.tgz`),
