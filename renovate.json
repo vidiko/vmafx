@@ -400,6 +400,20 @@
       "draftPR": false
     },
     {
+      "description": "One release of the OpenTelemetry collector for the chart and the compose stack. api/vmafx-platform.toml owns the chart value and generates deploy/helm/vmafx/values.yaml, so a bump that moves only one of them fails scripts/codegen/tests/test_vmafx_platform_chart.py. deploy/compose/observability/compose.yaml runs the same image.",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "otel/opentelemetry-collector-contrib"
+      ],
+      "groupName": "OpenTelemetry collector (all pins)",
+      "automerge": false,
+      "addLabels": [
+        "manual-review"
+      ]
+    },
+    {
       "description": "The chart leaves the tag of the project's own images empty, so each one follows v<Chart.AppVersion>. Renovate would pin a digest into the empty tag, which breaks that default and the image reference; no update of these values is wanted.",
       "matchManagers": [
         "helm-values"
@@ -892,6 +906,18 @@
       ],
       "datasourceTemplate": "docker",
       "depNameTemplate": "postgres"
+    },
+    {
+      "customType": "regex",
+      "description": "OpenTelemetry collector tag of the chart in api/vmafx-platform.toml, the source of deploy/helm/vmafx/values.yaml. A package rule groups it with the generated value and the compose stack.",
+      "managerFilePatterns": [
+        "/^api/vmafx-platform\\.toml$/"
+      ],
+      "matchStrings": [
+        "path = \"otelCollector\\.image\\.tag\"\\nvalue = \"(?<currentValue>[^\"@\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})\""
+      ],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "otel/opentelemetry-collector-contrib"
     },
     {
       "customType": "regex",

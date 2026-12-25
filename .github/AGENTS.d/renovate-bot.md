@@ -49,6 +49,8 @@ together with `PYTHON_CI_VERSION`, group "CI Python interpreter", `<3.15.0` unti
   over two PRs, lock job red.
 - `nvidia-cuda-redist` has own group; needs coupled pins by hand.
 - `helm-values`: images with empty tag disabled; empty tag = `v<Chart.AppVersion>`.
+- `api/vmafx-platform.toml` generates chart values: image tag there needs custom
+  manager plus one group with `helm-values` copy. Collector tag has both.
 - Fixtures: `CoupledPinGroups` in
   `scripts/ci/tests/test_renovate_file_patterns.py`.
 

@@ -78,6 +78,7 @@ REQUIRED_REVIEW_RULES = {
     "numpy (all managers)",
     "uv (lock generator, all managers)",
     "CUDA toolkit (coordinated pin)",
+    "OpenTelemetry collector (all pins)",
     "Propose the latest Monday at least seven days old as Ubuntu archive date; image rebuild "
     "and manual review required (ADR-3541).",
 }

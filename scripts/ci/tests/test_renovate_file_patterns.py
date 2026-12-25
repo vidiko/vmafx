@@ -492,6 +492,35 @@ def _rule_matches(index: int, rule: dict[str, Any], dependency: dict[str, str]) 
     return True
 
 
+def chart_images(values: str) -> list[tuple[str, str]]:
+    """(repository, tag) of every image block of the chart values; "" for no tag."""
+    images: list[tuple[str, str]] = []
+    lines = values.splitlines()
+    for number, line in enumerate(lines):
+        head = re.match(r"^(\s*)repository:(.*)$", line)
+        if head is None:
+            continue
+        tag = ""
+        for sibling in lines[number + 1 :]:
+            text = sibling.strip()
+            if not text or text.startswith("#"):
+                continue
+            if len(sibling) - len(sibling.lstrip()) < len(head[1]):
+                break
+            key = re.match(rf"^{head[1]}tag:(.*)$", sibling)
+            if key is not None:
+                tag = _yaml_scalar(key[1])
+                break
+        images.append((_yaml_scalar(head[2]), tag))
+    return images
+
+
+def _yaml_scalar(text: str) -> str:
+    """The plain or quoted one-line YAML value, without its comment."""
+    match = re.match(r"""^\s*(?:"([^"]*)"|'([^']*)'|([^\s#]*))""", text)
+    return next((group for group in match.groups() if group), "") if match else ""
+
+
 def matching_package_rules(config: dict[str, Any], dependency: dict[str, str]) -> list[int]:
     """Find matching rules for these concrete fixtures in their configured order
     (Renovate main 208cd854196d, lib/util/package-rules/index.ts:64-137)."""
@@ -594,8 +623,9 @@ class CoupledPinGroups(unittest.TestCase):
         """An empty image tag means v<Chart.AppVersion>; a digest pinned into it breaks
         the image reference. Images with a real tag stay under Renovate."""
         values = (ROOT / "deploy/helm/vmafx/values.yaml").read_text(encoding="utf-8")
-        images = re.findall(r'^\s+repository: (\S+)\n\s+tag: "([^"]*)"', values, re.MULTILINE)
-        empty = {name for name, tag in images if name != '""' and not tag}
+        images = chart_images(values)
+        self.assertEqual(len(images), len(re.findall(r"^\s*repository:", values, re.MULTILINE)))
+        empty = {name for name, tag in images if name and not tag}
         tagged = {name for name, tag in images if tag}
         self.assertTrue(empty)
         self.assertTrue(tagged)
@@ -615,6 +645,54 @@ class CoupledPinGroups(unittest.TestCase):
                         if "enabled" in self.config["packageRules"][index]
                     ]
                     self.assertEqual(bool(states) and states[-1] is False, name in empty)
+
+    def test_chart_images_reads_every_tag_form(self) -> None:
+        """A quoted, unquoted or missing value and a comment line must not hide an image."""
+        text = (
+            "a:\n  repository: one\n  tag: ''\n"
+            "b:\n  repository: two\n  # note\n  tag:   # default\n"
+            'c:\n  repository: "three"\n  tag: "1.2"  # note\n'
+            "d:\n  repository: four\n  pullPolicy: Always\n"
+        )
+        self.assertEqual(
+            chart_images(text), [("one", ""), ("two", ""), ("three", "1.2"), ("four", "")]
+        )
+
+    def test_collector_pins_move_together(self) -> None:
+        """api/vmafx-platform.toml generates the chart value, so the chart test fails when
+        a bump moves only one of them; the compose stack runs the same image."""
+        name = "otel/opentelemetry-collector-contrib"
+        for manager in ("custom.regex", "helm-values", "docker-compose"):
+            for update_type in ("major", "minor", "patch", "digest"):
+                with self.subTest(manager=manager, update_type=update_type):
+                    dep = {
+                        "matchManagers": manager,
+                        "matchDatasources": "docker",
+                        "matchPackageNames": name,
+                        "matchDepNames": name,
+                        "matchUpdateTypes": update_type,
+                    }
+                    self.assertEqual(self.group(dep), "OpenTelemetry collector (all pins)")
+
+    def test_collector_manager_reads_the_chart_source(self) -> None:
+        """The manager finds the one collector tag, and all three files carry it."""
+        name = "otel/opentelemetry-collector-contrib"
+        managers = [m for m in self.config["customManagers"] if m.get("depNameTemplate") == name]
+        self.assertEqual(len(managers), 1)
+        self.assertEqual(managers[0]["datasourceTemplate"], "docker")
+        self.assertEqual(managers[0]["managerFilePatterns"], [r"/^api/vmafx-platform\.toml$/"])
+        source = (ROOT / "api/vmafx-platform.toml").read_text(encoding="utf-8")
+        found = [
+            match.group("currentValue", "currentDigest")
+            for pattern in managers[0]["matchStrings"]
+            for match in re.finditer(to_python(pattern), source)
+        ]
+        self.assertEqual(len(found), 1)
+        pin = "@".join(found[0])
+        values = (ROOT / "deploy/helm/vmafx/values.yaml").read_text(encoding="utf-8")
+        self.assertIn((name, pin), chart_images(values))
+        compose = (ROOT / "deploy/compose/observability/compose.yaml").read_text(encoding="utf-8")
+        self.assertIn(f"image: {name}:{pin}\n", compose)
 
     def test_rust_custom_group_and_actions_exclusion(self) -> None:
         dep = {

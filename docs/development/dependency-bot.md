@@ -234,6 +234,10 @@ Renovate reads the dependencies in a `pyproject.toml` with its
 names only one of them, the floor goes to `Other dependencies (minor + patch)`
 without its lock, and the lock job fails with "No solution found".
 
+Patch updates in `Python (patch)` merge by themselves once their checks pass.
+This now includes the floors of a `pyproject.toml`, such as `torch` or
+`onnxruntime`. Minor updates and every numpy update need a review.
+
 `test_python_floor_and_lock_share_a_group` in
 `scripts/ci/tests/test_renovate_file_patterns.py` checks the groups.
 
@@ -249,9 +253,16 @@ does not hold back other updates.
 `deploy/helm/vmafx/values.yaml` leaves the tag of the project's own images empty,
 which means `v<Chart.AppVersion>`. A package rule turns Renovate off for these
 images, because it would pin a digest into the empty tag and break the image
-reference. Images with a tag of their own, such as the OpenTelemetry collector,
-still get updates. When you add an image with an empty tag, add its name to that
+reference. When you add an image with an empty tag, add its name to that
 rule; `test_empty_chart_tags_are_left_alone` fails until you do.
+
+The OpenTelemetry collector has a tag of its own. `api/vmafx-platform.toml` owns
+that tag and generates the value in the chart, and
+`deploy/compose/observability/compose.yaml` runs the same image. A custom manager
+reads the TOML file, and the group `OpenTelemetry collector (all pins)` moves all
+three in one reviewed pull request. `test_collector_pins_move_together` checks
+the group. An image tag that you add to `api/vmafx-platform.toml` needs the same
+two parts: a manager and a group.
 
 ### Helm subchart archives
 
