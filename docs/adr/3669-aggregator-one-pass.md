@@ -33,7 +33,8 @@ On `pull_request` the aggregator takes one pass and ends:
 
 Only the newest run of a sibling workflow counts as active. An edit of the pull
 request starts a new `Rules` run on the same head, and the result of the one
-before it is not owed.
+before it is not owed. An older run counts again while a required check still
+runs, because that check may be its own.
 
 `.github/workflows/aggregator-restart.yml` starts the newest aggregator run of
 the head again when a pull-request workflow completes
@@ -85,7 +86,11 @@ an hour for its merge gate can not.
   attaches a check run to the commit, and the ruleset reads the newest one, so
   only the newest aggregator run of a commit is started again. Measured on
   2026-12-25: #3747, #3926, #3948, #3952 and #3858 merged with an older red
-  aggregator suite and a newer green one on the same head.
+  aggregator suite and a newer green one on the same head. A run of one of the two
+  can therefore delay the restart for the other until it ends. The runs API names
+  no pull request for a run from a fork, so the runs cannot be told apart. If the
+  pull request of the newest run is closed, any open one with the commit is enough
+  for a restart.
 - **Neutral**: a run that waits for the approval of a fork's workflows is left
   alone. The completion of the approved workflows starts the aggregator again.
 - **Neutral**: `workflow_run` and `schedule` read the default branch, so the

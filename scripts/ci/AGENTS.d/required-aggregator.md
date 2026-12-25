@@ -56,7 +56,10 @@ area: gates
 - Newest run only: ruleset reads newest check run of commit, also when two pull
   requests share it.
 - Sibling active = its newest run per path active, in workflow script and in
-  `aggregator_restart.py` alike. Change both together.
+  `aggregator_restart.py` alike. Change both together. Workflow script only:
+  older active run counts while a required check runs.
+- Eligible = any open non-draft pull request with the commit, not only the one
+  of the run's branch. `commits/{sha}/pulls` misses fork heads: not usable.
 - Sweep share count = power of two: changing pull-request count skips no head.
 - Catch `API_ERRORS` of this module (with `TierError`), not `ci_escalate`'s.
 - Loop guard: restart only if sibling `updated_at` >= aggregator

@@ -766,13 +766,14 @@ queued or running ([ADR-3669](../adr/3669-aggregator-one-pass.md)). It looks onc
 | Every workflow has ended, the checks do not settle | Up to 15 more looks, at most 60 seconds apart, then red |
 
 A workflow counts as active by its newest run on the head; an older `Rules` run
-that an edit has replaced holds nothing up.
+that an edit has replaced holds nothing up. While a required check still runs,
+the older run counts too, because the check may be its own.
 
 So a red aggregator on a pull request with running checks is normal. You do not
 have to re-run it: `aggregator-restart.yml` does that when the last workflow
 completes. It leaves these alone and prints the reason:
 
-- a head that is not the current head of an open pull request, or a draft;
+- a commit that is the head of no open pull request, or of drafts only;
 - a run that waits for the approval of a fork's workflows;
 - a verdict that no later workflow result can have changed;
 - a run with 45 attempts or older than 29 days. Push a commit or edit the pull

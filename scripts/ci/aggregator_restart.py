@@ -111,17 +111,41 @@ def run_blocker(run: Run, now: datetime) -> str | None:
     return None
 
 
+def open_pulls(call: ci_escalate.Api, repository: str) -> list[dict[str, Any]]:
+    """Every open pull request."""
+    pulls: list[dict[str, Any]] = []
+    for page in range(1, ci_tier.MAX_PAGES + 1):
+        path = f"/repos/{repository}/pulls?state=open&per_page={ci_tier.PAGE_SIZE}&page={page}"
+        found = call("GET", path)
+        if not isinstance(found, list):
+            raise ValueError("the pull-request list is not a list")
+        pulls.extend(found)
+        if len(found) < ci_tier.PAGE_SIZE:
+            break
+    return pulls
+
+
 def is_current_head(call: ci_escalate.Api, repository: str, run: Run) -> bool:
-    """Whether the run's commit is the head of an open pull request that is no draft."""
+    """Whether the run's commit is the head of an open pull request that is no draft.
+
+    The branch of the run is asked first, one call. Another pull request can have
+    the same commit after the run's own one was closed, so a miss there reads
+    every open pull request. GitHub's list of the pull requests of a commit does
+    not name those from forks.
+    """
+
+    def ready(pulls: object) -> bool:
+        return isinstance(pulls, list) and any(
+            pull["head"]["sha"] == run["head_sha"] and not pull.get("draft") for pull in pulls
+        )
+
     source = run.get("head_repository")
     owner = source.get("owner", {}).get("login") if isinstance(source, dict) else None
-    if not owner:
-        return False
-    head = quote(f"{owner}:{run['head_branch']}", safe="")
-    pulls = call("GET", f"/repos/{repository}/pulls?state=open&head={head}&per_page=100")
-    return isinstance(pulls, list) and any(
-        pull["head"]["sha"] == run["head_sha"] and not pull.get("draft") for pull in pulls
-    )
+    if owner:
+        head = quote(f"{owner}:{run['head_branch']}", safe="")
+        if ready(call("GET", f"/repos/{repository}/pulls?state=open&head={head}&per_page=100")):
+            return True
+    return ready(open_pulls(call, repository))
 
 
 def step_conclusions(call: ci_escalate.Api, repository: str, run: Run) -> dict[str, object]:
@@ -162,16 +186,7 @@ def sweep_heads(call: ci_escalate.Api, repository: str, now: datetime) -> list[s
     reads a pull request with N shares also reads it with N/2, N/4 and so on, so
     a changing count of pull requests cannot make a head miss its turn.
     """
-    pulls: list[dict[str, Any]] = []
-    for page in range(1, ci_tier.MAX_PAGES + 1):
-        path = f"/repos/{repository}/pulls?state=open&per_page={ci_tier.PAGE_SIZE}&page={page}"
-        found = call("GET", path)
-        if not isinstance(found, list):
-            raise ValueError("the pull-request list is not a list")
-        pulls.extend(found)
-        if len(found) < ci_tier.PAGE_SIZE:
-            break
-    ready = [pull for pull in pulls if not pull.get("draft")]
+    ready = [pull for pull in open_pulls(call, repository) if not pull.get("draft")]
     needed = max(1, math.ceil(len(ready) / SWEEP_SHARE))
     shares = 1 << (needed - 1).bit_length()
     turn = int(now.timestamp() // 3600) % shares

@@ -1080,7 +1080,8 @@ jobs:
                 if (!workflowRuns) return;
                 const active = workflowRuns.filter(run => run.event === 'pull_request' &&
                   run.path !== ownWorkflowPath && activeStatuses.has(run.status) &&
-                  !workflowRuns.some(o => o.path === run.path && o.event === run.event && o.id > run.id) &&
+                  (stillRunning.length > 0 ||
+                    !workflowRuns.some(o => o.path === run.path && o.event === run.event && o.id > run.id)) &&
                   // Waits for a person, not a runner: named below after the grace.
                   !(run.status === 'waiting' && missingEditedWorkflows.includes(run.path)));
                 if (active.length > 0) {

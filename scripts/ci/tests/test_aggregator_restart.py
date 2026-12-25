@@ -64,6 +64,7 @@ class FakeApi:
     def __init__(self, runs: list[dict[str, object]], **answers: object) -> None:
         self.runs = runs
         self.pulls = answers.get("pulls", [{"head": {"sha": SHA}, "draft": False}])
+        self.own_pulls = answers.get("own_pulls", self.pulls)
         self.steps = answers.get("steps", {aggregator_restart.UNDECIDED_STEP: "success"})
         self.refuse_post = bool(answers.get("refuse_post"))
         self.broken = str(answers.get("broken", "no path"))
@@ -77,6 +78,8 @@ class FakeApi:
             if self.refuse_post:
                 raise urllib.error.HTTPError(path, 403, "refused", Message(), None)
             return {}
+        if "&head=" in path:
+            return self.own_pulls
         if "/pulls?" in path:
             return self.pulls
         if "/jobs?" in path:
@@ -201,6 +204,17 @@ class OnePassOnPullRequests(unittest.TestCase):
         failures = run_required_aggregator(CHECK, None, workflow_runs=[new, old])
         self.assertIn("Not decided yet, 1 workflow(s)", failures[0])
 
+    def test_an_older_run_that_still_owns_a_check_ends_the_pass(self) -> None:
+        rules = {"path": ".github/workflows/rule-enforcement.yml", "event": "pull_request"}
+        runs = [{**rules, "id": 1, "status": "queued"}, {**rules, "id": 2, "status": "completed"}]
+        queued = {"name": CHECK, "status": "queued", "conclusion": None}
+        sleeps: list[int] = []
+        failures = run_required_aggregator(
+            CHECK, None, extra_checks=[queued], workflow_runs=runs, sleeps=sleeps
+        )
+        self.assertIn("Not decided yet, 1 workflow(s)", failures[0])
+        self.assertEqual(sleeps, [])
+
     def test_a_switched_off_lane_is_not_waited_for(self) -> None:
         lane = ("Coverage GPU",)
         self.assertEqual(self.attempt("success", lane), [])
@@ -285,6 +299,15 @@ class RestartDecision(unittest.TestCase):
                 api = FakeApi([aggregator(), run(1, "build.yml")], pulls=pulls)
                 self.assertIn("not the head of an open", restart(api))
                 self.assertEqual(api.started(), [])
+
+    def test_another_open_pull_request_with_the_commit_is_enough(self) -> None:
+        moved = [{"head": {"sha": "b" * 40}, "draft": False}]
+        for own_pulls in ([], moved):
+            with self.subTest(own_pulls=own_pulls):
+                api = FakeApi([aggregator(), run(1, "build.yml")], own_pulls=own_pulls)
+                self.assertIn("started aggregator run 50 again", restart(api))
+        gone = aggregator(head_repository=None)
+        self.assertIn("started", restart(FakeApi([gone, run(1, "build.yml")])))
 
     def test_draft_block_is_left_alone(self) -> None:
         steps = {aggregator_restart.DRAFT_STEP: "failure"}
