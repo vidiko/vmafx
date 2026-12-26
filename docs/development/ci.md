@@ -1032,6 +1032,26 @@ The open scope restrictions of the lint configuration (which paths
 `Tidy Changed` excludes, and what blocks each) are in the
 [carve-out table of the tidy ratchet page](tidy-ratchet.md#carve-outs-still-open-after-adr-1142).
 
+### Float equality in `core/test/`
+
+`scripts/ci/check_float_equality.py` runs in the C/C++ lint job after the CPU
+build is configured. It compiles each `core/test/` unit of that
+`compile_commands.json` with `-fsyntax-only -Wfloat-equal` and reports `==` /
+`!=` between computed floating-point values, including diagnostics from headers
+the unit includes.
+
+The check reads only what the CPU build compiles. CUDA, HIP, SYCL and Metal test
+sources are left to the Semgrep rule `vmaf-test-float-identity-via-float-bits`,
+which reads every file under `core/test/` but cannot see the type a function
+returns or an anonymous struct field has. Both halves skip the files that
+`.config/lint-exceptions.d/vmaf-test-float-identity-via-float-bits.toml` names,
+until the entry expires.
+
+```bash
+meson setup build core
+python3 scripts/ci/check_float_equality.py --build-dir build
+```
+
 ### Changed-files tidy jobs and the lanes they defer to (Q-341, Q-342)
 
 `Tidy Changed` lints the changed C and C++ files that its CPU build can compile.

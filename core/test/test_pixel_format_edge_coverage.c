@@ -47,6 +47,7 @@
 
 #include <stdint.h>
 #include <stdlib.h>
+#include <math.h>
 #include <string.h>
 
 #include "feature/feature_extractor.h"
@@ -272,7 +273,7 @@ static char *check_ciede_identical_score(VmafFeatureCollector *vfc)
      * we are guarding against is the YUV422P-specific init/extract
      * failure (-EINVAL / -ENOMEM / scratch-buffer OOB) that would
      * propagate as a negative or NaN score. */
-    mu_assert("ciede2000 score must not be NaN", score == score);
+    mu_assert("ciede2000 score must not be NaN", !isnan(score));
     mu_assert("ciede2000 score must be positive for identical pair", score > 0.0);
     return NULL;
 }

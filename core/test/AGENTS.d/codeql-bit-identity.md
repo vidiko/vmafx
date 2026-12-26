@@ -1,10 +1,12 @@
 ---
 paths:
+  - scripts/ci/tests/test_check_float_equality.py
   - core/test/float_bits.h
   - core/test/test_float_bits.c
   - core/test/*_twin_parity.h
   - core/test/test_metal_*_parity.c
   - core/test/test_speed_upstream_form.c
+  - scripts/ci/check_float_equality.py
 invariant: Exact results are compared with float_bits.h, never `==` or new memcpy copy; test variants keep static bodies equal.
 ---
 <!-- markdownlint-disable MD013 -->
@@ -30,6 +32,10 @@ CPU extractor, replay against reference, recorded value) uses
   CI, GPU twin tests included (CodeQL build never compiles those). Literal,
   macro, `kName` constant and `x != x` pass. Planted recall:
   `scripts/ci/tests/test_semgrep_float_identity.py`.
+- `scripts/ci/check_float_equality.py` (compile-only `-Wfloat-equal`, lint job)
+  covers units of configured CPU compile database only: types Semgrep cannot
+  see. GPU test sources stay with Semgrep. Same declared exceptions as rule.
+  Human page: `docs/development/ci.md`.
 - Do not add private `memcpy` bit helper to test. 40 files still carry
   one from before ADR-1502; convert file's copy when you edit file.
 

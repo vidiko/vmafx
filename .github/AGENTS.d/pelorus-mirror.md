@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_check_float_equality.py
   - .github/workflows/lint-and-format.yml
   - scripts/sync-pelorus-interop.sh
 invariant: Pre-Commit job verifies exact declared commit of vidiko/pelorus before pre-commit; no moving branch or tag.

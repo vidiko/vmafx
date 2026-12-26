@@ -27,6 +27,19 @@
 
 #include "model.h"
 
+static inline bool float_values_equal(double a, double b)
+{
+    if (isnan(a) || isnan(b))
+        return false;
+    if (a == 0.0 && b == 0.0)
+        return true;
+    uint64_t a_bits = 0;
+    uint64_t b_bits = 0;
+    memcpy(&a_bits, &a, sizeof(a_bits));
+    memcpy(&b_bits, &b, sizeof(b_bits));
+    return a_bits == b_bits;
+}
+
 static inline int find_linear_function_parameters(VmafPoint p1, VmafPoint p2, double *alpha,
                                                   double *beta)
 {
@@ -35,7 +48,7 @@ static inline int find_linear_function_parameters(VmafPoint p1, VmafPoint p2, do
         return -EINVAL; // first_point coordinates need to be smaller or equal to second_point coordinates
 
     if (p2.x - p1.x == 0 || p2.y - p1.y == 0) {
-        if (!(p1.x == p2.x && p1.y == p2.y))
+        if (!(float_values_equal(p1.x, p2.x) && float_values_equal(p1.y, p2.y)))
             return -EINVAL; // first_point and second_point cannot lie on a horizontal or vertical line
         *alpha = 1.0;       // both points are the same
         *beta = 0.0;
@@ -65,7 +78,7 @@ static inline int piecewise_segment_apply(double x, VmafPoint *knots, unsigned i
     const bool cond0 = knots[idx].x <= x;
     const bool cond1 = x <= knots[idx + 1].x;
 
-    if (knots[idx].y == knots[idx + 1].y) { // the segment is horizontal
+    if (float_values_equal(knots[idx].y, knots[idx + 1].y)) { // the segment is horizontal
         if (cond0 && cond1)
             *y = knots[idx].y;
         if (idx == 0 && x < knots[idx].x)
@@ -117,19 +130,6 @@ static inline int piecewise_linear_mapping(double x, VmafPoint *knots, unsigned 
     }
 
     return 0;
-}
-
-static inline bool float_values_equal(double a, double b)
-{
-    if (isnan(a) || isnan(b))
-        return false;
-    if (a == 0.0 && b == 0.0)
-        return true;
-    uint64_t a_bits = 0;
-    uint64_t b_bits = 0;
-    memcpy(&a_bits, &a, sizeof(a_bits));
-    memcpy(&b_bits, &b, sizeof(b_bits));
-    return a_bits == b_bits;
 }
 
 #endif /* VMAF_SRC_PREDICT_INTERNAL_H_ */

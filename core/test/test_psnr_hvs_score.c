@@ -137,7 +137,8 @@ static char *test_combined_score(void)
     const double planes[3] = {0.25, 0.5, 0.125};
     mu_assert("one plane: luma alone", vmaf_psnr_hvs_combined_score(planes, 1u) == 0.25);
     mu_assert("three planes: 0.8 Y + 0.1 (Cb + Cr)",
-              vmaf_psnr_hvs_combined_score(planes, 3u) == 0.25 * .8 + .1 * (0.5 + 0.125));
+              vmaf_test_identical_f64(vmaf_psnr_hvs_combined_score(planes, 3u),
+                                      0.25 * .8 + .1 * (0.5 + 0.125)));
     mu_assert("two planes are not a psnr_hvs layout",
               isnan(vmaf_psnr_hvs_combined_score(planes, 2u)));
     mu_assert("zero planes", isnan(vmaf_psnr_hvs_combined_score(planes, 0u)));

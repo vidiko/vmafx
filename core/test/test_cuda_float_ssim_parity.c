@@ -42,6 +42,7 @@
 #include <string.h>
 
 #include "test.h"
+#include "float_bits.h"
 #include "mu_table.h"
 
 #include "libvmaf/feature.h"
@@ -225,12 +226,13 @@ static char *compare_case(const ParityCase *pc)
     const unsigned n_scores = pc->enable_lcs ? N_SCORES : 1u;
     for (unsigned i = 0; i < N_FRAMES; i++) {
         for (unsigned k = 0; k < n_scores; k++) {
-            if (cpu[i][k] != gpu[i][k]) {
+            if (!vmaf_test_identical_f64(cpu[i][k], gpu[i][k])) {
                 (void)fprintf(stderr, "\n%s %ux%u %u-bit scale=%s frame %u: cpu=%.17g cuda=%.17g\n",
                               score_names[k], pc->w, pc->h, pc->bpc, pc->scale ? pc->scale : "auto",
                               i, cpu[i][k], gpu[i][k]);
             }
-            mu_assert("float_ssim_cuda must equal the CPU float_ssim", cpu[i][k] == gpu[i][k]);
+            mu_assert("float_ssim_cuda must equal the CPU float_ssim",
+                      vmaf_test_identical_f64(cpu[i][k], gpu[i][k]));
         }
     }
     return NULL;

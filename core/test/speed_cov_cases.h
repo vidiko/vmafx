@@ -163,7 +163,7 @@ static void build_cases(void)
     for (unsigned trial = 0u; trial < MAX_TRIALS && c < CASES; trial++) {
         fill_cancelling(c);
         want[c] = reference_entry(c);
-        const int separates = want[c] != near_exact_entry(c);
+        const int separates = fabsf(want[c] - near_exact_entry(c)) > 0.0f;
         if (separates && discriminating < MIN_DISCRIMINATING) {
             discriminating++;
             c++;

@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_check_float_equality.py
   - scripts/ci/precommit_scope.py
   - scripts/ci/tests/test_precommit_scope.py
   - .github/workflows/lint-and-format.yml

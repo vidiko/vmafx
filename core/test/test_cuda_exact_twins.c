@@ -41,6 +41,7 @@
 #include <stdio.h>
 
 #include "test.h"
+#include "float_bits.h"
 
 #include "libvmaf/libvmaf.h"
 #include "libvmaf/libvmaf_cuda.h"
@@ -326,7 +327,7 @@ static unsigned count_mismatches(const ExactCase *c, unsigned bpc, const double 
     bool any_nonzero = false;
     for (size_t i = 0; i < count * NUM_FRAMES; i++) {
         any_nonzero = any_nonzero || ((i % count) == 0u && cpu[i] != 0.0);
-        if (isfinite(cpu[i]) && cpu[i] == gpu[i]) {
+        if (isfinite(cpu[i]) && vmaf_test_identical_f64(cpu[i], gpu[i])) {
             continue;
         }
         mismatches++;

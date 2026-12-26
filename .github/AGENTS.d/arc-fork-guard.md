@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_check_float_equality.py
   - .github/workflows/tests-and-quality-gates.yml
   - .github/workflows/lint-and-format.yml
   - scripts/ci/test_self_hosted_runner_workflow_contract.py

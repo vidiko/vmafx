@@ -37,6 +37,7 @@
 #include <stdio.h>
 
 #include "test.h"
+#include "float_bits.h"
 
 #include "libvmaf/libvmaf.h"
 #include "libvmaf/picture.h"
@@ -178,7 +179,7 @@ static inline unsigned speed_chroma_twin_mismatches(const SpeedChromaTwinScores 
     unsigned mismatches = 0;
     for (unsigned k = 0; k < SPEED_CHROMA_TWIN_SCORES; k++) {
         for (unsigned i = 0; i < SPEED_CHROMA_TWIN_FRAMES; i++) {
-            if (cpu->v[k][i] == twin->v[k][i])
+            if (vmaf_test_identical_f64(cpu->v[k][i], twin->v[k][i]))
                 continue;
             (void)fprintf(stderr, "\n%s frame %u: cpu=%.17g %s=%.17g delta=%.3e\n",
                           speed_chroma_twin_keys[k], i, cpu->v[k][i], backend, twin->v[k][i],

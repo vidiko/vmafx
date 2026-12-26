@@ -36,6 +36,7 @@
 #include <stdio.h>
 
 #include "test.h"
+#include "float_bits.h"
 #include "mu_table.h"
 
 #include "libvmaf/libvmaf.h"
@@ -193,7 +194,7 @@ static char *check_case(const ParityCase *c)
     for (unsigned i = 0; i < NUM_FRAMES; i++) {
         for (unsigned k = 0; k < c->n_keys; k++) {
             mu_assert("CPU float_vif output is non-finite", isfinite(cpu.v[i][k]));
-            if (cpu.v[i][k] == cuda.v[i][k])
+            if (vmaf_test_identical_f64(cpu.v[i][k], cuda.v[i][k]))
                 continue;
             mismatches++;
             (void)fprintf(stderr, "\n%s frame %u %s: cpu=%.17g cuda=%.17g delta=%.3e\n", c->name, i,

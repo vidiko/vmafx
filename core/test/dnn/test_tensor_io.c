@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "test.h"
+#include "float_bits.h"
 
 #include "dnn/tensor_io.h"
 
@@ -511,9 +512,10 @@ static char *test_resize_identity_matches_legacy(void)
     mu_assert("identity legacy call failed", e1 == 0);
     mu_assert("identity resize call failed", e2 == 0);
     for (int i = 0; i < 16; ++i) {
-        /* Intentional exact float equality: the identity-resize path must
-         * produce bit-identical output to the legacy path. */
-        mu_assert("identity path must be bit-identical", legacy[i] == resized[i]); /* bit-exact */
+        /* The identity-resize path must produce bit-identical output to the
+         * legacy path. */
+        mu_assert("identity path must be bit-identical",
+                  vmaf_test_identical_f32(legacy[i], resized[i]));
     }
     return NULL;
 }

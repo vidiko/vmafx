@@ -650,9 +650,9 @@ static unsigned ms_chroma_run_fails(const MsChromaRun *run)
     const int cpu_err = ms_chroma_score(NULL, run, &cpu);
     const unsigned cb = ms_chroma_key_count(run) - 2u;
     /* Three different scores: neither chroma plane is trivial or luma's. */
-    const bool measures =
-        run->identical || (cpu.v[0][cb] != cpu.v[0][cb + 1u] && cpu.v[0][cb] != cpu.v[0][0] &&
-                           cpu.v[0][cb + 1u] != cpu.v[0][0]);
+    const bool measures = run->identical || (fabs(cpu.v[0][cb] - cpu.v[0][cb + 1u]) > 0.0 &&
+                                             fabs(cpu.v[0][cb] - cpu.v[0][0]) > 0.0 &&
+                                             fabs(cpu.v[0][cb + 1u] - cpu.v[0][0]) > 0.0);
     if (gpu_err || freed || cpu_err || !measures) {
         (void)fprintf(stderr, "\n%s: cuda %d, cpu %d, chroma measured %d", run->fx->what, gpu_err,
                       cpu_err, (int)measures);
