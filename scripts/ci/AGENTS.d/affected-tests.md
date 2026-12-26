@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_check_dco_pre_push.py
   - scripts/ci/run_affected_suites.py
   - scripts/ci/tests/test_run_affected_suites.py
   - scripts/lib/push_head.py

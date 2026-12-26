@@ -92,6 +92,11 @@ bump already on the remote branch, with the one-line ``chore(master): release
 X.Y.Z`` message and only release-please marker paths, is skipped and named on a
 ``dco: skip`` line (ADR-3661); every other commit is judged as before.
 
+A missing sign-off can also be added by a later commit of the same author in the
+range (ADR-2462, individual remediation commit of the DCO app): its message has
+the line ``I, NAME <EMAIL>, hereby add my Signed-off-by to this commit: <full
+id>`` and its own sign-off. The third-party form of the app is refused.
+
 ``BASE_SHA``, ``HEAD_SHA``, ``PR_AUTHOR``, ``PR_AUTHOR_TYPE``,
 ``DCO_RELEASE_PR``, ``PR_CREATED_AT``, ``LANDING_IDENTITY``,
 ``PRE_COMMIT_TO_REF`` and ``PRE_COMMIT_FROM_REF`` are read when the flags are
@@ -253,6 +258,14 @@ GENERATED_LINE_RE = re.compile(
 )
 ORDERED_MARKER_RE = re.compile(r"[0-9]{1,9}[.)]")
 SIGNOFF_RE = re.compile(r"^signed-off-by:\s+(.+?)\s+<([^<>\s]+@[^<>\s]+)>\s*$", re.IGNORECASE)
+# The individual remediation line of the DCO app (github.com/dcoapp/app, ISC,
+# lib/dco.js). The first group matches its third-party form, which is refused.
+REMEDIATION_RE = re.compile(
+    r"^(On behalf of [^\n]*, )?I, ([^<>\n]+) <([^<>\s]+)>, "
+    r"hereby add my Signed-off-by to this commit: (\S+)[ \t\r]*$",
+    re.IGNORECASE | re.MULTILINE,
+)
+MIN_SHORT_ID = 7
 FIELD_SEP = "\0"
 LOG_FIELDS = 7  # sha, author name/e-mail, committer name/e-mail, subject, body
 LOG_FORMAT = "%x00".join(["%H", "%an", "%ae", "%cn", "%ce", "%s", "%B"])
@@ -644,6 +657,56 @@ def signoff_reason(commit: Commit) -> str | None:
     return None
 
 
+def remediation_fault(commit: Commit, by: Commit, line: re.Match[str]) -> str | None:
+    """Return None when ``line`` in commit ``by`` signs off ``commit``, else why it does not."""
+    behalf, name, email, named = line.groups()
+    if behalf:
+        return "a sign-off on behalf of somebody else is not accepted"
+    if named.lower() != commit.sha:
+        return f"it names {named}, not the full commit id"
+    author = (commit.author_name.lower(), commit.author_email.lower())
+    if (name.lower(), email.lower()) != author:
+        return "the line does not carry the name and address of this commit's author"
+    if (by.author_name.lower(), by.author_email.lower()) != author:
+        return "it was not made by this commit's author"
+    if author[1] not in signoff_emails(by.message):
+        return "it carries no sign-off with its author's own address"
+    return None
+
+
+def unremediated_reason(commit: Commit, commits: list[Commit], reason: str) -> str | None:
+    """Return None when a later commit of the same author adds the sign-off, else the reason.
+
+    A line that names this commit but does not count is explained in the reason.
+    """
+    refused = ""
+    for by in commits:
+        for line in REMEDIATION_RE.finditer(by.message):
+            named = line.group(4).lower()
+            if len(named) < MIN_SHORT_ID or not commit.sha.startswith(named):
+                continue
+            fault = remediation_fault(commit, by, line)
+            if fault is None:
+                print(f"dco: {commit.sha[:10]} signed off by remediation commit {by.sha[:10]}")
+                return None
+            refused = f"; remediation commit {by.sha[:10]} does not count: {fault}"
+    return reason + refused
+
+
+def pr_failures(
+    commits: list[Commit], judge_commit: Callable[[Commit], str | None]
+) -> list[tuple[Commit, str]]:
+    """Judge every commit; only a missing sign-off can be added by a remediation commit."""
+    failures = []
+    for commit in commits:
+        reason = judge_commit(commit)
+        if reason is not None and is_signoff_reason(reason):
+            reason = unremediated_reason(commit, commits, reason)
+        if reason is not None:
+            failures.append((commit, reason))
+    return failures
+
+
 def check_banned_coauthor(line: str) -> str | None:
     """Return the banned token if the line is a Co-authored-by with a forbidden token."""
     stripped = line.strip()
@@ -993,6 +1056,17 @@ def is_signoff_reason(reason: str) -> bool:
     return reason.startswith(("no 'Signed-off-by:", "sign-off ("))
 
 
+def report_remediation(commits: list[Commit]) -> None:
+    """Print the lines a remediation commit needs, for a branch that is not rewritten."""
+    print("  Or keep the history: the author of the commit pushes one more commit, made with")
+    print("  git commit --allow-empty -s, whose message carries this line on a line of its own:")
+    for commit in commits:
+        print(
+            f"    I, {commit.author_name} <{commit.author_email}>, "
+            f"hereby add my Signed-off-by to this commit: {commit.sha}"
+        )
+
+
 def report(failures: list[tuple[Commit, str]], landed: bool = False) -> None:
     """Print commit failures and repair advice appropriate to sign-off or attribution errors."""
     for commit, reason in failures:
@@ -1013,6 +1087,7 @@ def report(failures: list[tuple[Commit, str]], landed: bool = False) -> None:
             print("  Add the sign-off to each affected commit, then push again:")
             print("    git rebase --signoff $(git merge-base origin/master HEAD)")
             print("  New commits: git commit -s   (keep the trailers when squashing)")
+            report_remediation([c for c, reason in failures if is_signoff_reason(reason)])
     if attribution_failed and landed:
         print("  The squash body or author identity carried model/tool attribution;")
         print("  fix the landing tool's body file and author before the next merge.")
@@ -1231,7 +1306,7 @@ def check_pr(args: argparse.Namespace) -> int:
         )
         summary = ", every one signed off or exempt"
     body_findings = pr_body_attribution(read_pr_body(args))
-    failures = [(c, reason) for c in commits if (reason := judge_commit(c)) is not None]
+    failures = pr_failures(commits, judge_commit)
     if failures:
         report(failures)
     report_body_findings(body_findings)

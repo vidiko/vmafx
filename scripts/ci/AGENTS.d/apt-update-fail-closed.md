@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_check_dco_pre_push.py
   - scripts/ci/test_fail_closed_ci.py
   - scripts/ci/apt-install-cached.sh
   - scripts/ci/tests/test-apt-install-cached.sh

@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_check_dco_pre_push.py
   - scripts/release/rollover-changelog-fragments.sh
   - scripts/release/tests/test-rollover-changelog-fragments.sh
   - .pre-commit-config.yaml

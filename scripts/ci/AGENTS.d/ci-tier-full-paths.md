@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_check_dco_pre_push.py
   - scripts/ci/ci_tier.py
   - scripts/ci/tests/test_ci_tier.py
   - .github/ci-tier.json
