@@ -54,7 +54,7 @@ area: engine
 - Different input sizes (Netflix/vmaf `cf9a6ec51b`): the policy fills a
   separate `dist_target` with the reference's scaled size and its own filter;
   orientation must match and the scaled long sides may differ by 2 pixels
-  (`SCALE_ASPECT_TOLERANCE`). `validate_pic_size()` in `libvmaf.c` runs after
+  (`SCALE_ASPECT_TOLERANCE`). `validate_pic_pair()` in `libvmaf.c` runs after
   conversion and keeps the same-size rule for runs without a display. `picture_matches()` compares the pinned size;
   `register_model()` treats a different display as a different target.
 - `assumed_color_if_untagged` (Netflix/vmaf `272c596770`): upstream writes
