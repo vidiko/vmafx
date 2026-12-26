@@ -115,6 +115,8 @@ class PendingStateFragmentsAreLintedInTheLedger(unittest.TestCase):
             PR_BASE_REF="",
             PUSH_BEFORE_SHA=self.base,
             GITHUB_OUTPUT=str(output),
+            GIT_CONFIG_GLOBAL=os.devnull,
+            GIT_CONFIG_SYSTEM=os.devnull,
         )
         result = run(
             [str(BASH), "-e", "-c", script],

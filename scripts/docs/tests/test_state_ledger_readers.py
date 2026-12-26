@@ -26,15 +26,15 @@ sys.path.insert(0, str(ROOT))
 
 from scripts.docs import state_fragments as sf  # noqa: E402 -- path set above
 
-OLD_ROW = "| **T-OLD-OPEN** | still broken | `t` | me | 0.1 |"
+OLD_ROW = "| **T-OLD-OPEN** | still broken | `t` | me | 0.1 | none |"
 LEDGER = f"""# State
 
 _Updated: 2026-01-01 (older)._
 
 ## Open bugs
 
-| Bug | Summary | Reproducer | Owner | Target |
-|---|---|---|---|---|
+| Bug | Summary | Reproducer | Owner | Target | Notes |
+|---|---|---|---|---|---|
 {OLD_ROW}
 """
 OWN = "works on a ledger of its own, or only names the path"
@@ -112,8 +112,8 @@ class View(Tree):
     def test_waiting_rows_count_and_a_replaced_one_does_not(self) -> None:
         # By name the replacing fragment comes first; without git it still applies last.
         header = f"replaces: T-OLD-OPEN\nold-row: {sf.row_digest(OLD_ROW)}\n"
-        self.add("a.md", "| **T-OLD-OPEN** | cause found | `t` | me | 0.1 |", header)
-        self.add("b.md", "| **T-NEW** | symptom | `t` | me | 0.1 |")
+        self.add("a.md", "| **T-OLD-OPEN** | cause found | `t` | me | 0.1 | none |", header)
+        self.add("b.md", "| **T-NEW** | symptom | `t` | me | 0.1 | none |")
         view = sf.ledger_view(self.root)
         self.assertIn("cause found", view)
         self.assertIn("**T-NEW**", view)

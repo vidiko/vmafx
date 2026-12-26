@@ -163,6 +163,8 @@ is_allowed_release_path() {
       CHANGELOG.md | \
       changelog.d/* | \
       docs/changelog-archive/* | \
+      docs/state.md | \
+      docs/state.d/[!_]*.md | \
       .config/lint-exceptions.d/changelog-fragment-evidence-link.toml)
       return 0
       ;;

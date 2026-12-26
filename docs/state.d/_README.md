@@ -60,13 +60,20 @@ This applies every pending fragment to a copy of the ledger and runs
 request checks run the same command. It does not check Markdown style. The required
 `Markdown Lint` job does: it renders the pending fragments in its own checkout
 and lints the resulting `docs/state.md`. To see such a finding before you push,
-commit the fragment, render, lint the ledger and undo the render:
+commit the fragment, then render and lint in a separate worktree. Your own
+checkout, with any other uncommitted change in it, stays as it is:
 
 ```bash
+git worktree add --detach ../vmafx-ledger-check
+cd ../vmafx-ledger-check
 python3 scripts/docs/state_fragments.py --write
-node tools/markdownlint/verify.mjs --only docs/state.md
-git restore docs/state.md docs/state.d
+npx --yes markdownlint-cli2 docs/state.md
+cd -
+git worktree remove --force ../vmafx-ledger-check
 ```
+
+The render needs the full history. In a shallow clone, run
+`git fetch --unshallow` first.
 
 Checks that read rows of the ledger (the Metal report mapping, the parity gate
 contract, the hardware needs page and others) read it with the pending fragments

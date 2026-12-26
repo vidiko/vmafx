@@ -1905,11 +1905,15 @@ UV_VERSION_HISTORY_PREFIXES = (
 # docs/state.md rows and rebase notes are dated records of what happened then;
 # docs/rebase-notes.md is also rendered, so a pull request may not edit it (ADR-2197).
 UV_VERSION_HISTORY_EXACT = ("CHANGELOG.md", "docs/rebase-notes.md", "docs/state.md")
+# The guide beside the state fragments is a live page, not a dated row.
+STATE_FRAGMENT_GUIDE = "docs/state.d/_README.md"
 
 
 def is_uv_version_history_path(relative: Path) -> bool:
     """True when the path is a dated record (changelog, decision, research, rebase note, state row)."""
     posix = relative.as_posix()
+    if posix == STATE_FRAGMENT_GUIDE:
+        return False
     return posix in UV_VERSION_HISTORY_EXACT or posix.startswith(UV_VERSION_HISTORY_PREFIXES)
 
 

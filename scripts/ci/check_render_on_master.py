@@ -16,7 +16,8 @@ window bounded and the last render exact:
    the bound (24 hours by default): red. Within it: green with a warning.
 
 With ``--group-base SHA`` the script checks the last first-parent render
-commit in ``SHA..HEAD`` on its own tree. ``SHA`` must be a full commit ID that
+commit in ``SHA..HEAD`` on its own tree, and replays every commit there that
+rendered ``docs/state.md`` from its parent's fragments. ``SHA`` must be a full commit ID that
 is an ancestor of ``HEAD``, otherwise the check fails. A group without a render
 passes.
 
@@ -39,6 +40,7 @@ import shutil
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -61,7 +63,7 @@ RENDERED_PATHS = (
 # of it is the commit that consumes (deletes) a state fragment (ADR-3668).
 STATE_LEDGER = "docs/state.md"
 CONSUMED_DIR = "docs/state.d"
-CONSUMED_SCAN = 20
+STATE_RENDERER = REPO_ROOT / "scripts" / "docs" / "state_fragments.py"
 GIT_TIMEOUT_S = 120
 RENDER_TIMEOUT_S = 900
 DEFAULT_BOUND_HOURS = 24.0
@@ -112,13 +114,30 @@ def render_check(tree: Path) -> tuple[bool, str]:
     return result.returncode == 0, str(result.stdout).strip()
 
 
-def render_check_at(root: Path, commit: str) -> tuple[bool, str]:
-    """Run the render check on the tree of `commit` in a disposable worktree."""
+def ledger_replay(tree: Path) -> tuple[bool, str]:
+    """Whether docs/state.md of `tree` is its parent's with the parent's fragments applied."""
+    result = run_command(
+        [sys.executable, str(STATE_RENDERER), "--root", str(tree), "--verify-render", "HEAD^1"],
+        allowed_executables=(sys.executable,),
+        env=git_environment(),
+        capture_output=True,
+        stderr_to_stdout=True,
+        text=True,
+        check=False,
+        timeout_seconds=RENDER_TIMEOUT_S,
+    )
+    return result.returncode == 0, str(result.stdout).strip()
+
+
+def render_check_at(
+    root: Path, commit: str, check: Callable[[Path], tuple[bool, str]] = render_check
+) -> tuple[bool, str]:
+    """Run `check` on the tree of `commit` in a disposable worktree."""
     scratch = Path(tempfile.mkdtemp(prefix="render-check-"))
     tree = scratch / "tree"
     try:
         git(root, "worktree", "add", "--detach", "--quiet", str(tree), commit)
-        return render_check(tree)
+        return check(tree)
     finally:
         run_command(
             ["git", "-C", str(root), "worktree", "remove", "--force", str(tree)],
@@ -138,6 +157,11 @@ def last_commit(root: Path, *selector: str) -> str:
     return git(root, "log", "--first-parent", "-n", "1", "--format=%H", *selector).strip()
 
 
+def is_rendered(path: str) -> bool:
+    """Whether `make docs-render` writes this file and nobody edits it by hand."""
+    return any(path == output or path.startswith(f"{output}/") for output in RENDERED_PATHS)
+
+
 def is_state_render(paths: list[str]) -> bool:
     """Whether a commit that deletes a fragment and changed `paths` is a render.
 
@@ -146,49 +170,63 @@ def is_state_render(paths: list[str]) -> bool:
     and changes other files is none: its tree may owe a render. Neither is an
     edit of the format page, which no render writes.
     """
-    outputs = (*RENDERED_PATHS, STATE_LEDGER, CONSUMED_DIR)
     if any(path.startswith(f"{CONSUMED_DIR}/_") for path in paths):
         return False
     return STATE_LEDGER in paths and all(
-        any(path == output or path.startswith(f"{output}/") for output in outputs) for path in paths
+        is_rendered(path) or path == STATE_LEDGER or path.startswith(f"{CONSUMED_DIR}/")
+        for path in paths
     )
 
 
-def last_state_render(root: Path, revision: str) -> str:
-    """The last commit that consumed a state fragment into docs/state.md, or "".
+def consuming_commits(root: Path, *revisions: str) -> list[tuple[str, list[str]]]:
+    """The first-parent commits that delete a file of docs/state.d, newest first.
 
-    A commit that only deletes a fragment (a revert) is not a render, see
-    `is_state_render`. Only the newest CONSUMED_SCAN deleting commits are read.
+    Each comes with the paths it changed. The history between `revisions` is
+    read whole: a fixed number of commits would lose a render behind as many
+    withdrawn fragments.
     """
     deleting = git(
         root,
         "log",
         "--first-parent",
-        "-n",
-        str(CONSUMED_SCAN),
         "--format=%H",
         "--no-renames",
         "--diff-filter=D",
         "--end-of-options",
-        revision,
+        *revisions,
         "--",
         CONSUMED_DIR,
     ).split()
-    for commit in deleting:
-        changed = git(root, "diff", "--no-renames", "--name-only", f"{commit}^1", commit)
-        if is_state_render(changed.splitlines()):
-            return commit
-    return ""
+    return [
+        (sha, git(root, "diff", "--no-renames", "--name-only", f"{sha}^1", sha).splitlines())
+        for sha in deleting
+    ]
 
 
 def last_render_commit(root: Path, revision: str = "HEAD") -> str:
-    """The last first-parent commit that touched a rendered file or consumed a fragment."""
+    """The last first-parent commit that touched a rendered file or consumed a fragment.
+
+    A commit that only deletes a fragment (a revert) is not a render, see
+    `is_state_render`.
+    """
     paths = last_commit(root, "--end-of-options", revision, "--", *RENDERED_PATHS)
-    consumed = last_state_render(root, revision)
-    if not paths or not consumed:
-        return paths or consumed
-    newest = git(root, "rev-list", "--first-parent", "--topo-order", "-n", "1", paths, consumed)
-    return newest.strip()
+    newer = consuming_commits(root, revision, *([f"^{paths}"] if paths else []))
+    return next((sha for sha, changed in newer if is_state_render(changed)), paths)
+
+
+def ledger_renders(root: Path, revision: str) -> list[str]:
+    """The commits that say they rendered the ledger, oldest first.
+
+    These are the renders and the release cut, which renders among its other
+    files. A pull request that withdraws a fragment and edits the ledger by hand
+    writes no rendered file, so it is none.
+    """
+    return [
+        sha
+        for sha, changed in reversed(consuming_commits(root, revision))
+        if is_state_render(changed)
+        or (STATE_LEDGER in changed and any(is_rendered(path) for path in changed))
+    ]
 
 
 def first_commit_after(root: Path, commit: str) -> tuple[str, int] | None:
@@ -267,27 +305,33 @@ def merge_group_base_error(root: Path, base: str) -> str | None:
 
 
 def judge_merge_group(root: Path, base: str) -> Verdict:
-    """Check the last render in the group against the fragments in its own tree.
+    """Check the last render in the group, and every ledger the group rendered.
 
+    The render check compares the last render with the fragments in its own
+    tree. docs/state.md has no such comparison once its fragments are gone, so
+    each commit that rendered it is replayed from its parent: a change that
+    landed before it in the group must not leave a row twice, lost or stale.
     `base` must be a full commit ID that is an ancestor of `HEAD`.
     """
     error = merge_group_base_error(root, base)
     if error is not None:
         return Verdict(1, (error,))
-    render = last_render_commit(root, f"{base}..HEAD")
+    revision = f"{base}..HEAD"
+    render = last_render_commit(root, revision)
     if not render:
         return Verdict(0, ("check_render_on_master: no render commit in the merge group",))
-    exact, output = render_check_at(root, render)
-    if exact:
-        return Verdict(0, (f"check_render_on_master: merge-group render {render[:12]} is exact",))
-    return Verdict(
-        1,
-        (
-            output,
-            f"::error title={TITLE}::merge-group render commit {render[:12]} is not the render "
-            "of its fragments. Re-render after the group's preceding changes land.",
-        ),
-    )
+    checks = [(render, render_check, "the render of its fragments")]
+    checks += [
+        (sha, ledger_replay, f"{STATE_LEDGER} of its parent with the parent's fragments applied")
+        for sha in ledger_renders(root, revision)
+    ]
+    for sha, check, expected in checks:
+        exact, output = render_check_at(root, sha, check)
+        if not exact:
+            again = "Re-render after the group's preceding changes land."
+            line = f"merge-group render commit {sha[:12]} is not {expected}. {again}"
+            return Verdict(1, (output, f"::error title={TITLE}::{line}"))
+    return Verdict(0, (f"check_render_on_master: merge-group render {render[:12]} is exact",))
 
 
 def owed_age_hours(root: Path, now: float, render: str) -> tuple[str, float]:

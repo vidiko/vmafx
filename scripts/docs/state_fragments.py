@@ -22,6 +22,7 @@ Modes:
   --write              apply the fragments and delete them
   --verify-render BASE docs/state.md equals the fragments of BASE applied to
                        the docs/state.md of BASE, and none of them is left
+--write and --verify-render refuse a shallow clone: it has no landing order.
 
 Exit: 0 ok; 1 a finding; 2 the inputs cannot be read.
 """
@@ -57,7 +58,8 @@ SECTIONS = {
 # The id that opens a row, as scripts/ci/check-state-md-rows.sh reads it.
 BUG_ID = r"T-[A-Z0-9._-]+|T[0-9]+-[0-9]+|Netflix(?:/vmaf)?#[0-9]+"
 # The live list under "Open bugs" has no header row; its rows have the columns of
-# the "Recently closed" table.
+# the "Recently closed" table. It may be empty: an older table further down the
+# section, with other columns, is not the list.
 LIVE_LIST_CELLS = 6
 HEADER_KEYS = ("section", "replaces", "old-row")
 ROW_ID_RE = re.compile(rf"^\| (?:\*\*|\*)?({BUG_ID})")
@@ -217,14 +219,19 @@ def put_row(lines: list[str], frag: Fragment) -> None:
             f"{frag.name}: the row has {found} cells, rows of section {frag.section} have "
             f"{cells} (write a literal pipe as \\|)"
         )
-    lines.insert(index, frag.row)
+    if lines[index - 1].startswith("## "):
+        below = [""] if "".join(lines[index : index + 1]).strip() else []
+        lines[index:index] = ["", frag.row, *below]
+    else:
+        lines.insert(index, frag.row)
 
 
 def insertion_point(lines: list[str], section: str) -> tuple[int, int]:
     """Where a new row goes in a section, and how many cells its rows have.
 
     That is the top of the first table. A first line that opens with a bug id is
-    a row of a list without a header.
+    a row of a list without a header. The live list of open bugs may have no row
+    left; the next one goes directly under the heading.
     """
     heading = f"## {SECTIONS[section]}"
     if heading not in lines:
@@ -232,10 +239,12 @@ def insertion_point(lines: list[str], section: str) -> tuple[int, int]:
     start = lines.index(heading) + 1
     end = next((i for i in range(start, len(lines)) if lines[i].startswith("## ")), len(lines))
     first = next((i for i in range(start, end) if lines[i].startswith("|")), None)
+    if first is not None and row_id(lines[first]):
+        return first, LIVE_LIST_CELLS
+    if section == "open" and (first is None or cell_count(lines[first]) != LIVE_LIST_CELLS):
+        return start, LIVE_LIST_CELLS
     if first is None:
         raise FragmentError(f"{LEDGER}: no table under {heading!r}")
-    if row_id(lines[first]):
-        return first, LIVE_LIST_CELLS
     has_separator = first + 1 < end and SEPARATOR_RE.match(lines[first + 1])
     return first + (2 if has_separator else 1), cell_count(lines[first])
 
@@ -314,6 +323,19 @@ def in_landing_order(root: Path, names: list[str]) -> list[str]:
 def is_shallow(root: Path) -> bool:
     """Whether ``root`` is a shallow clone, whose history has no landing order."""
     return git(root, "rev-parse", "--is-shallow-repository").strip() == "true"
+
+
+def refuse_shallow(root: Path, names: list[str]) -> None:
+    """Refuse to render a fragment in a shallow clone, even a single one.
+
+    ``in_landing_order`` asks git only for two or more names, so one fragment
+    would render where two are refused.
+    """
+    if names and (root / ".git").exists() and is_shallow(root):
+        raise FragmentError(
+            f"{root} is a shallow clone, which has no landing order; "
+            "run 'git fetch --unshallow' and render again"
+        )
 
 
 def refuse_unusable_name(entry: Path) -> None:
@@ -427,7 +449,7 @@ def refuse_unchanged(before: str, fragments: list[Fragment], after: str) -> None
         if content(applied) == content(text):
             raise FragmentError(f"{frag.name}: changes nothing in {LEDGER}; delete the fragment")
         text = applied
-    if fragments and after == before:
+    if fragments and content(after) == content(before):
         raise FragmentError(f"the pending fragments together change nothing in {LEDGER}")
 
 
@@ -483,6 +505,7 @@ def write(root: Path) -> int:
     refuses a new row that is already in the ledger. Restore both paths from git
     (``git restore docs/state.md docs/state.d``) and render again.
     """
+    refuse_shallow(root, pending(root))
     fragments = load(root)
     result = render(root, fragments)
     if fragments:
@@ -510,6 +533,7 @@ def verify_render(root: Path, base: str) -> int:
     """The head ledger is exactly the render of the fragments on ``base``."""
     listed = git(root, "ls-tree", "--name-only", base, f"{FRAGMENTS}/").splitlines()
     names = [Path(p).name for p in listed if is_fragment_name(Path(p).name)]
+    refuse_shallow(root, names)
     fragments = [
         parse_fragment(name, git(root, "show", f"{base}:{FRAGMENTS}/{name}"))
         for name in in_landing_order(root, names)

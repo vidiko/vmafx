@@ -205,9 +205,9 @@ class StateRenderOnlyTest(RenderFixture):
 
     LEDGER = (
         "_Updated: 2026-01-01 (older)._\n\n## Open bugs\n\n"
-        "| Bug | Summary |\n|---|---|\n| **T-OLD** | broken |\n"
+        "| **T-OLD** | broken | `t` | me | 0.1 | none |\n"
     )
-    ROW = "| **T-NEW** | broken too |"
+    ROW = "| **T-NEW** | broken too | `t` | me | 0.1 | none |"
 
     def setUp(self) -> None:
         super().setUp()
@@ -228,7 +228,7 @@ class StateRenderOnlyTest(RenderFixture):
 
     def render(self, row: str) -> None:
         (self.repo / "docs/state.d/x.md").unlink()
-        self.commit({"docs/state.md": self.LEDGER.replace("|---|---|\n", f"|---|---|\n{row}\n")})
+        self.commit({"docs/state.md": self.LEDGER.replace("| **T-OLD**", f"{row}\n| **T-OLD**")})
 
     def test_state_render_passes(self) -> None:
         self.render(self.ROW)
@@ -237,7 +237,7 @@ class StateRenderOnlyTest(RenderFixture):
         self.assertIn("render-only pull request (ADR-3295)", res.stdout)
 
     def test_state_render_with_another_row_is_refused(self) -> None:
-        self.render("| **T-NEW** | edited by hand |")
+        self.render("| **T-NEW** | edited by hand | `t` | me | 0.1 | none |")
         self.assert_refused(self.gate(), "not what the consumed fragments render to")
 
     def test_a_render_that_also_edits_the_format_page_is_refused(self) -> None:

@@ -1,5 +1,7 @@
 ---
 paths:
+  - scripts/ci/tests/test-release-pr-exempt.sh
+  - scripts/ci/test-validate-pr-body.sh
   - core/test/test_parity_gate_covers_registered_twins.py
   - core/test/test_metal_report_rows_contract.py
   - scripts/docs/tests/test_state_ledger_readers.py

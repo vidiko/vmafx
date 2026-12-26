@@ -25,10 +25,12 @@ area: gates
 parser; validator only injects diff via `PATH`-shim that
 intercepts `git diff --name-only`, plus `git merge-base
 validator-base validator-head` (answers `validator-base`), since
-the gate diffs from the merge base (`pr-diff-base.sh`), plus `git worktree
-add --detach <dir> validator-head` (checks out `HEAD`), since the ADR-3295
-render-only path runs `make docs-render-check` on a detached head worktree and
-the sentinel names no commit. Case 12 of `test-validate-pr-body.sh` guards it.
+the gate diffs from the merge base (`pr-diff-base.sh`). Every other git call:
+sentinels replaced by real commits (`validator-head` -> `HEAD`,
+`validator-base` -> merge base with `origin/master`), since the render-only
+path checks out the head (ADR-3295) and reads consumed state fragments from
+the base (ADR-3668). New git call in the gate needs no new shim branch. Cases
+12, 14 of `test-validate-pr-body.sh` guard it.
 That `make` runs with every variable of `git rev-parse --local-env-vars`
 unset: a pre-push hook exports `GIT_DIR` for its checkout, and inherited it
 gave `scripts/docs/fragment-order.py` another landing order, so a correctly

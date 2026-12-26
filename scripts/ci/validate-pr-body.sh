@@ -185,14 +185,16 @@ fi
 #
 # deliverables-check.sh runs `git diff --name-only "${diff_base}..${diff_head}"`
 # unconditionally. We override it via a PATH-shim so the parser sees our
-# pre-computed file list. Every other git invocation falls through to the
-# real binary so `rev-parse --verify origin/master` and friends still work.
+# pre-computed file list. Every other git invocation reaches the real binary
+# with the two sentinels replaced by real commits: the parser reads deleted
+# state fragments, the ledger of the base and the size of the change from them,
+# and checks out the head for the render-only path (ADR-3295, ADR-3668).
 
 real_git="$(command -v git)"
-# The render-only path (ADR-3295) checks out the head commit to run
-# make docs-render-check; the sentinel names no commit, so the shim hands the
-# checkout the commit this validator runs on.
 head_rev="$("${real_git}" rev-parse --verify HEAD)"
+# With --diff the caller may have no origin/master. The base is then the head:
+# no commit range is known, and the given file list alone is judged.
+base_rev="$("${real_git}" merge-base origin/master HEAD 2>/dev/null)" || base_rev="${head_rev}"
 shim_dir="${tmpdir}/shim"
 mkdir -p "${shim_dir}"
 
@@ -209,10 +211,12 @@ if [ "\${1:-}" = "merge-base" ] && [ "\${2:-}" = "validator-base" ] && [ "\${3:-
   echo validator-base
   exit 0
 fi
-if [ "\${1:-}" = "worktree" ] && [ "\${2:-}" = "add" ] && [ "\${3:-}" = "--detach" ] && [ "\${5:-}" = "validator-head" ]; then
-  exec "${real_git}" worktree add --detach "\${4}" "${head_rev}"
-fi
-exec "${real_git}" "\$@"
+args=()
+for arg in "\$@"; do
+  arg="\${arg//validator-base/${base_rev}}"
+  args+=("\${arg//validator-head/${head_rev}}")
+done
+exec "${real_git}" "\${args[@]}"
 SHIM
 chmod +x "${shim_dir}/git"
 

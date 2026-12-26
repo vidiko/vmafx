@@ -199,6 +199,8 @@ class OldOrgTests(unittest.TestCase):
             with self.subTest(ledger=ledger):
                 self.assertEqual([], self.hits(f"| **T-X** | {LEGACY_IMAGE}-node:v1 |", ledger))
                 self.assertTrue(self.hits(f"docker pull {LEGACY_IMAGE}-node:v1", ledger))
+        guide = "docs/state.d/_README.md"
+        self.assertTrue(self.hits(f"| **T-X** | {LEGACY_IMAGE}-node:v1 |", guide))
 
     def test_user_guides_have_no_release_candidate_exception(self) -> None:
         """Reject a withdrawn candidate image in the guides whose commands readers copy."""

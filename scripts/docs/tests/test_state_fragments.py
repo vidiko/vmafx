@@ -35,9 +35,11 @@ _Updated: 2026-01-01 (older)._
 
 ## Open bugs
 
+| **T-OLD-OPEN** | still broken | `t` | me | 2026-01-01 | open |
+
 | Bug | Summary | Reproducer | Owner | Target |
 |---|---|---|---|---|
-| **T-OLD-OPEN** | still broken | `t` | me | 0.1 |
+| **T-OLD-TABLE** | from before the list | `t` | me | 0.1 |
 
 ## Deferred (waiting on external dataset access)
 
@@ -62,6 +64,11 @@ _Updated: 2026-01-01 (older)._
 
 
 def open_row(bug: str) -> str:
+    return f"| **{bug}** | symptom | `t` | me | 2026-12-24 | open |"
+
+
+def table_row(bug: str) -> str:
+    """A row of the older five-column table under "Open bugs"."""
     return f"| **{bug}** | symptom | `t` | me | 0.1 |"
 
 
@@ -91,7 +98,9 @@ def apply(*contents: str, ledger: str = LEDGER) -> str:
 class Apply(unittest.TestCase):
     def test_a_row_lands_at_the_top_of_its_table(self) -> None:
         result = apply(fragment("open", open_row("T-NEW")))
-        self.assertIn(f"|---|---|---|---|---|\n{open_row('T-NEW')}\n| **T-OLD-OPEN**", result)
+        self.assertIn(f"## Open bugs\n\n{open_row('T-NEW')}\n| **T-OLD-OPEN**", result)
+        result = apply(fragment("closed", closed_row("T-NEW")))
+        self.assertIn(f"| --- |\n{closed_row('T-NEW')}\n| **T-OLD-CLOSED**", result)
 
     def test_updated_line_goes_above_the_newest(self) -> None:
         line = "_Updated: 2026-12-24 (new)._"
@@ -109,19 +118,38 @@ class Apply(unittest.TestCase):
         self.assertIn("| Bug ID | What | Trigger |\n| **T-DATA** | what | when |", result)
 
     def test_a_list_without_header_takes_a_row_of_six_cells(self) -> None:
-        header = "| Bug | Summary | Reproducer | Owner | Target |\n|---|---|---|---|---|\n"
-        live = "| **T-LIVE** | a | b | c | 2026-01-01 | open |\n\n"
-        ledger = LEDGER.replace(header, live + header)
-        row = "| **T-NEW** | a | b | c | 2026-12-24 | open |"
-        self.assertIn(f"{row}\n| **T-LIVE**", apply(fragment("open", row), ledger=ledger))
         with self.assertRaisesRegex(sf.FragmentError, "have 6"):
-            apply(fragment("open", open_row("T-FIVE")), ledger=ledger)
-        kept = open_row("T-OLD-OPEN").replace("symptom", "seen again")
-        text = fragment("open", kept, replaces="T-OLD-OPEN")
-        self.assertIn(f"{header}{kept}\n", apply(text, ledger=ledger))
+            apply(fragment("open", table_row("T-FIVE")))
+        kept = table_row("T-OLD-TABLE").replace("symptom", "seen again")
+        result = apply(fragment("open", kept, replaces="T-OLD-TABLE"))
+        self.assertIn(f"|---|---|---|---|---|\n{kept}\n", result)
+
+    def test_the_live_list_outlives_its_last_row(self) -> None:
+        close = fragment("closed", closed_row("T-OLD-OPEN"), replaces="T-OLD-OPEN")
+        after = "\n\n| Bug | Summary |"
+        for new in ("T-NEW", "T-OLD-OPEN"):
+            old = "" if new == "T-NEW" else new
+            first = [] if old else [close]
+            row = open_row(new)
+            result = apply(*first, fragment("open", row, replaces=old))
+            self.assertIn(f"## Open bugs\n\n{row}{after}", result)
+        with self.assertRaisesRegex(sf.FragmentError, "have 6"):
+            apply(close, fragment("open", table_row("T-FIVE")))
+
+    def test_an_open_section_without_any_table_takes_a_row(self) -> None:
+        start = LEDGER.index("| **T-OLD-OPEN**")
+        end = LEDGER.index("## Deferred (waiting on external dataset")
+        row = open_row("T-NEW")
+        for between, below in (("", "## Deferred"), ("Prose.\n\n", "Prose.\n")):
+            ledger = LEDGER[:start] + between + LEDGER[end:]
+            result = apply(fragment("open", row), ledger=ledger)
+            self.assertIn(f"## Open bugs\n\n{row}\n\n{below}", result)
+        ledger = LEDGER.replace(LEDGER[start - 1 : end], "Prose.\n\n")
+        result = apply(fragment("open", row), ledger=ledger)
+        self.assertIn(f"## Open bugs\n\n{row}\n\nProse.\n", result)
 
     def test_a_moved_row_takes_the_shape_of_its_new_section(self) -> None:
-        text = fragment("closed", open_row("T-OLD-OPEN"), replaces="T-OLD-OPEN")
+        text = fragment("closed", table_row("T-OLD-OPEN"), replaces="T-OLD-OPEN")
         with self.assertRaisesRegex(sf.FragmentError, "rows of section closed have 6"):
             apply(text)
 
@@ -133,7 +161,7 @@ class Apply(unittest.TestCase):
         self.assertEqual(result.count("**T-NEW**"), 1)
 
     def test_an_escaped_pipe_is_one_cell(self) -> None:
-        row = "| **T-PIPE** | a \\| b | `t` | me | 0.1 |"
+        row = "| **T-PIPE** | a \\| b | `t` | me | 2026-12-24 | open |"
         self.assertIn(row, apply(fragment("open", row)))
 
     def test_the_same_updated_line_is_not_added_twice(self) -> None:
@@ -169,8 +197,8 @@ class Refuse(unittest.TestCase):
         self.refused("carriage return", fragment("open", row.replace("symptom", "a\rb")))
 
     def test_cell_count_at_the_boundary(self) -> None:
-        self.refused("4 cells", fragment("open", "| **T-X** | a | b | c |"))
-        self.refused("6 cells", fragment("open", "| **T-X** | a | b | c | d | e |"))
+        self.refused("5 cells", fragment("open", "| **T-X** | a | b | c | d |"))
+        self.refused("7 cells", fragment("open", "| **T-X** | a | b | c | d | e | f |"))
 
     def test_an_id_that_has_a_row_needs_replaces(self) -> None:
         self.refused("add 'replaces: T-OLD-OPEN'", fragment("closed", closed_row("T-OLD-OPEN")))
@@ -200,6 +228,15 @@ class Refuse(unittest.TestCase):
         self.refused(f"without old-row.*'old-row: {digest}'", bare)
         self.refused("without old-row", bare.replace("---\n|", "old-row:\n---\n|"))
         self.refused("goes with replaces", bare.replace("replaces: T-OLD-OPEN", "old-row: 0"))
+
+    def test_a_row_of_an_older_table_keeps_its_number_of_cells(self) -> None:
+        # Six cells are the live list's: the row leaves the old table for the list.
+        wide = open_row("T-OLD-TABLE")
+        result = apply(fragment("open", wide, replaces="T-OLD-TABLE"))
+        self.assertIn(f"## Open bugs\n\n{wide}\n| **T-OLD-OPEN**", result)
+        self.assertEqual(result.count("**T-OLD-TABLE**"), 1)
+        wider = "| **T-OLD-TABLE** | a | b | c | d | e | f |"
+        self.refused("7 cells", fragment("open", wider, replaces="T-OLD-TABLE"))
 
     def test_two_fragments_may_not_replace_one_row(self) -> None:
         move = fragment("closed", closed_row("T-OLD-OPEN"), replaces="T-OLD-OPEN")
@@ -282,7 +319,7 @@ class Repository(unittest.TestCase):
         self.assertEqual(self.run_mode("--check")[0], 0)
 
     def test_lint_runs_the_row_gate_on_the_result_and_writes_nothing(self) -> None:
-        self.add("wrong.md", fragment("open", "| **T-WRONG** | a | b | c | closed |"))
+        self.add("wrong.md", fragment("open", "| **T-WRONG** | a | b | c | 2026-12-24 | closed |"))
         code, out = self.run_mode("--lint")
         self.assertEqual(code, 1, out)
         self.assertIn("check-state-md-rows", out)
@@ -316,8 +353,23 @@ class Repository(unittest.TestCase):
         self.assertIn("T-NEW already has a row", lint.stderr)
         render = python(clone, "state_fragments.py", "--write")
         self.assertEqual(render.returncode, 1, render.stdout + render.stderr)
-        self.assertIn("the history is shallow", render.stderr)
+        self.assertIn("is a shallow clone", render.stderr)
         self.assertEqual((clone / "docs/state.md").read_text(), LEDGER)
+
+    def test_one_fragment_does_not_render_in_a_shallow_clone(self) -> None:
+        clone = self.shallow_clone()
+        nothing = python(clone, "state_fragments.py", "--write")
+        self.assertEqual(nothing.returncode, 0, nothing.stdout + nothing.stderr)
+        self.add("only.md", fragment("open", open_row("T-NEW")))
+        clone = self.shallow_clone()
+        self.assertEqual(python(clone, "state_fragments.py", "--lint").returncode, 0)
+        for mode in (["--write"], ["--verify-render", "HEAD"]):
+            with self.subTest(mode=mode[0]):
+                result = python(clone, "state_fragments.py", *mode)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("is a shallow clone", result.stderr)
+        self.assertEqual((clone / "docs/state.md").read_text(), LEDGER)
+        self.assertTrue((clone / "docs/state.d/only.md").is_file())
 
     def test_an_entry_the_render_would_skip_is_refused(self) -> None:
         directory = self.root / "docs/state.d"
@@ -379,6 +431,20 @@ class Repository(unittest.TestCase):
         row = "| **T-OLD-CLOSED** | done | ADR | PR #1 | 2026-01-01 | closed |"
         self.add("a.md", fragment("closed", closed_row("T-NEW"), replaces="T-OLD-CLOSED"))
         self.add("b.md", fragment("closed", row, replaces="T-NEW", old=closed_row("T-NEW")))
+        code, out = self.run_mode("--lint")
+        self.assertEqual(code, 1, out)
+        self.assertIn("together change nothing", out)
+
+    def test_a_cancelled_change_that_moves_the_row_is_refused(self) -> None:
+        row = "| **T-OLD-CLOSED** | done | ADR | PR #1 | 2026-01-01 | closed |"
+        ledger = self.root / "docs/state.md"
+        ledger.write_text(ledger.read_text().replace(row, f"{closed_row('T-NEWER')}\n{row}"))
+        there = closed_row("T-NEW")
+        away = fragment("closed", there, replaces="T-OLD-CLOSED")
+        back = fragment("closed", row, replaces="T-NEW", old=there)
+        self.assertNotEqual(apply(away, back, ledger=self.ledger()), self.ledger())
+        self.add("a.md", away)
+        self.add("b.md", back)
         code, out = self.run_mode("--lint")
         self.assertEqual(code, 1, out)
         self.assertIn("together change nothing", out)
