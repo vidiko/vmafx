@@ -344,6 +344,31 @@ class Repository(unittest.TestCase):
         self.assertIn("2 pending fragment(s) pass (no history", result.stdout)
         self.assertNotIn("shallow", self.run_mode("--lint")[1])
 
+    def test_an_id_is_freed_before_another_fragment_takes_it(self) -> None:
+        ledger = apply(fragment("open", open_row("T-A")), fragment("open", open_row("T-B")))
+        frees = fragment("open", open_row("T-C"), replaces="T-B")
+        takes = fragment("open", open_row("T-B").replace("symptom", "other"), replaces="T-A")
+        waiting = [
+            sf.parse_fragment("z-rename.md", takes),
+            sf.parse_fragment("a-free.md", frees),
+        ]
+        order = sf.dependency_order(ledger, waiting)
+        self.assertEqual([frag.name for frag in order], ["a-free.md", "z-rename.md"])
+        self.assertIn("| other |", sf.apply_all(ledger, order))
+
+    def test_of_two_writers_of_an_id_the_awaited_one_goes_first(self) -> None:
+        ledger = apply(fragment("open", open_row("T-A")), fragment("open", open_row("T-B")))
+        early = open_row("T-X").replace("symptom", "early")
+        late = open_row("T-X").replace("symptom", "late")
+        waiting = [
+            sf.parse_fragment("a-late.md", fragment("open", late, replaces="T-A")),
+            sf.parse_fragment("b-early.md", fragment("open", early, replaces="T-B")),
+            sf.parse_fragment("c.md", fragment("open", open_row("T-Y"), replaces="T-X", old=early)),
+        ]
+        order = sf.dependency_order(ledger, waiting)
+        self.assertEqual([frag.name for frag in order], ["b-early.md", "c.md", "a-late.md"])
+        self.assertIn("| late |", sf.apply_all(ledger, order))
+
     def test_the_shallow_lint_follows_the_rows_not_the_names(self) -> None:
         # "a-" replaces the row that "b-" writes when it replaces the old one.
         self.add("c-open.md", fragment("open", open_row("T-ONE")))

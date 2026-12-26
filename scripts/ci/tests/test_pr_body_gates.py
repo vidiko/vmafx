@@ -563,6 +563,35 @@ def test_t11_pr_mode_unobtainable_revision_fails(tmp_path: Path) -> None:
         assert not gate_marker.exists()
 
 
+def test_t13_validator_without_a_base_refuses_a_list_with_state_fragments(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    _init_fixture_repo(repo)
+    parser = repo / "scripts/ci/deliverables-check.sh"
+    parser.write_text("#!/usr/bin/env bash\necho parser ran\n", encoding="utf-8")
+    parser.chmod(0o700)
+    listed = tmp_path / "diff.txt"
+    wanted = {
+        "docs/state.md\ndocs/state.d/some-bug.md\n": (2, "git fetch origin master"),
+        "docs/state.d/some-bug.md\n": (2, "git fetch origin master"),
+        "docs/state.md\ncore/src/a.c\n": (0, "judging the --diff list alone"),
+    }
+    validator = str(ROOT / "scripts/ci/validate-pr-body.sh")
+    for text, (code, message) in wanted.items():
+        listed.write_text(text, encoding="utf-8")
+        done = subprocess.run(  # noqa: S603  # nosec B603
+            [BASH, validator, "--diff", str(listed)],
+            cwd=repo,
+            env={**_isolated_env(), "PR_BODY": "- [x] **Item**"},
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=SUBPROCESS_TIMEOUT_S,
+        )
+        assert (done.returncode, message in done.stderr) == (code, True), done.stderr
+        assert ("parser ran" in done.stdout) == (code == 0)
+
+
 def test_t12_validator_shim_replaces_revisions_not_paths(tmp_path: Path) -> None:
     validator = (ROOT / "scripts/ci/validate-pr-body.sh").read_text(encoding="utf-8")
     _, _, rest = validator.partition('cat >"${shim_dir}/git" <<SHIM\n')

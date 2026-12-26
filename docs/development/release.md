@@ -725,7 +725,8 @@ Every commit in the group that renders the state ledger must also equal what its
 parent's `docs/state.d/` fragments render to
 ([ADR-3668](../adr/3668-state-ledger-fragments.md)). That covers a commit that
 consumes fragments, one that writes the ledger with a rendered file, and one that
-puts back the row of a withdrawn fragment. Other direct edits of the ledger pass.
+puts back the row of a withdrawn fragment, in any wording it had on master. Other
+direct edits of the ledger pass.
 Groups without a render commit pass at any age. A failure identifies the
 render commit to regenerate after the preceding changes land
 ([ADR-3627](../adr/3627-render-check-in-the-merge-group.md)).

@@ -474,23 +474,40 @@ def refuse_unchanged(before: str, fragments: list[Fragment], after: str) -> None
         raise FragmentError(f"the pending fragments together change nothing in {LEDGER}")
 
 
-def dependency_order(fragments: list[Fragment]) -> list[Fragment]:
-    """New rows first, and each fragment after the one that writes the row it replaces.
+def fits(text: str, frag: Fragment, waiting: list[Fragment]) -> bool:
+    """Whether ``frag`` applies to ``text`` and spoils no other waiting fragment.
 
-    Ties go by name. Fragments that wait for each other keep that order too:
+    It spoils one that replaces the row of this id, but in another wording.
+    """
+    if any(
+        other.replaces == frag.row_id and other.old_row != row_digest(frag.row)
+        for other in waiting
+        if other is not frag
+    ):
+        return False
+    try:
+        apply_fragment(text, frag)
+    except FragmentError:
+        return False
+    return True
+
+
+def dependency_order(text: str, fragments: list[Fragment]) -> list[Fragment]:
+    """An order in which the fragments fit the ledger ``text``, new rows first.
+
+    Ties go by name. Fragments that do not fit come last, in that order too:
     ``apply_all`` then names the row that does not fit.
     """
     waiting = sorted(fragments, key=lambda frag: (bool(frag.replaces), frag.name))
     ordered: list[Fragment] = []
     for _ in range(len(waiting)):
-        ready = (
-            frag
-            for frag in waiting
-            if all(frag.replaces != other.row_id for other in waiting if other is not frag)
-        )
-        ordered.append(next(ready, waiting[0]))
-        waiting.remove(ordered[-1])
-    return ordered
+        found = next((frag for frag in waiting if fits(text, frag, waiting)), None)
+        if found is None:
+            break
+        text = apply_fragment(text, found)
+        ordered.append(found)
+        waiting.remove(found)
+    return ordered + waiting
 
 
 def load_without_history(root: Path) -> tuple[list[Fragment], bool]:
@@ -502,7 +519,8 @@ def load_without_history(root: Path) -> tuple[list[Fragment], bool]:
     names = pending(root)
     if len(names) <= 1 or ((root / ".git").exists() and not is_shallow(root)):
         return load(root), True
-    return dependency_order(parse_pending(root, names)), False
+    text = (root / LEDGER).read_text(encoding="utf-8")
+    return dependency_order(text, parse_pending(root, names)), False
 
 
 def ledger_view(root: Path = REPO_ROOT) -> str:

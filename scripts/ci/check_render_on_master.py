@@ -244,6 +244,20 @@ def renders_ledger(changed: list[str]) -> bool:
     return STATE_LEDGER in changed and any(is_rendered(path) for path in changed)
 
 
+def fragment_rows(root: Path, commit: str, path: str) -> set[str]:
+    """The table rows of every version that the fragment `path` had up to `commit`.
+
+    A render can be older than the last edit of the fragment it consumed.
+    """
+    versions = git(
+        root,
+        *("log", "--first-parent", "--no-renames", "--diff-filter=AMT", "--format=%H"),
+        *("--end-of-options", commit, "--", path),
+    ).split()
+    texts = (git(root, "show", f"{sha}:{path}") for sha in versions)
+    return {line.strip() for text in texts for line in text.splitlines() if line.startswith("|")}
+
+
 def withdrawn_rows(root: Path, commit: str) -> set[str]:
     """The table rows of fragments that a change before `commit` deleted without a render."""
     rows: set[str] = set()
@@ -256,8 +270,7 @@ def withdrawn_rows(root: Path, commit: str) -> set[str]:
             *(f"{sha}^1", sha, "--", CONSUMED_DIR),
         ).splitlines()
         for path in deleted:
-            text = git(root, "show", f"{sha}^1:{path}")
-            rows.update(line.strip() for line in text.splitlines() if line.startswith("|"))
+            rows |= fragment_rows(root, f"{sha}^1", path)
     return rows
 
 

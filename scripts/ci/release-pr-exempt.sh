@@ -211,7 +211,7 @@ collect_changed_paths() {
     # Without a merge base no path is listed, so the gates stay armed; the
     # diff is never taken from base_sha itself (pr-diff-base.sh).
     if diff_base="$(pr_diff_base "${base_sha}" "${head_sha}" release-pr-exempt)"; then
-      git diff --name-only "${diff_base}..${head_sha}" 2>/dev/null ||
+      git diff --no-renames --name-only "${diff_base}..${head_sha}" 2>/dev/null ||
         echo "warning: git diff ${diff_base}..${head_sha} failed" >&2
     fi
   elif git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
@@ -219,7 +219,7 @@ collect_changed_paths() {
       local diff_base
       diff_base="$(git merge-base origin/master HEAD 2>/dev/null)" || diff_base=""
       if [ -n "${diff_base}" ]; then
-        git diff --name-only "${diff_base}..HEAD" 2>/dev/null ||
+        git diff --no-renames --name-only "${diff_base}..HEAD" 2>/dev/null ||
           echo "warning: git diff ${diff_base}..HEAD failed" >&2
       fi
     fi

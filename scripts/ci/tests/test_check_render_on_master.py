@@ -211,6 +211,22 @@ class RenderOnMasterTest(unittest.TestCase):
         self.assert_status(res, 1, "is not docs/state.md of its parent")
         self.assertIn("Re-render after the group's preceding changes land", res.stdout)
 
+    def test_a_render_older_than_the_edits_of_a_withdrawn_fragment_fails(self) -> None:
+        self.pending("x")
+        for age, text in ((8, "second"), (7, "third")):
+            edited = state_fragment("T-X").replace("broken", text)
+            self.commit({"docs/state.d/x.md": edited}, age_h=age)
+        self.consume({"notes.txt": "withdrawn\n"}, 5, "x")
+        base = self.git("rev-parse", "HEAD").strip()
+        for text in ("broken", "second", "third"):
+            with self.subTest(text):
+                self.git("reset", "-q", "--hard", base)
+                row = ledger_row("T-X")
+                stale = ledger_with("T-X").replace(row, row.replace("broken", text))
+                self.commit({"docs/state.md": stale}, age_h=2)
+                res = self.check("--group-base", base)
+                self.assert_status(res, 1, "is not docs/state.md of its parent")
+
     def test_a_ledger_render_whose_only_fragment_was_withdrawn_fails(self) -> None:
         # The withdrawal deleted the fragment, so the render's merge deletes none.
         base = self.pending("x")

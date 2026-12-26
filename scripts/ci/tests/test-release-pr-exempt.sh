@@ -16,6 +16,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 GATE="$SCRIPT_DIR/../release-pr-exempt.sh"
+# shellcheck source=scripts/lib/clean-git-env.sh
+. "$SCRIPT_DIR/../../lib/clean-git-env.sh"
 
 if [[ ! -f "$GATE" ]]; then
   printf 'ERROR: %s not found\n' "$GATE" >&2
@@ -180,6 +182,47 @@ expect "ordinary branch, PAT author with valid release diff" false \
   "fix/release-please-setup" "lusoris" "User" "$DIFF_VALID"
 expect "release branch, custom PAT user with valid release diff" true \
   "$RP_REF" "custom-bot" "User" "$DIFF_VALID" "custom-bot"
+
+# Without DIFF_FILE the gate asks Git for the paths. A fragment that is moved to
+# an allowed path must still count as gone from docs/state.d/.
+#
+# moved_fragment <label> <want-exempt> <scratch name> [ledger row]
+moved_fragment() {
+  local label="$1" want="$2" repo="$TMPDIR_TESTS/$3" row="${4:-}"
+  local out_file="$TMPDIR_TESTS/out" base head source
+  git init -q "$repo"
+  mkdir -p "$repo/docs/state.d" "$repo/docs/changelog-archive"
+  printf 'ledger\n' >"$repo/docs/state.md"
+  printf 'a pending row\nand its second line\n' >"$repo/docs/state.d/some-bug.md"
+  git -C "$repo" add -A
+  git -C "$repo" commit -q -m base
+  base="$(git -C "$repo" rev-parse HEAD)"
+  git -C "$repo" update-ref refs/remotes/origin/master "$base"
+  mv "$repo/docs/state.d/some-bug.md" "$repo/docs/changelog-archive/some-bug.md"
+  [[ -z "$row" ]] || printf '%s\n' "$row" >>"$repo/docs/state.md"
+  git -C "$repo" add -A
+  git -C "$repo" commit -q -m cut
+  head="$(git -C "$repo" rev-parse HEAD)"
+  for source in event checkout; do
+    [[ "$source" == event ]] || base="" head=""
+    : >"$out_file"
+    if (
+      cd "$repo" &&
+        BASE_SHA="$base" HEAD_SHA="$head" DIFF_FILE="" HEAD_REF="$RP_REF" \
+          PR_AUTHOR=lusoris PR_AUTHOR_TYPE=User RELEASE_BOT_PAT_USER=lusoris \
+          GITHUB_OUTPUT="$out_file" bash "$GATE"
+    ) >"$TMPDIR_TESTS/log" 2>&1 && grep -qx "exempt=${want}" "$out_file"; then
+      printf 'PASS %s (%s)\n' "$label" "$source"
+      pass=$((pass + 1))
+    else
+      printf 'FAIL %s (%s): want exempt=%s\n' "$label" "$source" "$want"
+      sed 's/^/      /' "$TMPDIR_TESTS/log"
+      fail=$((fail + 1))
+    fi
+  done
+}
+moved_fragment "release PR moves a state fragment, ledger untouched" false moved
+moved_fragment "release PR moves a state fragment, ledger rendered" true rendered "a pending row"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [[ $fail -eq 0 ]]

@@ -192,9 +192,17 @@ fi
 
 real_git="$(command -v git)"
 head_rev="$("${real_git}" rev-parse --verify HEAD)"
-# With --diff the caller may have no origin/master. The base is then the head:
-# no commit range is known, and the given file list alone is judged.
-base_rev="$("${real_git}" merge-base origin/master HEAD 2>/dev/null)" || base_rev="${head_rev}"
+# With --diff the caller may have no origin/master, so no commit range is known.
+# Whether a listed state fragment was added or rendered is only in that range, so
+# such a list is refused. Any other list is judged alone, and the output says so.
+if ! base_rev="$("${real_git}" merge-base origin/master HEAD 2>/dev/null)"; then
+  if grep -qE '^docs/state\.d/' "${tmpdir}/diff.txt"; then
+    echo "validate-pr-body: the listed state fragments need a base commit; run 'git fetch origin master'." >&2
+    exit 2
+  fi
+  echo "validate-pr-body: no merge base with origin/master; judging the --diff list alone." >&2
+  base_rev="${head_rev}"
+fi
 shim_dir="${tmpdir}/shim"
 mkdir -p "${shim_dir}"
 
