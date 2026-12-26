@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_ffmpeg_patches_surface_check.py
   - scripts/ci/pr-body-input.sh
   - scripts/ci/deliverables-check.sh
   - scripts/ci/validate-pr-body.sh

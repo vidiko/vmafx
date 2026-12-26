@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test-pr-body-input-selection.sh
   - scripts/ci/ffmpeg-patches-surface-check.sh
   - scripts/ci/tests/test_ffmpeg_patches_surface_check.py
 invariant: Tree checks run in hook (--surface-only) + CI; scan failure or zero docs fails closed; bash 3.2 safe.
@@ -8,7 +9,7 @@ area: gates
 <!-- markdownlint-disable MD013 MD060 -->
 # FFmpeg patches surface check (ADR-0409, ADR-2166)
 
-Script: `scripts/ci/ffmpeg-patches-surface-check.sh`. Full mode = CI gate (tree checks + PR-body/diff check). `--surface-only` = tree checks alone, local hook.
+Script: `scripts/ci/ffmpeg-patches-surface-check.sh`. Full mode = CI gate (tree checks + PR-body/diff check). `--surface-only` = tree checks alone, local hook. `--skip-invariants` = PR-body/diff stages alone, only the PR-body-input selection test (issue #3457): the tree scans are the seconds of real work that outran that test's former 12 s hang budget (120 s since #3679), and the flag narrows what is checked, never how the fd-0 answer is reached; CI never passes it (`SkipInvariantsModeTests.test_no_automation_passes_skip_invariants` pins that).
 
 ## Tree checks
 
