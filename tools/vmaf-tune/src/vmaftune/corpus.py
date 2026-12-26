@@ -1198,7 +1198,11 @@ def _cache_hit_row(sweep: _Sweep, cached: CachedResult) -> dict[str, Any]:
 
     ``run_id`` and ``timestamp`` get a fresh stamp so downstream tools
     can tell the row came from cache; ``encode_path`` names the cached
-    artifact only with ``keep_encodes``.
+    artifact only with ``keep_encodes``. The stored
+    ``vmaf_binary_version`` is deliberately preserved even when it is
+    ``unknown``: the cache key does not include the binary, so probing the
+    currently configured binary would claim a provenance the cached score
+    does not have.
     """
     fresh = {
         "run_id": uuid.uuid4().hex,

@@ -18,6 +18,7 @@ import json
 import math
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -31,7 +32,7 @@ from vmaftune.cache import (
     cache_key,
     default_cache_dir,
 )
-from vmaftune.corpus import CorpusJob, CorpusOptions, iter_rows
+from vmaftune.corpus import CorpusJob, CorpusOptions, _cache_hit_row, iter_rows
 
 
 class _FakeCompleted:
@@ -351,6 +352,27 @@ def test_corpus_hit_row_equals_miss_row(tmp_path):
         same = value == hit[key] or (value != value and hit[key] != hit[key])  # NaN
         assert same, (key, value, hit[key])
     assert rows2[0]["run_id"] != rows1[0]["run_id"]
+
+
+def test_cache_hit_preserves_an_unknown_binary_version(tmp_path):
+    """A pre-#3733 ``unknown`` stays unknown; the cache key has no binary."""
+    cached = CachedResult(
+        encode_size_bytes=1,
+        encode_time_ms=1.0,
+        encoder_version="x264",
+        ffmpeg_version="6.1.1",
+        vmaf_score=92.5,
+        vmaf_model="vmaf_v0.6.1",
+        score_time_ms=1.0,
+        vmaf_binary_version="unknown",
+        artifact_path=tmp_path / "cached.mp4",
+        row={"vmaf_binary_version": "unknown", "vmaf_score": 92.5},
+    )
+    sweep = SimpleNamespace(opts=SimpleNamespace(keep_encodes=False, vmaf_bin="vmaf-cache-refresh"))
+
+    row = _cache_hit_row(sweep, cached)
+    assert row["vmaf_binary_version"] == "unknown"
+    assert row["vmaf_score"] == 92.5
 
 
 @pytest.mark.parametrize(
