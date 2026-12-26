@@ -1842,15 +1842,20 @@ def test_terminal_error_names_the_last_attempt(tmp_path: Path) -> None:
 LINUX_READ = "            return Read-LinuxProcessRecord -Id $Process.Id"
 
 
-def test_a_reaped_launched_root_allows_retry(tmp_path: Path) -> None:
-    """Wait for the failed root to be reaped before reading its stat record."""
+@pytest.mark.parametrize("opened", [False, True], ids=["before-open", "between-open-and-read"])
+def test_a_reaped_launched_root_allows_retry(tmp_path: Path, opened: bool) -> None:
+    """Reap the failed root before its stat record is opened, or before it is read."""
+    hold = '$early = [IO.File]::OpenRead("/proc/$($Process.Id)/stat")' if opened else ""
+    read = "$null = $early.ReadByte()" if opened else ""
     script = mutant(
         tmp_path,
         LINUX_READ,
-        """            if ($HoldHandle -and $attempt -eq 1) {
+        f"""            if ($HoldHandle -and $attempt -eq 1) {{
+                {hold}
                 New-Item -ItemType File -Path (Join-Path $env:STUB_DIR 'release-fail') | Out-Null
-                if (!$Process.WaitForExit(5000)) { throw "fixture root did not exit" }
-            }
+                if (!$Process.WaitForExit(5000)) {{ throw "fixture root did not exit" }}
+                {read}
+            }}
 """ + LINUX_READ,
         (
             ATTEMPT_LOOP,
@@ -1873,9 +1878,22 @@ MISSING_ROOT_STAT = (
 )
 
 
-def test_a_missing_stat_for_a_live_launched_root_withholds_retry(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "error",
+    [
+        '[System.IO.DirectoryNotFoundException]::new("planted missing proc entry")',
+        '[System.IO.IOException]::new("planted missing proc entry", 3)',
+    ],
+    ids=["no-directory", "no-such-process"],
+)
+def test_a_missing_stat_for_a_live_launched_root_withholds_retry(
+    tmp_path: Path, error: str
+) -> None:
     """Keep the identity failure when a missing stat record cannot confirm exit."""
-    script = mutant(tmp_path, *MISSING_ROOT_STAT)
+    anchor, plant = MISSING_ROOT_STAT
+    planted = '[System.IO.DirectoryNotFoundException]::new("planted missing proc entry")'
+    assert planted in plant
+    script = mutant(tmp_path, anchor, plant.replace(planted, error))
     run = run_mutant_attempt(tmp_path, script, "-AttemptSeconds", "2", mode="rootonly")
     try:
         assert (run.returncode, run.calls) == (1, 1), run.output

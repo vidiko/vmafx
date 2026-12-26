@@ -166,8 +166,10 @@ function Read-ProcessRecord {
         }
         if (-not $IsWindows -and $HoldHandle) {
             foreach ($cause in @($_.Exception, $_.Exception.InnerException)) {
+                # Reading an opened stat file of an ended process fails with ESRCH (3).
                 if ($cause -isnot [IO.DirectoryNotFoundException] -and
-                    $cause -isnot [IO.FileNotFoundException]) {
+                    $cause -isnot [IO.FileNotFoundException] -and
+                    -not ($cause -is [IO.IOException] -and $cause.HResult -eq 3)) {
                     continue
                 }
                 $status = Read-ExitStatus -Process $Process
