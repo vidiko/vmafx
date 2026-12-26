@@ -81,10 +81,9 @@ jobs:
           root="$RUNNER_TEMP/llvm-mingw"
           mkdir -p "$root"
           archive="$RUNNER_TEMP/llvm-mingw.tar.xz"
-          curl -fsSL \
-            --retry 3 --retry-all-errors --max-time 600 \
+          bash scripts/ci/download-release.sh \
             "https://github.com/mstorsjo/llvm-mingw/releases/download/${LLVM_MINGW_VERSION}/llvm-mingw-${LLVM_MINGW_VERSION}-ucrt-ubuntu-22.04-x86_64.tar.xz" \
-            -o "$archive"
+            "$archive"
           if ! printf '%s  %s\n' "$LLVM_MINGW_SHA256" "$archive" | sha256sum --check --strict; then
             echo "::error::llvm-mingw ${LLVM_MINGW_VERSION} does not match LLVM_MINGW_SHA256" >&2
             exit 1
