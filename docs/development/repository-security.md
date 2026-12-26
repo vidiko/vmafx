@@ -26,10 +26,11 @@ conflict or to pick up a change it needs.
 The ruleset carries **exactly one** bypass actor: the `lusoris` account, by
 numeric user id, declared in `.github/repository-security-policy.json`.
 
-What it waives:
+Its limits:
 
-- The bypass waives the approval requirement, not the tests: `Required Checks
-  Aggregator` is still a required status check.
+- No approval is required, so the bypass is not needed for one. It is no way
+  around the tests either: `Required Checks Aggregator` stays a required status
+  check.
 - No role tier, bot or second account holds bypass, and the drift checker fails
   on any actor that is not the declared one.
 

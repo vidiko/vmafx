@@ -29,7 +29,7 @@ This amends ADR-1252 and ADR-3313 in one point: a branch no longer has to be up 
 ## Consequences
 
 - **Positive**: a merge no longer invalidates the CI runs of the other ready pull requests.
-- **Negative**: a pull request that clashes with a newer `master` fails in the queue, which takes a queue run. Scorecard may rate the branch protection lower, because it reads this rule on its own.
+- **Negative**: a pull request that clashes with a newer `master` fails in the queue, which takes a queue run. Scorecard may rate the branch protection lower, because it reads this rule on its own. In the queue the aggregator does not ask for the checks that only run on a pull request. Those that compare with `master` (Silent-Revert Guard, ADR Collision Guard, the `docs/state.md` gate and FFmpeg-Patches Surface Sync) therefore keep the result from the head they last ran on; a duplicate ADR number is still caught by Pre-Commit in the queue.
 - **Neutral / follow-ups**: a branch is still updated to resolve a conflict. If the merge queue is ever removed, this rule must come back in the same change; `scripts/dev/tests/test_repository_security.py` fails when the declared queue or the required check is missing.
 
 ## References
