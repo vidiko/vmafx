@@ -509,79 +509,6 @@ static char *test_mkdirp_regular_file_trailing_separator(void)
 }
 
 #ifdef _WIN32
-#define TMP_VALUE_LEN (32767u + 1u)
-
-/* On success NULL represents a missing TMP, and L"" represents an empty TMP. */
-static int save_tmp(wchar_t **saved)
-{
-    *saved = (wchar_t *)malloc(TMP_VALUE_LEN * sizeof(wchar_t));
-    if (*saved == NULL)
-        return -1;
-    SetLastError(ERROR_SUCCESS);
-    const DWORD n = GetEnvironmentVariableW(L"TMP", *saved, TMP_VALUE_LEN);
-    const DWORD err = n == 0 ? GetLastError() : ERROR_SUCCESS;
-    if (n < TMP_VALUE_LEN && err == ERROR_SUCCESS) {
-        (*saved)[n] = L'\0';
-        return 0;
-    }
-    free(*saved);
-    *saved = NULL;
-    return err == ERROR_ENVVAR_NOT_FOUND ? 0 : -1;
-}
-
-static int set_tmp(const wchar_t *value)
-{
-    if (SetEnvironmentVariableW(L"TMP", value))
-        return 0;
-    const DWORD err = GetLastError();
-    return value == NULL && err == ERROR_ENVVAR_NOT_FOUND ? 0 : -1;
-}
-
-static int tmp_matches(const wchar_t *expected)
-{
-    wchar_t *value = NULL;
-    const int saved = save_tmp(&value);
-    const int matches =
-        saved == 0 &&
-        (expected != NULL ? value != NULL && wcscmp(value, expected) == 0 : value == NULL);
-    free(value);
-    return matches;
-}
-
-static char *check_tmp_round_trip(const wchar_t *initial)
-{
-    wchar_t *saved = NULL;
-    if (set_tmp(initial) != 0 || save_tmp(&saved) != 0)
-        return "setting and saving the fixture TMP must succeed";
-    char *msg = NULL;
-    if (set_tmp(L"replacement") != 0 || set_tmp(saved) != 0) {
-        msg = "changing and restoring the fixture TMP must succeed";
-    } else if (!tmp_matches(initial)) {
-        msg = "restored TMP must match the initial value and presence";
-    }
-    free(saved);
-    return msg;
-}
-
-static char *test_save_tmp(void)
-{
-    static const wchar_t *const values[] = {NULL, L"", L"original"};
-    wchar_t *original = NULL;
-    mu_assert("saving the original TMP must succeed", save_tmp(&original) == 0);
-    char *msg = NULL;
-    for (size_t i = 0; i < sizeof(values) / sizeof(values[0]) && msg == NULL; ++i)
-        msg = check_tmp_round_trip(values[i]);
-    const int restored = set_tmp(original);
-    free(original);
-    if (restored != 0) {
-        if (fprintf(stderr, "restoring the original TMP failed\n") < 0 && msg == NULL)
-            return "the TMP restoration failure could not be written to stderr";
-        if (msg == NULL)
-            return "restoring the original TMP must succeed";
-    }
-    return msg;
-}
-
 #define EURO_UTF8 "\xE2\x82\xAC"
 #define EURO_BYTES (sizeof(EURO_UTF8) - 1u)
 #define EURO_COMPONENT_MAX 40u
@@ -1226,22 +1153,14 @@ static const MuTest common_tests[] = {
 };
 
 #ifdef _WIN32
-/* The drive-root, volume-root and TMP cases need the Windows path syntax
- * and environment. */
+/* The drive-root and volume-root cases need the Windows path syntax. */
 static const MuTest windows_tests[] = {
-    MU_TEST(test_mkdirp_existing_drive_root),
-    MU_TEST(test_mkdirp_from_drive_root_cwd),
-    MU_TEST(test_mkdirp_non_ascii_parent),
-    MU_TEST(test_mkdirp_non_ascii_extended_parent),
-    MU_TEST(test_euro_path_bounds),
-    MU_TEST(test_euro_component_bounds),
-    MU_TEST(test_save_tmp),
-    MU_TEST(test_mkdirp_extended_path),
-    MU_TEST(test_mkdirp_incomplete_root),
-    MU_TEST(test_mkdirp_unc_probe_verdict),
-    MU_TEST(test_euro_parent_budget),
-    MU_TEST(test_euro_extended_spelling),
-    MU_TEST(test_euro_fixture_plan),
+    MU_TEST(test_mkdirp_existing_drive_root), MU_TEST(test_mkdirp_from_drive_root_cwd),
+    MU_TEST(test_mkdirp_non_ascii_parent),    MU_TEST(test_mkdirp_non_ascii_extended_parent),
+    MU_TEST(test_euro_path_bounds),           MU_TEST(test_euro_component_bounds),
+    MU_TEST(test_mkdirp_extended_path),       MU_TEST(test_mkdirp_incomplete_root),
+    MU_TEST(test_mkdirp_unc_probe_verdict),   MU_TEST(test_euro_parent_budget),
+    MU_TEST(test_euro_extended_spelling),     MU_TEST(test_euro_fixture_plan),
     MU_TEST(test_euro_fixture_runner),
 };
 #else

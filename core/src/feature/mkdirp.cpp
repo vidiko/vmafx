@@ -186,8 +186,7 @@ constexpr char kPathSep = '/';
     /* _wstat64("C:") fails because the drive-relative form has no unique
      * directory entry; stat the rooted form instead. */
     std::string root;
-    if (path.size() == 2 && path[1] == ':' &&
-        ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z'))) {
+    if (path.size() == 2 && path[1] == ':' && is_drive_letter(path[0])) {
         root = std::string(1, path[0]) + ":\\";
         lookup = root.c_str();
     }
