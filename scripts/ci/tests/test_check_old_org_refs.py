@@ -195,7 +195,10 @@ class OldOrgTests(unittest.TestCase):
                     f"{path} must report the legacy image on {DAY}",
                 )
                 self.assertEqual([], self.hits(f"{OLD_REGISTRY}/vidiko/vmafx-operator", path))
-        self.assertEqual([], self.hits(f"| **T-X** | {LEGACY_IMAGE}-node:v1 |", "docs/state.md"))
+        for ledger in ("docs/state.md", "docs/state.d/x.md"):
+            with self.subTest(ledger=ledger):
+                self.assertEqual([], self.hits(f"| **T-X** | {LEGACY_IMAGE}-node:v1 |", ledger))
+                self.assertTrue(self.hits(f"docker pull {LEGACY_IMAGE}-node:v1", ledger))
 
     def test_user_guides_have_no_release_candidate_exception(self) -> None:
         """Reject a withdrawn candidate image in the guides whose commands readers copy."""

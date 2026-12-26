@@ -27,6 +27,7 @@ import yaml  # type: ignore[import-untyped]  # hook environments omit PyYAML stu
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 
+from scripts.ci import check_render_on_master  # noqa: E402
 from scripts.ci import ci_expressions as gx  # noqa: E402
 from scripts.lib.scratch_program import remove_tree  # noqa: E402
 
@@ -138,6 +139,48 @@ class RenderOnMasterTest(unittest.TestCase):
         self.commit({"changelog.d/fixed/b.md": "- fixed b\n"}, age_h=1)
         self.check()
         self.assertEqual(self.git("worktree", "list", "--porcelain").count("worktree "), 1)
+
+    def test_consuming_a_state_fragment_is_a_render(self) -> None:
+        # A render of docs/state.md alone touches none of the rendered paths.
+        self.commit({"changelog.d/fixed/b.md": "- fixed b\n"}, age_h=40)
+        self.commit({"CHANGELOG.md": "- fixed a\n- fixed b\n"}, age_h=39)
+        self.commit({"docs/state.d/x.md": "row\n"}, age_h=30)
+        (self.repo / "docs/state.d/x.md").unlink()
+        self.commit({"docs/state.md": "row\n"}, age_h=29)
+        render = self.git("rev-parse", "HEAD").strip()
+        base = self.git("rev-parse", "HEAD~1").strip()
+
+        self.assert_status(self.check("--group-base", base), 0, f"render {render[:12]} is exact")
+
+    def test_withdrawing_a_fragment_in_an_ordinary_change_is_no_render(self) -> None:
+        # The tree owes a changelog render, so counting it as one would be red.
+        self.commit({"docs/state.d/x.md": "row\n"}, age_h=3)
+        base = self.git("rev-parse", "HEAD").strip()
+        (self.repo / "docs/state.d/x.md").unlink()
+        self.commit({"docs/state.md": "row\n", "changelog.d/fixed/b.md": "- fixed b\n"}, age_h=2)
+
+        self.assert_status(self.check("--group-base", base), 0, "no render commit")
+
+    def test_deleting_a_state_fragment_without_the_ledger_is_no_render(self) -> None:
+        self.commit({"docs/state.d/x.md": "row\n", "changelog.d/fixed/b.md": "- b\n"}, age_h=2)
+        base = self.git("rev-parse", "HEAD").strip()
+        (self.repo / "docs/state.d/x.md").unlink()
+        self.commit({"notes.txt": "revert\n"}, age_h=1)
+
+        self.assert_status(
+            self.check("--group-base", base), 0, "no render commit in the merge group"
+        )
+
+    def test_the_ledger_must_change_and_the_format_page_must_not(self) -> None:
+        ledger, consumed = "docs/state.md", "docs/state.d/x.md"
+        page = "docs/state.d/_README.md"
+        self.assertTrue(check_render_on_master.is_state_render([ledger, consumed]))
+        self.assertTrue(
+            check_render_on_master.is_state_render([ledger, consumed, "docs/adr/titles.md"])
+        )
+        for paths in ([consumed], [consumed, "CHANGELOG.md"], [ledger, consumed, page]):
+            with self.subTest(paths=paths):
+                self.assertFalse(check_render_on_master.is_state_render(paths))
 
     # --- planted negatives ----------------------------------------------
 
