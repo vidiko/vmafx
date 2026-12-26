@@ -91,12 +91,15 @@ def test_the_tester_zip_triplet_follows_the_zip_runtime() -> None:
 # exits 10, so a retry next to the attempt before it fails. Call n reads its mode from line n of
 # $STUB_DIR/modes: `hang` starts a child process that outlives a kill of the stand-in alone and
 # waits for it, `hang3` starts three, and `orphan` keeps waiting after its helper leaves a child
-# behind at 10 s. `fail` exits 7, `failchild` starts a child and exits 7 after 10 s, and `ok`
+# behind at 10 s. `outage` answers 503 until $STUB_DIR/outage seconds after the first call and
+# installs afterwards. `fail` exits 7, `failchild` starts a child and exits 7 after 10 s, and `ok`
 # installs a pkgconf stand-in and a zimg.pc that names libstdc++. $STUB_DIR/child<n> lists the
 # processes that call n started and that must not outlive the attempt.
 VCPKG_STAND_IN = r"""#!/usr/bin/env bash
 n=$(($(cat "$STUB_DIR/calls" 2>/dev/null || echo 0) + 1))
-echo "$n" >"$STUB_DIR/calls"
+# Rename, so a kill between truncate and write never leaves an empty count.
+echo "$n" >"$STUB_DIR/calls.new"
+mv "$STUB_DIR/calls.new" "$STUB_DIR/calls"
 if [ "$#" -ne 3 ] || [ "$1" != install ] || [ "$2" != "zimg:$STUB_TRIPLET" ] ||
     [ "$3" != "pkgconf:$STUB_TRIPLET" ]; then
     echo "vcpkg stand-in call $n: unexpected arguments: $*"
@@ -113,6 +116,15 @@ for pid in $(cat "$STUB_DIR"/child* 2>/dev/null); do
 done
 mode=$(sed -n "${n}p" "$STUB_DIR/modes")
 echo "vcpkg stand-in call $n: $mode"
+if [ "$mode" = outage ]; then
+    now=$(date +%s)
+    [ -f "$STUB_DIR/first" ] || echo "$now" >"$STUB_DIR/first"
+    if [ $((now - $(cat "$STUB_DIR/first"))) -lt "$(cat "$STUB_DIR/outage")" ]; then
+        echo "error: https://raw.githubusercontent.com/mesonbuild/meson/COPYING: failed: status code 503"
+        exit 1
+    fi
+    mode=ok
+fi
 case "$mode" in
 hang)
     sleep 300 </dev/null >/dev/null 2>&1 &
@@ -303,8 +315,13 @@ def run_script(
     *args: str,
     script: Path = SCRIPT,
     timeout_seconds: float = 60.0,
+    retry_pause: int | None = 0,
+    outage_seconds: int = 0,
 ) -> ScriptRun:
-    """Run one script against a fresh vcpkg fixture within an outer deadline."""
+    """Run one script against a fresh vcpkg fixture within an outer deadline.
+
+    Retries follow without a pause unless `retry_pause` says otherwise.
+    """
     pwsh = pwsh_or_skip()
     bin_dir = tmp_path / "bin"
     stub_dir = tmp_path / "stub"
@@ -313,6 +330,7 @@ def run_script(
     vcpkg = bin_dir / "vcpkg"
     vcpkg.write_text(VCPKG_STAND_IN, encoding="utf-8")
     vcpkg.chmod(0o755)
+    (stub_dir / "outage").write_text(f"{outage_seconds}\n", encoding="utf-8")
     (stub_dir / "modes").write_text("".join(f"{mode}\n" for mode in modes), encoding="utf-8")
     env_file = tmp_path / "github-env"
     env_file.write_text("", encoding="utf-8")
@@ -328,6 +346,8 @@ def run_script(
         "NO_COLOR": "1",
     }
     argv = [pwsh, "-NoProfile", "-NonInteractive", "-File", str(script), "-Triplet", TRIPLET]
+    if retry_pause is not None:
+        argv += ["-RetryPauseSeconds", str(retry_pause)]
     result = run_command(
         [*argv, *args],
         allowed_executables=[pwsh],
@@ -381,7 +401,7 @@ def test_a_hung_attempt_is_stopped_with_its_children_and_tried_again(
     run = run_script(tmp_path, ("hang", "ok"), "-AttemptSeconds", "2")
     try:
         assert (run.returncode, run.calls, len(run.children)) == (0, 2, 1), run.output
-        assert "attempt 1 of 2" in run.output
+        assert "attempt 1 of 4" in run.output
         assert "ran past 2 s; stopped it and its child processes" in run.output
         # The stand-in's second call found the child of the first one gone.
         assert not running(run.children[0])
@@ -394,9 +414,11 @@ def test_a_hung_attempt_is_stopped_with_its_children_and_tried_again(
 
 
 def child_left_behind(work: Path, script: Path = SCRIPT) -> ScriptRun:
+    # Two attempts, as in every plant whose second call fails: the count is part of the proof.
     # Keep the helper alive for several polls, then let it exit at 10 s before the 16 s limit.
     # After reparenting, only an earlier poll can have recorded the child.
-    return run_script(work, ("orphan", "ok"), "-AttemptSeconds", "16", script=script)
+    limits = ("-AttemptSeconds", "16", "-Attempts", "2")
+    return run_script(work, ("orphan", "ok"), *limits, script=script)
 
 
 def test_a_child_left_behind_by_its_exited_parent_is_stopped(tmp_path: Path) -> None:
@@ -462,7 +484,8 @@ def test_a_retry_next_to_a_live_child_of_the_attempt_before_fails(
     )
     work = tmp_path / "work"
     work.mkdir()
-    run = run_script(work, ("hang", "ok"), "-AttemptSeconds", "2", script=script)
+    limits = ("-AttemptSeconds", "2", "-Attempts", "2")
+    run = run_script(work, ("hang", "ok"), *limits, script=script)
     try:
         assert (run.calls, len(run.children), run.exports) == (2, 1, ()), run.output
         assert run.returncode != 0
@@ -560,7 +583,7 @@ def test_two_hung_attempts_fail_the_step(tmp_path: Path) -> None:
 def test_a_failed_attempt_is_tried_again(tmp_path: Path) -> None:
     run = run_script(tmp_path, ("fail", "ok"))
     assert (run.returncode, run.calls) == (0, 2), run.output
-    assert "attempt 1 of 2 for x64-windows-static-md exited 7" in run.output
+    assert "attempt 1 of 4 for x64-windows-static-md exited 7" in run.output
 
 
 STOP_OF_A_FAILED_ATTEMPT = (
@@ -575,7 +598,7 @@ def test_a_failed_attempt_is_stopped_with_the_child_it_left_before_the_retry(
     run = run_script(tmp_path, ("failchild", "ok"))
     try:
         assert (run.returncode, run.calls, len(run.children)) == (0, 2, 1), run.output
-        assert "attempt 1 of 2 for x64-windows-static-md exited 7" in run.output
+        assert "attempt 1 of 4 for x64-windows-static-md exited 7" in run.output
         assert "still runs" not in run.output
         assert not running(run.children[0])
     finally:
@@ -667,7 +690,7 @@ def test_a_retry_next_to_the_child_of_a_failed_attempt_fails(tmp_path: Path) -> 
     script = mutant(tmp_path, *STOP_OF_A_FAILED_ATTEMPT)
     work = tmp_path / "work"
     work.mkdir()
-    run = run_script(work, ("failchild", "ok"), script=script)
+    run = run_script(work, ("failchild", "ok"), "-Attempts", "2", script=script)
     try:
         assert (run.calls, len(run.children), run.exports) == (2, 1, ()), run.output
         assert run.returncode != 0
@@ -714,10 +737,47 @@ def test_pkgconf_version_failure_prevents_exports(tmp_path: Path) -> None:
 
 
 def test_attempts_stop_at_the_bound(tmp_path: Path) -> None:
-    run = run_script(tmp_path, ("fail", "fail", "ok"))
+    run = run_script(tmp_path, ("fail", "fail", "fail", "fail", "ok"))
+    assert (run.calls, run.exports) == (4, ()), run.output
+    assert run.returncode != 0
+    assert f"vcpkg install failed for {TRIPLET} after 4 attempt(s)" in run.output
+
+
+RETRY_SLEEP = ("        Start-Sleep -Seconds $pause\n", "")
+
+
+def test_the_retries_outlast_a_download_server_that_answers_503(tmp_path: Path) -> None:
+    run = run_script(tmp_path, ("outage",) * 4, retry_pause=2, outage_seconds=15)
+    assert (run.returncode, len(run.exports)) == (0, 2), run.output
+    assert run.calls > len(run.exports), run.output
+    assert "status code 503" in run.output
+    waits = [f"Waiting {seconds} s before vcpkg install attempt" for seconds in (2, 6)]
+    assert all(wait in run.output for wait in waits), run.output
+
+
+def test_retries_without_a_pause_do_not_outlast_the_503(tmp_path: Path) -> None:
+    script = mutant(tmp_path, *RETRY_SLEEP)
+    run = run_script(tmp_path, ("outage",) * 4, script=script, retry_pause=2, outage_seconds=600)
+    assert (run.calls, run.exports) == (4, ()), run.output
+    assert run.returncode != 0
+
+
+def test_a_late_failure_is_not_tried_a_third_time(tmp_path: Path) -> None:
+    """A pause that would end after one hung attempt and its stop gives up instead."""
+    limits = ("-AttemptSeconds", "20", "-StopSeconds", "20")
+    run = run_script(tmp_path, ("fail", "fail", "ok"), *limits, retry_pause=14)
     assert (run.calls, run.exports) == (2, ()), run.output
     assert run.returncode != 0
-    assert f"vcpkg install failed for {TRIPLET} after 2 attempt(s)" in run.output
+    assert "Waiting 14 s before vcpkg install attempt 2 of 4" in run.output
+
+
+def test_the_first_pause_is_cut_to_the_time_left(tmp_path: Path) -> None:
+    seconds = 5
+    limits = ("-AttemptSeconds", str(seconds), "-StopSeconds", str(seconds))
+    run = run_script(tmp_path, ("fail", "ok"), *limits, retry_pause=300)
+    assert (run.returncode, run.calls) == (0, 2), run.output
+    wait = re.search(r"Waiting (\d+) s before vcpkg install attempt 2 of 4", run.output)
+    assert wait is None or int(wait.group(1)) < 2 * seconds, run.output
 
 
 def test_one_attempt_is_not_tried_again(tmp_path: Path) -> None:
@@ -730,7 +790,9 @@ def test_one_attempt_is_not_tried_again(tmp_path: Path) -> None:
 def test_bounds_outside_their_range_are_refused_by_name(tmp_path: Path) -> None:
     for name, value in (
         ("Attempts", "0"),
-        ("Attempts", "4"),
+        ("Attempts", "6"),
+        ("RetryPauseSeconds", "-1"),
+        ("RetryPauseSeconds", "301"),
         ("AttemptSeconds", "0"),
         ("AttemptSeconds", "3601"),
         ("StopSeconds", "0"),
@@ -738,7 +800,7 @@ def test_bounds_outside_their_range_are_refused_by_name(tmp_path: Path) -> None:
     ):
         case = tmp_path / f"{name}-{value}"
         case.mkdir()
-        run = run_script(case, ("ok",), f"-{name}", value)
+        run = run_script(case, ("ok",), f"-{name}", value, retry_pause=None)
         assert (run.calls, run.exports) == (0, ()), (name, value, run.output)
         assert run.returncode != 0, (name, value)
         assert f"Cannot validate argument on parameter '{name}'" in run.output, run.output
@@ -746,7 +808,9 @@ def test_bounds_outside_their_range_are_refused_by_name(tmp_path: Path) -> None:
 
 def test_bounds_at_the_edge_of_their_range_are_accepted(tmp_path: Path) -> None:
     for name, value in (
-        ("Attempts", "3"),
+        ("Attempts", "5"),
+        ("RetryPauseSeconds", "0"),
+        ("RetryPauseSeconds", "300"),
         ("AttemptSeconds", "1"),
         ("AttemptSeconds", "3600"),
         ("StopSeconds", "1"),
@@ -754,7 +818,7 @@ def test_bounds_at_the_edge_of_their_range_are_accepted(tmp_path: Path) -> None:
     ):
         case = tmp_path / f"{name}-{value}"
         case.mkdir()
-        run = run_script(case, ("ok",), f"-{name}", value)
+        run = run_script(case, ("ok",), f"-{name}", value, retry_pause=None)
         assert (run.returncode, run.calls, len(run.exports)) == (0, 1, 2), (
             name,
             run.output,
@@ -765,10 +829,11 @@ def test_bounds_at_the_edge_of_their_range_are_accepted(tmp_path: Path) -> None:
     assert "Cannot validate argument on parameter 'AttemptSeconds'" in run.output
 
 
-def test_the_defaults_are_two_attempts_of_900_seconds_and_a_60_second_stop() -> None:
+def test_the_defaults_of_the_limits_and_the_pause() -> None:
     script = SCRIPT.read_text(encoding="utf-8")
     assert "[int]$AttemptSeconds = 900," in script
-    assert "[int]$Attempts = 2," in script
+    assert "[int]$Attempts = 4," in script
+    assert "[int]$RetryPauseSeconds = 30," in script
     assert "[int]$StopSeconds = 60\n" in script
     assert "$PollMilliseconds = 2000\n" in script
 
@@ -1476,7 +1541,7 @@ def test_an_install_without_the_triplet_on_pkgconf_fails(tmp_path: Path) -> None
     script = mutant(tmp_path, '"pkgconf:$Triplet"', "'pkgconf'")
     work = tmp_path / "work"
     work.mkdir()
-    run = run_script(work, ("ok", "ok"), script=script)
+    run = run_script(work, ("ok", "ok"), "-Attempts", "2", script=script)
     assert (run.calls, run.exports) == (2, ()), run.output
     assert run.returncode != 0
     assert f"unexpected arguments: install zimg:{TRIPLET} pkgconf\n" in run.output
@@ -1953,7 +2018,8 @@ def test_strict_mode_still_stops_the_root_when_its_start_time_read_fails(tmp_pat
         )
         wrapper = case / "strict.ps1"
         wrapper.write_text(
-            "param([string]$Triplet, [int]$AttemptSeconds, [int]$StopSeconds)\n"
+            "param([string]$Triplet, [int]$AttemptSeconds, [int]$StopSeconds, "
+            "[int]$RetryPauseSeconds)\n"
             "Set-StrictMode -Version Latest\n"
             f'& "$PSScriptRoot/{script.name}" @PSBoundParameters\n',
             encoding="utf-8",
@@ -2004,7 +2070,7 @@ def test_strict_mode_walks_and_stops_a_child_tree(tmp_path: Path) -> None:
         script = mutant(case, old, new)
         wrapper = case / "strict.ps1"
         wrapper.write_text(
-            "param([string]$Triplet, [int]$Attempts)\n"
+            "param([string]$Triplet, [int]$Attempts, [int]$RetryPauseSeconds)\n"
             "Set-StrictMode -Version Latest\n"
             f'& "$PSScriptRoot/{script.name}" @PSBoundParameters\n',
             encoding="utf-8",

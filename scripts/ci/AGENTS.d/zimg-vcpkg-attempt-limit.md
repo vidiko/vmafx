@@ -32,8 +32,13 @@ Script: `setup-zimg-windows.ps1`. Hang record: job 143457007517 (2026-12-02),
 - Linux: one `/proc/<pid>/stat` record -> PPID (4), start tick (22).
   Parse after last `)`. Use start tick at seed, walk and stop.
 - Bounds: `-AttemptSeconds` 1..3600 (default 900 = 1.66 x slowest healthy
-  install, 541 s); `-Attempts` 1..3 (default 2, first included);
+  install, 541 s); `-Attempts` 1..5 (default 4, first included);
+  `-RetryPauseSeconds` 0..300 (default 30, x3 per retry);
   `-StopSeconds` 1..600 (default 60).
+- Retry (`Get-RetryPause`): hung attempt -> one retry, no pause. Error exit ->
+  pause 30, 90, 270 s; retry 2+ only if started within `-AttemptSeconds` +
+  `-StopSeconds`. Worst case stays two hung attempts. Reason: 503 outage
+  failed two instant attempts (run 51758540137, 2026-12-25).
 - Stop order: final read, fresh identity check before held descendant kill.
   Same path after timeout, nonzero exit and failed poll.
 - Post-kill: up to 64 scans. Windows children retain PPID after parent exit.

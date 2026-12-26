@@ -29,9 +29,17 @@ param(
     [ValidateRange(1, 3600)]
     [int]$AttemptSeconds = 900,
 
-    # Attempts in all, the first one included.
-    [ValidateRange(1, 3)]
-    [int]$Attempts = 2,
+    # Attempts in all, the first one included. An attempt that ran past its limit
+    # is tried again once only; see Get-RetryPause.
+    [ValidateRange(1, 5)]
+    [int]$Attempts = 4,
+
+    # Pause before the retry of an attempt that exited with an error. Each further
+    # pause is three times as long: 30, 90 and 270 s. A download server that
+    # answers 503 needs minutes, not seconds, to come back (job run 51758540137,
+    # 2026-12-25: two attempts failed within seconds).
+    [ValidateRange(0, 300)]
+    [int]$RetryPauseSeconds = 30,
 
     # After a stop, vcpkg and every process it started have this long to exit;
     # one still running then fails the step, so no attempt runs next to it.
@@ -644,6 +652,29 @@ function Stop-ProcessTree {
     }
 }
 
+# Seconds to wait before the next attempt, or -1 when there is none. The first
+# retry always runs. A later one runs only after an attempt that exited by
+# itself, and only if it starts inside the time that one hung attempt and its
+# stop may take, so failing attempts never take longer than two hung ones.
+function Get-RetryPause {
+    param([int]$Attempt, [bool]$Exited, [double]$ElapsedSeconds)
+    if ($Attempt -ge $Attempts -or ($Attempt -gt 1 -and -not $Exited)) {
+        return -1
+    }
+    if (-not $Exited) {
+        return 0
+    }
+    $pause = $RetryPauseSeconds * [Math]::Pow(3, $Attempt - 1)
+    $left = [Math]::Floor($AttemptSeconds + $StopSeconds - $ElapsedSeconds)
+    if ($Attempt -eq 1) {
+        return [int][Math]::Max(0, [Math]::Min($pause, $left))
+    }
+    if ($pause -gt $left) {
+        return -1
+    }
+    [int]$pause
+}
+
 # A vcpkg download can hang without end: on 2026-12-02 one stopped at
 # `Downloading msys2-coreutils-8.32-5` until the job's 120-minute limit (job
 # 143457007517). Each attempt therefore runs as a child process with a time
@@ -652,6 +683,7 @@ function Stop-ProcessTree {
 # it is complete, so a stopped attempt leaves nothing the next one reads.
 $vcpkg = (Get-Command vcpkg -CommandType Application -TotalCount 1).Source
 $arguments = 'install', "zimg:$Triplet", "pkgconf:$Triplet"
+$sinceStart = [Diagnostics.Stopwatch]::StartNew()
 for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
     $process = Start-Process -FilePath $vcpkg -ArgumentList $arguments -NoNewWindow -PassThru
     $seen = @{}
@@ -744,8 +776,13 @@ for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
         }
         Write-Warning "vcpkg install attempt $attempt of $Attempts for $Triplet ran past $AttemptSeconds s; stopped it and its child processes"
     }
-    if ($attempt -eq $Attempts) {
+    $pause = Get-RetryPause -Attempt $attempt -Exited $exited -ElapsedSeconds $sinceStart.Elapsed.TotalSeconds
+    if ($pause -lt 0) {
         throw $failure
+    }
+    if ($pause -gt 0) {
+        Write-Host "Waiting $pause s before vcpkg install attempt $($attempt + 1) of $Attempts"
+        Start-Sleep -Seconds $pause
     }
 }
 
