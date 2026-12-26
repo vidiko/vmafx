@@ -272,7 +272,12 @@ whether each documented name exists, so that a command a reader copies does not
 fail with "not found". It reads `README.md` and `docs/**/*.md` without the
 record pages (decision records, research digests, the changelog archive, the
 state ledger and the rebase notes), and takes every `ghcr.io` or `docker.io`
-reference with a tag or digest and every GitHub release download address.
+reference with a tag or digest and every GitHub release download address. When
+a page sets the registry and the tag as variables, as
+[the compose guide](../observability/compose.md) does with
+`VMAFX_IMAGE_REGISTRY` and `VMAFX_TAG`, it looks up each image that a compose
+file under `deploy/` builds from both. It does not look up an image without a
+registry name, or a tag given as a Helm value.
 
 ```bash
 make docs-downloads-check

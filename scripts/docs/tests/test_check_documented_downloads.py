@@ -98,6 +98,47 @@ class ImageTests(Tree):
             self.assertEqual(self.run_check(server)[0], 2)
 
 
+COMPOSE = """services:
+  app:
+    image: ${IMAGE_REGISTRY:-local}/app:${APP_TAG:-dev}
+  other:
+    image: prom/prometheus:v3
+"""
+
+
+class VariableTests(Tree):
+    def setUp(self) -> None:
+        super().setUp()
+        (self.root / "deploy/stack").mkdir(parents=True)
+        self.page("deploy/stack/compose.yaml", COMPOSE)
+
+    def test_live_tag_in_a_variable_passes(self) -> None:
+        self.page("docs/guide.md", "IMAGE_REGISTRY=ghcr.io/o APP_TAG=v1 \\\n  docker compose up\n")
+        with StandIn(bodies={AUTH_PATH: AUTH_BODY, LIVE: b""}, unlisted_status=404) as server:
+            status, out, _ = self.run_check(server)
+        self.assertEqual((status, server.requests), (0, [AUTH_PATH, LIVE]))
+        self.assertIn("(1 mentions)", out)
+
+    def test_dead_tag_in_a_variable_fails(self) -> None:
+        for page in (
+            "x\nIMAGE_REGISTRY=ghcr.io/o APP_TAG=v2 docker compose up\n",
+            "export IMAGE_REGISTRY=ghcr.io/o\nexport APP_TAG='v2'\n",
+        ):
+            with self.subTest(page=page):
+                self.page("docs/guide.md", page)
+                with StandIn(bodies={AUTH_PATH: AUTH_BODY, LIVE: b""}, unlisted_status=404) as s:
+                    status, _, err = self.run_check(s)
+                self.assertEqual(status, 1)
+                self.assertIn(f"docs/guide.md:2 {APP}:v2: not found", err)
+
+    def test_local_registry_and_placeholder_tag_are_not_looked_up(self) -> None:
+        images = check.compose_images(self.root)
+        local = "IMAGE_REGISTRY=local APP_TAG=dev\n"
+        self.assertEqual(list(check.page_references("docs/a.md", local, images)), [])
+        self.page("docs/guide.md", "IMAGE_REGISTRY=ghcr.io/o APP_TAG=<tag>\n")
+        self.assertEqual(check.collect(self.root), [])
+
+
 class DownloadTests(Tree):
     def setUp(self) -> None:
         super().setUp()
@@ -118,6 +159,19 @@ class DownloadTests(Tree):
     def test_429_is_retried(self) -> None:
         with StandIn([429]) as server:
             self.assertEqual(self.run_check(server)[0], 0)
+
+    def test_403_of_github_is_an_outage_not_a_missing_file(self) -> None:
+        with StandIn(unlisted_status=403) as server:
+            status, _, err = self.run_check(server)
+        self.assertEqual(status, 2)
+        self.assertIn("HTTP 403", err)
+
+    def test_an_address_without_https_fails(self) -> None:
+        self.page("README.md", DOWNLOAD.replace("https:", "http:") + "\n")
+        with StandIn() as server:
+            status, _, err = self.run_check(server)
+        self.assertEqual((status, server.requests), (1, []))
+        self.assertIn("README.md:1", err)
 
     def test_persistent_503_is_unreachable(self) -> None:
         with StandIn([503] * 10) as server:
@@ -177,6 +231,15 @@ class CollectTests(Tree):
         self.page("README.md", f"Pull {APP}:v1. See <{DOWNLOAD}>.\n")
         self.assertEqual([ref.text for ref in check.collect(self.root)], [f"{APP}:v1", DOWNLOAD])
 
+    def test_bold_ends_a_reference_and_a_stuck_dash_is_a_finding(self) -> None:
+        bold = check.page_references("docs/a.md", f"**{APP}:v1** and {APP}:*")
+        self.assertEqual([r.text for r in bold], [f"{APP}:v1", f"{APP}:*"])
+        self.page("README.md", f"{APP}:v1\u2014the image\n")
+        with StandIn() as server:
+            status, _, err = self.run_check(server)
+        self.assertEqual(status, 1)
+        self.assertIn("README.md:1", err)
+
     def test_record_pages_are_not_read(self) -> None:
         self.page("docs/adr/0001-a.md", f"{APP}:v1\n")
         self.page("docs/state.md", f"{APP}:v1\n")
@@ -214,6 +277,11 @@ class RepositoryTests(unittest.TestCase):
         texts = [ref.text for ref in check.collect(ROOT)]
         self.assertTrue(any(text.startswith("ghcr.io/") for text in texts))
         self.assertTrue(any(text.startswith("https://github.com/") for text in texts))
+
+    def test_the_compose_page_is_checked_through_its_variables(self) -> None:
+        found = {r.text.split(":")[0] for r in check.collect(ROOT) if "compose.md" in r.path}
+        names = ("server", "controller", "node")
+        self.assertLessEqual({f"ghcr.io/vidiko/vmafx-{name}" for name in names}, found)
 
     def test_every_listed_exception_is_still_documented(self) -> None:
         seen = {

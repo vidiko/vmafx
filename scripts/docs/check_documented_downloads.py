@@ -7,8 +7,9 @@
 
 Reads ``README.md`` and ``docs/**/*.md`` (without the record pages in
 ``SKIPPED_PATHS``), collects ``ghcr.io`` and ``docker.io`` references that
-carry a tag or a digest, and GitHub release download addresses. Each image is
-looked up with an anonymous registry token and a manifest ``HEAD``, each
+carry a tag or a digest, and GitHub release download addresses. A page that sets
+the registry and the tag as variables (``VMAFX_TAG=v0.1.2``) names the images of
+the compose files that use both variables. Each image is looked up with an anonymous registry token and a manifest ``HEAD``, each
 download with a ``HEAD`` that follows redirects.
 
 Exit status: 0 when every reference resolves, 1 when one does not (or a release
@@ -42,10 +43,11 @@ PAUSES_S = (1.0, 3.0)
 MAX_REDIRECTS = 5
 MAX_TOKEN_BYTES = 65_536
 NOT_FOUND = 404
-TOO_MANY = 429
+FORBIDDEN = 403
+RETRIED = (408, 429)
 SERVER_ERRORS = 500
 REDIRECTS = (301, 302, 303, 307, 308)
-NOT_PUBLIC = (401, 403)
+NOT_PUBLIC = (401, FORBIDDEN)
 
 # Record pages: they quote names as they were, so a name that is gone is correct there.
 SKIPPED_PATHS = {
@@ -95,10 +97,16 @@ IMAGE_RE = re.compile(
     rf"(?::[^{_STOP}@/]+(?:@[^{_STOP}]+)?|@[^{_STOP}]+)"
 )
 DOWNLOAD_RE = re.compile(
-    rf"https://github\.com/[^{_STOP}/]+/[^{_STOP}/]+/releases/"
+    rf"https?://github\.com/[^{_STOP}/]+/[^{_STOP}/]+/releases/"
     rf"(?:download/[^{_STOP}/]+|latest/download)/[^{_STOP}]+"
 )
 RELEASE_MARKER = "x-release-please"
+
+# `NAME=value` in a page, and `${NAME:-default}/image:${NAME:-default}` in a compose file.
+ASSIGNMENT_RE = re.compile(rf"(?<![\w.-])([A-Z][A-Z0-9_]*)=[\"']?([^{_STOP}=]+)")
+COMPOSE_IMAGE_RE = re.compile(
+    r"^\s*image:\s*[\"']?\$\{(\w+)(?::-[^}]*)?\}/([^\s:$\"']+):\$\{(\w+)(?::-[^}]*)?\}", re.M
+)
 
 REGISTRIES = {
     "ghcr.io": ("https://ghcr.io/token?service=ghcr.io", "https://ghcr.io"),
@@ -135,6 +143,15 @@ class Reference:
     release_marked: bool = False
 
 
+@dataclass(frozen=True)
+class ComposeImage:
+    """An image a compose file builds from a registry and a tag variable."""
+
+    registry_variable: str
+    name: str
+    tag_variable: str
+
+
 @dataclass
 class Client:
     """HTTP access; a test replaces the opener, the origin and the pause."""
@@ -156,6 +173,8 @@ def _trim(token: str) -> str:
     """Drop sentence punctuation and the closing bracket of an autolink."""
     if not token.endswith("..."):
         token = token.rstrip(".;:")
+    if token.endswith("**"):  # the end of bold text; one star is the "every tag" form
+        token = token[:-2]
     while token.endswith(">") and token.count(">") > token.count("<"):
         token = token[:-1]
     return token
@@ -177,9 +196,39 @@ def pages(root: Path) -> Iterator[tuple[str, Path]]:
             yield path, file
 
 
-def page_references(path: str, content: str) -> Iterator[Reference]:
+def compose_images(root: Path) -> list[ComposeImage]:
+    """The images whose registry and tag a reader sets through variables."""
+    files = sorted((root / "deploy").rglob("*compose*.y*ml"))
+    found = [
+        ComposeImage(*m) for f in files for m in COMPOSE_IMAGE_RE.findall(f.read_text("utf-8"))
+    ]
+    return list(dict.fromkeys(found))
+
+
+def variable_references(
+    line: str, values: dict[str, str], images: list[ComposeImage]
+) -> Iterator[str]:
+    """The images `line` names by setting a variable; `values` keeps the page's earlier ones."""
+    changed = dict(ASSIGNMENT_RE.findall(line))
+    values.update(changed)
+    for image in images:
+        registry, tag = values.get(image.registry_variable), values.get(image.tag_variable)
+        if (
+            not registry
+            or not tag
+            or not {image.registry_variable, image.tag_variable} & set(changed)
+        ):
+            continue
+        if registry.startswith(tuple(f"{host}/" for host in REGISTRIES)):
+            yield f"{registry}/{image.name}:{tag}"
+
+
+def page_references(
+    path: str, content: str, images: list[ComposeImage] | None = None
+) -> Iterator[Reference]:
     """Every reference of one page, placeholders and exceptions included."""
     in_release_block = False
+    values: dict[str, str] = {}
     for number, line in enumerate(content.splitlines(), start=1):
         if f"{RELEASE_MARKER}-start" in line:
             in_release_block = True
@@ -189,14 +238,17 @@ def page_references(path: str, content: str) -> Iterator[Reference]:
         for pattern in (IMAGE_RE, DOWNLOAD_RE):
             for match in pattern.finditer(line):
                 yield Reference(path, number, _trim(match.group(0)), marked)
+        for text in variable_references(line, values, images or []):
+            yield Reference(path, number, text, marked)
 
 
 def collect(root: Path) -> list[Reference]:
     """The references that must resolve."""
     found: list[Reference] = []
+    images = compose_images(root)
     for path, file in pages(root):
         content = file.read_text(encoding="utf-8")
-        found += [r for r in page_references(path, content) if not is_skipped(path, r.text)]
+        found += [r for r in page_references(path, content, images) if not is_skipped(path, r.text)]
     return found
 
 
@@ -216,7 +268,7 @@ def _once(
 def _retrying(
     client: Client, url: str, method: str, headers: Mapping[str, str]
 ) -> tuple[int, str, bytes]:
-    """`_once`, repeated for 429, 5xx and connection errors only."""
+    """`_once`, repeated for 408, 429, 5xx and connection errors only."""
     problem = "no attempt made"
     for attempt in range(MAX_TRIES):
         if attempt:
@@ -226,7 +278,7 @@ def _retrying(
         except (OSError, http.client.HTTPException) as error:
             problem = str(error)
             continue
-        if answer[0] != TOO_MANY and answer[0] < SERVER_ERRORS:
+        if answer[0] not in RETRIED and answer[0] < SERVER_ERRORS:
             return answer
         problem = f"HTTP {answer[0]}"
     raise Unreachable(f"{url}: {problem} after {MAX_TRIES} tries")
@@ -242,6 +294,8 @@ def fetch(client: Client, address: str, method: str, headers: Mapping[str, str])
         status, location, body = _retrying(client, url, method, headers)
         if status == http.client.OK:
             return body
+        if status == FORBIDDEN and address.startswith("https://github.com/"):
+            raise Unreachable(f"{address}: HTTP 403, GitHub refuses requests for now")
         if status not in REDIRECTS or not location:
             raise Missing(_reason(status))
         url = urllib.parse.urljoin(url, location)
@@ -271,6 +325,10 @@ def _token(client: Client, registry: str, name: str) -> str:
 
 def resolve(client: Client, text: str) -> None:
     """Return when `text` exists; raise `Missing` or `Unreachable`."""
+    if not text.isascii():
+        raise Missing("contains a character that no image name or address can have")
+    if text.startswith("http://"):
+        raise Missing("is not an https address")
     if text.startswith("https://"):
         fetch(client, text, "HEAD", {})
         return
