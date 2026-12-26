@@ -89,7 +89,7 @@
       "groupName": "Intel NEO compute stack (matched set)",
       "automerge": false,
       "addLabels": [
-        "hold"
+        "manual-review"
       ]
     },
     {
@@ -121,7 +121,7 @@
       "groupName": "GitHub Actions (major)",
       "automerge": false,
       "addLabels": [
-        "hold"
+        "manual-review"
       ]
     },
     {
@@ -139,7 +139,7 @@
       "groupName": "OpenSSF Scorecard action (gate identity)",
       "automerge": false,
       "addLabels": [
-        "hold"
+        "manual-review"
       ]
     },
     {
@@ -191,7 +191,8 @@
         "python-discovery",
         "pyyaml",
         "shellcheck-py",
-        "virtualenv"
+        "virtualenv",
+        "ziglang"
       ],
       "enabled": false
     },
@@ -266,7 +267,7 @@
       "groupName": "Python (minor)",
       "automerge": false,
       "addLabels": [
-        "hold"
+        "manual-review"
       ]
     },
     {
@@ -286,7 +287,7 @@
       "groupName": "numpy (all managers)",
       "automerge": false,
       "addLabels": [
-        "hold"
+        "manual-review"
       ]
     },
     {
@@ -309,7 +310,7 @@
       "minimumGroupSize": 2,
       "automerge": false,
       "addLabels": [
-        "hold"
+        "manual-review"
       ]
     },
     {
@@ -348,7 +349,7 @@
       "groupName": "Go deps (major)",
       "automerge": false,
       "addLabels": [
-        "hold"
+        "manual-review"
       ]
     },
     {
@@ -379,7 +380,7 @@
       "groupName": "Cargo deps (major)",
       "automerge": false,
       "addLabels": [
-        "hold"
+        "manual-review"
       ]
     },
     {
@@ -406,7 +407,7 @@
       "minimumReleaseAgeBehaviour": "timestamp-optional",
       "automerge": false,
       "addLabels": [
-        "hold"
+        "manual-review"
       ],
       "labels": [
         "dependencies",
@@ -422,7 +423,7 @@
       "groupName": "Renovate self-hosted action",
       "automerge": false,
       "addLabels": [
-        "hold"
+        "manual-review"
       ]
     },
     {
@@ -433,7 +434,7 @@
       "groupName": "ROCm (hip runtime)",
       "automerge": false,
       "addLabels": [
-        "hold"
+        "manual-review"
       ],
       "labels": [
         "dependencies",
@@ -474,7 +475,7 @@
       "groupName": "dev-image pinned deps",
       "automerge": false,
       "addLabels": [
-        "hold"
+        "manual-review"
       ],
       "labels": [
         "dependencies",
@@ -505,6 +506,8 @@
       "description": "praetor-managed files: praetorctl adopt ships their updates and praetorctl audit locks them byte for byte",
       "matchFileNames": [
         ".github/workflows/praetor-docs.yml",
+        "tools/jscpd/package.json",
+        "tools/jscpd/package-lock.json",
         "tools/markdownlint/package.json",
         "tools/markdownlint/package-lock.json",
         "tools/markdownlint/markdownlint-cli2.yaml",
@@ -520,9 +523,6 @@
         "tools/figures/third_party/interfig/upstream/src/svg.ts",
         "tools/figures/third_party/interfig/upstream/src/geometry.ts",
         "tools/figures/third_party/interfig/upstream/src/model.ts",
-        "tools/figures/player/loader.js",
-        "tools/figures/player/player.js",
-        "tools/figures/player/THIRD-PARTY-LICENSES.txt",
         "tools/figures/figures.css",
         "tools/figures/mkdocs_hook.py",
         "tools/figures/astro.mjs",
@@ -620,7 +620,7 @@
       "groupName": "Rust toolchain",
       "automerge": false,
       "addLabels": [
-        "hold"
+        "manual-review"
       ]
     },
     {
@@ -654,7 +654,7 @@
       "groupName": "CI Node.js",
       "automerge": false,
       "addLabels": [
-        "hold"
+        "manual-review"
       ],
       "draftPR": false
     },
@@ -664,13 +664,15 @@
         "github.com/cordanaLLM/praetor",
         "github.com/cordanaLLM/praetor/**",
         "github.com/cordanaLLM/praetor/cmd/standardsctl",
+        "cordanaLLM/praetor",
+        "cordanaLLM/praetor/**",
         "tekmora/praetor",
         "tekmora/praetor/**"
       ],
       "enabled": false
     },
     {
-      "description": "Propose seven-day-old Ubuntu archive dates weekly; image rebuild and manual review required (ADR-3541).",
+      "description": "Propose the latest Monday at least seven days old as Ubuntu archive date; image rebuild and manual review required (ADR-3541).",
       "matchDatasources": [
         "custom.ubuntu-apt-snapshot"
       ],
@@ -683,7 +685,7 @@
       "minimumReleaseAge": "0 days",
       "automerge": false,
       "addLabels": [
-        "hold"
+        "manual-review"
       ],
       "labels": [
         "dependencies",
@@ -985,6 +987,21 @@
       "datasourceTemplate": "pypi",
       "depNameTemplate": "uv",
       "versioningTemplate": "pep440"
+    },
+    {
+      "currentValueTemplate": "HEAD",
+      "customType": "regex",
+      "datasourceTemplate": "git-refs",
+      "depNameTemplate": "praetor-workflow-engine-pin",
+      "description": "praetor workflow engine commit pin: track the engine default branch",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/[^/]+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "(?m)^[\\t ]*(PRAETOR_COMMIT)[\\t ]*[:=][\\t ]*[\"']?(?<currentDigest>[0-9a-f]{40})[\"']?[\\t ]*(#[^\\r\\n]*)?\\r?$",
+        "(?m)^[\\t ]*(PRAETOR_REF)[\\t ]*[:=][\\t ]*[\"']?(?<currentDigest>[0-9a-fA-F]{7,40})[\"']?[\\t ]*(#[^\\r\\n]*)?\\r?$"
+      ],
+      "packageNameTemplate": "https://github.com/cordanaLLM/praetor"
     }
   ],
   "vulnerabilityAlerts": {
@@ -1025,7 +1042,7 @@
       "defaultRegistryUrlTemplate": "https://snapshot.ubuntu.com/",
       "format": "plain",
       "transformTemplates": [
-        "{\"releases\":[{\"version\": $fromMillis($millis() - 604800000, \"[Y0001][M01][D01]T000000Z\")}]}"
+        "{\"releases\":[{\"version\": $fromMillis($floor(($millis() - 950400000) / 604800000) * 604800000 + 345600000, \"[Y0001][M01][D01]T000000Z\")}]}"
       ]
     }
   }

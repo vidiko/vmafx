@@ -27,7 +27,8 @@ and its [`commit-msg` status update](../adr/1249-praetor-governance-adoption.md#
 Its `pre-commit`, `commit-msg` and `pre-push` jobs run the corresponding
 pre-commit framework stage through `scripts/git-hooks/framework-hooks.sh`, next
 to the praetor governance checks on `pre-commit` and `pre-push`
-(`compile-context --verify`, `audit`, `hiss coverage --verify`, `dedupe scan`).
+(`compile-context --verify`, `audit`, `hiss coverage --verify`, and `dedupe scan` through
+`scripts/git-hooks/dedupe-scan.sh`).
 `post-commit` synchronises private state. `make install-hooks` installs the
 `pre-rebase` dispatcher (worktree drift guard) and leaves lefthook's shims in
 place, installing `pre-commit`, `commit-msg` and `pre-push` dispatchers only
@@ -769,6 +770,40 @@ python3 scripts/ci/tests/test_shfmt_scope.py
 bash scripts/ci/tests/test-native-pre-commit.sh
 ```
 
+## Merge-base delta checks (`flawfinder-new`, `bandit-new`, `windows-c-syntax-new`)
+
+Three hook trios compare changed sources against their merge-base copy through
+`scripts/lib/new_scanner_findings.py`. Flawfinder and Bandit block on new
+findings. The Windows C hooks only report them. All three push hooks run
+`--outgoing` unconditionally at `pre-push` (`pass_filenames: false`,
+`always_run: true`).
+
+- `flawfinder-new`, `flawfinder-new-push` and `test-flawfinder-new` run
+  `scripts/ci/check_flawfinder_new.py` on changed C/C++ sources.
+- `bandit-new`, `bandit-new-push` and `test-bandit-new` run
+  `scripts/ci/check_bandit_new.py` against `bandit.yml` on Python sources.
+- `windows-c-syntax-new` and `windows-c-syntax-new-push` run
+  `scripts/ci/check_windows_c_syntax_new.py`
+  with pinned `zig cc` (`ziglang==0.17.1`, `-target x86_64-windows-gnu
+  -Wall -Wextra` in the C mode `core/meson.build` selects, today `c23`)
+  on changed `core/**/*.c` files compiled by the
+  Windows build (`_WIN32` tokens or `host_machine.system() == 'windows'`
+  blocks in `meson.build`), using Meson's include directories and a stand-in
+  `config.h`. The local reader can miss target-specific defines, so findings
+  are advisory. Both hooks show new diagnostics even when the check exits 0.
+  With `--strict`, the script exits 1 on new findings. Check faults, a crashed
+  compiler included, exit 2 in either mode. A `not checked: <file>: <error>`
+  line means that a fatal error, such as a missing header, stopped the compiler:
+  the rest of that file was not checked. If the merge base has the same fatal
+  error, `--strict` exits 0 all the same. Without the `ziglang` package the
+  script uses a `zig` from `PATH` and says that its version is not pinned.
+  A change that touches only headers selects no source, so the check reports
+  0 files; Windows CI covers that case.
+  Windows CI remains blocking. Issue 3854 will make the local check blocking
+  when Meson introspection replaces the reader.
+  The `test-windows-c-syntax-new` hook and the Tooling Tests job run the
+  compiler-backed tests with the same `ziglang` pin.
+
 ## Regression checks
 
 ```bash
@@ -843,9 +878,9 @@ other than the caller's (a scratch repository, a clone into a temporary director
   variables above, or `git -c user.name=... -c user.email=... commit` per command.
 - `python3 scripts/ci/test_git_fixture_isolation.py` enforces this with three checks,
   because each one misses what another catches:
-  - **Identity rule.** It rejects a `git config user.*` write in any tracked script. A
-    named, expiring exception list covers Python helpers that already scrub the
-    environment.
+  - **Identity rule.** It rejects a `git config user.*` write in any tracked script. The
+    one named, expiring exception is the test itself, which holds the planted writes
+    that prove the rule.
   - **Isolation rule.** A tracked script (`.sh`, `.py`, `.mjs`, `.go`, `.rs`, `.mk`,
     `Makefile`) that runs `git init` or `git clone`, or that writes any config key
     (`core.bare`, `uploadpack.*`, ...), must drop the caller's variables in the same
@@ -923,29 +958,27 @@ above its 8 MiB read limit.
 The permanent path allow-list preserves committed historical records: numbered
 ADRs and their numbered index fragments, research and its digest baseline,
 rebase notes, release candidate records, changelog fragments, the changelog and
-its archives. Permanent line exceptions keep the release candidate examples,
-signing provenance, licence records, source offers and dated state ledger rows
-that name pre-move images. Inline exceptions use the marker defined as
+its archives. Permanent line exceptions keep release candidate verification
+commands, signing provenance, licence records, source offers and dated state
+ledger rows that name pre-move images. Inline exceptions use the marker defined as
 `INLINE_MARKER` in `scripts/ci/check-old-org-refs.py`. The scanner honours
 that marker only in the paths listed by `MARKER_RULE` in the same module,
-still through 2026-12-22, and refuses it anywhere else.
+through 2027-04-21, and refuses it anywhere else.
 
-Four MEL category C exceptions were entered on 2026-11-20 and renewed on
-2026-12-01 and 2026-12-12; they expire on 2026-12-22. Revisit them when the
-vidiko image tags publish, the next ffmpeg-patches series is signed under the
-vidiko identity and Praetor renders the renamed references; before 2026-12-22
-each is re-filed with its own category and trigger. After expiry their
-references are reported with the reason:
+Each dated exception carries its own MEL category, entry date and trigger in
+`scripts/ci/check-old-org-refs.py`. Category C lasts 10 days and category D 120
+days. A dated rule without its own window fails the tests, and a rule that
+names no expiry at all does not load. After its expiry the check reports the
+references with the reason. The rules entered on 2026-12-22 are:
 
-- Vendored Pelorus files and its interoperability guide: update banners when Pelorus is re-vendored from vidiko/pelorus.
-- `FFMPEG_FIX_SERIES_REPO` in `build-config.env`: the signed ffmpeg-patches v0.7.0 workflow identity changes with the next series release.
-- `lua/standards.lua` and the two `tools/markdownlint` package files: Praetor renders them and must rename them.
-- `ghcr.io/` image references in Kubernetes manifests, chart configuration and
-  the workflows, docs and tests that use them: switch in the follow-up PR when
-  vidiko image tags exist.
+| References | Category, expiry | Removed when |
+| --- | --- | --- |
+| Vendored Pelorus files, their interoperability guide and its inline markers | D, 2027-04-21 | Pelorus is re-vendored from vidiko/pelorus |
+| `lua/standards.lua` and the two `tools/markdownlint` package files | D, 2027-04-21 | Praetor, which renders them, uses the new names |
 
 The tester guide's pre-move signing identity uses a MEL category D exception
-from 2026-11-20 through 2027-03-20.
+from 2026-11-20 through 2027-03-20. It goes when the guide stops covering images
+published before the move.
 
 Set `OLD_ORG_REFS_TODAY` to an ISO date to inspect expiry behavior.
 

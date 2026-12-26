@@ -399,9 +399,12 @@ from, so a build needs both those hosts and `snapshot.ubuntu.com` reachable.
 A snapshot outage fails the refresh instead of falling back. CUDA's exact vendor-package lock remains separate; oneAPI repository pinning
 is tracked by issue 3190.
 
-Renovate proposes a seven-day-old UTC midnight timestamp before 06:00 on
-Mondays, using the repository's `Europe/Vienna` timezone. Updates require
-manual review and an image rebuild. To move the pin manually, edit only
+Renovate proposes the latest Monday, 00:00 UTC, that is at least seven days old.
+It opens the pull request before 06:00 on Mondays, using the repository's
+`Europe/Vienna` timezone. The date changes once a week: Renovate puts it in the
+branch name, so a new date closes the open pull request and starts another.
+Merge the update in the week it appears. Updates require manual review and an
+image rebuild. To move the pin manually, edit only
 `UBUNTU_APT_SNAPSHOT` in `build-config.env` to a `YYYYMMDDTHHMMSSZ` timestamp;
 the Dockerfiles read it directly and need no regenerated timestamp mirrors.
 Keep it as one `UBUNTU_APT_SNAPSHOT="..."` line with no `export` prefix or

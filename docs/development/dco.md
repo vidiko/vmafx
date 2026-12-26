@@ -71,6 +71,7 @@ scissors line.
 The binding pull request range check, also run on pre-push, reads stored commit
 messages through `list_head_commit()` in `scripts/ci/check-dco.py`. It catches
 a misplaced sign-off or forbidden attribution in the stored message.
+`test_real_git_commit_matrix` compares hook and range verdicts on 36 Git commits.
 
 Limits:
 
@@ -338,6 +339,14 @@ line or a bot or coding-tool co-author (a `BANNED_COAUTHOR_TOKENS` match,
 other commit. The line on a commit by another author is still refused unless
 the Renovate exemption above or the Python lock refresh class below applies.
 
+The same rule covers `renovate[bot]`
+([ADR-3665](../adr/3665-landed-renovate-self-coauthor.md)): when Renovate is the
+commit author, landed mode strips one line that names it again as co-author.
+White space around the line and its place in the message do not matter.
+GitHub's merge queue adds that line when it lands a Renovate pull request. The refusals
+listed for the release bot apply unchanged, and a release-bot line on a Renovate
+commit still needs a path grant.
+
 The Python lock refresh class ([ADR-3560](../adr/3560-python-lock-refresh.md))
 permits a signed release-bot commit with the exact refresh subject when every
 changed path has a live entry among the 30 exact paths in
@@ -428,7 +437,9 @@ When the commit author is `vmafx-release-bot[bot]` itself (lowercased email
 `340976456+vmafx-release-bot[bot]@users.noreply.github.com`), `--landed` also
 strips one exact `RELEASE_BOT_COAUTHOR` line with no path condition
 ([ADR-3624](../adr/3624-landed-release-bot-self-coauthor.md), detailed under
-[Exemptions](#exemptions) above).
+[Exemptions](#exemptions) above). A commit authored by `renovate[bot]` gets
+the same treatment for its own line
+([ADR-3665](../adr/3665-landed-renovate-self-coauthor.md)).
 
 The check examines non-merge commits in the range `BASE_SHA..HEAD_SHA`. If
 the base SHA is all zeros (initial push) or not an ancestor-reachable commit,

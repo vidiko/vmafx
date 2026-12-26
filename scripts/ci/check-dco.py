@@ -24,6 +24,8 @@ ADR-3624 strips a single exact release-bot ``Co-authored-by:`` line in ``--lande
 when the commit author is that same release bot. A second line and any bot or
 coding-tool co-author keep the refusal; a human co-author passes, as on any commit.
 Another author keeps the refusal unless a Renovate exemption above applies.
+ADR-3665 applies the same rule to ``renovate[bot]``: one exact line naming the commit
+author is stripped, because GitHub's merge queue adds it to every Renovate landing.
 
 The forge must identify one PR with the squash SHA and a parseable ``merged_at``
 timestamp. Its complete commit list must have fewer than 250 entries and include
@@ -196,6 +198,13 @@ RENOVATE_BOT_EMAIL = "29139614+renovate[bot]@users.noreply.github.com"
 RELEASE_BOT_NAME = "vmafx-release-bot[bot]"
 RELEASE_BOT_EMAIL = "340976456+vmafx-release-bot[bot]@users.noreply.github.com"
 RELEASE_BOT_COAUTHOR = f"Co-authored-by: {RELEASE_BOT_NAME} <{RELEASE_BOT_EMAIL}>"
+# Bot authors whose own single co-author line landed mode strips (ADR-3624, ADR-3665).
+SELF_COAUTHOR_LINES = {
+    (RELEASE_BOT_NAME, RELEASE_BOT_EMAIL): RELEASE_BOT_COAUTHOR,
+    (RENOVATE_BOT_LOGIN, RENOVATE_BOT_EMAIL): (
+        f"Co-authored-by: {RENOVATE_BOT_LOGIN} <{RENOVATE_BOT_EMAIL}>"
+    ),
+}
 BOT_OPENER_EXCEPTION_RULE = "dco-bot-opener"
 LANDED_COAUTHOR_EXCEPTION_RULE = "dco-landed-release-bot-coauthor"
 # ADR-3560: each Python lock output has its own path-exact exception.
@@ -922,34 +931,32 @@ def _drop_single_line(message: str, line: str) -> str | None:
 def landed_exempt_message(
     commit: Commit, root: Path = DEFAULT_ROOT, *, fetch: ci_tier.Fetcher | None = None
 ) -> str:
-    """Strip one release-bot co-author line for release-bot authors or Renovate grants.
+    """Strip a bot author's own co-author line, and the release-bot line under a grant.
 
-    Covers any landed commit authored by the release bot (seen on render commit
-    800122efd8) and Renovate commits matching ADR-3555 or ADR-3560 grants.
+    The merge queue names the commit author again as co-author; one exact such line
+    is dropped for the release bot (ADR-3624) and Renovate (ADR-3665). A release-bot
+    line on a Renovate commit still needs an ADR-3555 or ADR-3560 path grant.
     """
     if input_bound_reason(
         commit.message, "COMMIT_MESSAGE", MAX_COMMIT_MESSAGE_BYTES, MAX_COMMIT_MESSAGE_LINES
     ):
         return commit.message
-    if (commit.author_name, commit.author_email.lower()) == (
-        RELEASE_BOT_NAME,
-        RELEASE_BOT_EMAIL,
-    ):
-        stripped = _drop_single_line(commit.message, RELEASE_BOT_COAUTHOR)
-        return commit.message if stripped is None else stripped
-    if (commit.author_name, commit.author_email.lower()) != (
-        RENOVATE_BOT_LOGIN,
-        RENOVATE_BOT_EMAIL,
-    ):
+    author = (commit.author_name, commit.author_email.lower())
+    self_line = SELF_COAUTHOR_LINES.get(author)
+    if self_line is None:
         return commit.message
-    stripped = _drop_single_line(commit.message, RELEASE_BOT_COAUTHOR)
+    without_self = _drop_single_line(commit.message, self_line)
+    message = commit.message if without_self is None else without_self
+    if author != (RENOVATE_BOT_LOGIN, RENOVATE_BOT_EMAIL):
+        return message
+    stripped = _drop_single_line(message, RELEASE_BOT_COAUTHOR)
     if stripped is None:
-        return commit.message
+        return message
     paths = commit_changed_paths(commit.sha)
     unexcepted = lint_exceptions.still_read(LANDED_COAUTHOR_EXCEPTION_RULE, paths, root)
     if len(unexcepted) < len(paths) or python_lock_landed_exemption(commit.sha, paths, root, fetch):
         return stripped
-    return commit.message
+    return message
 
 
 def judge_landed(

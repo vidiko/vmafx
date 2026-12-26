@@ -35,14 +35,20 @@ and the required Standards job therefore invoke `standardsctl dedupe scan .`
 explicitly. A finding is a hard failure; there is no origin, generated-code or
 historical-debt exemption.
 
-The scan reads Go production sources only. On the pinned engine,
-`standardsctl dedupe scan --json .` reports `"partial": true` and counts the
-files it skipped per language under `unscanned`, so a duplicate in any other
-language, C, C++, CUDA, Python, Rust and shell included, does not fail the
-gate. Files ending in `_test.go` and every file inside a directory named
-`testdata`, at any depth and in any language, are neither scanned nor counted
-under `unscanned` (the engine's `IsGoTestSurface` rule), so a duplicate there
-does not fail the gate and does not set `"partial"`. With an identical
+The engine reads Go production sources itself and hands every other language to
+`jscpd`. It reports the clones `jscpd` finds in C, C++, CUDA, Python, Rust,
+shell and the rest, but only a Go duplicate fails the gate. The scan also fails
+when `jscpd` is missing or has another version than the engine expects.
+`tools/jscpd/` pins that version: a copy of the engine's own two files, moved
+together with the engine pin. The Standards job installs it.
+`scripts/git-hooks/dedupe-scan.sh` provides it to the hooks and to
+`make dedupe-check`: it takes a matching `jscpd` from `PATH`, or installs the
+locked one with npm. On Windows the script skips the scan and says so, because
+the engine passes all files in one command line, which Windows cuts off at
+32,767 characters. Files ending in `_test.go` and every file inside a directory
+named `testdata`, at any depth and in any language, are neither scanned nor
+counted under `unscanned` (the engine's `IsGoTestSurface` rule), so a duplicate
+there does not fail the gate and does not set `"partial"`. With an identical
 function in `a.go` and `a_test.go` (or `testdata/b.go`),
 `standardsctl dedupe scan --json .` scans one file and reports
 `"partial": false`. A planted pair of identical functions fails the scan when
@@ -72,6 +78,7 @@ required and which ADR owns it, see
 | File | Purpose |
 | --- | --- |
 | [`required-aggregator.yml`](../../.github/workflows/required-aggregator.yml) | Single required-check aggregator (ADR-0313). |
+| [`aggregator-restart.yml`](../../.github/workflows/aggregator-restart.yml) | Starts the aggregator of a pull request again when its other workflows have completed, and once an hour for lost events ([ADR-3669](../adr/3669-aggregator-one-pass.md)). |
 | [`ci-tier.yml`](../../.github/workflows/ci-tier.yml) | Reusable workflow every pull-request workflow calls first: decides the tier ([ADR-2169](../adr/2169-ci-fewer-runs.md)); no trigger of its own. |
 | [`ci-escalate.yml`](../../.github/workflows/ci-escalate.yml) | Re-runs the suite at the full tier when `ci: full` or `autorelease: cut` is applied (called from `pr-label-lanes.yml`); cancels every running run first and awaits them together within one 180-second bound, then re-runs them; names every run it could not re-run and then fails ([ADR-3279](../adr/3279-msvc-sycl-leg-on-light-tier.md)). |
 | [`lint-and-format.yml`](../../.github/workflows/lint-and-format.yml) `Trivy` | Trivy config + fs scans ([ADR-3330](../adr/3330-ci-trivy-config-fs.md)). |
@@ -82,6 +89,7 @@ required and which ADR owns it, see
 | [`tests-and-quality-gates.yml`](../../.github/workflows/tests-and-quality-gates.yml) | Netflix golden, sanitizers, tiny-AI, MCP, coverage, assertion density, the test-suite registry and tooling suite (`Tooling Tests`) and the Python package suites (`Python Package Tests (<suite>)`); which job runs which test suite: [test suites](test-suites.md). |
 | [`security-scans.yml`](../../.github/workflows/security-scans.yml) | Semgrep, CodeQL, Gitleaks, Dependency Review and the OpenSSF Scorecard PR policy (`Scorecard PR Gate`, ADR-1247). |
 | [`libvmaf-build-matrix.yml`](../../.github/workflows/libvmaf-build-matrix.yml) | Cross-platform, cross-backend libvmaf build matrix: 17 lanes, six of them required. |
+| [`mingw-clang-cross.yml`](../../.github/workflows/mingw-clang-cross.yml) | Linux clang/lld → Windows MinGW shared CPU-only DLL build, import-thunk checks and Windows `vmafx.exe` smoke test. On PRs, `libvmaf-build-matrix.yml` calls this lane when the `mingw_clang_cross` impact selector matches its source, build-tool or workflow inputs, including on the light tier; the `MinGW clang cross` gate requires the selected work to succeed. Master pushes and manual dispatch still run the cross workflow directly. |
 | [`build.yml`](../../.github/workflows/build.yml) | One all-backend build per OS (`Linux Intel LLVM`, `macOS Clang+Metal`, `Windows MSVC+CUDA (full)`), alongside the matrix; required since ADR-1297. |
 | [`go-ci.yml`](../../.github/workflows/go-ci.yml) | Required Go modernization, vet, security scan, runner smoke and tests (ADRs 1238 and 1338). |
 | [`ffmpeg-integration.yml`](../../.github/workflows/ffmpeg-integration.yml) | FFmpeg plus libvmaf build (Linux GCC, macOS Clang, SYCL). |
@@ -190,6 +198,7 @@ defines the tiers, and the workflows and the aggregator both read it.
 | Own pull request with the label `ci: full` | full | everything |
 | Release pull request (`release-please--` branch, bot author or the maintainer account with a release-only diff) | release-light | `Release Script Contract` |
 | Release pull request with the label `autorelease: cut` | full | everything |
+| Release pull request that changes `.github/ci-tier.json` or a file under `.github/workflows/` | full | everything |
 | Draft pull request | none | nothing, but the aggregator, which fails it |
 | Push to `master`, dispatch, schedule | full | everything |
 | Push to another branch, push of a tag | none | nothing |
@@ -387,7 +396,7 @@ for a merge group) and maps the changed paths onto the selectors declared in
 
 | Selector | Owns | Gates |
 | --- | --- | --- |
-| `c_core` | `core/`, `ffmpeg-patches/`, `model/`, `testdata/`, golden fixtures | Build legs, sanitizers, cppcheck, assertion density, Tidy Ratchet |
+| `c_core` | `core/`, `ffmpeg-patches/`, `model/`, `testdata/`, golden fixtures, the eBPF sources in `cmd/vmafx-node/bpf/`, the C files in `pkg/libvmaf/testdata/`, `compat/python-vmaf/matlab/` and `scripts/dev/` | Build legs, sanitizers, cppcheck, assertion density, Tidy Ratchet |
 | `python` | `python/`, `compat/`, `mcp-server/`, `tools/`, `dev-llm/`, `scripts/**/*.py`, `requirements/` | Inherited by the composite selectors below |
 | `ai` | `ai/`, `model/` | Inherited by `tiny_ai` |
 | `go` | `cmd/`, `pkg/`, `internal/`, `api/`, `proto/`, `gen/`, `*.go`, `go.mod` | Inherited by `go_checks` |
@@ -535,12 +544,10 @@ commit ever gets a complete verdict ([ADR-1673](../adr/1673-master-runs-not-canc
 - The Required Checks Aggregator follows the same SHA group rule on master, and
   on a PR ref cancels only on `synchronize`
   ([ADR-3557](../adr/3557-aggregator-same-head-queue.md)). Re-running the
-  aggregator of an old master head no longer cancels the newest one. On a PR
-  ref, re-running an older head's `synchronize` run still cancels the current
-  head's run, while re-running an `edited` twin waits as pending. Every head of
-  a pull request shares that ref group, so re-run a cancelled aggregator only
-  when no aggregator run of the same pull request, on any head, is running or
-  pending.
+  aggregator of an old master head no longer cancels the newest one. A re-run
+  (attempt 2 and later) has a group of its own, so on a PR ref it neither
+  cancels nor replaces another aggregator run
+  ([ADR-3669](../adr/3669-aggregator-one-pass.md)).
 - Blocks that must serialise keep their group and are listed with a reason in
   `scripts/ci/tests/test_master_concurrency_contract.py`: `dev-container-publish.yml`
   (registry publish), `release-please.yml` (one release PR per push),
@@ -746,6 +753,49 @@ absent or skipped, never failed: the names the run's CI tier does not owe, the
 `pullRequestOnly` names on a push or dispatch event, and a hardware lane whose
 operator switch is off. `scripts/ci/tests/test_aggregator_absent_fails.py`
 runs the embedded script against both rules.
+
+### One pass on pull requests
+
+On a pull request the aggregator holds no runner while other workflows are
+queued or running ([ADR-3669](../adr/3669-aggregator-one-pass.md)). It looks once:
+
+| State of the head | Result |
+| --- | --- |
+| A required check is missing or running, and a workflow is still active | Red, "Not decided yet", with the names of the active workflows and of the checks that failed so far |
+| Every required check has reported | The verdict, by the rules above |
+| Every workflow has ended, an owed check is not registered yet | Two minutes for it to appear, in every attempt, then red; the hourly sweep looks again |
+| Every workflow has ended, the checks do not settle | Up to 15 more looks, at most 60 seconds apart, then red |
+
+A workflow counts as active by its newest run on the head; an older `Rules` run
+that an edit has replaced holds nothing up. While a required check still runs,
+the older run counts too, because the check may be its own.
+
+So a red aggregator on a pull request with running checks is normal. You do not
+have to re-run it: `aggregator-restart.yml` does that when the last workflow
+completes. It leaves these alone and prints the reason:
+
+- a commit that is the head of no open pull request, or of drafts only;
+- a run that waits for the approval of a fork's workflows;
+- a verdict that no later workflow result can have changed;
+- a run with 45 attempts or older than 29 days. Push a commit or edit the pull
+  request to get a new run.
+
+The newest aggregator run of a commit decides, by the time it was created. A
+re-run of an older one does not replace its result, so re-run the newest. Two pull
+requests can have the same commit: if a draft created the newest run, its red
+result stands, and an edit of the ready pull request creates a newer run.
+
+In case GitHub lost an event, an hourly sweep reads the open pull requests in
+shares of at most about 40. The number of shares is 1, 2, 4 and so on: with 110
+open pull requests it is 4, and each one is read every fourth hour.
+The sweep also starts a run that broke off before it gave a verdict. It fails,
+rather than leaving some out, when there are more than 3000 open pull requests.
+A new workflow with a `pull_request` trigger must be added to the list in
+`aggregator-restart.yml`; `scripts/ci/tests/test_aggregator_restart.py` fails
+until it is.
+
+Merge-queue entries, master pushes and manual runs wait for their checks as
+before. The next paragraph describes that polling.
 
 The aggregator's GitHub API calls retry HTTP 5xx answers for 15 minutes; an
 exhausted retry fails as `Transient GitHub API failure:` and judges no check.
@@ -1121,10 +1171,18 @@ diagnostic that is a defect of the tool needs a declared exception (one file,
 one rule, a reason, an expiry). The `HISS-10` exception list is empty
 ([ADR-2828](../adr/2828-ci-werror-every-lane.md)).
 
+One lane compiles code the fork does not own: the FFmpeg integration workflow
+builds the pinned Netflix/vmaf commit to compare scores with it. That tree is
+the reference, so it is never patched. Its own two gcc warning classes,
+`maybe-uninitialized` and `discarded-qualifiers`, are printed but not fatal
+there (`-Wno-error=`, on that one `meson setup` only). Every other class fails
+the step.
+
 ### Lanes that are gated
 
-Every lane `praetorctl audit` reads: 50 in 16 workflows (Meson 35, Cargo 7,
-CMake 5, Go 2, one direct compile).
+Every lane `praetorctl audit` reads: 57 on 2026-12-23 (Meson 40, Cargo 8,
+CMake 5, Go 2, two direct compiles); its `Build warnings (HISS-10)` line prints
+the current count.
 
 | Workflow | Lanes | Toolchain family |
 | --- | --- | --- |
@@ -1135,7 +1193,7 @@ CMake 5, Go 2, one direct compile).
 | `lint-and-format.yml`, `tidy-metal.yml`, `security-scans.yml` | the builds behind Tidy Changed, Tidy SYCL, Cppcheck, Tidy Metal and CodeQL C/C++ | gcc 15, icx, Apple clang, gcc |
 | `nightly.yml`, `fuzz.yml`, `mini-retrain.yml`, `sycl-parity.yml` | TSan, Netflix benchmark, libFuzzer, retrain CLI, Arc A380 parity | gcc, clang 22, icx |
 | `go-ci.yml`, `rust-ci.yml` | the libvmaf build, the cgo package, every cargo step and the Rust-extractor build | gcc, rustc, Go |
-| `ffmpeg-integration.yml` | the libvmaf builds (Ubuntu, macOS, SYCL, Windows MSVC), the Level Zero build and the upstream consumers' libvmaf at this commit and at the base commit | gcc, clang, icpx, MSVC |
+| `ffmpeg-integration.yml` | the libvmaf builds (Ubuntu, macOS, SYCL, Windows MSVC), the Level Zero build and the upstream consumers' libvmaf at this commit, at the base commit and at the pinned Netflix commit | gcc, clang, icpx, MSVC |
 | `windows-tester-bundle.yml` | the Level Zero build | MSVC |
 
 ### Builds outside the gate
@@ -1374,6 +1432,28 @@ query uses the whole seconds left, with a minimum of one and a maximum of
 five. With less than one second left, the query still runs with a one-second
 timeout. On every platform, the script rejects scan results that return at
 or after the deadline.
+
+Windows runs the final process scan and cleanup even after vcpkg exits
+successfully, so a child created after the last poll cannot skip that scan.
+Windows keeps the ID of a parent that has exited and can reuse it. A system
+process from boot can then look like a child of a vcpkg process, deny its
+handle and stay for good. The script compares the creation time in the process
+table with that of the supposed parent. It skips a process that is more than
+1 ms older without opening it and names it once in the log (`Not a child of
+vcpkg`).
+
+After a verified zero exit and a cleanup without errors, the script checks up
+to 64 process IDs that polling or the final scan could not identify. A child
+that is still exiting denies its handle and can stay listed for a moment, so
+the script looks every 200 ms until all of them are gone or the `-StopSeconds`
+allowance ends. Windows keeps the ID of a vanished parent, so the script also
+waits for any process that names one of these IDs as its parent and started
+after vcpkg. It clears the earlier error only when every such ID and every such
+process is absent and every tracked child has exited. A root identity failure,
+an ID or process that is still there when the allowance ends, a lookup error, a
+stop error or more than 64 IDs still fails the step, and so does a nonzero
+vcpkg exit. These IDs have no recorded start time. The script therefore cannot
+notice an ID that another process took and gave up again during the wait.
 
 A failed poll or final read still triggers cleanup of known processes.
 Scan errors, unverified identities (including a failed first read of the

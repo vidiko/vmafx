@@ -121,7 +121,7 @@ backend within it.
   [`.zed/AGENTS.md`](../../.zed/AGENTS.md).
 
 - **`-qpfile` on libx264 goes through `quant_offsets` ([ADR-2167](../adr/2167-ffmpeg-x264-qpfile-quant-offsets.md))**:
-  shared fix series patch `0043`'s libx264 hunks load the file with `ff_qpfile_load()` in
+  shared fix series patch `0042`'s libx264 hunks load the file with `ff_qpfile_load()` in
   `X264_init()` (refusing `aq-mode=0` and a grid that is not the video's
   macroblock grid) and add the deltas of input frame `n` to the picture's
   `quant_offsets` in `setup_frame()`; libx264 has no `qpfile` parameter, so
@@ -232,7 +232,7 @@ backend within it.
 - **The `vmafx` FFmpeg filters are generated from their sources ([ADR-2125](../adr/2125-vmafx-ffmpeg-gstreamer-filters.md))**:
   `ffmpeg-patches/src/vf_vmafx.c`, `vf_vmafx_pre.c`, and `vf_vmafx_options.h`
   are the truth for patches `0003` and `0004` (ADR-2166; loopback decoder
-  hwaccel is no longer ours, now shared fix series patch `0044`);
+  hwaccel is no longer ours, now shared fix series patch `0043`);
   `scripts/ci/ffmpeg_patch_stack.py --refresh` amends the owning patch and
   refuses a source no patch owns. Host frames are wrapped on the CPU device
   (`NULL`) whatever device the context scores on, every hardware pixel format
@@ -246,7 +246,7 @@ backend within it.
   imported straight from the producer's pool and never on another GPU
   (`vk_import()`). `ffmpeg-patches/test/vmafx_filter_check.py` (`parity`, `pool`,
   `refusal`, `e2e`, `vulkan`) and `gstreamer/test/test_gst_vmafx_parity.py`
-  guard them; loopback decoder hwaccel is now shared fix series patch `0044`
+  guard them; loopback decoder hwaccel is now shared fix series patch `0043`
   (refreshed in the ffmpeg-patches repo, not dropped, when FFmpeg changes
   `fftools/ffmpeg_dec.c` or `ffmpeg_demux.c`).
   The filter pairs or reports ([ADR-2165](../adr/2165-vmafx-filter-pairing-contract.md)):

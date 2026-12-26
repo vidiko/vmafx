@@ -46,7 +46,7 @@ platform.
 | ONNX Runtime | Third-party dependency for tiny-AI inference, found at build time through pkg-config; builds without it return `-ENOSYS` from the tiny-AI entry points (see [ADR-0022](../adr/0022-inference-runtime-onnx.md)) |
 | GitHub | Repo host + CI + release infrastructure (see [ADR-0037](../adr/0037-master-branch-protection.md)) |
 | Sigstore | Keyless signing authority (see [ADR-0010](../adr/0010-sigstore-keyless-signing.md)) |
-| ghcr.io/vmafx | Container registry for the published images (see [MCP release channel](../mcp/release-channel.md) and [publishing](../development/publishing.md)) |
+| ghcr.io/vidiko | Container registry for the published images (see [MCP release channel](../mcp/release-channel.md) and [publishing](../development/publishing.md)) |
 | PyPI | Package index for the Python MCP server (see [MCP release channel](../mcp/release-channel.md)) |
 | Kubernetes | Cluster that runs the Go controller, nodes and operator (see [operator](../server/operator.md)) |
 

@@ -34,3 +34,5 @@ required_by_stage:
     - "grep the test tree for each changed literal"
     # A review missed a build option's missing header package and unwanted link.
     - "build-option change: meson setup"
+    # A review approved PR 3725 while a Windows-only C test failed the Windows -Werror build.
+    - "Windows-gated C change: python3 -B scripts/ci/check_windows_c_syntax_new.py --strict --outgoing --base-branch origin/master; report diagnostics, 'not checked' lines and any zero-file message"

@@ -9,24 +9,24 @@ operating mode.
 
 | Hook | Patch | What it does | vmaf-tune mode |
 |---|---|---|---|
-| `-qpfile <path>` | shared fix series 0043 | Per-block QP offsets for `libx264`, `libsvtav1`, `libaom-av1`. | [Saliency-aware encoding](vmaf-tune-saliency-aware.md) |
+| `-qpfile <path>` | shared fix series 0042 | Per-block QP offsets for `libx264`, `libsvtav1`, `libaom-av1`. | [Saliency-aware encoding](vmaf-tune-saliency-aware.md) |
 | `-lavfi vmafx_tune` | 0003 | Scores a pair and logs a recommended CRF. | CRF recommendation |
 | `-pass-autotune` | 0001 | Advisory flag for external 2-pass orchestration. | 2-pass autotuning |
 | `-vmafx-profile <path>` | 0002 | Advisory hand-off to `vmaf-tune encode-profile`. | Report-profile encodes |
 
 ## Prerequisites
 
-Apply the fork's patches to a clean `n9.0.2` FFmpeg checkout (the
-maintained stable release, verified on 2026-09-20).
+Start with a clean checkout of FFmpeg `n9.1`, the release pinned in
+`build-config.env`.
 
 1. Check out the release:
 
     ```bash
-    cd /path/to/ffmpeg && git checkout n9.0.2
+    cd /path/to/ffmpeg && git checkout n9.1
     ```
 
 2. Apply the shared FFmpeg fix series, which carries `-qpfile` (patch
-   0043), then the whole VMAFx series in order:
+   0042), then the whole VMAFx series in order:
 
     ```bash
     /path/to/vmaf/scripts/ci/ffmpeg-shared-series.sh apply .
@@ -57,7 +57,7 @@ Confirm that the new options are recognised:
 ./ffmpeg -h | grep -i vmafx-profile
 ```
 
-## Hook 1: `-qpfile <path>` (shared series 0043)
+## Hook 1: `-qpfile <path>` (shared series 0042)
 
 The `-qpfile` option on `libx264`, `libsvtav1` and `libaom-av1` reads the
 qpfile format that vmaf-tune's saliency module
@@ -172,7 +172,7 @@ ffmpeg -f rawvideo ... -c:v libaom-av1 -usage realtime -cpu-used 8 -crf 32 -qpfi
 
 `-qpfile` on libaom-av1 needs one-pass encoding with `-usage realtime` and
 `-cpu-used 7` or `8`: libaom 3.15.3 ignores ROI map content in other modes,
-so shared patch 0043 refuses them at encoder open instead of encoding
+so shared patch 0042 refuses them at encoder open instead of encoding
 without the map. Another usage mode or `-cpu-used` below 7 fails with:
 
 ```text
@@ -186,7 +186,7 @@ libaom: -qpfile needs one-pass encoding: libaom applies ROI maps only without re
 ```
 
 The bridge needs libaom v3.13.0 or later: older releases lack the
-`aom_roi_map_t` fields patch 0043 sets, so `--enable-libaom` against them
+`aom_roi_map_t` fields patch 0042 sets, so `--enable-libaom` against them
 fails to compile.
 
 The adapter loads the qpfile and allocates a per-mode-info-cell segment-id
@@ -236,7 +236,7 @@ At the end of the run the filter logs:
     Patch 0003 uses the post-n7 libavfilter API (`ff_filter_link()` for
     per-link metadata such as `frame_rate`), so it needs FFmpeg `n7.0` or
     newer; it does not compile against `n6.x`. The series targets
-    `n9.0.2`, so the prerequisites above satisfy this.
+    `n9.1`, so the prerequisites above satisfy this.
 
 ### Options
 
@@ -401,24 +401,22 @@ key even when FFmpeg exits zero. Stock FFmpeg refuses `-qpfile`.
 Every VMAFx FFmpeg build applies the shared FFmpeg fix series before the
 patches of this repository
 ([FFmpeg patch automation](../development/ffmpeg-patch-automation.md#shared-ffmpeg-fix-series)).
-It is unrelated to vmaf-tune, and three of its patches change how FFmpeg
-behaves:
+Besides the `-qpfile` bridge, two changes affect GPU workflows.
 
 - On a Vulkan device with a single queue family, a hardware frame is no longer
   released to `VK_QUEUE_FAMILY_IGNORED` by a filter or codec barrier
   (`libavutil/vulkan.c`); the frame stays owned by its queue family.
-- `hevc_nvenc` with `udu_sei=1` no longer stops the encode with "Failed locking
-  bitstream buffer: out of memory" when a picture's user data unregistered SEI
-  is large: a payload that does not fit NVENC's 1024-byte limit for non-VCL
-  NAL units is not written, with a warning.
-- `h264_nvenc` and `hevc_nvenc` do not write a user data unregistered SEI that
-  NVENC would write truncated and undecodable (payloads dominated by zero
-  bytes); the first one is a warning.
+- `hevc_nvenc` drops any SEI that would take a picture's total SEI payload
+  above 512 bytes. It warns on the first drop and logs later drops at
+  verbose level (`nvenc_hevc_sei_size_check` in `libavcodec/nvenc.c`).
+  The series does not drop user data unregistered SEI that NVENC writes
+  truncated. With `udu_sei=1`, `h264_nvenc` and `hevc_nvenc` can write a
+  payload of mostly zero bytes that a decoder cannot read. The 0.1.0 release
+  notes say that such SEI is dropped, but no 0.1.x release does so.
 
-Its diagnostics patch (patch 0019 of this repository's series before the
-switch to the shared series) makes failures exposed by the warning-clean
-`n9.0.2` build observable instead of truncating data or continuing after an
-error:
+Shared patch 0002 carries the diagnostics fixes from local patch 0019
+forward to `n9.1`. The original warning-clean `n9.0.2` build exposed
+these error paths.
 
 - Malformed AAC SBR, RV60 block geometry, and WMA channel metadata return
   an invalid-data error. A file that previously reached undefined or

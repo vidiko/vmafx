@@ -13,7 +13,7 @@
 # Helm chart's values; the rules service renders the rule file from it at
 # start. The VMAFx images are built from this checkout on the first `up`
 # (local/<name>:dev); VMAFX_IMAGE_REGISTRY and VMAFX_TAG select others, for
-# example ghcr.io/vmafx and a release tag with `up --no-build`.
+# example ghcr.io/vidiko and a release tag with `up --no-build`.
 name: vmafx-observability
 
 x-vmafx-env: &vmafx-env

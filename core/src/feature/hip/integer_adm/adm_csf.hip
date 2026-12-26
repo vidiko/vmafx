@@ -25,7 +25,7 @@
 #include "hip/integer_adm_hip.h"
 #include "common.h"
 
-#include "adm_decouple_inline.hip"
+#include "adm_decouple_inline.h"
 
 /* The two extern "C" kernels at the bottom are resolved by name from the
  * embedded HSACO (hipModuleGetFunction); everything else is a device helper

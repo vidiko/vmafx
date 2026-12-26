@@ -55,7 +55,7 @@ jobs:
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1  # v4.4.0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: "3.14.10"
+          python-version: "3.14.11"
       - name: Build sdist
         if: ${{ matrix.sdist }}
         run: |
@@ -66,7 +66,7 @@ jobs:
           export PYTHONHASHSEED=0
           python -m build --no-isolation --sdist bindings/python --outdir dist
       - name: Build wheels via cibuildwheel
-        uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e  # v4.3.5
+        uses: pypa/cibuildwheel@c00fd09edf27d24e38c7ca523f71e198115bee93  # v4.4.0
         env:
           CIBW_ARCHS: ${{ matrix.cibw_archs }}
         with:

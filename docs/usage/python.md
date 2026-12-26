@@ -66,12 +66,12 @@ Follow these steps to set up a clean virtual environment and build the binary.
     ```bash
     python3 -m pip install virtualenv
     python3 -m virtualenv .venv
-    source .venv/bin/activate
+    . .venv/bin/activate
     ```
 
     From here on, `python3` and `pip3` are relative to the virtualenv and
     isolated from the system Python. In later shell sessions, re-activate it
-    with `source .venv/bin/activate`.
+    with `. .venv/bin/activate`.
 
 2. Install the tools required to build VMAF into the virtualenv:
 
@@ -162,6 +162,12 @@ python -m vmaf.script.run_vmaf \
 | `--ci` | Use the bootstrap runner to report a confidence interval. Cannot be combined with `--local-explain`. |
 | `--local-explain` | Add a [LIME](#lime-local-explainer-model-agnostic-explanation-implementation) explanation of the score. |
 | `--save-plot plot_dir` | With `--local-explain`, write the explanation plots to `plot_dir` instead of showing them. |
+
+#### Score precision in XML and JSON
+
+The XML output of `run_vmaf --out-fmt xml` and of `run_psnr` carries scores with 12 significant digits.
+JSON output, and the Python API's `Result.to_json()` and `Result.to_dict()`, keep full precision.
+In the Python API, `Result.to_xml(full_precision=True)` writes full-precision XML; the two scripts have no flag for it.
 
 #### Example
 

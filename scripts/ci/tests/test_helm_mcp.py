@@ -111,9 +111,9 @@ class McpComponent(unittest.TestCase):
 
     def test_own_image_boundary(self) -> None:
         container = mcp_container(
-            render(*STACK, *MCP, "mcp.image.repository=registry.example/mcp", "mcp.image.tag=t1")
+            render(*STACK, *MCP, "mcp.image.repository=registry.invalid/mcp", "mcp.image.tag=t1")
         )
-        self.assertEqual(container["image"], "registry.example/mcp:t1")
+        self.assertEqual(container["image"], "registry.invalid/mcp:t1")
 
     def test_network_policies(self) -> None:
         docs = render(*STACK, *MCP)

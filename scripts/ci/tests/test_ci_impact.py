@@ -150,6 +150,7 @@ TIDY_SELECTORS = {f"tidy_{lane}" for lane in TIDY_LANES}
 TESTER_SELECTORS = {"tester_image", "windows_tester_zip", "windows_tester_zip_sycl"}
 # ADR-3279: the MSVC leg a light-tier pull request owes when it touches core C or C++.
 MSVC_LEG_SELECTORS = {"windows_msvc_sycl"}
+MINGW_CROSS_SELECTORS = {"mingw_clang_cross"}
 # The upstream consumer job folded into ffmpeg-integration.yml keeps the path
 # filter its own workflow had (SAST check-suite budget).
 CONSUMER_SELECTORS = {"upstream_consumers"}
@@ -160,6 +161,7 @@ DEV_CONTAINER_LANE_SELECTORS = {"dev_container_inputs", "ubuntu_dev_images"}
 OWN_PATHS_ONLY = (
     TESTER_SELECTORS
     | MSVC_LEG_SELECTORS
+    | MINGW_CROSS_SELECTORS
     | TIDY_SELECTORS
     | CONSUMER_SELECTORS
     | GSTREAMER_SELECTORS
@@ -897,6 +899,24 @@ class TidyLaneRouting(unittest.TestCase):
             with self.subTest(lane=lane):
                 self.assertEqual(unmatched, [], f"{lane}: files only this lane measures")
 
+    def test_every_cpu_source_and_its_headers_select_the_cpu_gate(self) -> None:
+        """A change to one file the cpu lane measures must run Tidy Ratchet (drift guard)."""
+        root = CONFIG.parents[1]
+        baseline = json.loads(
+            (root / "scripts/ci/tidy-baseline-cpu.json").read_text(encoding="utf-8")
+        )
+        headers = sorted((root / "cmd/vmafx-node/bpf").glob("*.h"))
+        mex_headers = sorted((root / "compat/python-vmaf/matlab").rglob("*.h"))
+        self.assertTrue(mex_headers)
+        headers += mex_headers
+        sources = {p for p in baseline["measured_sources"] if (root / p).exists()}
+        sources |= {p.relative_to(root).as_posix() for p in headers}
+        self.assertIn("cmd/vmafx-node/bpf/rclone_bypass.bpf.c", sources)
+        self.assertTrue(headers)
+        patterns = tuple(planner.load_config(CONFIG)["selectors"]["c_core"]["patterns"])
+        unmatched = sorted(p for p in sources if not planner._matches(p, patterns))
+        self.assertEqual(unmatched, [], "measured by the cpu lane, but no c_core pattern")
+
 
 class MsvcLegRouting(unittest.TestCase):
     """ADR-3279: `windows_msvc_sycl` follows what the MSVC+SYCL leg compiles."""
@@ -997,6 +1017,52 @@ class MsvcLegRouting(unittest.TestCase):
         changes = (planner.Change(status="M", paths=("core/src/AGENTS.md",)),)
         plan = cast(ImpactPlan, planner.build_plan(config, changes, None, "b" * 40, "h" * 40))
         self.assertTrue(plan.selectors[self.SELECTOR])
+
+
+class MingwClangCrossRouting(unittest.TestCase):
+    """Preserve the former MinGW cross workflow path filter on the Builds caller."""
+
+    SELECTOR = "mingw_clang_cross"
+    OWN_INPUTS = (
+        "core/src/libvmaf.c",
+        "build-aux/aarch64-linux-gnu-clang.ini",
+        "scripts/ci/build-mingw-clang-cross.sh",
+        "scripts/ci/check_mingw_import_thunks.py",
+        ".github/workflows/mingw-clang-cross.yml",
+        ".github/workflows/libvmaf-build-matrix.yml",
+    )
+
+    def test_former_path_inputs_select_the_light_pr_lane(self) -> None:
+        for path in self.OWN_INPUTS:
+            with self.subTest(path=path):
+                plan = _plan_for([path])
+                self.assertTrue(plan.selectors[self.SELECTOR])
+
+    def test_a_toolchain_pin_change_alone_selects_the_lane(self) -> None:
+        # build-config.env holds LLVM_MINGW_VERSION and LLVM_MINGW_SHA256.
+        self.assertTrue(_plan_for(["build-config.env"]).selectors[self.SELECTOR])
+
+    def test_unrelated_inputs_do_not_select_the_lane(self) -> None:
+        for path in (
+            "docs/index.md",
+            "requirements/locks/build.txt",
+            "scripts/ci/check-aggregator-names.sh",
+            ".github/workflows/build.yml",
+        ):
+            with self.subTest(path=path):
+                self.assertFalse(_plan_for([path]).selectors[self.SELECTOR])
+
+    def test_full_fallback_follows_known_inputs_and_unknown_diff_fails_closed(self) -> None:
+        matching = _plan_for(["core/src/libvmaf.c", "Makefile"])
+        deleted = _plan_for(["scripts/ci/check_mingw_import_thunks.py"], ["D"])
+        unknown = planner.build_plan(
+            planner.load_config(CONFIG), None, "event-not-routed:schedule", "b" * 40, "h" * 40
+        )
+        empty = planner.build_plan(planner.load_config(CONFIG), (), None, "b" * 40, "h" * 40)
+        self.assertTrue(matching.selectors[self.SELECTOR])
+        self.assertTrue(deleted.selectors[self.SELECTOR])
+        self.assertTrue(cast(ImpactPlan, unknown).selectors[self.SELECTOR])
+        self.assertFalse(cast(ImpactPlan, empty).selectors[self.SELECTOR])
 
 
 class DevContainerLaneRouting(unittest.TestCase):

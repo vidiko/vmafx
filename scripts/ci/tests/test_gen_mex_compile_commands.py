@@ -41,6 +41,25 @@ gen: Any = _load()
 REPO = Path(gen.REPO_ROOT)
 
 
+# Header each cross-target source needs beyond the repository's own.
+NEEDS = {
+    gen.WIN32_GETOPT_SOURCE: Path("/usr/x86_64-w64-mingw32/include/windows.h"),
+    gen.WIN32_ARGV_SOURCE: Path("/usr/x86_64-w64-mingw32/include/windows.h"),
+    gen.BPF_SOURCE: Path("/usr/include/bpf/bpf_helpers.h"),
+    gen.SYCL_CUDA_SOURCE: Path("/usr/include/ffnvcodec/dynlink_cuda.h"),
+}
+
+
+def _absent_need(source: Path, compiler: str) -> str | None:
+    """The compiler or header *source* needs and this host lacks; None when it can be parsed."""
+    header = NEEDS.get(source)
+    if header is None:
+        return None
+    if shutil.which(compiler) is None:
+        return compiler
+    return None if header.is_file() else str(header)
+
+
 def _run(build_dir: Path) -> tuple[int, str]:
     """Run main() on *build_dir*; return its exit status and stderr."""
     err = io.StringIO()
@@ -123,6 +142,30 @@ class GenerateEntries(unittest.TestCase):
             self.assertNotIn(f"-I{REPO / 'core/src'}", cmd)
         self.assertIn("-D_GNU_SOURCE", by_file[str(REPO / gen.ABI_PLANT_SOURCE)])
 
+    def test_foreign_units_get_the_flags_of_their_own_build(self) -> None:
+        build = Path("/b")
+
+        def argv(source: Path) -> list[str]:
+            return shlex.split(gen.entry_for(source, build, REPO)["command"])
+
+        getopt = argv(gen.WIN32_GETOPT_SOURCE)
+        self.assertEqual(getopt[0], "clang")
+        self.assertIn(f"--target={gen.MINGW_TARGET}", getopt)
+        self.assertIn(f"-I{REPO / 'core/tools/compat/win32'}", getopt)
+        utf8 = argv(gen.WIN32_ARGV_SOURCE)
+        self.assertEqual(utf8[0], "clang++")
+        self.assertIn(f"--target={gen.MINGW_TARGET}", utf8)
+        self.assertIn("-std=c++23", utf8)
+        bpf = argv(gen.BPF_SOURCE)
+        self.assertEqual(bpf[:2], ["clang", "--target=bpfel"])
+        self.assertIn(f"-I{REPO / 'cmd/vmafx-node/bpf'}", bpf)
+        both = argv(gen.SYCL_CUDA_SOURCE)
+        self.assertIn("-DHAVE_CUDA=1", both)
+        self.assertIn("-DHAVE_SYCL=1", both)
+        public = argv(gen.POOLED_MEAN_SOURCE)
+        self.assertIn(f"-I{REPO / 'core/include'}", public)
+        self.assertNotIn(f"-I{REPO / 'core/src'}", public)
+
     def test_missing_standalone_source_is_an_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -168,16 +211,32 @@ class StubsAreSufficient(unittest.TestCase):
         for src in gen.STANDALONE_SOURCES:
             entry = gen.entry_for(src, REPO, REPO)
             argv = [*shlex.split(entry["command"])[:-2], "-fsyntax-only"]
-            self.assertEqual(argv[0], "cc", argv)  # entry_for builds every command on cc
-            done = run_command(
-                argv,
-                allowed_executables=("cc",),
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout_seconds=CC_TIMEOUT_S,
-            )
-            self.assertEqual(done.returncode, 0, f"{src}: {done.stderr[-400:]}")
+            with self.subTest(source=str(src)):
+                absent = _absent_need(src, argv[0])
+                if absent:
+                    self.skipTest(f"{absent} is not installed (.github/apt/tidy-ratchet.txt)")
+                done = run_command(
+                    argv,
+                    allowed_executables=("cc", "clang", "clang++"),
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout_seconds=CC_TIMEOUT_S,
+                )
+                self.assertEqual(done.returncode, 0, f"{src}: {done.stderr[-400:]}")
+                # A diagnostic that names a line is a warning about the source itself.
+                self.assertNotRegex(done.stderr, r":\d+:\d+: ", str(src))
+
+    def test_every_job_that_parses_the_windows_getopt_installs_its_headers(self) -> None:
+        """tidy-changed.txt lacked MinGW, so the changed-file job could not parse getopt.c."""
+        for name in ("tidy-changed.txt", "tidy-ratchet.txt", "clang-tidy-full.txt"):
+            with self.subTest(apt_list=name):
+                packages = (REPO / ".github/apt" / name).read_text(encoding="utf-8")
+                self.assertRegex(packages, r"(?m)^gcc-mingw-w64-x86-64-posix$")
+
+    def test_a_native_source_is_never_skipped(self) -> None:
+        for src in (gen.FAULT_INJECT_SOURCE, gen.HARNESS_SOURCE, gen.POOLED_MEAN_SOURCE):
+            self.assertIsNone(_absent_need(src, "cc"))
 
 
 if __name__ == "__main__":

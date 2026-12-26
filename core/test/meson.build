@@ -5148,7 +5148,7 @@ test('test_cuda_adm_dwt2_rows', test_cuda_adm_dwt2_rows,
 # and held to adm_decouple_band() over every int16 operand. Device-free and one
 # executable per twin; the device checks are test_cuda_adm_parity and
 # test_hip_adm_exact.
-foreach twin : [['cuda', 'cuh'], ['hip', 'hip']]
+foreach twin : [['cuda', 'cuh'], ['hip', 'h']]
     _adm_recip_test = executable('test_adm_decouple_recip_' + twin[0],
         ['test.c', 'test_adm_decouple_recip.cpp', 'test_adm_decouple_recip_cpu.c'],
         include_directories : [libvmaf_inc, test_inc, include_directories('../src/'),
@@ -5759,7 +5759,7 @@ test_cuda_pic_preallocation = executable('test_cuda_pic_preallocation',
     include_directories : [libvmaf_inc, test_inc],
     link_with : vmaf_test_link,
     dependencies: [pthread_dependency, cuda_dependency],
-    c_args: ['-DHAVE_CUDA=1'],
+    c_args: ['-DHAVE_CUDA=1', '-DJSON_MODEL_PATH="'+join_paths(meson.project_source_root(), '../model/')+'"'] + zimg_defines,
     kwargs : test_link_kwargs,
 )
 
@@ -5784,6 +5784,22 @@ test('test_gpu_picture_pool', test_gpu_picture_pool,
 test('test_cuda_pic_preallocation', test_cuda_pic_preallocation,
     suite : ['fast', 'gpu'],
     is_parallel : false)
+
+# ADR-2093/2094: a device pool frame keeps the colour of its VmafxFrameDesc.
+# A pool whose colour is the model's conversion_target is scored in place; a
+# pool that would need a conversion is refused instead of copied to the host.
+test_vmafx_frame_input_cuda = executable('test_vmafx_frame_input_cuda',
+    ['test.c', 'test_vmafx_frame_input_cuda.c'],
+    include_directories : [libvmaf_inc, test_inc, include_directories('../src')],
+    link_with : vmafx_static_link,
+    c_args : vmafx_cuda_test_args,
+    dependencies : [math_lib, pthread_dependency, thread_lib, cuda_dependency],
+    kwargs : test_link_kwargs,
+)
+test('test_vmafx_frame_input_cuda', test_vmafx_frame_input_cuda,
+    suite : ['gpu', 'cuda'],
+    is_parallel : false,
+    timeout : 300)
 test('test_cuda_drain_batch', test_cuda_drain_batch, suite : ['fast'])
 
 # Error-path unwinds of the CUDA runtime (ADR-0982, restored after #504:
