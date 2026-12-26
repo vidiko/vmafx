@@ -709,19 +709,23 @@ them next to any other file. The outputs are written by one command,
 `make docs-render-check` fails when a render is stale. The master push (the
 `Docs` job) runs `scripts/ci/check_render_on_master.py`
 ([ADR-3295](../adr/3295-render-only-pull-request.md)):
-a current render passes; otherwise the last commit that touched a rendered
-file must pass `make docs-render-check` on its own tree (a hand edit or a
-stale render is red at any age), and the render owed since the first landing
-after it warns for up to 24 hours and turns master red after
-that.
+a current render passes; otherwise the last render commit must pass
+`make docs-render-check` on its own tree (a hand edit or a stale render is red
+at any age). That is the newest commit that touched a rendered file or that
+consumed state fragments and wrote nothing but the ledger. Then the render owed
+since the first landing after it warns for up to 24 hours and turns master red
+after that.
 
 The same `Docs` job runs `python3 scripts/ci/check_render_on_master.py
 --group-base <base-sha>` on the merge-group head with the event's base SHA.
-It checks the last first-parent commit in `<base-sha>..HEAD` that touches a
-rendered path. That commit's own tree must pass `make docs-render-check`.
+It checks the last render commit among the first-parent commits in
+`<base-sha>..HEAD`, chosen as above. That commit's own tree must pass
+`make docs-render-check`.
 Every commit in the group that renders the state ledger must also equal what its
 parent's `docs/state.d/` fragments render to
-([ADR-3668](../adr/3668-state-ledger-fragments.md)).
+([ADR-3668](../adr/3668-state-ledger-fragments.md)). That covers a commit that
+consumes fragments, one that writes the ledger with a rendered file, and one that
+puts back the row of a withdrawn fragment. Other direct edits of the ledger pass.
 Groups without a render commit pass at any age. A failure identifies the
 render commit to regenerate after the preceding changes land
 ([ADR-3627](../adr/3627-render-check-in-the-merge-group.md)).

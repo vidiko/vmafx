@@ -206,9 +206,16 @@ if [ -s "$tmp_diff" ] && ! grep -qE "${order_path}" "$tmp_diff" &&
     echo "  Rebase on origin/master, run 'make docs-render', commit the result and nothing else."
     exit 1
   fi
-  if [ -n "$consumed" ] &&
-    ! env "${git_env_unset[@]}" python3 "$render_wt/scripts/docs/state_fragments.py" \
-      --root "$render_wt" --verify-render "${diff_base}"; then
+  replay=0
+  if [ -n "$consumed" ]; then
+    env "${git_env_unset[@]}" python3 "$render_wt/scripts/docs/state_fragments.py" \
+      --root "$render_wt" --verify-render "${diff_base}" || replay=$?
+  fi
+  if [ "$replay" -gt 1 ]; then
+    echo "::error title=ADR-3668 render-only pull request::the replay of docs/state.md did not run (exit ${replay}); nothing was judged, see the message above."
+    exit 1
+  fi
+  if [ "$replay" -eq 1 ]; then
     echo "::error title=ADR-3668 render-only pull request::docs/state.md is not what the consumed fragments render to."
     echo "  To withdraw a fragment, delete it and leave docs/state.md alone; a ledger edit is its own pull request."
     exit 1

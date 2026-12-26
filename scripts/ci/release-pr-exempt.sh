@@ -237,8 +237,14 @@ elif [ "${release_branch}" = "true" ] && [ -n "${pr_author}" ] && [ "${pr_author
     reason="head ref '${head_ref}' looks like a release branch but author '${pr_author}' is not a bot (PAT release diff not satisfied: no changed files detected) — gates stay armed"
   else
     first_disallowed=""
+    state_fragment=""
+    state_ledger="false"
     for p in "${changed_paths[@]}"; do
       [ -z "$p" ] && continue
+      case "${p#./}" in
+        docs/state.d/*) state_fragment="$p" ;;
+        docs/state.md) state_ledger="true" ;;
+      esac
       if ! is_allowed_release_path "$p"; then
         first_disallowed="$p"
         break
@@ -248,6 +254,10 @@ elif [ "${release_branch}" = "true" ] && [ -n "${pr_author}" ] && [ "${pr_author
     if [ -n "$first_disallowed" ]; then
       exempt="false"
       reason="head ref '${head_ref}' looks like a release branch but author '${pr_author}' is not a bot (PAT release diff not satisfied: touches non-release file '${first_disallowed}') — gates stay armed"
+    elif [ -n "$state_fragment" ] && [ "$state_ledger" = "false" ]; then
+      # A cut deletes the fragments it renders into the ledger (ADR-3668).
+      exempt="false"
+      reason="head ref '${head_ref}' looks like a release branch but author '${pr_author}' is not a bot (PAT release diff not satisfied: touches '${state_fragment}' without docs/state.md) — gates stay armed"
     else
       exempt="true"
       reason="machine-generated release PR in PAT mode (head ref '${head_ref}', author '${pr_author}') — ADR-1388 verified diff touches only release markers and changelog"

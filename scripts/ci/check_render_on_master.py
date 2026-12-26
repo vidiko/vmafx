@@ -47,6 +47,11 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
 
+from scripts.lib.safe_subprocess import (  # noqa: E402
+    CommandOutputLimitExceeded,
+    CommandTimedOut,
+    CommandValidationError,
+)
 from scripts.lib.safe_subprocess import run as run_command  # noqa: E402
 
 # The files `make docs-render` writes; deliverables-check.sh keeps the same list
@@ -66,6 +71,11 @@ CONSUMED_DIR = "docs/state.d"
 STATE_RENDERER = REPO_ROOT / "scripts" / "docs" / "state_fragments.py"
 GIT_TIMEOUT_S = 120
 RENDER_TIMEOUT_S = 900
+# How a finding of the state renderer starts; any other failure is no verdict.
+REPLAY_FINDINGS = (
+    "::error title=ADR-3668 state fragment::",
+    "state_fragments: docs/state.md is not the render",
+)
 DEFAULT_BOUND_HOURS = 24.0
 TITLE = "ADR-3295 rendered docs"
 FULL_COMMIT_ID_RE = re.compile(r"\A(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
@@ -114,19 +124,34 @@ def render_check(tree: Path) -> tuple[bool, str]:
     return result.returncode == 0, str(result.stdout).strip()
 
 
+class ReplayError(RuntimeError):
+    """The ledger replay did not run to a verdict."""
+
+
 def ledger_replay(tree: Path) -> tuple[bool, str]:
-    """Whether docs/state.md of `tree` is its parent's with the parent's fragments applied."""
-    result = run_command(
-        [sys.executable, str(STATE_RENDERER), "--root", str(tree), "--verify-render", "HEAD^1"],
-        allowed_executables=(sys.executable,),
-        env=git_environment(),
-        capture_output=True,
-        stderr_to_stdout=True,
-        text=True,
-        check=False,
-        timeout_seconds=RENDER_TIMEOUT_S,
-    )
-    return result.returncode == 0, str(result.stdout).strip()
+    """Whether docs/state.md of `tree` is its parent's with the parent's fragments applied.
+
+    Only exit 1 with a finding of the renderer is a mismatch. Any other failure
+    says nothing about the ledger and raises.
+    """
+    try:
+        result = run_command(
+            [sys.executable, str(STATE_RENDERER), "--root", str(tree), "--verify-render", "HEAD^1"],
+            allowed_executables=(sys.executable,),
+            env=git_environment(),
+            capture_output=True,
+            stderr_to_stdout=True,
+            text=True,
+            check=False,
+            timeout_seconds=RENDER_TIMEOUT_S,
+        )
+    except (CommandValidationError, CommandTimedOut, CommandOutputLimitExceeded) as exc:
+        raise ReplayError(str(exc)) from exc
+    output = str(result.stdout).strip()
+    found = any(line.startswith(REPLAY_FINDINGS) for line in output.splitlines())
+    if result.returncode != 0 and not (result.returncode == 1 and found):
+        raise ReplayError(f"exit status {result.returncode}: {output}")
+    return result.returncode == 0, output
 
 
 def render_check_at(
@@ -214,19 +239,62 @@ def last_render_commit(root: Path, revision: str = "HEAD") -> str:
     return next((sha for sha, changed in newer if is_state_render(changed)), paths)
 
 
-def ledger_renders(root: Path, revision: str) -> list[str]:
-    """The commits that say they rendered the ledger, oldest first.
+def renders_ledger(changed: list[str]) -> bool:
+    """Whether a commit that changed these paths wrote the ledger as a render."""
+    return STATE_LEDGER in changed and any(is_rendered(path) for path in changed)
 
-    These are the renders and the release cut, which renders among its other
-    files. A pull request that withdraws a fragment and edits the ledger by hand
-    writes no rendered file, so it is none.
+
+def withdrawn_rows(root: Path, commit: str) -> set[str]:
+    """The table rows of fragments that a change before `commit` deleted without a render."""
+    rows: set[str] = set()
+    for sha, changed in consuming_commits(root, f"{commit}^1"):
+        if is_state_render(changed) or renders_ledger(changed):
+            continue
+        deleted = git(
+            root,
+            *("diff", "--no-renames", "--diff-filter=D", "--name-only"),
+            *(f"{sha}^1", sha, "--", CONSUMED_DIR),
+        ).splitlines()
+        for path in deleted:
+            text = git(root, "show", f"{sha}^1:{path}")
+            rows.update(line.strip() for line in text.splitlines() if line.startswith("|"))
+    return rows
+
+
+def restores_withdrawn_row(root: Path, commit: str) -> bool:
+    """Whether `commit` adds the row of a withdrawn fragment to the ledger.
+
+    A render computed before the withdrawal does. The merge that lands it
+    deletes no fragment, because the withdrawal already did.
     """
-    return [
-        sha
-        for sha, changed in reversed(consuming_commits(root, revision))
-        if is_state_render(changed)
-        or (STATE_LEDGER in changed and any(is_rendered(path) for path in changed))
-    ]
+    diff = git(root, "diff", "--unified=0", f"{commit}^1", commit, "--", STATE_LEDGER)
+    added = {line[1:].strip() for line in diff.splitlines() if line.startswith("+|")}
+    return bool(added) and not added.isdisjoint(withdrawn_rows(root, commit))
+
+
+def ledger_renders(root: Path, revision: str) -> list[str]:
+    """The commits whose ledger must be a render, oldest first.
+
+    These are the renders, the release cut and any other commit that writes the
+    ledger with a rendered file, and a commit that puts a withdrawn row back. A
+    pull request that edits the ledger by hand is none of them.
+    """
+    touching = git(
+        root,
+        *("log", "--first-parent", "--reverse", "--format=%H", "--end-of-options"),
+        *(revision, "--", STATE_LEDGER),
+    ).split()
+    consuming = dict(consuming_commits(root, revision))
+    selected = []
+    for sha in touching:
+        changed = git(root, "diff", "--no-renames", "--name-only", f"{sha}^1", sha).splitlines()
+        if (
+            (sha in consuming and is_state_render(changed))
+            or renders_ledger(changed)
+            or restores_withdrawn_row(root, sha)
+        ):
+            selected.append(sha)
+    return selected
 
 
 def first_commit_after(root: Path, commit: str) -> tuple[str, int] | None:
@@ -318,20 +386,28 @@ def judge_merge_group(root: Path, base: str) -> Verdict:
         return Verdict(1, (error,))
     revision = f"{base}..HEAD"
     render = last_render_commit(root, revision)
-    if not render:
+    ledgers = ledger_renders(root, revision)
+    if not render and not ledgers:
         return Verdict(0, ("check_render_on_master: no render commit in the merge group",))
-    checks = [(render, render_check, "the render of its fragments")]
+    checks = [(render, render_check, "the render of its fragments")] if render else []
     checks += [
         (sha, ledger_replay, f"{STATE_LEDGER} of its parent with the parent's fragments applied")
-        for sha in ledger_renders(root, revision)
+        for sha in ledgers
     ]
     for sha, check, expected in checks:
-        exact, output = render_check_at(root, sha, check)
+        try:
+            exact, output = render_check_at(root, sha, check)
+        except ReplayError as exc:
+            line = f"the ledger replay of merge-group commit {sha[:12]} failed, nothing was judged"
+            return Verdict(1, (str(exc), f"::error title={TITLE}::{line}"))
         if not exact:
             again = "Re-render after the group's preceding changes land."
+            if check is ledger_replay:
+                again += f" To land a withdrawn row, add it as a fragment in {CONSUMED_DIR}/."
             line = f"merge-group render commit {sha[:12]} is not {expected}. {again}"
             return Verdict(1, (output, f"::error title={TITLE}::{line}"))
-    return Verdict(0, (f"check_render_on_master: merge-group render {render[:12]} is exact",))
+    last = render or ledgers[-1]
+    return Verdict(0, (f"check_render_on_master: merge-group render {last[:12]} is exact",))
 
 
 def owed_age_hours(root: Path, now: float, render: str) -> tuple[str, float]:

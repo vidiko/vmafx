@@ -240,6 +240,16 @@ class StateRenderOnlyTest(RenderFixture):
         self.render("| **T-NEW** | edited by hand | `t` | me | 0.1 | none |")
         self.assert_refused(self.gate(), "not what the consumed fragments render to")
 
+    def test_a_replay_that_does_not_run_is_refused_without_a_verdict(self) -> None:
+        self.git("checkout", "-q", "main")
+        self.commit({"scripts/docs/state_fragments.py": "raise SystemExit(2)\n"})
+        self.base = self.git("rev-parse", "HEAD").strip()
+        self.git("checkout", "-q", "-B", "render")
+        self.render(self.ROW)
+        res = self.gate()
+        self.assert_refused(res, "did not run (exit 2); nothing was judged")
+        self.assertNotIn("not what the consumed fragments render to", res.stdout + res.stderr)
+
     def test_a_render_that_also_edits_the_format_page_is_refused(self) -> None:
         (self.repo / "docs/state.d/_README.md").write_text("# edited\n")
         self.render(self.ROW)

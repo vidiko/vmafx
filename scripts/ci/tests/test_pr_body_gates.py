@@ -561,3 +561,46 @@ def test_t11_pr_mode_unobtainable_revision_fails(tmp_path: Path) -> None:
         err_lines = [ln for ln in res.stderr.splitlines() if not ln.startswith("make:")]
         assert len(err_lines) == 1 and err_lines[0].startswith("pr-check:")
         assert not gate_marker.exists()
+
+
+def test_t12_validator_shim_replaces_revisions_not_paths(tmp_path: Path) -> None:
+    validator = (ROOT / "scripts/ci/validate-pr-body.sh").read_text(encoding="utf-8")
+    _, _, rest = validator.partition('cat >"${shim_dir}/git" <<SHIM\n')
+    body, end, _ = rest.partition("\nSHIM\n")
+    assert end, "the git shim moved"
+    printer = tmp_path / "printer"
+    printer.write_text("#!/usr/bin/env bash\nprintf '%s\\n' \"$@\"\n", encoding="utf-8")
+    printer.chmod(0o700)
+    values = {"real_git": printer, "base_rev": "BASE", "head_rev": "HEAD", "body": tmp_path}
+    assigned = "".join(f"{key}={shlex.quote(str(value))}\n" for key, value in values.items())
+    shim = tmp_path / "shim"
+    bash = shutil.which("bash")
+    assert bash is not None
+    render = f"{assigned}cat <<SHIM\n{body}\nSHIM\n"
+    made = subprocess.run(  # noqa: S603  # nosec B603
+        [bash, "-c", render], capture_output=True, text=True, check=True, timeout=60
+    )
+    shim.write_text(made.stdout, encoding="utf-8")
+    cases = {
+        "validator-head": "HEAD",
+        "^validator-base": "^BASE",
+        "validator-head^{commit}": "HEAD^{commit}",
+        "validator-head~2": "HEAD~2",
+        "validator-base..validator-head": "BASE..HEAD",
+        "validator-base...validator-head^1": "BASE...HEAD^1",
+        "validator-head:docs/x.md": "HEAD:docs/x.md",
+        "validator-head:docs/adr/1-validator-base.md": "HEAD:docs/adr/1-validator-base.md",
+        "HEAD:docs/adr/1-validator-head.md": "HEAD:docs/adr/1-validator-head.md",
+        "docs/1-validator-head.md": "docs/1-validator-head.md",
+        "validator-headline": "validator-headline",
+        "--format=%H": "--format=%H",
+    }
+    paths = ["--", "validator-head", "validator-base..validator-head"]
+    done = subprocess.run(  # noqa: S603  # nosec B603
+        [bash, str(shim), "show", *cases, *paths],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+    assert done.stdout.splitlines() == ["show", *cases.values(), *paths]

@@ -211,10 +211,44 @@ if [ "\${1:-}" = "merge-base" ] && [ "\${2:-}" = "validator-base" ] && [ "\${3:-
   echo validator-base
   exit 0
 fi
+# Only a revision that is a sentinel is replaced: a file may carry its name.
+endpoint() {
+  local caret="" rev="\$1"
+  if [ "\${rev#^}" != "\${rev}" ]; then
+    caret="^"
+    rev="\${rev#^}"
+  fi
+  case "\${rev}" in
+    validator-base | validator-base[~^@]*) rev="${base_rev}\${rev#validator-base}" ;;
+    validator-head | validator-head[~^@]*) rev="${head_rev}\${rev#validator-head}" ;;
+  esac
+  printf '%s%s' "\${caret}" "\${rev}"
+}
+revision() {
+  local range="\${1%%:*}" path="" dots=""
+  path="\${1#"\${range}"}"
+  case "\${range}" in
+    *...*) dots="..." ;;
+    *..*) dots=".." ;;
+  esac
+  if [ -n "\${dots}" ]; then
+    endpoint "\${range%%"\${dots}"*}"
+    printf '%s' "\${dots}"
+    range="\${range#*"\${dots}"}"
+  fi
+  endpoint "\${range}"
+  printf '%s' "\${path}"
+}
 args=()
+paths="false"
 for arg in "\$@"; do
-  arg="\${arg//validator-base/${base_rev}}"
-  args+=("\${arg//validator-head/${head_rev}}")
+  if [ "\${arg}" = "--" ]; then
+    paths="true"
+  fi
+  if [ "\${paths}" = "false" ]; then
+    arg="\$(revision "\${arg}")"
+  fi
+  args+=("\${arg}")
 done
 exec "${real_git}" "\${args[@]}"
 SHIM

@@ -344,6 +344,52 @@ class Repository(unittest.TestCase):
         self.assertIn("2 pending fragment(s) pass (no history", result.stdout)
         self.assertNotIn("shallow", self.run_mode("--lint")[1])
 
+    def test_the_shallow_lint_follows_the_rows_not_the_names(self) -> None:
+        # "a-" replaces the row that "b-" writes when it replaces the old one.
+        self.add("c-open.md", fragment("open", open_row("T-ONE")))
+        self.add("a-last.md", fragment("closed", closed_row("T-TWO"), replaces="T-TWO"))
+        self.add("b-first.md", fragment("open", open_row("T-TWO"), replaces="T-ONE"))
+        result = python(self.shallow_clone(), "state_fragments.py", "--lint")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("3 pending fragment(s) pass (no history", result.stdout)
+
+    def test_two_updates_of_one_row_are_refused_in_a_shallow_clone(self) -> None:
+        self.add("o.md", fragment("open", open_row("T-ONE")))
+        for name in ("a.md", "b.md"):
+            self.add(name, fragment("open", open_row("T-ONE"), replaces="T-ONE"))
+        result = python(self.shallow_clone(), "state_fragments.py", "--lint")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("both replace T-ONE", result.stderr)
+
+    def test_git_reads_the_named_root_not_the_checkout_of_a_hook(self) -> None:
+        other = self.shallow_clone()
+        self.add("only.md", fragment("open", open_row("T-NEW")))
+        here = git(self.root, "rev-parse", "HEAD").stdout.strip()
+        hook = {"GIT_DIR": str(other / ".git"), "GIT_INDEX_FILE": str(other / ".git/index")}
+        with mock.patch.dict("os.environ", hook):
+            self.assertEqual(sf.git(self.root, "rev-parse", "HEAD").strip(), here)
+            self.assertEqual(self.run_mode("--write")[0], 0)
+
+    def test_a_tool_that_does_not_complete_is_no_finding(self) -> None:
+        failures = (
+            sf.CommandTimedOut(("git",), 1, "", ""),
+            sf.CommandOutputLimitExceeded(("git",), 1, "", ""),
+            sf.CommandValidationError("refused"),
+        )
+        for failure in failures:
+            with (
+                self.subTest(type(failure).__name__),
+                mock.patch.object(sf, "run_command", side_effect=failure),
+                self.assertRaisesRegex(sf.InputError, "git did not complete"),
+            ):
+                sf.git(self.root, "rev-parse", "HEAD")
+
+    def test_git_output_over_the_default_limit_is_read(self) -> None:
+        size = 5 * 1024 * 1024
+        (self.root / "large.txt").write_text("x" * size)
+        git(self.root, "add", "large.txt")
+        self.assertEqual(len(sf.git(self.root, "show", ":large.txt")), size)
+
     def test_the_shallow_lint_still_refuses_and_the_render_needs_history(self) -> None:
         self.add("a.md", fragment("open", open_row("T-NEW")))
         self.add("b.md", fragment("open", open_row("T-NEW")))
@@ -352,7 +398,7 @@ class Repository(unittest.TestCase):
         self.assertEqual(lint.returncode, 1, lint.stdout + lint.stderr)
         self.assertIn("T-NEW already has a row", lint.stderr)
         render = python(clone, "state_fragments.py", "--write")
-        self.assertEqual(render.returncode, 1, render.stdout + render.stderr)
+        self.assertEqual(render.returncode, 2, render.stdout + render.stderr)
         self.assertIn("is a shallow clone", render.stderr)
         self.assertEqual((clone / "docs/state.md").read_text(), LEDGER)
 
@@ -366,7 +412,7 @@ class Repository(unittest.TestCase):
         for mode in (["--write"], ["--verify-render", "HEAD"]):
             with self.subTest(mode=mode[0]):
                 result = python(clone, "state_fragments.py", *mode)
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
                 self.assertIn("is a shallow clone", result.stderr)
         self.assertEqual((clone / "docs/state.md").read_text(), LEDGER)
         self.assertTrue((clone / "docs/state.d/only.md").is_file())

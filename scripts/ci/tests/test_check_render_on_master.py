@@ -21,6 +21,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 import yaml  # type: ignore[import-untyped]  # hook environments omit PyYAML stubs
 
@@ -208,6 +210,60 @@ class RenderOnMasterTest(unittest.TestCase):
         res = self.check("--group-base", base)
         self.assert_status(res, 1, "is not docs/state.md of its parent")
         self.assertIn("Re-render after the group's preceding changes land", res.stdout)
+
+    def test_a_ledger_render_whose_only_fragment_was_withdrawn_fails(self) -> None:
+        # The withdrawal deleted the fragment, so the render's merge deletes none.
+        base = self.pending("x")
+        self.consume({"notes.txt": "revert\n"}, 5, "x")
+        self.commit({"docs/state.md": ledger_with("T-X")}, age_h=4)
+        res = self.check("--group-base", base)
+        self.assert_status(res, 1, "is not docs/state.md of its parent")
+        self.assertIn("To land a withdrawn row, add it as a fragment", res.stdout)
+
+    def test_a_withdrawal_before_the_group_still_counts(self) -> None:
+        self.pending("x")
+        self.consume({"notes.txt": "revert\n"}, 5, "x")
+        base = self.git("rev-parse", "HEAD").strip()
+        self.commit({"docs/state.md": ledger_with("T-X")}, age_h=4)
+        self.assert_status(self.check("--group-base", base), 1, "is not docs/state.md of its")
+
+    def test_a_ledger_and_a_rendered_file_without_a_fragment_is_replayed(self) -> None:
+        base = self.pending()
+        self.commit({"changelog.d/fixed/b.md": "- fixed b\n"}, age_h=5)
+        files = {"CHANGELOG.md": "- fixed a\n- fixed b\n", "docs/state.md": ledger_with("T-HAND")}
+        self.commit(files, age_h=4)
+        self.assert_status(self.check("--group-base", base), 1, "is not docs/state.md of its")
+
+    def test_a_direct_ledger_edit_in_the_group_passes(self) -> None:
+        base = self.pending("x")
+        self.consume({"notes.txt": "revert\n"}, 5, "x")
+        self.commit({"docs/state.md": ledger_with("T-HAND")}, age_h=4)
+        self.assert_status(self.check("--group-base", base), 0, "no render commit")
+
+    def test_a_replay_that_does_not_run_is_no_mismatch(self) -> None:
+        cases = (
+            (2, "state_fragments: git show: bad object"),
+            (1, "Traceback (most recent call last):"),
+            (-9, ""),
+        )
+        for status, output in cases:
+            done = SimpleNamespace(returncode=status, stdout=output)
+            with (
+                self.subTest(status=status),
+                mock.patch.object(check_render_on_master, "run_command", return_value=done),
+                self.assertRaisesRegex(check_render_on_master.ReplayError, f"status {status}:"),
+            ):
+                check_render_on_master.ledger_replay(self.repo)
+        base = self.pending("x")
+        self.consume({"docs/state.md": ledger_with("T-X")}, 5, "x")
+        failure = check_render_on_master.ReplayError("timed out")
+        with mock.patch.object(check_render_on_master, "ledger_replay", side_effect=failure):
+            verdict = check_render_on_master.judge_merge_group(self.repo, base)
+        text = "\n".join(verdict.lines)
+        self.assertEqual(verdict.status, 1)
+        self.assertIn("timed out", text)
+        self.assertIn("failed, nothing was judged", text)
+        self.assertNotIn("Re-render", text)
 
     def test_an_inexact_ledger_render_before_an_exact_render_fails(self) -> None:
         base = self.pending("x")

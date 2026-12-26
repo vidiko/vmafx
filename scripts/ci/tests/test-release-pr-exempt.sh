@@ -139,6 +139,12 @@ docs/state.d/some-bug.md
 docs/state.md
 EOF
 
+DIFF_STATE_ONLY="$TMPDIR_TESTS/diff_state_only.txt"
+cat <<'EOF' >"$DIFF_STATE_ONLY"
+CHANGELOG.md
+docs/state.d/some-bug.md
+EOF
+
 DIFF_GUIDE="$TMPDIR_TESTS/diff_guide.txt"
 cat <<'EOF' >"$DIFF_GUIDE"
 CHANGELOG.md
@@ -160,6 +166,8 @@ expect "release branch, PAT author with changelog cut diff" true \
   "$RP_REF" "lusoris" "User" "$DIFF_CUT"
 expect "release branch, PAT author with rendered state fragments" true \
   "$RP_REF" "lusoris" "User" "$DIFF_STATE"
+expect "release branch, PAT author with a state fragment and no ledger" false \
+  "$RP_REF" "lusoris" "User" "$DIFF_STATE_ONLY"
 expect "release branch, PAT author editing the state fragment guide" false \
   "$RP_REF" "lusoris" "User" "$DIFF_GUIDE"
 expect "release branch, PAT author with dirty non-release diff" false \

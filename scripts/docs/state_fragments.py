@@ -16,15 +16,15 @@ Modes:
   --lint               every pending fragment is well formed, applies, and the
                        result passes scripts/ci/check-state-md-rows.sh; in a
                        shallow clone, where the landing order cannot be read,
-                       new rows apply before replacing ones, each by name, and
-                       the output says so
+                       new rows apply first and each fragment after the one
+                       whose row it replaces, and the output says so
   --check              exit 1 while a fragment waits for the render
   --write              apply the fragments and delete them
   --verify-render BASE docs/state.md equals the fragments of BASE applied to
                        the docs/state.md of BASE, and none of them is left
 --write and --verify-render refuse a shallow clone: it has no landing order.
 
-Exit: 0 ok; 1 a finding; 2 the inputs cannot be read.
+Exit: 0 ok; 1 a finding; 2 the inputs cannot be read or a tool did not run.
 """
 
 from __future__ import annotations
@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import importlib.util
+import os
 import re
 import sys
 import tempfile
@@ -41,6 +42,11 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
 
+from scripts.lib.safe_subprocess import (  # noqa: E402
+    CommandOutputLimitExceeded,
+    CommandTimedOut,
+    CommandValidationError,
+)
 from scripts.lib.safe_subprocess import run as run_command  # noqa: E402
 
 LEDGER = "docs/state.md"
@@ -48,6 +54,8 @@ FRAGMENTS = "docs/state.d"
 FORMAT_PAGE = "_README.md"
 ROW_GATE = REPO_ROOT / "scripts" / "ci" / "check-state-md-rows.sh"
 TIMEOUT_S = 120
+# git show prints the whole ledger, which is over 3 MiB.
+MAX_OUTPUT_BYTES = 64 * 1024 * 1024
 SECTIONS = {
     "open": "Open bugs",
     "closed": "Recently closed",
@@ -69,6 +77,10 @@ UPDATED_RE = re.compile(r"^_Updated[ :].*_$")
 
 class FragmentError(ValueError):
     """A fragment, or the ledger it applies to, cannot be used."""
+
+
+class InputError(FragmentError):
+    """The history or a tool is not usable, so nothing was judged."""
 
 
 @dataclass(frozen=True)
@@ -286,19 +298,36 @@ def apply_all(text: str, fragments: list[Fragment]) -> str:
     return text
 
 
+def run_tool(argv: list[str], *, merge_streams: bool = False) -> tuple[int, str, str]:
+    """Exit status, stdout and stderr of a command; one that cannot run raises.
+
+    The variables a git hook exports (``GIT_DIR``, ``GIT_INDEX_FILE``) name
+    another checkout, so the command does not inherit them.
+    """
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    try:
+        result = run_command(
+            argv,
+            allowed_executables=(argv[0],),
+            env=env,
+            capture_output=True,
+            stderr_to_stdout=merge_streams,
+            text=True,
+            check=False,
+            timeout_seconds=TIMEOUT_S,
+            max_output_bytes=MAX_OUTPUT_BYTES,
+        )
+    except (CommandValidationError, CommandTimedOut, CommandOutputLimitExceeded) as exc:
+        raise InputError(f"{argv[0]} did not complete: {exc}") from exc
+    return result.returncode, str(result.stdout), str(result.stderr or "")
+
+
 def git(root: Path, *args: str) -> str:
     """Run git in ``root``; a failure raises."""
-    result = run_command(
-        ["git", "-C", str(root), *args],
-        allowed_executables=("git",),
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout_seconds=TIMEOUT_S,
-    )
-    if result.returncode != 0:
-        raise FragmentError(f"git {' '.join(args)}: {result.stderr.strip()}")
-    return str(result.stdout)
+    status, out, err = run_tool(["git", "-C", str(root), *args])
+    if status != 0:
+        raise InputError(f"git {' '.join(args)}: {err.strip()}")
+    return out
 
 
 def in_landing_order(root: Path, names: list[str]) -> list[str]:
@@ -308,13 +337,13 @@ def in_landing_order(root: Path, names: list[str]) -> list[str]:
     source = Path(__file__).resolve().with_name("fragment-order.py")
     spec = importlib.util.spec_from_file_location("fragment_order", source)
     if spec is None or spec.loader is None:
-        raise FragmentError(f"cannot load {source}")
+        raise InputError(f"cannot load {source}")
     order = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(order)
     try:
         landed = order.landing_order(root, root / FRAGMENTS)
     except order.OrderError as exc:
-        raise FragmentError(str(exc)) from exc
+        raise InputError(str(exc)) from exc
     known = [Path(p).name for p in landed if Path(p).parent.as_posix() == FRAGMENTS]
     first = [name for name in known if name in names]
     return first + sorted(set(names) - set(first))
@@ -332,7 +361,7 @@ def refuse_shallow(root: Path, names: list[str]) -> None:
     would render where two are refused.
     """
     if names and (root / ".git").exists() and is_shallow(root):
-        raise FragmentError(
+        raise InputError(
             f"{root} is a shallow clone, which has no landing order; "
             "run 'git fetch --unshallow' and render again"
         )
@@ -401,18 +430,10 @@ def row_gate(text: str) -> None:
     with tempfile.TemporaryDirectory(prefix="state-fragments-") as scratch:
         result_file = Path(scratch) / "state.md"
         result_file.write_text(text, encoding="utf-8")
-        result = run_command(
-            ["bash", str(ROW_GATE), str(result_file)],
-            allowed_executables=("bash",),
-            capture_output=True,
-            stderr_to_stdout=True,
-            text=True,
-            check=False,
-            timeout_seconds=TIMEOUT_S,
-        )
-    if result.returncode != 0:
+        status, output, _ = run_tool(["bash", str(ROW_GATE), str(result_file)], merge_streams=True)
+    if status != 0:
         raise FragmentError(
-            f"{LEDGER} with the fragments applied fails check-state-md-rows.sh:\n{result.stdout}"
+            f"{LEDGER} with the fragments applied fails check-state-md-rows.sh:\n{output}"
         )
 
 
@@ -453,16 +474,35 @@ def refuse_unchanged(before: str, fragments: list[Fragment], after: str) -> None
         raise FragmentError(f"the pending fragments together change nothing in {LEDGER}")
 
 
+def dependency_order(fragments: list[Fragment]) -> list[Fragment]:
+    """New rows first, and each fragment after the one that writes the row it replaces.
+
+    Ties go by name. Fragments that wait for each other keep that order too:
+    ``apply_all`` then names the row that does not fit.
+    """
+    waiting = sorted(fragments, key=lambda frag: (bool(frag.replaces), frag.name))
+    ordered: list[Fragment] = []
+    for _ in range(len(waiting)):
+        ready = (
+            frag
+            for frag in waiting
+            if all(frag.replaces != other.row_id for other in waiting if other is not frag)
+        )
+        ordered.append(next(ready, waiting[0]))
+        waiting.remove(ordered[-1])
+    return ordered
+
+
 def load_without_history(root: Path) -> tuple[list[Fragment], bool]:
     """The pending fragments, and whether they are in landing order.
 
     A shallow clone and a source tree without ``.git`` have no landing order:
-    there new rows come before replacing ones, each by name.
+    there ``dependency_order`` decides.
     """
     names = pending(root)
     if len(names) <= 1 or ((root / ".git").exists() and not is_shallow(root)):
         return load(root), True
-    return sorted(parse_pending(root, names), key=lambda f: (bool(f.replaces), f.name)), False
+    return dependency_order(parse_pending(root, names)), False
 
 
 def ledger_view(root: Path = REPO_ROOT) -> str:
@@ -479,7 +519,7 @@ def ledger_view(root: Path = REPO_ROOT) -> str:
 def lint(root: Path) -> int:
     """Apply the pending fragments to a copy of the ledger and gate the result."""
     fragments, ordered = load_without_history(root)
-    note = "" if ordered else " (no history: applied new rows first, by name, not in landing order)"
+    note = "" if ordered else " (no history: applied in dependency order, not in landing order)"
     after = render(root, fragments)
     refuse_unchanged((root / LEDGER).read_text(encoding="utf-8"), fragments, after)
     print(f"state_fragments: {len(fragments)} pending fragment(s) pass{note}")
@@ -570,6 +610,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return run_mode(args, args.root.resolve())
+    except InputError as exc:
+        print(f"state_fragments: {exc}", file=sys.stderr)
+        return 2
     except FragmentError as exc:
         print(f"::error title=ADR-3668 state fragment::{exc}", file=sys.stderr)
         return 1

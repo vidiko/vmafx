@@ -281,7 +281,8 @@ def is_go_identity(path: str, prefix: str, reference: str) -> bool:
         path.endswith((".go", ".go.template")) and GO_QUOTED_PATH.fullmatch(prefix)
     ):
         return True
-    return path in GO_PATH_FILES
+    # A ledger row in a pending fragment reads as it will in docs/state.md.
+    return path in GO_PATH_FILES or fnmatch.fnmatchcase(path, "docs/state.d/[!_]*.md")
 
 
 def expired(rule: ExceptionRule) -> str:

@@ -64,12 +64,16 @@ commit the fragment, then render and lint in a separate worktree. Your own
 checkout, with any other uncommitted change in it, stays as it is:
 
 ```bash
-git worktree add --detach ../vmafx-ledger-check
-cd ../vmafx-ledger-check
-python3 scripts/docs/state_fragments.py --write
-npx --yes markdownlint-cli2 docs/state.md
-cd -
-git worktree remove --force ../vmafx-ledger-check
+(
+  set -e
+  repo="$(git rev-parse --show-toplevel)"
+  tree="$(mktemp -d)"
+  git worktree add --detach "$tree"
+  trap 'cd "$repo" && git worktree remove --force "$tree"' EXIT
+  cd "$tree"
+  python3 scripts/docs/state_fragments.py --write
+  npx --yes markdownlint-cli2 docs/state.md
+)
 ```
 
 The render needs the full history. In a shallow clone, run
