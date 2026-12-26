@@ -1842,31 +1842,34 @@ def test_terminal_error_names_the_last_attempt(tmp_path: Path) -> None:
 LINUX_READ = "            return Read-LinuxProcessRecord -Id $Process.Id"
 
 
-@pytest.mark.parametrize("opened", [False, True], ids=["before-open", "between-open-and-read"])
-def test_a_reaped_launched_root_allows_retry(tmp_path: Path, opened: bool) -> None:
+def test_a_reaped_launched_root_allows_retry(tmp_path: Path) -> None:
     """Reap the failed root before its stat record is opened, or before it is read."""
-    hold = '$early = [IO.File]::OpenRead("/proc/$($Process.Id)/stat")' if opened else ""
-    read = "$null = $early.ReadByte()" if opened else ""
-    script = mutant(
-        tmp_path,
-        LINUX_READ,
-        f"""            if ($HoldHandle -and $attempt -eq 1) {{
+    for name in ("before-open", "between-open-and-read"):
+        opened = name == "between-open-and-read"
+        case = tmp_path / name
+        case.mkdir()
+        hold = '$early = [IO.File]::OpenRead("/proc/$($Process.Id)/stat")' if opened else ""
+        read = "$null = $early.ReadByte()" if opened else ""
+        script = mutant(
+            case,
+            LINUX_READ,
+            f"""            if ($HoldHandle -and $attempt -eq 1) {{
                 {hold}
                 New-Item -ItemType File -Path (Join-Path $env:STUB_DIR 'release-fail') | Out-Null
                 if (!$Process.WaitForExit(5000)) {{ throw "fixture root did not exit" }}
                 {read}
             }}
 """ + LINUX_READ,
-        (
-            ATTEMPT_LOOP,
-            "New-Item -ItemType File -Path (Join-Path $env:STUB_DIR 'hold-fail') | Out-Null\n"
-            + ATTEMPT_LOOP,
-        ),
-    )
-    run = run_mutant_attempt(tmp_path, script, mode="fail")
-    assert (run.returncode, run.calls) == (0, 2), run.output
-    assert "exited 7" in run.diagnostic
-    assert "could not verify identity" not in run.diagnostic
+            (
+                ATTEMPT_LOOP,
+                "New-Item -ItemType File -Path (Join-Path $env:STUB_DIR 'hold-fail') | Out-Null\n"
+                + ATTEMPT_LOOP,
+            ),
+        )
+        run = run_mutant_attempt(case, script, mode="fail")
+        assert (run.returncode, run.calls) == (0, 2), f"{name}: {run.output}"
+        assert "exited 7" in run.diagnostic, name
+        assert "could not verify identity" not in run.diagnostic, name
 
 
 MISSING_ROOT_STAT = (
@@ -1878,30 +1881,27 @@ MISSING_ROOT_STAT = (
 )
 
 
-@pytest.mark.parametrize(
-    "error",
-    [
-        '[System.IO.DirectoryNotFoundException]::new("planted missing proc entry")',
-        '[System.IO.IOException]::new("planted missing proc entry", 3)',
-    ],
-    ids=["no-directory", "no-such-process"],
-)
-def test_a_missing_stat_for_a_live_launched_root_withholds_retry(
-    tmp_path: Path, error: str
-) -> None:
+def test_a_missing_stat_for_a_live_launched_root_withholds_retry(tmp_path: Path) -> None:
     """Keep the identity failure when a missing stat record cannot confirm exit."""
     anchor, plant = MISSING_ROOT_STAT
     planted = '[System.IO.DirectoryNotFoundException]::new("planted missing proc entry")'
     assert planted in plant
-    script = mutant(tmp_path, anchor, plant.replace(planted, error))
-    run = run_mutant_attempt(tmp_path, script, "-AttemptSeconds", "2", mode="rootonly")
-    try:
-        assert (run.returncode, run.calls) == (1, 1), run.output
-        assert len(run.roots) == 1, run.output
-        assert f"could not verify identity of vcpkg process {run.roots[0]}" in run.diagnostic
-        assert "planted missing proc entry" in run.diagnostic
-    finally:
-        stop_children(run)
+    errors = {
+        "no-directory": planted,
+        "no-such-process": '[System.IO.IOException]::new("planted missing proc entry", 3)',
+    }
+    for name, error in errors.items():
+        case = tmp_path / name
+        case.mkdir()
+        script = mutant(case, anchor, plant.replace(planted, error))
+        run = run_mutant_attempt(case, script, "-AttemptSeconds", "2", mode="rootonly")
+        try:
+            assert (run.returncode, run.calls) == (1, 1), f"{name}: {run.output}"
+            assert len(run.roots) == 1, f"{name}: {run.output}"
+            assert f"could not verify identity of vcpkg process {run.roots[0]}" in run.diagnostic
+            assert "planted missing proc entry" in run.diagnostic, name
+        finally:
+            stop_children(run)
 
 
 def test_a_missing_stat_and_status_error_are_reported_together(tmp_path: Path) -> None:
