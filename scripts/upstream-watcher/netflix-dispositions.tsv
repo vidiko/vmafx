@@ -50,8 +50,14 @@ f712fa7564fe49b12991d83920b83573af2ae063	ported	every Linux leg builds with zimg
 74f930d17de8c58e7c2ce55e2b897b0030ebd8ef	ported	#2999 (287ead8eb)
 4611e47a7330cd342498dcc130e1008efbeab6e4	ported	port/netflix-4611e47a7
 a6ed0f18285cab504b779bbccb0bbaddc3bf44c2	in-fork	#3012
-5c15b0f12740e5e7324e8bcf13b60065f861e415	in-fork	core/src/output.cpp uses i >= capacity (ADR-0606)
-dae0d43e4e16e0253ffe33314dc6368cec3056c2	not-applicable	fork has no checkasm harness; angle coverage in core/test/test_adm_angle_flag.c
-0fd3081cb0a7c7bd637ecef7dca9e2e3fd63367d	in-fork	#1700 (408dcaad5), decouple_angle_mask_avx512
-5e57ae014f859a6b04bd1b2a1cfc44ab26fc6c35	in-fork	#1711 (5c8b9e9c7), decouple_gain_avx512 uses _mm512_cvttpd_epi64
+3d253a40f2264fdc1dee6a1db2c858e002b0a0a0	in-fork	core/test/test_cli_parse_long_only_args.c invalid-optarg cases (threads/subsample/cpumask)
+a599b2b8630b742dd52e577ab7f039b3c87114c6	in-fork	same coverage as 3d253a40f226; upstream shrank its own patch to this test set
+69c81c9f5d21a2dbc272d80bb0ddbe3dc6b94a06	in-fork	core/src/feature/arm64/adm_neon.c L119-130 scalar tail after the strided vertical loops
+1cdb171abf132660445e10108437985abaf62c2a	in-fork	avx512 dwt2_16 boundary arithmetic (L720) never reaches the mirrored last column; test_adm_dwt2_x86.c scans the widths; master keeps a scalar tail, the speed change is not taken
+684e10087ec03d780fefe9119afaf9dc577b6d30	in-fork	core/tools/cli_parse.cpp passes the ARG_* long-opt ids; core/test/test_cli_parse_long_only_args.c
+a63e77cc229b4e0c0a7910d25b8ebe2a14468775	in-fork	loop-start bounds in all four dwt2 kernels (avx512 tail_mod 32/64, avx2 %16 L675, i4 %4 L854)
+0fd3081cb0a7c7bd637ecef7dca9e2e3fd63367d	in-fork	core/src/feature/x86/adm_avx512.c keeps a scalar adm_angle_flag call per lane (L358-360); results match, upstream speed-up not taken
+dae0d43e4e16e0253ffe33314dc6368cec3056c2	in-fork	core/test/test_integer_adm_simd.c gain fixture (L1210-1284) covers the angle-flag patterns beyond upstream's set
+5e57ae014f859a6b04bd1b2a1cfc44ab26fc6c35	in-fork	ADR-1413: cvttpd truncation in every decouple gain path (avx512.c L459, avx2.c L224)
 f023d6e6d9c41b2b359c0bd1c820ab18cea887b9	not-applicable	compat/msvc/stdatomic.h removed (c66e4780f); MSVC native stdatomic
+5c15b0f12740e5e7324e8bcf13b60065f861e415	in-fork	core/src/output.cpp uses >= at the feature-vector capacity guard (ADR-0606)
