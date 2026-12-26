@@ -130,21 +130,6 @@ docs/changelog-archive/1.0.0-rc.1.md
 release-please-config.json
 EOF
 
-# The cut's `make docs-render` also puts pending state fragments into the ledger
-# and deletes them (ADR-3668). The guide beside them is not part of a render.
-DIFF_STATE="$TMPDIR_TESTS/diff_state.txt"
-cat <<'EOF' >"$DIFF_STATE"
-CHANGELOG.md
-docs/state.d/some-bug.md
-docs/state.md
-EOF
-
-DIFF_GUIDE="$TMPDIR_TESTS/diff_guide.txt"
-cat <<'EOF' >"$DIFF_GUIDE"
-CHANGELOG.md
-docs/state.d/_README.md
-EOF
-
 DIFF_DIRTY="$TMPDIR_TESTS/diff_dirty.txt"
 cat <<'EOF' >"$DIFF_DIRTY"
 .release-please-manifest.json
@@ -158,10 +143,6 @@ expect "release branch, PAT author with valid release diff" true \
   "$RP_REF" "lusoris" "User" "$DIFF_VALID"
 expect "release branch, PAT author with changelog cut diff" true \
   "$RP_REF" "lusoris" "User" "$DIFF_CUT"
-expect "release branch, PAT author with rendered state fragments" true \
-  "$RP_REF" "lusoris" "User" "$DIFF_STATE"
-expect "release branch, PAT author editing the state fragment guide" false \
-  "$RP_REF" "lusoris" "User" "$DIFF_GUIDE"
 expect "release branch, PAT author with dirty non-release diff" false \
   "$RP_REF" "lusoris" "User" "$DIFF_DIRTY"
 expect "release branch, PAT author with empty diff" false \

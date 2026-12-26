@@ -1,11 +1,10 @@
 ---
 paths:
-  - scripts/docs/tests/test_state_ledger_readers.py
-  - scripts/ci/tests/test_python_dependency_locks.py
-  - scripts/ci/tests/test_markdownlint_fragment_scope.py
+  - scripts/githooks/tests/test_commit_msg_stage.py
   - scripts/ci/test_fail_closed_ci.py
+  - scripts/ci/apt-install-cached.sh
   - scripts/ci/tests/test-apt-install-cached.sh
-  - scripts/ci/*install-*.sh
+  - scripts/ci/install-*.sh
   - scripts/dev/tidy-lane.sh
   - scripts/release/tests/test-docker-image-runtime-contract.sh
   - scripts/setup/*.sh

@@ -1,6 +1,5 @@
 ---
 paths:
-  - scripts/docs/tests/test_state_ledger_readers.py
   - scripts/ci/tests/test_check_render_on_master.py
   - scripts/ci/tests/test_markdownlint_fragment_scope.py
   - .github/workflows/tests-and-quality-gates.yml

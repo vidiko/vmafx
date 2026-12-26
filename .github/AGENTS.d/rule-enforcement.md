@@ -1,6 +1,5 @@
 ---
 paths:
-  - scripts/docs/tests/test_state_ledger_readers.py
   - .github/workflows/rule-enforcement.yml
   - .github/PULL_REQUEST_TEMPLATE.md
   - scripts/ci/test_fail_closed_ci.py

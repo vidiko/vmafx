@@ -2,8 +2,6 @@
 paths:
   - scripts/ci/tests/test_markdownlint_fragment_scope.py
   - scripts/docs/state_fragments.py
-  - scripts/docs/tests/test_state_fragments.py
-  - scripts/docs/tests/test_state_ledger_readers.py
   - docs/state.d/**
   - scripts/ci/tests/test_deliverables_render_only.py
 invariant: State fragments are consumed at render; section headings, row id regex and cell counts follow the row gate.

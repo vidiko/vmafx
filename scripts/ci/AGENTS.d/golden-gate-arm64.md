@@ -1,9 +1,5 @@
 ---
 paths:
-  - core/test/test_stale_text_contract.py
-  - scripts/docs/tests/test_state_ledger_readers.py
-  - scripts/ci/tests/test_python_dependency_locks.py
-  - scripts/docs/tests/test_state_fragments.py
   - scripts/ci/setup-golden-build.sh
   - scripts/ci/golden-arm64-preflight.sh
   - scripts/ci/tests/test_golden_gate_makefile_contract.py
@@ -13,8 +9,6 @@ paths:
   - scripts/ci/tests/test_make_governance_engine_pin.py
   - scripts/ci/tests/test_tidy_lane_container.py
   - scripts/ci/tests/test_tidy_ratchet.py
-  - scripts/ci/tests/test_check_render_on_master.py
-  - scripts/ci/tests/test_deliverables_render_only.py
 invariant: Golden gate builds: one profile (`setup-golden-build.sh`), native and aarch64 cross; preflight before any configure.
 area: tests
 ---
