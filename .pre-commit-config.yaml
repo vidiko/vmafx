@@ -1395,7 +1395,7 @@ repos:
         # cases, then scans the repository.
         entry: python3 -m unittest discover -s scripts/ci/tests -p test_semgrep_new_session_leader_kill.py
         language: python
-        additional_dependencies: ['semgrep>=1.186.0,<2.0; sys_platform != "darwin" or platform_machine != "x86_64"', 'semgrep>=1.186.0,<1.187; sys_platform == "darwin" and platform_machine == "x86_64"', "pyyaml==6.0.4"]
+        additional_dependencies: ['semgrep>=1.190.0,<2.0; sys_platform != "darwin" or platform_machine != "x86_64"', 'semgrep>=1.190.0,<1.191; sys_platform == "darwin" and platform_machine == "x86_64"', "pyyaml==6.0.4"]
         require_serial: true
         files: '^(\.semgrep\.yml|\.semgrepignore|\.pre-commit-config\.yaml|scripts/ci/tests/test_semgrep_(new_session_leader_kill|vendored_scope)\.py|(scripts|tools|\.config|ai|compat|core|dev-llm|mcp-server|python|testdata)/.*\.py)$'
         pass_filenames: false
