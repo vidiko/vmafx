@@ -75,6 +75,9 @@ load-bearing for
   `if: github.repository == 'vidiko/vmafx'`; every verifier of its images
   passes `--certificate-github-workflow-repository vidiko/vmafx` + one exact
   ref. `test-publication-environment-binding.sh` fails without either.
+- `release-image.yml` = no `cache-from`/`cache-to`, no `actions/cache`,
+  buildx `cache-binary: false`. Shared cache lets other build feed layers into
+  signed image, breaks SLSA Build Level 3. Same test refuses it.
 - `cosign-installer` SHA-pin: every install step uses same pinned v4 SHA.
   When Renovate or manual bump updates it, every build/smoke job in both
   Docker workflows and both `supply-chain.yml` jobs must move together.

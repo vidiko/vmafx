@@ -908,7 +908,8 @@ cosign verify ghcr.io/vidiko/vmafx-node@sha256:DIGEST \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 gh attestation verify oci://ghcr.io/vidiko/vmafx-node@sha256:DIGEST \
   --repo vidiko/vmafx \
-  --signer-workflow "vidiko/vmafx/.github/workflows/${signer}"
+  --signer-workflow "vidiko/vmafx/.github/workflows/${signer}" \
+  --source-ref "refs/tags/${tag}"
 ```
 
 `supply-chain.yml` runs the provenance recipe above against the attached bundle
@@ -997,6 +998,9 @@ cosign verify ghcr.io/vmafx/vmafx-node@sha256:DIGEST \
     "https://github.com/VMAFx/vmafx/.github/workflows/docker-publish-operator-node.yml@refs/heads/master" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
+
+A recovery run made after `v0.1.2` signs the operator, server, controller and
+CPU node images as `release-image.yml`, also when it rebuilds an older tag.
 
 For a recovered image the tag identities above fail with `no matching
 CertificateIdentity found`, and so does `gh attestation verify` pinned to the

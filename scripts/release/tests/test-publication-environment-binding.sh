@@ -341,6 +341,18 @@ def called_workflow(block: str) -> str | None:
     return match.group(1) if match else None
 
 
+def validate_no_shared_cache(relative_path: str, text: str) -> None:
+    """No job that signs an image takes layers or tools that another build left.
+
+    SLSA Build Level 3 ("Isolated") asks that one build cannot feed a cache
+    that another build uses.
+    """
+    if re.search(r"(?m)^\s*cache-(?:from|to):|actions/cache\b|type=gha\b", text):
+        raise AssertionError(f"{relative_path}: a signing job uses a shared cache")
+    if text.count("docker/setup-buildx-action@") != text.count("cache-binary: false"):
+        raise AssertionError(f"{relative_path}: buildx may come from a shared cache")
+
+
 def validate_image_workflow(texts: dict[str, str]) -> None:
     """The called workflow signs what it built; only its caller can start it."""
     text = active_text(texts[IMAGE_WORKFLOW])
@@ -353,6 +365,7 @@ def validate_image_workflow(texts: dict[str, str]) -> None:
     build = blocks["build"]
     if "download-artifact" in build:
         raise AssertionError(f"{IMAGE_WORKFLOW}: the build job imports an artifact")
+    validate_no_shared_cache(IMAGE_WORKFLOW, text)
     # Built, signed and attested in one job, in this order, all on one digest.
     position = -1
     for snippet in (
@@ -390,12 +403,14 @@ def validate_signing_steps(job: str, block: str) -> None:
 
 def validate_images_gate(relative_path: str, text: str) -> None:
     """The closing job of the operator workflow reads the result of every need."""
+    validate_no_shared_cache(relative_path, active_text(text))
     block = jobs(text)["all-images"]
     needs = re.search(r"(?m)^    needs:\n((?:      - \S+\n)+)", block)
     if needs is None:
         raise AssertionError(f"{relative_path}: all-images names no needs")
     for need in re.findall(r"- (\S+)", needs.group(1)):
-        if f'if [[ "${{{{ needs.{need}.result }}}}" != "success" ]]; then' not in block:
+        check = re.escape(f'if [[ "${{{{ needs.{need}.result }}}}" != "success" ]]; then')
+        if re.search(rf"(?m)^( *){check}\n(?:\1  .*\n)*?\1  exit 1\n\1fi$", block) is None:
             raise AssertionError(f"{relative_path}: all-images ignores the result of {need}")
 
 
@@ -954,6 +969,31 @@ for step_name in (
 expect_rejected(
     "a closing job that ignores a failed image",
     mutate(operator_path, "needs.publish-operator.result }}", "needs.publish-server.result }}"),
+)
+expect_rejected(
+    "a closing job that reports a failed image and passes",
+    mutate(operator_path, "            exit 1\n          fi\n          if [[ \"${{ needs.publish-server", "          fi\n          if [[ \"${{ needs.publish-server"),
+)
+for label, planted in (
+    ("a restored cache", "      - uses: actions/cache@0123456789012345678901234567890123456789\n"),
+    ("a restore-only cache", "      - uses: actions/cache/restore@0123456789012345678901234567890123456789\n"),
+):
+    expect_rejected(
+        f"{label} before the image build",
+        mutate(IMAGE_WORKFLOW, "      - name: Extract Docker metadata\n", planted + "      - name: Extract Docker metadata\n"),
+    )
+for line in ("cache-from: type=gha,scope=x", "cache-to: type=registry,ref=x", "cache-from: |"):
+    expect_rejected(
+        f"{line} in the image build",
+        mutate(IMAGE_WORKFLOW, "          target: ${{ inputs.target }}\n", f"          target: ${{{{ inputs.target }}}}\n          {line}\n"),
+    )
+expect_rejected(
+    "a shared cache in the SYCL node build",
+    mutate(operator_path, "          target: node-sycl\n", "          target: node-sycl\n          cache-from: type=gha\n"),
+)
+expect_rejected(
+    "a buildx binary from a shared cache",
+    mutate(IMAGE_WORKFLOW, "cache-binary: false", "cache-binary: true"),
 )
 
 print("PASS: every publication write is environment-bound")

@@ -28,13 +28,21 @@ sign as `release-image.yml` too. Two checks close this:
   head of a pull request.
 
 Each `build` job signs and attests the digest that its own build step pushed.
-It downloads no artifact before that.
+It downloads no artifact before that, and it neither reads nor writes a shared
+cache. Build Level 3 asks that one build cannot place entries in a cache that
+another build uses
+([SLSA v1.0, Isolated](https://slsa.dev/spec/v1.0/requirements)). A release run
+can read the cache of the default branch, so a layer from there would be signed
+without having been built here. A rerun therefore builds from the start. The
+source image reuses the layers in the builder of the same job. The images of
+`docker-publish-production.yml` still build with a shared cache; this statement
+does not cover them.
 
 ## Inputs
 
 | Input | Meaning |
 | --- | --- |
-| `name` | short image name; prefix of the job's artifacts and cache scopes |
+| `name` | short image name; prefix of the job's artifacts |
 | `image` | repository on ghcr.io, owner included |
 | `file`, `target` | Dockerfile and stage of the image |
 | `source-target` | stage that exports the corresponding source |
@@ -47,7 +55,7 @@ It downloads no artifact before that.
   ([ADR-1349](../../adr/1349-native-arch-node-image-build.md)). Under QEMU the
   arm64 Go build took 30 to 35 minutes, the libvmaf and CGO build 46 of its 60,
   and the FFmpeg build of the node image ran past its 120-minute limit on every
-  v1.0.0-rc.1 attempt. A job that times out never exports its cache.
+  v1.0.0-rc.1 attempt.
 - A recovery dispatch builds the tag's source with the build recipe of the
   default-branch commit it runs from
   ([ADR-1347](../../adr/1347-image-recovery-from-default-branch.md)), including

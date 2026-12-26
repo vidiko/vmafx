@@ -29,7 +29,10 @@ Verify the Sigstore signature. Releases after `v0.1.2` are signed by the
 workflow that builds the image, `release-image.yml`; for `v0.1.2` and earlier,
 write `docker-publish-operator-node.yml` in its place. Name the release tag and
 keep the repository flag: other repositories can call this workflow file, and
-the flag refuses a signature from their runs.
+the flag refuses a signature from their runs. An image that a recovery run
+rebuilt is signed at `refs/heads/master` instead of the tag; the
+[release guide](../development/release.md#consumer-verification-recipes) shows
+how to recognise and verify one.
 
 ```bash
 tag=<release tag>

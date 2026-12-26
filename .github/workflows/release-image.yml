@@ -7,7 +7,7 @@ on:
   workflow_call:
     inputs:
       name:
-        description: "Short name of the image: prefix of its artifacts and cache scopes"
+        description: "Short name of the image: prefix of its artifacts"
         required: true
         type: string
       image:
@@ -109,6 +109,8 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+        with:
+          cache-binary: false  # no cache in a signing job (design notes)
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
@@ -136,8 +138,6 @@ jobs:
           platforms: ${{ matrix.platform }}
           labels: ${{ steps.meta.outputs.labels }}
           outputs: type=image,name=${{ env.REGISTRY }}/${{ inputs.image }},push-by-digest=true,name-canonical=true,push=true,${{ env.IMAGE_COMPRESSION }}
-          cache-from: type=gha,scope=${{ inputs.name }}-${{ matrix.arch }}
-          cache-to: type=gha,scope=${{ inputs.name }}-${{ matrix.arch }},mode=max
           build-args: |
             VMAFX_VERSION=${{ inputs.tag }}
             VMAFX_SOURCE_COMMIT=${{ inputs.source-sha }}
@@ -197,7 +197,6 @@ jobs:
           target: ${{ inputs.source-target }}
           platforms: ${{ matrix.platform }}
           outputs: type=image,name=${{ env.REGISTRY }}/${{ inputs.image }},push-by-digest=true,name-canonical=true,push=true,${{ env.IMAGE_COMPRESSION }}
-          cache-from: type=gha,scope=${{ inputs.name }}-${{ matrix.arch }}
           build-args: |
             VMAFX_VERSION=${{ inputs.tag }}
             VMAFX_SOURCE_COMMIT=${{ inputs.source-sha }}
@@ -266,6 +265,8 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+        with:
+          cache-binary: false
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
