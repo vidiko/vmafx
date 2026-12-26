@@ -8,5 +8,5 @@ poetry-core==2.5.0
 wheel==0.48.0
 packaging==26.4
 Cython==3.3.2
-numpy==2.5.3
+numpy==2.5.5
 scipy==1.18.1
