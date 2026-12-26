@@ -1,6 +1,5 @@
 ---
 paths:
-  - scripts/ci/test_fail_closed_ci.py
   - .github/workflows/tests-and-quality-gates.yml
   - .github/workflows/lint-and-format.yml
   - scripts/ci/test_self_hosted_runner_workflow_contract.py

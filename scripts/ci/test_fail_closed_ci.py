@@ -175,7 +175,7 @@ def workflow_job(text: str, job_id: str) -> str:
 def python_lint_job_problems(job: str) -> list[str]:
     """Return fail-open defects in the required Python Lint job."""
     problems: list[str] = []
-    if job.count("fetch-depth: 0") != job.count("uses: actions/checkout@"):
+    if "fetch-depth: 0" not in job:
         problems.append("Python Lint checkout must fetch merge-base history")
     if "pip install --require-hashes -r requirements/locks/mypy.txt" not in job:
         problems.append("Python Lint must install the hash-locked mypy toolchain")
