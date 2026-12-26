@@ -70,6 +70,11 @@ load-bearing for
   `.github/workflows/supply-chain.yml`. Renaming or splitting these
   workflows requires updating both docs AND any cached consumer
   scripts (deprecated regex stays valid for old image digests in Rekor).
+- `release-image.yml` = public reusable workflow: any repository can call it,
+  run signs as this file. Both jobs keep
+  `if: github.repository == 'vidiko/vmafx'`; every verifier of its images
+  passes `--certificate-github-workflow-repository vidiko/vmafx` + one exact
+  ref. `test-publication-environment-binding.sh` fails without either.
 - `cosign-installer` SHA-pin: every install step uses same pinned v4 SHA.
   When Renovate or manual bump updates it, every build/smoke job in both
   Docker workflows and both `supply-chain.yml` jobs must move together.

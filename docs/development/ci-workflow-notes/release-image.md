@@ -10,10 +10,22 @@ It cannot be started any other way: its only trigger is `workflow_call`.
 SLSA Build Level 3 asks that the provenance is signed by something the build
 itself cannot steer. GitHub's keyless certificate names the workflow file that
 ran the signing job. Here that file is the reusable workflow, so the
-certificate says which fixed recipe built the image, whatever the calling
-workflow does. The signing identity of these images is therefore
-`release-image.yml`, not the caller
+certificate says which steps built, signed and attested the image. The signing
+identity of these images is therefore `release-image.yml`, not the caller
 ([what consumers check](../release.md#consumer-verification-recipes)).
+
+The identity does not vouch for what was built. The Dockerfile and its stage
+are inputs, and the checkout takes the calling repository. A public repository's
+reusable workflow can be called from any other repository, and that run would
+sign as `release-image.yml` too. Two checks close this:
+
+- Both jobs run only when `github.repository` is `vidiko/vmafx`. In a called
+  workflow that value names the caller. A fork that publishes its own images
+  changes the name in its copy, as it does for the verify steps.
+- The verify steps and the consumer recipes pass
+  `--certificate-github-workflow-repository vidiko/vmafx` and one exact ref.
+  This also refuses a run of a changed copy of the file, for example from the
+  head of a pull request.
 
 Each `build` job signs and attests the digest that its own build step pushed.
 It downloads no artifact before that.

@@ -68,6 +68,8 @@ jobs:
   build:
     # ADR-1349 (design notes)
     name: Build (${{ matrix.arch }})
+    # Any repository can call this file (design notes)
+    if: github.repository == 'vidiko/vmafx'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     environment: release-publish
@@ -229,6 +231,7 @@ jobs:
   publish:
     name: Publish index
     needs: build
+    if: github.repository == 'vidiko/vmafx'
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     environment: release-publish

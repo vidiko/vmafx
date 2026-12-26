@@ -30,6 +30,7 @@ workflow_paths = (
 # called jobs do, and they hold the credentials.
 IMAGE_WORKFLOW = workflow_paths[3]
 IMAGE_WORKFLOW_CALL = f"./{IMAGE_WORKFLOW}"
+CALLER_GUARD = "github.repository == 'vidiko/vmafx'"
 # ADR-1356: GitHub-native build provenance. Job -> (the job whose `hashes`
 # output names the subjects, the workflow artifact carrying the bundle).
 PROVENANCE_JOBS = {
@@ -366,9 +367,36 @@ def validate_image_workflow(texts: dict[str, str]) -> None:
         if found < 0:
             raise AssertionError(f"{IMAGE_WORKFLOW}: build lacks {snippet.strip()!r} in order")
         position = found
+    if "continue-on-error" in text:
+        raise AssertionError(f"{IMAGE_WORKFLOW}: a failed step must fail the image")
     for job, block in blocks.items():
         if not re.search(r"(?m)^    environment:\s+release-publish$", block):
             raise AssertionError(f"{IMAGE_WORKFLOW}: {job} is not bound to release-publish")
+        # Any repository can call a public reusable workflow, and the run then
+        # signs as this file. Only a call from this repository may start a job.
+        if re.findall(r"(?m)^    if:.*$", block) != [f"    if: {CALLER_GUARD}"]:
+            raise AssertionError(f"{IMAGE_WORKFLOW}: {job} runs for a call from any repository")
+        validate_signing_steps(job, block)
+
+
+def validate_signing_steps(job: str, block: str) -> None:
+    """A step that signs or attests carries no condition that could skip it."""
+    steps = re.split(r"(?m)^(?=      - )", block)[1:]
+    for step in steps:
+        signs = "cosign sign" in step or "cosign attest" in step or "actions/attest" in step
+        if signs and re.search(r"(?m)^(?:      - |        )if:", step):
+            raise AssertionError(f"{IMAGE_WORKFLOW}: {job} can skip a signing step")
+
+
+def validate_images_gate(relative_path: str, text: str) -> None:
+    """The closing job of the operator workflow reads the result of every need."""
+    block = jobs(text)["all-images"]
+    needs = re.search(r"(?m)^    needs:\n((?:      - \S+\n)+)", block)
+    if needs is None:
+        raise AssertionError(f"{relative_path}: all-images names no needs")
+    for need in re.findall(r"- (\S+)", needs.group(1)):
+        if f'if [[ "${{{{ needs.{need}.result }}}}" != "success" ]]; then' not in block:
+            raise AssertionError(f"{relative_path}: all-images ignores the result of {need}")
 
 
 def validate_docker_identities(relative_path: str, text: str) -> None:
@@ -427,10 +455,18 @@ def validate_docker_identities(relative_path: str, text: str) -> None:
         zip(commands, expected_targets, strict=True), start=1
     ):
         normalized = [line.strip() for line in command]
+        identity = expected_identity(expected_target)
+        # The identity of a reusable workflow does not say who called it.
+        caller = (
+            ["--certificate-github-workflow-repository vidiko/vmafx \\"]
+            if Path(IMAGE_WORKFLOW).name in identity
+            else []
+        )
         expected_command = [
             "cosign verify \\",
             "--certificate-identity \\",
-            f'"{expected_identity(expected_target)}" \\',
+            f'"{identity}" \\',
+            *caller,
             expected_issuer,
             expected_target,
         ]
@@ -502,6 +538,7 @@ def validate(texts: dict[str, str]) -> None:
         raise AssertionError(f"supply-chain.yml lost provenance jobs {sorted(missing_jobs)}")
     validate_attachment(supply_blocks["attach-to-release"])
     validate_image_workflow(texts)
+    validate_images_gate(workflow_paths[2], active_text(texts[workflow_paths[2]]))
     for relative_path in workflow_paths[1:3]:
         validate_docker_identities(relative_path, active_text(texts[relative_path]))
 
@@ -882,6 +919,41 @@ expect_rejected(
         "subject-digest: ${{ steps.push.outputs.digest }}",
         "subject-digest: ${{ inputs.tag }}",
     ),
+)
+GUARD_LINE = f"    if: {CALLER_GUARD}\n"
+IMAGE_JOBS = {"build": "    name: Build (", "publish": "    name: Publish index\n"}
+for image_job, job_anchor in IMAGE_JOBS.items():
+    guarded = texts[IMAGE_WORKFLOW].index(GUARD_LINE, texts[IMAGE_WORKFLOW].index(job_anchor))
+    for label, guard in (("no", ""), ("a status-only", "    if: always()\n")):
+        opened = texts[IMAGE_WORKFLOW]
+        opened = opened[:guarded] + guard + opened[guarded + len(GUARD_LINE) :]
+        expect_rejected(
+            f"the image job {image_job} with {label} caller check",
+            {**texts, IMAGE_WORKFLOW: opened},
+        )
+expect_rejected(
+    "a reusable image verified without its calling repository",
+    mutate(operator_path, "--certificate-github-workflow-repository vidiko/vmafx", "--output text"),
+)
+for step_name in (
+    "Sign the platform image (keyless OIDC via Sigstore)",
+    "Attest the platform image's build provenance (GitHub native)",
+    "Sign image (keyless OIDC via Sigstore)",
+    "Attest build provenance (GitHub native)",
+    "Attach SBOM via cosign attest",
+):
+    for condition in ("if: false", "continue-on-error: true"):
+        expect_rejected(
+            f"{condition} on {step_name}",
+            mutate(
+                IMAGE_WORKFLOW,
+                f"      - name: {step_name}\n",
+                f"      - name: {step_name}\n        {condition}\n",
+            ),
+        )
+expect_rejected(
+    "a closing job that ignores a failed image",
+    mutate(operator_path, "needs.publish-operator.result }}", "needs.publish-server.result }}"),
 )
 
 print("PASS: every publication write is environment-bound")

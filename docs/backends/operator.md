@@ -27,11 +27,15 @@ docker pull ghcr.io/vidiko/vmafx-operator@sha256:<digest>
 
 Verify the Sigstore signature. Releases after `v0.1.2` are signed by the
 workflow that builds the image, `release-image.yml`; for `v0.1.2` and earlier,
-write `docker-publish-operator-node.yml` in its place:
+write `docker-publish-operator-node.yml` in its place. Name the release tag and
+keep the repository flag: other repositories can call this workflow file, and
+the flag refuses a signature from their runs.
 
 ```bash
+tag=<release tag>
 cosign verify \
-  --certificate-identity-regexp="^https://github.com/vidiko/vmafx/.github/workflows/release-image.yml@" \
+  --certificate-identity="https://github.com/vidiko/vmafx/.github/workflows/release-image.yml@refs/tags/${tag}" \
+  --certificate-github-workflow-repository=vidiko/vmafx \
   --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
   ghcr.io/vidiko/vmafx-operator@sha256:<digest>
 ```

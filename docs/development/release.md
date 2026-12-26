@@ -896,11 +896,15 @@ cosign verify ghcr.io/vidiko/vmafx@sha256:DIGEST \
 # Container image, GitHub-native attestation route (added by ADR-0902).
 gh attestation verify oci://ghcr.io/vidiko/vmafx@sha256:DIGEST --repo vidiko/vmafx
 
-# Go service images: the identity from the table above.
-signer=release-image.yml # docker-publish-operator-node.yml up to v0.1.2
+# Go service images: the identity from the table above. v0.1.0 to v0.1.2 were
+# signed by docker-publish-operator-node.yml, later releases by
+# release-image.yml. Keep the repository flag: any repository can call a
+# reusable workflow, and only this flag names the repository that did.
+signer=docker-publish-operator-node.yml # release-image.yml after v0.1.2
 cosign verify ghcr.io/vidiko/vmafx-node@sha256:DIGEST \
   --certificate-identity \
     "https://github.com/vidiko/vmafx/.github/workflows/${signer}@refs/tags/${tag}" \
+  --certificate-github-workflow-repository vidiko/vmafx \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 gh attestation verify oci://ghcr.io/vidiko/vmafx-node@sha256:DIGEST \
   --repo vidiko/vmafx \
