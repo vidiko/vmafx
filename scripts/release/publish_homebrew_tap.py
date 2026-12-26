@@ -74,8 +74,17 @@ def expect(answer: tuple[int, Any], allowed: tuple[int, ...], what: str) -> Any:
     return body
 
 
+def title(version: str) -> str:
+    """Subject of the tap commit and pull request.
+
+    A version bump is ``chore``: the lane check of the tap asks a ``feat`` change for
+    lane outcomes that this job never has.
+    """
+    return f"chore(vmafx): vmafx {version}"
+
+
 def commit_message(version: str, signoff: str) -> str:
-    return f"feat(vmafx): vmafx {version}\n\nSigned-off-by: {signoff}\n"
+    return f"{title(version)}\n\nSigned-off-by: {signoff}\n"
 
 
 def validate(tap: str, version: str, signoff: str, formula: str) -> None:
@@ -122,7 +131,7 @@ def publish(call: Transport, tap: str, version: str, formula: str, signoff: str,
     expect(call("PUT", f"/repos/{tap}/contents/{FORMULA_PATH}", put), (200, 201), "commit")
     owner = tap.split("/", maxsplit=1)[0]
     opened = call("POST", f"/repos/{tap}/pulls",
-                  {"title": f"feat(vmafx): vmafx {version}", "head": branch, "base": base,
+                  {"title": title(version), "head": branch, "base": base,
                    "body": f"Formula for vmafx {version}, written by the vmafx release job "
                            f"from packaging/manifest.toml."})  # fmt: skip
     if opened[0] == HTTP_UNPROCESSABLE:

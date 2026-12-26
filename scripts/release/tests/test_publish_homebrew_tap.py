@@ -92,7 +92,11 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(base64.b64decode(put["content"]).decode(), FORMULA)
         self.assertEqual(put["branch"], "vmafx-1.2.3")
         self.assertNotIn("sha", put)
-        self.assertTrue(put["message"].endswith(f"\n\nSigned-off-by: {SIGNOFF}\n"))
+        subject = "chore(vmafx): vmafx 1.2.3"
+        self.assertEqual(put["message"], f"{subject}\n\nSigned-off-by: {SIGNOFF}\n")
+        pull = next(body for method, path, body in fake.calls if path.endswith("/pulls"))
+        assert pull is not None
+        self.assertEqual(pull["title"], subject)
         self.assertNotIn(f"PATCH /repos/{TAP}/git/refs/heads/vmafx-1.2.3", fake.methods())
 
     def test_dry_run_changes_nothing(self) -> None:
