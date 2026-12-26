@@ -152,6 +152,7 @@
     ".gemini/*",
     ".gemini/**",
     ".github/ci-impact.json",
+    ".github/actions/plan-ci-impact/**",
     ".github/workflows/required-aggregator.yml",
     ".github/workflows/aggregator-restart.yml",
     ".github/workflows/go-ci.yml",
