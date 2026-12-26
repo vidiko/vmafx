@@ -7,12 +7,19 @@ The existing classic branch protection remains in place.
 
 ## Merge requirements
 
-Every merge needs one independent human approval after the latest push, resolved
-review threads, and an up-to-date branch with the **Required Checks Aggregator**
-check passing from GitHub Actions. New commits dismiss stale approvals. Only
-squash and rebase merges are allowed; history stays linear. Force pushes and
-branch deletion are blocked. AI reviews do not satisfy the human approval
-requirement.
+Every merge needs resolved review threads and the **Required Checks Aggregator**
+check passing from GitHub Actions. No approving review is required while the
+repository has one maintainer
+([ADR-3313](../adr/3313-solo-ruleset-zero-reviews.md)). New commits dismiss
+stale approvals. Only squash and rebase merges are allowed; history stays
+linear. Force pushes and branch deletion are blocked.
+
+A branch does not have to be up to date with `master` before it enters the
+merge queue ([ADR-3672](../adr/3672-no-up-to-date-rule-before-queue.md)). The
+queue builds the pull request on top of the current `master` and runs the
+required check on that result, so a pull request that only works on an older
+`master` fails there and does not merge. Update a branch only to resolve a
+conflict or to pick up a change it needs.
 
 ### The single bypass actor
 
