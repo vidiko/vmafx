@@ -111,7 +111,7 @@ def markdown_files(root: Path) -> list[Path]:
     if docs.is_dir():
         for path in docs.rglob("*.md"):
             relative = path.relative_to(docs)
-            if relative.parts[0] in {"adr", "research", "state.d"}:
+            if relative.parts[0] in {"adr", "research"}:
                 continue
             if relative.as_posix() in {"rebase-notes.md", "state.md"}:
                 continue

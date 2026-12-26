@@ -153,7 +153,7 @@ EXCEPTIONS = (
         expiry=None,
     ),
     ExceptionRule(
-        ("docs/state.md", "docs/state.d/[!_]*.md"),
+        ("docs/state.md",),
         "the dated state ledger records historical image names used in prior runs",
         line_pattern=re.compile(r"^(?:\| \*\*T-|_Updated: )"),
         match_pattern=GHCR_REF,
@@ -281,8 +281,7 @@ def is_go_identity(path: str, prefix: str, reference: str) -> bool:
         path.endswith((".go", ".go.template")) and GO_QUOTED_PATH.fullmatch(prefix)
     ):
         return True
-    # A ledger row in a pending fragment reads as it will in docs/state.md.
-    return path in GO_PATH_FILES or fnmatch.fnmatchcase(path, "docs/state.d/[!_]*.md")
+    return path in GO_PATH_FILES
 
 
 def expired(rule: ExceptionRule) -> str:

@@ -12,10 +12,6 @@
 
 set -euo pipefail
 
-# A hook's GIT_DIR must not reach the fixtures below; case 13 sets its own.
-# shellcheck source=scripts/lib/clean-git-env.sh disable=SC1091
-source "$(dirname "${BASH_SOURCE[0]}")/../lib/clean-git-env.sh"
-
 repo_root="$(git rev-parse --show-toplevel)"
 validator="${repo_root}/scripts/ci/validate-pr-body.sh"
 
@@ -329,62 +325,6 @@ for git_dir_mode in unset hook; do
     fail_count=$((fail_count + 1))
   fi
 done
-
-# ---------- Case 14: a rendered state fragment is judged on real commits ----------
-# ADR-3668: the gate reads the deleted fragments and the ledger of the base from
-# the commit range. The validator's sentinels name no commit, so a render of
-# docs/state.md must reach the gate as the real pair. The fixture is a
-# repository of its own on this one's objects: its origin/master carries one
-# pending fragment, its HEAD is the render of it.
-state_fixture="${work}/state-fixture"
-object_store="$(git rev-parse --path-format=absolute --git-path objects)"
-exit14=0
-(
-  git init -q "${state_fixture}"
-  cd "${state_fixture}"
-  printf '%s\n' "${object_store}" >.git/objects/info/alternates
-  git checkout --quiet --detach "${fixture_commit}"
-  printf '%s\n' '---' 'section: open' '---' '' \
-    '| **T-VALIDATOR-CASE** | Fixture row. | 2026-01-01 | none | fixture | OPEN |' \
-    >docs/state.d/validator-case.md
-  git add docs/state.d/validator-case.md
-  git commit --quiet -m 'fixture: one pending fragment'
-  git update-ref refs/remotes/origin/master HEAD
-  make -s docs-render
-  git add -A
-  git commit --quiet -m 'fixture: render the ledger'
-) >"${work}/case14.log" 2>&1 || exit14=$?
-
-# state_case <expected exit> <expected text> <label>
-state_case() {
-  local got=0 out
-  out="$(cd "${state_fixture}" && "${validator}" --body "${work}/case12.body" 2>&1)" || got=$?
-  if [ "${got}" -eq "$1" ] && grep -qF -- "$2" <<<"${out}"; then
-    echo "PASS: $3"
-    pass_count=$((pass_count + 1))
-  else
-    echo "FAIL: $3 (exit=${got}, expected $1)"
-    printf '%s\n' "${out}" | tail -20
-    fail_count=$((fail_count + 1))
-  fi
-}
-
-if [ "${exit14}" -ne 0 ]; then
-  echo "FAIL: the state render fixture could not be built (exit=${exit14})"
-  tail -20 "${work}/case14.log"
-  fail_count=$((fail_count + 1))
-else
-  state_case 0 'make docs-render-check passed' "ledger render with its consumed fragment accepted"
-  (
-    cd "${state_fixture}"
-    sed -i.bak 's/Fixture row\./Edited by hand./' docs/state.md
-    rm docs/state.md.bak
-    git add docs/state.md
-    git commit --quiet -m 'fixture: a hand edit on top of the render'
-  )
-  state_case 1 'docs/state.md is not what the consumed fragments render to' \
-    "hand edit beside a consumed fragment refused"
-fi
 
 # ---------- Summary ----------
 echo ""

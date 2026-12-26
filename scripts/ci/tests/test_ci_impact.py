@@ -22,7 +22,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Protocol, cast
 
-import yaml  # type: ignore[import-untyped]
+import yaml  # type: ignore[import-untyped]  # hook environments omit PyYAML stubs
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
@@ -232,6 +232,7 @@ class ConfigContract(unittest.TestCase):
             ".dir-locals.el",
             ".fleet/settings.json",
             ".gemini/settings.json",
+            ".github/actions/plan-ci-impact/action.yml",
             ".github/ci-impact.json",
             ".github/workflows/build.yml",
             ".github/workflows/dev-container-build.yml",
@@ -732,7 +733,38 @@ def _step_planner_base(
     return ""
 
 
-def _planner_bases(text: str) -> list[str]:
+def _composite_steps(step: object, root: Path) -> list[object]:
+    """Return the run steps of the local composite action a step calls, else nothing."""
+    uses = _env_mapping(step).get("uses")
+    if not isinstance(uses, str) or not uses.startswith("./"):
+        return []
+    action = root / uses[2:] / "action.yml"
+    if not action.is_file():
+        return []
+    runs = _env_mapping(yaml.safe_load(action.read_text(encoding="utf-8"))).get("runs")
+    steps = _env_mapping(runs).get("steps")
+    return steps if isinstance(steps, list) else []
+
+
+def _job_planner_bases(
+    job: dict[object, object], workflow_env: dict[object, object], root: Path
+) -> list[str]:
+    """Return the planner bases of one job, counting each composite-action caller."""
+    job_env = _env_mapping(job.get("env"))
+    steps = job.get("steps")
+    bases: list[str] = []
+    for step in steps if isinstance(steps, list) else ():
+        caller_env = {**job_env, **_env_mapping(_env_mapping(step).get("env"))}
+        found = [_step_planner_base(step, job_env, workflow_env)]
+        found += [
+            _step_planner_base(inner, caller_env, workflow_env)
+            for inner in _composite_steps(step, root)
+        ]
+        bases.extend(base for base in found if base is not None)
+    return bases
+
+
+def _planner_bases(text: str, root: Path = REPO_ROOT) -> list[str]:
     """Return the resolved --base env value (or '') for each plan-ci-impact.py step in YAML."""
     doc = yaml.safe_load(text)
     if not isinstance(doc, dict):
@@ -743,14 +775,8 @@ def _planner_bases(text: str) -> list[str]:
     workflow_env = _env_mapping(doc.get("env"))
     bases: list[str] = []
     for job in jobs.values():
-        if not isinstance(job, dict):
-            continue
-        job_env = _env_mapping(job.get("env"))
-        steps = job.get("steps")
-        for step in steps if isinstance(steps, list) else ():
-            base = _step_planner_base(step, job_env, workflow_env)
-            if base is not None:
-                bases.append(base)
+        if isinstance(job, dict):
+            bases.extend(_job_planner_bases(job, workflow_env, root))
     return bases
 
 
@@ -801,6 +827,29 @@ class MergeGroupBaseWiring(unittest.TestCase):
         self.assertNotIn("github.event.merge_group.base_sha", bases[0])
         self.assertIn("github.event.merge_group.base_sha", bases[1])
         self.assertNotIn("github.event.merge_group.base_sha", bases[2])
+
+    def test_a_composite_action_planner_step_is_checked_per_caller(self) -> None:
+        """Follow ``uses: ./`` into the action and refuse an unwired base there."""
+        old_expr = "${{ github.event.pull_request.base.sha || github.event.before }}"
+        new_expr = (
+            "${{ github.event.pull_request.base.sha || "
+            "github.event.merge_group.base_sha || github.event.before }}"
+        )
+        caller = "      - uses: ./.github/actions/planted\n"
+        workflow = f"jobs:\n  one:\n    steps:\n{caller}  two:\n    steps:\n{caller}"
+        for expr in (old_expr, new_expr):
+            with tempfile.TemporaryDirectory() as tmp:
+                action = Path(tmp) / ".github" / "actions" / "planted" / "action.yml"
+                action.parent.mkdir(parents=True)
+                action.write_text(
+                    "runs:\n  using: composite\n  steps:\n"
+                    "    - shell: bash\n"
+                    "      env:\n"
+                    f"        BASE_SHA: {expr}\n"
+                    '      run: python3 scripts/ci/plan-ci-impact.py --base "$BASE_SHA"\n',
+                    encoding="utf-8",
+                )
+                self.assertEqual(_planner_bases(workflow, Path(tmp)), [expr, expr])
 
     def test_a_workflow_level_group_base_reaches_the_planner_step(self) -> None:
         """Resolve --base across step, job, and workflow env in runner precedence order."""
@@ -1593,6 +1642,34 @@ class WorkflowContract(unittest.TestCase):
                         ("UBUNTU_SELECTED", "UBUNTU_RESULT"),
                         {"SELECTED": "false", "WORK_RESULT": "skipped"},
                     )
+
+    def test_plan_ci_impact_action_forwards_every_consumed_selector(self) -> None:
+        """The action's outputs must stay wired to the planner and to the workflow."""
+        action_file = REPO_ROOT / ".github" / "actions" / "plan-ci-impact" / "action.yml"
+        outputs = yaml.safe_load(action_file.read_text(encoding="utf-8"))["outputs"]
+        for key, spec in outputs.items():
+            with self.subTest(output=key):
+                self.assertEqual(spec["value"], f"${{{{ steps.plan.outputs.{key} }}}}")
+
+        workflow_file = REPO_ROOT / ".github" / "workflows" / "tests-and-quality-gates.yml"
+        workflow_text = workflow_file.read_text(encoding="utf-8")
+        workflow = yaml.safe_load(workflow_text)
+        callers = [
+            job_id
+            for job_id, job in workflow["jobs"].items()
+            if any(
+                step.get("uses") == "./.github/actions/plan-ci-impact"
+                for step in job.get("steps", [])
+            )
+        ]
+        self.assertTrue(callers, "no job calls the plan-ci-impact action")
+        referenced = set(re.findall(r"steps\.impact\.outputs\.([a-z_]+)", workflow_text))
+        self.assertTrue(referenced, "the workflow reads no plan-ci-impact output")
+        self.assertLessEqual(
+            referenced,
+            set(outputs),
+            f"workflow reads undeclared outputs: {sorted(referenced - set(outputs))}",
+        )
 
 
 if __name__ == "__main__":
