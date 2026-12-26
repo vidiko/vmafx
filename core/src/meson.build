@@ -494,8 +494,7 @@ if is_hipcc_enabled and is_hip_enabled
         # `warp_reduce` (warpSize=32 `__shfl_down_sync`) is replaced by a
         # per-thread `atomicAdd` into the int64/uint64 accumulator on AMD
         # (associative, bit-exact). The xxd-embedded `_hsaco` blobs from
-        # these targets define the strong symbols that override the weak
-        # fallbacks in `hip_hsaco_stubs.c`.
+        # these targets are the only definitions of their symbols.
         'adm_dwt2'        : feature_src_dir + 'hip/integer_adm/adm_dwt2.hip',
         'adm_csf'         : feature_src_dir + 'hip/integer_adm/adm_csf.hip',
         'adm_csf_den'     : feature_src_dir + 'hip/integer_adm/adm_csf_den.hip',
@@ -565,7 +564,7 @@ if is_hipcc_enabled and is_hip_enabled
         'feature/integer_adm.h',
         'feature/adm_cm_accumulator.h',
         'feature/hip/integer_adm_hip.h',
-        'feature/hip/integer_adm/adm_decouple_inline.hip',
+        'feature/hip/integer_adm/adm_decouple_inline.h',
         # ADR-1377 / ADR-1381: tile-load index guard and the ADM scale-0
         # vertical DWT row arithmetic, shared by the kernels and host tests.
         'feature/hip/hip_tile_index.h',

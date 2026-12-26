@@ -27,11 +27,6 @@ import lint_exceptions  # noqa: E402 -- the shared exception list reader
 UNIT_SUFFIXES = (".c", ".cc", ".cpp", ".cxx", ".cu", ".hip", ".mm", ".metal")
 # Data fragments named like sources (one file per declared exact twin).
 DATA_PREFIXES = ("scripts/ci/exact_twins.d/",)
-# Files named like a translation unit that are headers: textually included by
-# measured units, so clang-tidy reads them through their includers.
-INCLUDED_HEADERS = frozenset(
-    {"core/src/feature/hip/integer_adm/adm_decouple_inline.hip"}  # adm_cm.hip, adm_csf.hip
-)
 RULE = "clang-tidy-coverage"
 
 
@@ -39,9 +34,7 @@ def tracked_units(root: Path) -> list[str]:
     return sorted(
         p
         for p in lint_exceptions.tracked_files(root)
-        if p.endswith(UNIT_SUFFIXES)
-        and not p.startswith(DATA_PREFIXES)
-        and p not in INCLUDED_HEADERS
+        if p.endswith(UNIT_SUFFIXES) and not p.startswith(DATA_PREFIXES)
     )
 
 

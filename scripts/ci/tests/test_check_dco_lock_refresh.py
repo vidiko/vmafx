@@ -623,6 +623,21 @@ class DcoLandedReleaseBotCoauthorTest(unittest.TestCase):
         self.assertEqual(cli.returncode, 0, cli.stdout + cli.stderr)
         self.assertIn("PASS", cli.stdout)
 
+    def test_renovate_self_line_beside_granted_release_bot_line(self) -> None:
+        """Both allowed lines pass together under the grant; a second self line is refused."""
+        own = f"Co-authored-by: {self.renovate[0]} <{self.renovate[1]}>"
+        for name, extra, refused in (("one", own, False), ("two", f"{own}\n{own}", True)):
+            with self.subTest(self_lines=name):
+                sha = commit_paths(
+                    self.repo,
+                    (f"build-{name}.env", LOCK_PATH),
+                    self.renovate,
+                    message=f"{self.exempt_msg}\n{extra}",
+                    signoff=False,
+                )
+                reason = judge_landed_in_repo(self.mod, self.repo, sha, self.exc_root)
+                self.assertEqual(refused, reason is not None, reason)
+
     def test_planted_refusal_a_another_bot_coauthor(self) -> None:
         """Another bot in the Co-authored-by trailer is refused."""
         msg = (

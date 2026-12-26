@@ -13,6 +13,14 @@ This script adds compile-database entries for translation units that meson never
 4. The compat ABI consumer ``scripts/dev/compat_abi_consumer.c`` and its LD_PRELOAD plant
    ``scripts/dev/compat_abi_plant.c`` (ADR-3339), measured against the fork's public
    ``libvmaf`` headers, which declare the same API as Netflix's.
+5. The Go suite's C API reference ``pkg/libvmaf/testdata/c_api_pooled_mean.c``, which the
+   Go tests compile themselves.
+6. The Windows-only sources ``core/tools/compat/win32/getopt.c`` and
+   ``core/tools/test/test_vmaf_windows_utf8_argv.cpp``, parsed for the mingw-w64 target.
+7. The node's eBPF program ``cmd/vmafx-node/bpf/rclone_bypass.bpf.c``, parsed for the BPF
+   target against its own ``vmlinux.h``.
+8. ``core/test/test_sycl_cuda_serial_upload_lifetime.c``, which meson builds only with CUDA
+   and SYCL together. ``core/src/picture.h`` then needs the ffnvcodec headers.
 
 Usage: gen-mex-compile-commands.py <build-dir>
 
@@ -36,6 +44,12 @@ FAULT_INJECT_SOURCE = Path("ffmpeg-patches/test/fault_inject_libvmaf.c")
 HARNESS_SOURCE = Path("scripts/dev/upstream_parity_harness.c")
 ABI_CONSUMER_SOURCE = Path("scripts/dev/compat_abi_consumer.c")
 ABI_PLANT_SOURCE = Path("scripts/dev/compat_abi_plant.c")
+POOLED_MEAN_SOURCE = Path("pkg/libvmaf/testdata/c_api_pooled_mean.c")
+WIN32_GETOPT_SOURCE = Path("core/tools/compat/win32/getopt.c")
+WIN32_ARGV_SOURCE = Path("core/tools/test/test_vmaf_windows_utf8_argv.cpp")
+BPF_SOURCE = Path("cmd/vmafx-node/bpf/rclone_bypass.bpf.c")
+SYCL_CUDA_SOURCE = Path("core/test/test_sycl_cuda_serial_upload_lifetime.c")
+MINGW_TARGET = "x86_64-w64-windows-gnu"
 EXPECTED_ARGC = 2  # the script and the build directory
 
 
@@ -102,11 +116,67 @@ def public_api_argv(source: Path, build_dir: Path, repo_root: Path) -> list[str]
     ]
 
 
+def win32_argv(source: Path, build_dir: Path, repo_root: Path) -> list[str]:
+    cxx = source.suffix == ".cpp"
+    return [
+        "clang++" if cxx else "clang",
+        f"--target={MINGW_TARGET}",
+        "-std=c++23" if cxx else "-std=gnu11",
+        f"-I{repo_root / 'core/tools/compat/win32'}",
+        f"-I{repo_root / 'core/tools'}",
+        f"-I{repo_root / 'core/test'}",
+        "-c",
+        str(repo_root / source),
+        "-o",
+        "/dev/null",
+    ]
+
+
+def bpf_argv(source: Path, build_dir: Path, repo_root: Path) -> list[str]:
+    # The flags gen.go hands bpf2go; the target architecture picks bpf_tracing.h's
+    # register names and any one of them parses the program.
+    return [
+        "clang",
+        "--target=bpfel",
+        "-D__TARGET_ARCH_x86",
+        "-O2",
+        "-g",
+        f"-I{(repo_root / source).parent}",
+        "-c",
+        str(repo_root / source),
+        "-o",
+        "/dev/null",
+    ]
+
+
+def sycl_cuda_argv(source: Path, build_dir: Path, repo_root: Path) -> list[str]:
+    return [
+        "cc",
+        "-std=gnu11",
+        "-DHAVE_CUDA=1",
+        "-DHAVE_SYCL=1",
+        f"-I{build_dir / 'include'}",
+        f"-I{repo_root / 'core/include'}",
+        f"-I{repo_root / 'core/src'}",
+        f"-I{build_dir / 'src'}",
+        f"-I{repo_root / 'core/test'}",
+        "-c",
+        str(repo_root / source),
+        "-o",
+        "/dev/null",
+    ]
+
+
 STANDALONE_BUILDERS: dict[Path, Callable[[Path, Path, Path], list[str]]] = {
     FAULT_INJECT_SOURCE: fault_inject_argv,
     HARNESS_SOURCE: harness_argv,
     ABI_CONSUMER_SOURCE: public_api_argv,
     ABI_PLANT_SOURCE: fault_inject_argv,
+    POOLED_MEAN_SOURCE: public_api_argv,
+    WIN32_GETOPT_SOURCE: win32_argv,
+    WIN32_ARGV_SOURCE: win32_argv,
+    BPF_SOURCE: bpf_argv,
+    SYCL_CUDA_SOURCE: sycl_cuda_argv,
 }
 STANDALONE_SOURCES = tuple(STANDALONE_BUILDERS)
 

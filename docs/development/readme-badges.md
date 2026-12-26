@@ -146,7 +146,7 @@ it goes once Praetor can draw that badge in the same style (Praetor issue
 1893). Each fault names the line:
 
 ```text
-README.md:117: https://img.shields.io/badge/FFmpeg-n9.0.2-8b5cf6?style=flat-square&labelColor=111a35: a shields.io badge needs style=for-the-badge
+README.md:117: https://img.shields.io/badge/FFmpeg-n9.1-8b5cf6?style=flat-square&labelColor=111a35: a shields.io badge needs style=for-the-badge
 ```
 
 The `readme-badge-design` pre-commit hook runs the check whenever `README.md`

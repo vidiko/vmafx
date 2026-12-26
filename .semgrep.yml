@@ -455,3 +455,219 @@ rules:
       raise OSError and replace the exception being handled; catch OSError.
     languages: [python]
     severity: ERROR
+
+  - id: vmaf-py-new-session-leader-only-kill
+    # Leader-only `.kill()`, `.terminate()`, `.send_signal(...)`, or
+    # `os.kill(child.pid, ...)` on a child started in its own session
+    # (`start_new_session=True`) or process group (`process_group=...`) without
+    # signalling that child's process group in the same function: leader-only
+    # signals reach only the leader, so descendants keep running and can hold
+    # pipes open.
+    # Origin: PR 3745 (`signal_process_group` in `scripts/lib/safe_subprocess.py`).
+    #
+    # Limits: the rule reads one function at a time and needs the spawn call and
+    # its literal keyword in that function. Not reported (issue 3935): cleanup in
+    # a helper that receives the child (`stop_hung` in
+    # `scripts/ci/run_actionlint.py`, `_kill_bounded` in
+    # `.config/lefthook/scripts/common.py`), an attribute killed in another
+    # method, a keyword dictionary (`scripts/lib/safe_subprocess.py`),
+    # `preexec_fn=os.setsid`, a flag that is an expression, the leader kill
+    # inside `subprocess.run(timeout=...)`, an import alias of Popen, a bound
+    # method handed to a timer, a walrus or `async with await` spawn, module-level
+    # code, and a kill in the branch that does not signal the group. Rebinding to
+    # a second detached child: issue 3838. Reported although safe: a name reused
+    # for a later child that is not detached, and a custom helper that signals
+    # the group. The known-gap fixtures of
+    # `test_semgrep_new_session_leader_kill.py` pin these limits.
+    #
+    # Filters:
+    # - pattern-either (call): $P.kill(), $P.terminate(), $P.send_signal($LSIG)
+    #   (positional, sig= for subprocess.Popen, signal= for asyncio processes) or
+    #   os.kill($P.pid, $LSIG), with $LSIG not 0, literal or propagated: signal 0
+    #   only probes that the child exists and delivers nothing.
+    # - pattern-either (spawn): pattern-inside a def / async def assigning $P
+    #   from $SPAWN (with or without await, and `with $SPAWN(...) as $P:`) with
+    #   start_new_session=True or process_group=$G ($G != None).
+    # - metavariable-regex ($SPAWN): Popen, create_subprocess_exec or
+    #   create_subprocess_shell (bare or qualified by a module or its alias, e.g.
+    #   subprocess.Popen, sp.Popen, asyncio.create_subprocess_exec).
+    # - pattern-not-inside (group kill): excludes the spawning function $FUNC
+    #   when it calls os.killpg, killpg, signal_process_group, or
+    #   $MOD.signal_process_group with $P.pid, os.getpgid($P.pid) or
+    #   getpgid($P.pid) and a signal that is not 0, literal or propagated
+    #   (signal_process_group positionally or by keyword: group_id=,
+    #   selected_signal=); symbolic_propagation resolves a local alias to its
+    #   value at each call, so only a call that names this child's group counts.
+    # - metavariable-regex ($G): None and negative non-zero integers make no
+    #   group; 0 and -0 do.
+    # Scope: all repository Python files (no paths.include beyond .semgrepignore).
+    patterns:
+      - pattern-either:
+          - pattern: $P.kill()
+          - pattern: $P.terminate()
+          # $LSIG, not $SIG: the killpg exemption below binds $SIG, and a shared
+          # name would demand the same signal in both calls (PR 3827).
+          - patterns:
+              - pattern-either:
+                  - pattern: $P.send_signal($LSIG)
+                  - pattern: $P.send_signal(sig=$LSIG)
+                  - pattern: $P.send_signal(signal=$LSIG)
+                  - pattern: os.kill($P.pid, $LSIG)
+              - metavariable-pattern:
+                  metavariable: $LSIG
+                  patterns:
+                    - pattern-not: '0'
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  def $FUNC(...):
+                      ...
+                      $P = $SPAWN(..., start_new_session=True, ...)
+                      ...
+              - pattern-inside: |
+                  def $FUNC(...):
+                      ...
+                      with $SPAWN(..., start_new_session=True, ...) as $P:
+                          ...
+                      ...
+              - pattern-inside: |
+                  def $FUNC(...):
+                      ...
+                      $P = await $SPAWN(..., start_new_session=True, ...)
+                      ...
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          def $FUNC(...):
+                              ...
+                              $P = $SPAWN(..., process_group=$G, ...)
+                              ...
+                      - pattern-inside: |
+                          def $FUNC(...):
+                              ...
+                              with $SPAWN(..., process_group=$G, ...) as $P:
+                                  ...
+                              ...
+                      - pattern-inside: |
+                          def $FUNC(...):
+                              ...
+                              $P = await $SPAWN(..., process_group=$G, ...)
+                              ...
+                  - metavariable-regex:
+                      metavariable: $G
+                      regex: ^(?!None$|-0*[1-9][0-9]*$).+
+          - metavariable-regex:
+              metavariable: $SPAWN
+              regex: ^(?:.*\.)?(?:Popen|create_subprocess_(?:exec|shell))$
+      # The group signal must name this child's own group at the call: with
+      # symbolic_propagation a local alias (`gid = proc.pid`) stands for its value
+      # at each call site, so reusing the alias after a valid signal keeps the
+      # exemption and a reassignment before the only signal loses it (PR 3827).
+      # Signal zero only probes the group and delivers nothing, so a killpg call
+      # exempts the child only when its signal argument is not 0 (literal or a
+      # propagated constant; PR 3827).
+      - pattern-not-inside:
+          patterns:
+            - pattern-either:
+                - pattern: |
+                    def $FUNC(...):
+                        ...
+                        <... os.killpg($P.pid, $SIG) ...>
+                        ...
+                - pattern: |
+                    def $FUNC(...):
+                        ...
+                        <... os.killpg(os.getpgid($P.pid), $SIG) ...>
+                        ...
+                - pattern: |
+                    def $FUNC(...):
+                        ...
+                        <... os.killpg(getpgid($P.pid), $SIG) ...>
+                        ...
+                - pattern: |
+                    def $FUNC(...):
+                        ...
+                        <... killpg($P.pid, $SIG) ...>
+                        ...
+                - pattern: |
+                    def $FUNC(...):
+                        ...
+                        <... killpg(os.getpgid($P.pid), $SIG) ...>
+                        ...
+                - pattern: |
+                    def $FUNC(...):
+                        ...
+                        <... killpg(getpgid($P.pid), $SIG) ...>
+                        ...
+            - metavariable-pattern:
+                metavariable: $SIG
+                patterns:
+                  - pattern-not: '0'
+      # signal_process_group (bare or module-qualified) passes its signal to
+      # os.killpg, so it exempts the child under the same not-0 filter, in every
+      # call form: the group positionally or as group_id=, the signal
+      # positionally or as selected_signal= (PR 3827).
+      - pattern-not-inside:
+          patterns:
+            - pattern-either:
+                - pattern: |
+                    def $FUNC(...):
+                        ...
+                        <... $SPG($P.pid, $GSIG) ...>
+                        ...
+                - pattern: |
+                    def $FUNC(...):
+                        ...
+                        <... $SPG(os.getpgid($P.pid), $GSIG) ...>
+                        ...
+                - pattern: |
+                    def $FUNC(...):
+                        ...
+                        <... $SPG(getpgid($P.pid), $GSIG) ...>
+                        ...
+                - pattern: |
+                    def $FUNC(...):
+                        ...
+                        <... $SPG($P.pid, selected_signal=$GSIG) ...>
+                        ...
+                - pattern: |
+                    def $FUNC(...):
+                        ...
+                        <... $SPG(os.getpgid($P.pid), selected_signal=$GSIG) ...>
+                        ...
+                - pattern: |
+                    def $FUNC(...):
+                        ...
+                        <... $SPG(getpgid($P.pid), selected_signal=$GSIG) ...>
+                        ...
+                - pattern: |
+                    def $FUNC(...):
+                        ...
+                        <... $SPG(group_id=$P.pid, selected_signal=$GSIG) ...>
+                        ...
+                - pattern: |
+                    def $FUNC(...):
+                        ...
+                        <... $SPG(group_id=os.getpgid($P.pid), selected_signal=$GSIG) ...>
+                        ...
+                - pattern: |
+                    def $FUNC(...):
+                        ...
+                        <... $SPG(group_id=getpgid($P.pid), selected_signal=$GSIG) ...>
+                        ...
+            - metavariable-regex:
+                metavariable: $SPG
+                regex: ^(?:.*\.)?signal_process_group$
+            - metavariable-pattern:
+                metavariable: $GSIG
+                patterns:
+                  - pattern-not: '0'
+    options:
+      symbolic_propagation: true
+    message: >-
+      leader-only kill of a child that has its own session or process group
+      leaves its descendants running; signal the group (`signal_process_group`
+      from `scripts/lib/safe_subprocess.py`, or `os.killpg`) or run the command
+      through `scripts/lib/safe_subprocess.run`.
+    languages: [python]
+    severity: ERROR

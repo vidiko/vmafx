@@ -252,7 +252,7 @@ value); the adapter writes the FFmpeg alias on the argv.
 | 5 | `xq` | ProRes 4444 XQ | High dynamic range or wide gamut master |
 
 The tiers come from FFmpeg's `libavcodec/videotoolboxenc.c`
-`prores_options` table in the supported FFmpeg `n9.0.2` baseline.
+`prores_options` table in the supported FFmpeg `n9.1` baseline.
 ProRes is intra-only, so `--keyint` and `--force-keyframes` are accepted
 but have no rate-distortion effect; the harness still emits them so the
 muxer's seek-table density stays predictable across codecs.

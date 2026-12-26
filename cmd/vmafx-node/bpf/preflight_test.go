@@ -152,10 +152,10 @@ func TestEmbeddedObjectMatchesMirrors(t *testing.T) {
 	}
 }
 
-// kernelLicence is the licence string the object declares to the kernel
-// (ADR-1559): the source stays EUPL-1.2 and the loaded program is GPL under
-// EUPL-1.2's compatibility clause. A string naming a licence the project never
-// granted ("Dual BSD/GPL" before ADR-1559) fails, and so does one the kernel
+// kernelLicence is the licence string the object declares to the kernel: the
+// GPL-2.0-only arm of the source's dual licence, EUPL-1.2 OR GPL-2.0-only
+// (ADR-3662). A string naming a licence the project never granted
+// ("Dual BSD/GPL" before ADR-1559) fails, and so does one the kernel
 // does not accept as GPL-compatible: the program calls GPL-only helpers
 // (bpf_probe_read_user_str, bpf_probe_read_kernel) and would not load.
 const kernelLicence = "GPL"

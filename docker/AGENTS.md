@@ -112,7 +112,7 @@ stays alias stage; publish tags digest `-oneapi2026` and `-oneapi2025`
 
 ## FFmpeg stable-release mirror
 
-`build-config.env` owns `FFMPEG_TAG`; `docker/Dockerfile.node` carries generated default mirror and must not choose release independently. current baseline is `n9.0.2`, and every update must replay all entries in
+`build-config.env` owns `FFMPEG_TAG`; `docker/Dockerfile.node` carries generated default mirror and must not choose release independently. current baseline is `n9.1`, and every update must replay all entries in
 `ffmpeg-patches/series.txt` cumulatively before mirror changes. Run
 `python3 scripts/ci/ffmpeg_patch_stack.py --check` after refresh; per-patch
 `git apply --check` does not model stack's cumulative context.
@@ -123,7 +123,7 @@ complete compiler log for `warning:`. same contract is mirrored by root CUDA ima
 four. Fix new diagnostics in source without warning suppressions or component
 removal. Shared FFmpeg fix series (vidiko/ffmpeg-patches, pinned in
 `build-config.env`, applied first by `scripts/ci/ffmpeg-shared-series.sh`,
-ADR-3143) owns 126-diagnostic GCC 14/16 hardening for n9.0.2 baseline. Use `scripts/ci/checkout-annotated-tag.sh` for FFmpeg checkout;
+ADR-3143) carries GCC 14/16 diagnostics fixes in patch `0002` for n9.1. Use `scripts/ci/checkout-annotated-tag.sh` for FFmpeg checkout;
 direct shallow clones emit warning for annotated release tag and violate
 same zero-diagnostic image contract.
 

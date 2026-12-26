@@ -74,14 +74,14 @@ jobs:
             --repo "${GITHUB_REPOSITORY}" \
             --title "Netflix#1494 merged — re-enable i4_adm_cm fix (closes Netflix#955 deferral)" \
             --label upstream-merged \
-            --body "$(cat <<'EOF'
+            --body-file - <<EOF
           Netflix/vmaf PR #1494 has merged upstream as of ${MERGED_AT}.
 
           Action items:
 
           1. Sync the upstream change into the fork via
              \`/port-upstream-commit\` or \`/sync-upstream\`.
-          2. Update the Netflix-golden assertions if upstream's golden
+          2. Update the Netflix-golden assertions if the upstream golden
              values changed (the fix in #1494 is a rounding correction
              that may shift VMAF in the 6th decimal — coordinate with
              CLAUDE.md §8 / ADR-0024).
@@ -94,4 +94,3 @@ jobs:
 
           See ADR-0448 for the watcher governance rule.
           EOF
-          )"

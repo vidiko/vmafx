@@ -137,7 +137,15 @@ class TrainContract(unittest.TestCase):
         isolated = patch.object(
             guard,
             "environment",
-            side_effect=lambda: dict(base(), GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1"),
+            side_effect=lambda: dict(
+                base(),
+                GIT_CONFIG_GLOBAL=os.devnull,
+                GIT_CONFIG_NOSYSTEM="1",
+                GIT_AUTHOR_NAME="Train fixture",
+                GIT_AUTHOR_EMAIL="fixture@example.invalid",
+                GIT_COMMITTER_NAME="Train fixture",
+                GIT_COMMITTER_EMAIL="fixture@example.invalid",
+            ),
         )
         isolated.start()
         self.addCleanup(isolated.stop)
@@ -158,8 +166,6 @@ class TrainContract(unittest.TestCase):
         (self.state / "hold.txt").write_text("")
         self.train = FixtureTrain(self.root, self.state)
         self.train.git("init", "--initial-branch=master")
-        self.train.git("config", "user.name", "Train fixture")
-        self.train.git("config", "user.email", "fixture@example.invalid")
         self.train.git("config", "core.hooksPath", "/dev/null")
         self.train.git("config", "commit.gpgsign", "false")
         (self.root / "Makefile").write_text(".PHONY: lint test\nlint test:\n\t@echo executed-$@\n")

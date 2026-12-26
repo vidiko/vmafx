@@ -21,6 +21,7 @@ import tempfile
 import types
 import unittest
 from collections.abc import Callable, Generator
+from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 from unittest import mock
@@ -1668,6 +1669,32 @@ class UbuntuAptSnapshotContract(unittest.TestCase):
         self.assertEqual(rules[0]["schedule"], ["* 0-5 * * 1"])
         self.assertFalse(rules[0]["automerge"])
         self.assertIn("ubuntu-apt-snapshot", config["customDatasources"])
+
+    def test_renovate_offers_one_snapshot_date_per_week(self) -> None:
+        """Renovate names the branch after the date, so a daily date closes the open pull request."""
+        config = json.loads((ROOT / "renovate.json").read_text(encoding="utf-8"))
+        (template,) = config["customDatasources"]["ubuntu-apt-snapshot"]["transformTemplates"]
+        formula = re.fullmatch(
+            r'\{"releases":\[\{"version": \$fromMillis\('
+            r"\$floor\(\(\$millis\(\) - (\d+)\) / (\d+)\) \* (\d+) \+ (\d+), "
+            r'"\[Y0001\]\[M01\]\[D01\]T000000Z"\)\}\]\}',
+            template,
+        )
+        self.assertIsNotNone(formula, template)
+        if formula is None:
+            return
+        back, week, factor, monday = map(int, formula.groups())
+        day = 86_400_000
+        self.assertEqual((week, factor), (7 * day, 7 * day))
+        # 2026-12-14 is a Monday; look at every hour of three weeks and at each last millisecond.
+        start = int(datetime(2026, 12, 14, tzinfo=timezone.utc).timestamp() * 1000)
+        for hour in range(21 * 24):
+            for now in (start + hour * 3_600_000, start + (hour + 1) * 3_600_000 - 1):
+                offered = (now - back) // week * factor + monday
+                expected = start + (now - start) // week * week - week
+                self.assertEqual(offered, expected, f"hour {hour}")
+                self.assertGreaterEqual(now - offered, 7 * day)
+                self.assertLess(now - offered, 14 * day)
 
 
 class AptUpdateFailClosedContract(DisposableRepoTestCase):

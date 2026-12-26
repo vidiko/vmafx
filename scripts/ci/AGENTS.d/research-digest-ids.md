@@ -3,6 +3,7 @@ paths:
   - scripts/ci/*research-digest-id*
   - scripts/ci/tests/test_research_digest_ids.py
   - docs/research/*.md
+  - scripts/ci/test_git_fixture_isolation.py
 invariant: New digest: unique numeric prefix + H1 `# Research-NNNN`; baseline debt only shrinks; no `--bootstrap-from-ref` in CI.
 area: gates
 ---

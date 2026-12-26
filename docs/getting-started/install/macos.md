@@ -15,7 +15,11 @@ once the generated pull request merges into the tap
 brew install Vidiko/tap/vmafx
 ```
 
-This formula builds the CPU version of `vmaf` from the release source archive.
+This formula builds the CPU version from the release source archive and installs
+the command as `vmafx`. It does not install a `vmaf` command, because Homebrew's
+own `libvmaf` (a dependency of its `ffmpeg`) already does; both packages can be
+installed at the same time.
+
 For Metal GPU acceleration on Apple silicon, build from source as below. To test
 Metal performance without building, use the
 [native macOS tester bundle](../../usage/tester-image.md) (runs tests and

@@ -23,6 +23,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
+from scripts.ci.tests import symlink_test_support as links
 from scripts.lib.safe_subprocess import (
     BinaryCommandResult,
     CommandOutputLimitExceeded,
@@ -2697,6 +2698,23 @@ class UvBootstrapTests(unittest.TestCase):
         self.assertEqual(self.output.read_text(encoding="utf-8"), self.compiled)
         self.assertFalse((self.root / "tooling-lock.txt").exists())
 
+    def test_bootstrap_starts_from_the_committed_lock(self) -> None:
+        """The job installs this lock, so uv sees the committed pins, not a leftover file."""
+        committed = f"uv=={self.old} {self.digest}\nother==1 {self.digest}\n"
+        (self.root / "tooling-lock.txt").write_text(committed, encoding="utf-8")
+        self.output.write_text("leftover==1\n", encoding="utf-8")
+        seeds: list[str] = []
+
+        def record_seed(
+            binary: str, args: list[str], *, cwd: Path
+        ) -> subprocess.CompletedProcess[str]:
+            seeds.append(Path(args[args.index("-o") + 1]).read_text(encoding="utf-8"))
+            return self.compile(binary, args, cwd=cwd)
+
+        self.run_uv.side_effect = record_seed
+        self.assertEqual(self.bootstrap(), 0)
+        self.assertEqual(seeds, [committed])
+
     def test_stale_tooling_lock_regenerates_after_bootstrap(self) -> None:
         """A manifest bump can refresh the tooling lock that supplied the old uv."""
 
@@ -3413,7 +3431,7 @@ class UpgradePackageTests(unittest.TestCase):
         self.calls.append((command, seeded))
         return subprocess.CompletedProcess(command, 0, "", "")
 
-    def run_write(self, upgrade: list[str]) -> int:
+    def run_write(self, upgrade: list[str], *, keep_pins: bool = False) -> int:
         with (
             mock.patch.object(self.checker, "resolve_executable", return_value="uv"),
             mock.patch.object(self.checker, "load_manifest", return_value=self.manifest),
@@ -3423,9 +3441,9 @@ class UpgradePackageTests(unittest.TestCase):
             mock.patch.object(self.checker, "render_stamped_lock", return_value=b"# stamped\n"),
             mock.patch.object(self.checker, "check", return_value=0),
             redirect_stderr(io.StringIO()),
-            mock.patch("sys.stdout", new_callable=io.StringIO),
+            mock.patch("sys.stdout", new_callable=io.StringIO) as self.stdout,
         ):
-            return cast(int, self.checker.write(self.root, "uv", upgrade))
+            return cast(int, self.checker.write(self.root, "uv", upgrade, keep_pins=keep_pins))
 
     def test_pins_any_matches_normalised_exact_pins_only(self) -> None:
         lock = self.root / "names.txt"
@@ -3494,6 +3512,68 @@ class UpgradePackageTests(unittest.TestCase):
             self.assertNotIn("--upgrade-package", command)
             self.assertIsNone(seeded)
 
+    def test_keep_pins_compiles_every_lock_from_its_current_content(self) -> None:
+        """Positive: every lock is rebuilt, each starting as the lock it replaces."""
+        self.assertEqual(self.run_write([], keep_pins=True), 0)
+        self.assertEqual([command[2] for command, _ in self.calls], ["a.in", "b.in"])
+        self.assertEqual(
+            [seeded for _, seeded in self.calls], [self.vulnerable, "nox==2026.4.10\n"]
+        )
+        for command, _ in self.calls:
+            self.assertNotIn("--upgrade-package", command)
+        self.assertNotIn("has no current lock", self.stdout.getvalue())
+
+    def test_keep_pins_compiles_a_new_lock_from_scratch(self) -> None:
+        """Boundary: a manifest entry without a lock yet has no pins to keep, and says so."""
+        (self.root / "b-lock.txt").unlink()
+        self.assertEqual(self.run_write([], keep_pins=True), 0)
+        self.assertEqual([seeded for _, seeded in self.calls], [self.vulnerable, None])
+        self.assertIn("b-lock.txt has no current lock", self.stdout.getvalue())
+        self.assertNotIn("a-lock.txt has no current lock", self.stdout.getvalue())
+
+    def test_keep_pins_names_a_lock_without_pins(self) -> None:
+        """Boundary: an empty or comment-only lock keeps nothing, and says so."""
+        for text in ("", "# every pin was removed\n"):
+            with self.subTest(text=text):
+                self.calls.clear()
+                (self.root / "a-lock.txt").write_text(self.vulnerable, encoding="utf-8")
+                (self.root / "b-lock.txt").write_text(text, encoding="utf-8", newline="\n")
+                self.assertEqual(self.run_write([], keep_pins=True), 0)
+                self.assertEqual([seeded for _, seeded in self.calls], [self.vulnerable, text])
+                self.assertIn("b-lock.txt has no pin to keep", self.stdout.getvalue())
+                self.assertNotIn("a-lock.txt has no pin", self.stdout.getvalue())
+
+    def test_keep_pins_refuses_a_symlinked_lock(self) -> None:
+        """Negative: a broken or working symlink never turns into a full refresh."""
+        links.skip_without_symlinks(self.root)
+        lock = self.root / "b-lock.txt"
+        for target in ("absent.txt", "a-lock.txt"):
+            with self.subTest(target=target):
+                lock.unlink()
+                lock.symlink_to(target)
+                with self.assertRaisesRegex(self.checker.ContractError, "is a symbolic link"):
+                    self.run_write([], keep_pins=True)
+
+    def test_cli_refuses_keep_pins_with_upgrade_package(self) -> None:
+        """Negative: the two modes select different locks, so naming both is an error."""
+        argv = ["check_python_dependency_locks.py", "write", "--keep-pins"]
+        argv += ["--upgrade-package", "nox"]
+        stderr = io.StringIO()
+        with mock.patch.object(sys, "argv", argv), redirect_stderr(stderr):
+            with self.assertRaises(SystemExit):
+                self.checker.main()
+        self.assertIn("not allowed with argument --keep-pins", stderr.getvalue())
+
+    def test_cli_passes_keep_pins(self) -> None:
+        argv = ["check_python_dependency_locks.py", "--root", str(self.root), "write"]
+        argv += ["--uv", "uv", "--keep-pins"]
+        with (
+            mock.patch.object(sys, "argv", argv),
+            mock.patch.object(self.checker, "write", return_value=0) as write,
+        ):
+            self.assertEqual(self.checker.main(), 0)
+        write.assert_called_once_with(self.root.resolve(), "uv", [], keep_pins=True)
+
     def test_cli_passes_every_upgrade_package(self) -> None:
         argv = ["check_python_dependency_locks.py", "--root", str(self.root), "write"]
         argv += ["--uv", "uv", "--upgrade-package", "filelock", "--upgrade-package", "nox"]
@@ -3502,7 +3582,9 @@ class UpgradePackageTests(unittest.TestCase):
             mock.patch.object(self.checker, "write", return_value=0) as write,
         ):
             self.assertEqual(self.checker.main(), 0)
-        write.assert_called_once_with(self.root.resolve(), "uv", ["filelock", "nox"])
+        write.assert_called_once_with(
+            self.root.resolve(), "uv", ["filelock", "nox"], keep_pins=False
+        )
 
     def _seed_real_locks(self) -> tuple[Path, Path, str, str]:
         """Populate a.in, b.in and hashed initial contents for both locks."""

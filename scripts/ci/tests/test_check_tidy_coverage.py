@@ -163,14 +163,19 @@ class RealTree(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_every_pelorus_mirror_unit_has_an_entry(self) -> None:
+    def test_every_pelorus_mirror_unit_is_measured_or_excepted(self) -> None:
         manifest = (ROOT / "scripts/ci/pelorus-mirror-paths.txt").read_text(encoding="utf-8")
+        baseline = json.loads(
+            (ROOT / "scripts/ci/tidy-baseline-cpu.json").read_text(encoding="utf-8")
+        )
+        units = [line for line in manifest.splitlines() if line.endswith(".c")]
+        self.assertTrue(units)
         listed = {
             e["path"] for e in tomllib.loads((ROOT / LIST).read_text(encoding="utf-8"))["exception"]
         }
-        for line in manifest.splitlines():
-            if line.endswith(".c"):
-                self.assertIn(line, listed)
+        for unit in units:
+            with self.subTest(unit=unit):
+                self.assertNotEqual(unit in listed, unit in baseline["measured_sources"])
 
     def test_no_exception_expires_within_the_release_candidates(self) -> None:
         listed = tomllib.loads((ROOT / LIST).read_text(encoding="utf-8"))

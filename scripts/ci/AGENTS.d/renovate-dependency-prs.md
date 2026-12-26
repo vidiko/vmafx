@@ -4,6 +4,9 @@ paths:
   - scripts/ci/test-classify-dependency-pr.sh
   - scripts/ci/tests/test_renovate_file_patterns.py
   - renovate.json
+  - scripts/ci/tests/test_renovate_review_hold.py
+  - scripts/ci/test_git_fixture_isolation.py
+  - scripts/ci/test_fail_closed_ci.py
 invariant: Bot exemption = bot author AND every changed path allowlisted; new pinning surface -> allowlist entry plus fixture.
 area: release
 ---
@@ -61,3 +64,8 @@ see [`docs/research/1152-dependency-classifier-surface-audit.md`](../../../docs/
 | --- | --- | --- |
 | `classify-dependency-pr.sh` | `rule-enforcement.yml` — `deep-dive-checklist` and `doc-substance-check` jobs ([ADR-1152](../../../docs/adr/1152-dependency-pr-gate-exemption.md)) | Reads `$PR_AUTHOR`, `$HEAD_REF`, `$BASE_SHA`, `$HEAD_SHA` from workflow env. exemption is author-AND-path-gated and must never be widened to path glob alone. Bot identity requires `renovate[bot]` / `dependabot[bot]` (or `app/renovate` / `app/dependabot`), or `renovate/*` / `dependabot/*` branch, AND all changed paths must be in explicit manifest/lockfile allowlist. Only `requirements/*` has subtree authority for generic `.in` and `manifest.json` files; never restore basename-wide `*.in` or `manifest.json` exemptions (`core/include/libvmaf/version.h.in` is negative fixture). Bot PRs touching source code must still satisfy both documentation gates. Test suite: `scripts/ci/test-classify-dependency-pr.sh`. |
 | `test-classify-dependency-pr.sh` | (local-only fixture driver, not invoked by CI) | Run before pushing changes to `classify-dependency-pr.sh`; exercises dependency-only and mixed source diffs, named `requirements*.in` inputs versus unrelated `.in` templates, non-bot authors, and real PR fixtures (#1206, #1207, #1212, #1214, #3039). |
+
+Computed version (custom datasource, `$millis()`) = stable for >= 1 schedule
+interval. Renovate branch name holds version -> value moving daily closes own
+open PR daily (#3938). `ubuntu-apt-snapshot`: Monday, 7-14 days old, guarded by
+`test_renovate_offers_one_snapshot_date_per_week`.

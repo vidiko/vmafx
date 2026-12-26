@@ -28,7 +28,7 @@ ADR: docs/adr/0312-ffmpeg-patches-vmaf-tune-integration.md
  1 file changed, 21 insertions(+)
 
 diff --git a/fftools/ffmpeg_opt.c b/fftools/ffmpeg_opt.c
-index 2b894e00961bc84a1875743a04de95137da5f2e2..808de4ec08900d7af126e1e73497f8b2b1ba9a25 100644
+index 2fc205275d50f616775b4162c9e4bac571132bea..1ac3a4b95e7152328a159c301905f150e1ccc899 100644
 --- a/fftools/ffmpeg_opt.c
 +++ b/fftools/ffmpeg_opt.c
 @@ -1028,6 +1028,24 @@ static int opt_vstats_file(void *optctx, const char *opt, const char *arg)
@@ -56,7 +56,7 @@ index 2b894e00961bc84a1875743a04de95137da5f2e2..808de4ec08900d7af126e1e73497f8b2
  static int opt_vstats(void *optctx, const char *opt, const char *arg)
  {
      char filename[40];
-@@ -1882,6 +1900,9 @@ const OptionDef options[] = {
+@@ -1893,6 +1911,9 @@ const OptionDef options[] = {
      { "pass",                       OPT_TYPE_INT,    OPT_VIDEO | OPT_PERSTREAM | OPT_OUTPUT | OPT_EXPERT,
          { .off = OFFSET(pass) },
          "select the pass number (1 to 3)", "n" },

@@ -322,7 +322,7 @@ jobs:
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
-          cosign-release: "v3.1.5"
+          cosign-release: "v3.1.7"
 
       - name: Sign image (keyless OIDC via Sigstore)
         run: |
@@ -617,7 +617,7 @@ jobs:
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
-          cosign-release: "v3.1.5"
+          cosign-release: "v3.1.7"
 
       - name: Sign image (keyless OIDC via Sigstore)
         run: |
@@ -914,7 +914,7 @@ jobs:
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
-          cosign-release: "v3.1.5"
+          cosign-release: "v3.1.7"
 
       - name: Sign image (keyless OIDC via Sigstore)
         run: |
@@ -1209,7 +1209,7 @@ jobs:
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
-          cosign-release: "v3.1.5"
+          cosign-release: "v3.1.7"
 
       - name: Sign image (keyless OIDC via Sigstore)
         run: |
@@ -1369,7 +1369,7 @@ jobs:
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
-          cosign-release: "v3.1.5"
+          cosign-release: "v3.1.7"
 
       - name: Sign image (keyless OIDC via Sigstore)
         run: |
@@ -1468,7 +1468,7 @@ jobs:
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
-          cosign-release: "v3.1.5"
+          cosign-release: "v3.1.7"
 
       - name: Verify signatures before pull
         run: |

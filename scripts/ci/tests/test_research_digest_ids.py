@@ -33,6 +33,15 @@ def _load_checker() -> ModuleType:
 
 
 CHECKER = _load_checker()
+# The identity travels on each command, so it is never written to a git config.
+FIXTURE_CONFIG = (
+    "-c",
+    "commit.gpgsign=false",
+    "-c",
+    "user.name=Research fixture",
+    "-c",
+    "user.email=research-fixture@example.invalid",
+)
 
 
 def _load_provenance() -> ModuleType:
@@ -86,15 +95,13 @@ class ResearchDigestIdTests(unittest.TestCase):
         )
 
     def _git(self, *args: str) -> str:
-        result = CHECKER._git(self.root, "-c", "commit.gpgsign=false", *args, check=False)
+        result = CHECKER._git(self.root, *FIXTURE_CONFIG, *args, check=False)
         if result.returncode != 0:
             self.fail(f"git {' '.join(args)} failed: {result.stderr.decode('utf-8')}")
         return str(result.stdout.decode("utf-8").strip())
 
     def _init_git(self) -> None:
         self._git("init", "-b", "master")
-        self._git("config", "user.name", "Research fixture")
-        self._git("config", "user.email", "research-fixture@example.invalid")
 
     def _commit(self, message: str = "fixture") -> str:
         self._git("add", ".")
