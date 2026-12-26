@@ -55,3 +55,5 @@ dae0d43e4e16e0253ffe33314dc6368cec3056c2	not-applicable	fork has no checkasm har
 0fd3081cb0a7c7bd637ecef7dca9e2e3fd63367d	in-fork	#1700 (408dcaad5), decouple_angle_mask_avx512
 5e57ae014f859a6b04bd1b2a1cfc44ab26fc6c35	in-fork	#1711 (5c8b9e9c7), decouple_gain_avx512 uses _mm512_cvttpd_epi64
 f023d6e6d9c41b2b359c0bd1c820ab18cea887b9	not-applicable	compat/msvc/stdatomic.h removed (c66e4780f); MSVC native stdatomic
+99706fcd8b931437313412fca3b77266c58e311a	ported	#3727
+8cbb4ade1ff6e0a3f7a608d2ec3833d810ad73b2	ported	#3727

@@ -17,8 +17,10 @@
  *
  */
 
+#include <errno.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #ifdef _WIN32
@@ -1139,6 +1141,185 @@ static char *test_spatial_pooling(void)
     return NULL;
 }
 
+/* Reference: the original quick_select-based pooling on a copy of the array. */
+static double reference_spatial_pooling(const float *c_values, double topk, unsigned width,
+                                        unsigned height)
+{
+    const int n = height * width;
+    float *copy = malloc(sizeof(*copy) * (size_t)n);
+    if (!copy)
+        return NAN;
+    for (int i = 0; i < n; i++) {
+        copy[i] = c_values[i];
+    }
+    const double result = vmaf_cambi_spatial_pooling(copy, topk, width, height);
+    free(copy);
+    return result;
+}
+
+static int close_rel(double a, double b)
+{
+    const double scale = fabs(a) > fabs(b) ? fabs(a) : fabs(b);
+    return fabs(a - b) <= 1e-12 * (scale > 1.0 ? scale : 1.0);
+}
+
+static char *test_validate_image_hbd_10bit(void)
+{
+    VmafPicture pic;
+    int err = vmaf_picture_alloc(&pic, VMAF_PIX_FMT_YUV420P, 10, 67, 5);
+    mu_assert("test_validate_image_hbd alloc error", !err);
+    uint16_t *data = pic.data[0];
+    ptrdiff_t stride = pic.stride[0] >> 1;
+    for (unsigned i = 0; i < pic.h[0]; i++) {
+        for (unsigned j = 0; j < pic.w[0]; j++) {
+            data[i * stride + j] = (uint16_t)((i * 131 + j * 17) % 1024);
+        }
+    }
+    mu_assert("validate_image_hbd accepts valid 10-bit", vmaf_cambi_test_validate_image(&pic) == 0);
+
+    data[2 * stride + 66] = 1023;
+    mu_assert("validate_image_hbd accepts max value", vmaf_cambi_test_validate_image(&pic) == 0);
+
+    data[4 * stride + 66] = 1024;
+    mu_assert("validate_image_hbd rejects value > max (last pixel)",
+              vmaf_cambi_test_validate_image(&pic) == -EINVAL);
+    data[4 * stride + 66] = 5;
+    data[0] = 1024;
+    mu_assert("validate_image_hbd rejects value > max (first pixel)",
+              vmaf_cambi_test_validate_image(&pic) == -EINVAL);
+    data[0] = 0;
+    data[3 * stride + 31] = 0xFFFF;
+    mu_assert("validate_image_hbd rejects 0xFFFF", vmaf_cambi_test_validate_image(&pic) == -EINVAL);
+    vmaf_picture_unref(&pic);
+    return NULL;
+}
+
+static char *test_validate_image_hbd_16bit(void)
+{
+    VmafPicture pic;
+    int err = vmaf_picture_alloc(&pic, VMAF_PIX_FMT_YUV420P, 16, 16, 2);
+    mu_assert("test_validate_image_hbd alloc error 16-bit", !err);
+    ((uint16_t *)pic.data[0])[0] = 0xFFFF;
+    mu_assert("validate_image_hbd accepts any value at 16-bit",
+              vmaf_cambi_test_validate_image(&pic) == 0);
+    vmaf_picture_unref(&pic);
+    return NULL;
+}
+
+static char *test_validate_image_hbd(void)
+{
+    char *error = test_validate_image_hbd_10bit();
+    if (error) {
+        return error;
+    }
+    return test_validate_image_hbd_16bit();
+}
+
+static char *check_sparse_reference_case(double topk, int density_pct, float *arr, unsigned *state)
+{
+    enum { W = 61, H = 47 };
+    for (int i = 0; i < W * H; i++) {
+        *state = *state * 1664525u + 1013904223u;
+        int roll = (int)((*state >> 8) % 100);
+        *state = *state * 1664525u + 1013904223u;
+        arr[i] = roll < density_pct ? (float)((*state >> 8) % 100000) / 7.0f + 0.01f : 0.0f;
+    }
+    double ref = reference_spatial_pooling(arr, topk, W, H);
+    double got = -1.0;
+    int k = (int)(topk * W * H);
+    if (k < 1) {
+        k = 1;
+    } else if (k > W * H) {
+        k = W * H;
+    }
+    int nonzero = 0;
+    for (int i = 0; i < W * H; i++) {
+        nonzero += arr[i] != 0.0f;
+    }
+    int applies = vmaf_cambi_test_spatial_pooling_sparse(arr, topk, W, H, &got);
+    mu_assert("sparse path applies iff non-zero count <= k", applies == (nonzero <= k));
+    if (applies) {
+        mu_assert("sparse pooling matches the quick_select reference", close_rel(got, ref));
+    }
+    return NULL;
+}
+
+static char *test_spatial_pooling_sparse_matches_reference(void)
+{
+    enum { W = 61, H = 47 }; /* not a multiple of 8, exercises the tail loop */
+    static const double topks[] = {0.0, 0.1, 0.6, 1.0};
+    float arr[W * H];
+    unsigned state = 12345u;
+
+    for (unsigned t = 0; t < sizeof(topks) / sizeof(*topks); t++) {
+        for (int density_pct = 0; density_pct <= 60; density_pct += 5) {
+            char *error = check_sparse_reference_case(topks[t], density_pct, arr, &state);
+            if (error) {
+                return error;
+            }
+        }
+    }
+    return NULL;
+}
+
+static char *test_spatial_pooling_sparse_boundary(void)
+{
+    enum { N = 64 };
+    float arr[N];
+
+    /* k = 10 (topk 0.15625 of 64): exactly k non-zero values applies, k + 1 does not. */
+    const double topk = 10.0 / N;
+    for (int nz = 8; nz <= 12; nz++) {
+        for (int i = 0; i < N; i++) {
+            arr[i] = i < nz ? (float)(i + 1) * 1.5f : 0.0f;
+        }
+        double got = -1.0;
+        int applies = vmaf_cambi_test_spatial_pooling_sparse(arr, topk, 8, 8, &got);
+        mu_assert("boundary: applies iff non-zero count <= k", applies == (nz <= 10));
+        if (applies) {
+            mu_assert("boundary: matches reference",
+                      close_rel(got, reference_spatial_pooling(arr, topk, 8, 8)));
+        }
+    }
+    return NULL;
+}
+
+static char *test_spatial_pooling_sparse_declines_invalid_values(void)
+{
+    enum { N = 64 };
+    float arr[N];
+    double got = -1.0;
+
+    for (int i = 0; i < N; i++)
+        arr[i] = 0.0f;
+    arr[3] = 2.0f;
+    arr[17] = -1.0f;
+    mu_assert("declines on a negative value",
+              !vmaf_cambi_test_spatial_pooling_sparse(arr, 0.6, 8, 8, &got));
+
+    arr[17] = NAN;
+    mu_assert("declines on NaN", !vmaf_cambi_test_spatial_pooling_sparse(arr, 0.6, 8, 8, &got));
+
+    arr[17] = -0.0f; /* negative zero is a valid zero */
+    mu_assert("accepts negative zero",
+              vmaf_cambi_test_spatial_pooling_sparse(arr, 0.6, 8, 8, &got));
+    mu_assert("negative zero result", close_rel(got, reference_spatial_pooling(arr, 0.6, 8, 8)));
+    return NULL;
+}
+
+static char *test_spatial_pooling_sparse_all_zero(void)
+{
+    enum { N = 100 };
+    float arr[N];
+    double got = -1.0;
+    for (int i = 0; i < N; i++)
+        arr[i] = 0.0f;
+    mu_assert("all-zero array applies",
+              vmaf_cambi_test_spatial_pooling_sparse(arr, 0.6, 10, 10, &got));
+    mu_assert("all-zero array pools to 0", got == 0.0);
+    return NULL;
+}
+
 /* ADR-1357: the device-resident SYCL twin uploads the table c_value_pixel()
  * multiplies by, so the accessor must expose exactly that table. It is not
  * the same as computing 1.0f / i: 42 of its 4226 decimal literals parse one
@@ -1834,8 +2015,18 @@ static char *run_cambi_values_and_pooling(void)
     mu_run_test(test_c_value_pixel);
     mu_run_test(test_update_range);
     mu_run_test(test_spatial_pooling);
+    mu_run_test(test_validate_image_hbd);
     mu_run_test(test_quick_select);
     mu_run_test(test_quick_select_duplicate_extrema);
+    return NULL;
+}
+
+static char *run_cambi_sparse_pooling(void)
+{
+    mu_run_test(test_spatial_pooling_sparse_matches_reference);
+    mu_run_test(test_spatial_pooling_sparse_boundary);
+    mu_run_test(test_spatial_pooling_sparse_declines_invalid_values);
+    mu_run_test(test_spatial_pooling_sparse_all_zero);
     mu_run_test(test_average_topk_elements);
     return NULL;
 }
@@ -1951,6 +2142,9 @@ char *run_tests(void)
     if (error)
         return error;
     error = run_cambi_values_and_pooling();
+    if (error)
+        return error;
+    error = run_cambi_sparse_pooling();
     if (error)
         return error;
     error = run_cambi_windows_and_visibility();

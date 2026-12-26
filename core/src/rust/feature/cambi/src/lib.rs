@@ -193,7 +193,7 @@ impl Cambi {
                 pass.window,
                 &tables,
             );
-            *out = pooling::spatial_pooling(&mut b.c_values, self.settings.topk, w, h);
+            *out = pooling::pool_scale(&mut b.c_values, self.settings.topk, w, h);
         }
         pooling::weight_scores(&scores, pooling::pixels_in_window(pass.window))
     }
