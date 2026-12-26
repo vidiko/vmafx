@@ -331,7 +331,7 @@ class ChartValidationTest(unittest.TestCase):
 class ChartScalarTest(unittest.TestCase):
     def test_plain_scalars_read_back_as_written(self) -> None:
         cases = [
-            "ok", "IfNotPresent", "/data/x", "0.0.0.0/0", "v1.2.3", "ghcr.io/a/b:1", "5m",
+            "ok", "IfNotPresent", "/data/x", "0.0.0.0/0", "v1.2.3", "registry.invalid/a/b:1", "5m",
             "", "true", "No", "null", "~", "1", "1.5", "0x10", "1e3", ".inf", "12:30",
             "2026-10-08", "a: b", "a #b", "-x", "*x", "x:", " lead", "it's", "@x",
         ]  # fmt: skip

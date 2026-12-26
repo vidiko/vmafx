@@ -154,6 +154,24 @@ class Decide(unittest.TestCase):
                     f"release pull request changes tier configuration {ci_tier.TIER_CONFIG_PATH!r}",
                 )
 
+    def test_exempt_release_branch_changing_a_workflow_owes_full(self) -> None:
+        """Tooling Tests hold the workflow policy, so release-light may not skip them (ADR-3666)."""
+        manifest = ".release-please-manifest.json"
+        cases = (
+            (".github/workflows/ci.yml", ci_tier.FULL),
+            (".github/workflows/new/nested.yaml", ci_tier.FULL),
+            (".github/workflows.md", ci_tier.RELEASE_LIGHT),
+            ("docs/.github/workflows/ci.yml", ci_tier.RELEASE_LIGHT),
+        )
+        for path, tier in cases:
+            with self.subTest(path=path):
+                facts = event(head_ref=RELEASE_REF)
+                decision = decide(facts, exempt=True, paths=[manifest, path])
+                self.assertEqual(decision.tier, tier)
+                if tier == ci_tier.FULL:
+                    reason = f"release pull request changes workflow {path!r}"
+                    self.assertEqual(decision.reason, reason)
+
     def test_exempt_release_branch_without_tier_config_stays_release_light(self) -> None:
         """Release-only or omitted changed_paths keep an exempt release PR release-light."""
         facts = event(head_ref=RELEASE_REF)

@@ -29,13 +29,13 @@ pins it:
 
 `scripts/ci/ffmpeg-shared-series.sh` is the only code that fetches and applies
 it. The patch-stack replay below, `ffmpeg-patches/test/build-and-run.sh`, the
-hosted FFmpeg jobs and the four container builds all call it:
+hosted FFmpeg jobs and the five container builds all call it:
 
 ```bash
 # Apply to a checkout of FFMPEG_TAG (commits each patch with git am --3way):
 scripts/ci/ffmpeg-shared-series.sh apply /path/to/ffmpeg
 # Apply to an unpacked release archive that is not a Git checkout:
-scripts/ci/ffmpeg-shared-series.sh apply --method apply /path/to/FFmpeg-n9.0.2
+scripts/ci/ffmpeg-shared-series.sh apply --method apply /path/to/FFmpeg-n9.1
 # Only download, verify and unpack into a new directory:
 scripts/ci/ffmpeg-shared-series.sh fetch /tmp/ffmpeg-fix-series
 ```
@@ -71,33 +71,44 @@ cosign is installed; the script's one-line summary says whether it was. The
 is cached under `<cache root>/vmafx/ffmpeg-fix-series/` and unpacked afresh on
 every run; the container builds cache nothing (`FFMPEG_FIX_SERIES_CACHE=none`).
 
-Series `v0.5.0` holds 39 patches. 0001-0008 are listed below; 0009-0035 are
-feature and behaviour patches (`qsvdec` MP4 edit lists, the Dolby Vision
-`dovi_reshape` filter, the `bt2408_hable` tone map and dynamic peak detection
-for the software, OpenCL, VAAPI and Vulkan tone-map filters, `hqdn3d` for
-Vulkan, CUDA, OpenCL and VideoToolbox, a same-colour YUV repack in swscale and
-the Vulkan export query); their list is the release's `series.txt`. 0036-0039
-are the GCC 15.2 fixes below. All of 0001-0008 but 0002 change FFmpeg's
-behaviour in every VMAFx build:
+The `v0.8.0-rc.2` release targets FFmpeg `n9.1`. Its `series.txt` lists 44
+patches in application order. The four local patches start at `0001` again
+after this series finishes.
 
-| Patch | File | Behaviour |
+| Shared patch | Area | Change |
 | --- | --- | --- |
-| 0001 | `libavutil/vulkan.c` | On a device with one queue family, a frame barrier no longer releases the frame to `VK_QUEUE_FAMILY_IGNORED`. |
-| 0002 | 50 files | The GCC 14/16 diagnostics hardening that was `ffmpeg-patches/0019`; no change for VMAFx builds. |
-| 0003 | `libavcodec/nvenc.c`, `nvenc.h` | `hevc_nvenc` with `udu_sei=1` drops a user data unregistered SEI that exceeds NVENC's 1024-byte limit for non-VCL NAL units, with a warning, instead of failing the encode. |
-| 0004 | `libavcodec/nvenc.c`, `nvenc.h` | `h264_nvenc` and `hevc_nvenc` do not write a user data unregistered SEI that NVENC would write truncated; the first one is a warning. |
-| 0005 | `libavutil/hwcontext_vaapi.c` | A 10- or 12-bit (P010, P012) Vulkan frame maps to VAAPI: the DRM import accepts the `GR1616` chroma plane Vulkan exports. |
-| 0006 | `libavutil/hwcontext_vulkan.c` | The external-memory query of a frames context with DRM format modifier tiling carries the image format list the images are created with. |
-| 0007 | `libavutil/hwcontext_vulkan.c` | On RADV, mapping a Vulkan frame to DRM waits on the CPU for the frame's work, because the importer does not honour the attached sync file. |
-| 0008 | `libavutil/vulkan.c`, `libavcodec/ffv1enc_vulkan.c` | Command pools start their queue rotation at different queues of a family, and video pools stay on one queue, so decode and encode can run on separate engines. |
-| 0036 | `tests/checkasm/snowdsp.c` | Includes `intmath.h` before the public headers, so `x86/intmath.h` no longer redefines `av_popcount`, `av_popcount64` and `av_zero_extend` (test-only). |
-| 0037 | `libavcodec/aom_film_grain.c` | Checks the predicted luma point count (GCC 15.2 `-Wstringop-overflow`). |
-| 0038 | `libavcodec/vvc/intra_template.c` | Bounds the reference corner extension (GCC 15.2 `-Wstringop-overflow`). |
-| 0039 | `libavcodec/wmalosslessdec.c` | Clears the subframe flags as an array. |
+| 0001 | Vulkan barriers | Keep frames in their queue family on devices with a single family. |
+| 0002 | GCC 14 and 16 | Fix compiler diagnostics and handle errors across codecs, filters and formats. |
+| 0003 | `hevc_nvenc` | Drop SEI payloads that would take the picture total above 512 bytes and warn on the first drop. |
+| 0004 | VAAPI | Accept `GR1616` chroma when importing P010 or P012 frames through DRM. |
+| 0005 | Vulkan interop | Include the image format list in the external-memory query for DRM modifier tiling. |
+| 0006 | Vulkan interop | Wait on the CPU before mapping a RADV frame to DRM. |
+| 0007 | Vulkan interop | Import a frame again when the CUDA context changes. |
+| 0008 | QSV decoding | Discard the correct frames for MP4 edit lists. |
+| 0009–0010 | Dolby Vision | Add the `dovi_reshape` helper and filter. |
+| 0011–0014, 0017–0021 | Tone mapping | Add `bt2408_hable` for software, OpenCL, VAAPI and Vulkan, preserve signal metadata and detect peaks in software and Vulkan. |
+| 0015–0016 | OpenCL filters | Release each OpenCL object once when a filter fails to initialise (two FFmpeg master fixes). |
+| 0022 | Dolby Vision | Add profile 8.1 RPU output to `dovi_reshape`. |
+| 0023–0026 | Denoising | Add `hqdn3d` filters for Vulkan, CUDA, OpenCL and VideoToolbox. |
+| 0027–0028 | Scaling | Allow same-colour YUV repacking and negotiate IPT-C2 in `scale`. |
+| 0029–0034 | HDR | Share HDR10 output properties, reshape Dolby Vision profile 5 in OpenCL, use level 1 peaks in OpenCL and VAAPI and detect peaks on the GPU in OpenCL. |
+| 0035 | GCC 15.2 | Include `intmath.h` before public headers in `tests/checkasm/snowdsp.c`. |
+| 0036 | GCC 15.2 | Tell the compiler that predicted film grain has at most 14 luma points in `aom_film_grain.c`. |
+| 0037 | GCC 15.2 | Bound the reference corner extension in `vvc/intra_template.c`. |
+| 0038 | GCC 15.2 | Clear the subframe flags as an array in `wmalosslessdec.c`. |
+| 0039 | `vf_libvmaf` | Accept more planar pixel formats for CUDA frames. |
+| 0040 | `vf_libvmaf` | Copy all planes of a CUDA frame. |
+| 0041 | `vf_libvmaf` | Pop the CUDA context when a plane copy fails. |
+| 0042 | Encoders | Add a common `-qpfile` option for libx264, libsvtav1 and libaom. |
+| 0043 | Loopback decoding | Allow hardware acceleration options before `-dec`. |
+| 0044 | `hqdn3d_vulkan` tests | Check the 12-bit output range and require `EINVAL` when the filter refuses a frame. |
 
-A fix to FFmpeg belongs in that repository, not in `ffmpeg-patches/`. To take
-a new series release, change the three keys together and run the refresh and
-the check below.
+Send fixes to FFmpeg itself to the shared repository. When updating the
+series, update the three release pins together and replace
+`scripts/ci/testdata/ffmpeg-fix-series-release-cert.pem` with the public
+leaf certificate for the new release's signed `SHA256SUMS`. The test
+`scripts/ci/test_ffmpeg_series_pin.py` uses OpenSSL to compare its URI with the
+identity passed to cosign. Run the refresh and check below.
 
 ## Check a change locally
 
@@ -234,9 +245,8 @@ python3 scripts/ci/ffmpeg_patch_stack.py --refresh --latest \
 it. Development, RC and snapshot refs are excluded.
 
 The pinned shared fix series targets one FFmpeg release. When a newer release
-exists, the refresh therefore stops with `FFmpeg n9.1 is released, but the
-pinned shared fix series v0.5.0 targets n9.0.2` (with the tags of the day),
-writes nothing to the tree, and
+exists, the refresh reports the new tag and the base of the pinned series
+(currently `v0.8.0-rc.2` targets `n9.1`). It leaves the tree unchanged and
 keeps the rebased candidate patches under `<output-dir>/patches`. Move
 `FFMPEG_FIX_SERIES_TAG` and `FFMPEG_FIX_SERIES_SHA256` to a series release for
 the new FFmpeg together with `FFMPEG_TAG` and `FFMPEG_COMMIT`, then run

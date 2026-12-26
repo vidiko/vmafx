@@ -1,11 +1,15 @@
 ---
 paths:
+  - scripts/ci/tests/test_ci_impact.py
   - dev/Containerfile
   - scripts/ci/install-cuda-toolkit.sh
   - scripts/ci/install-intel-oneapi.sh
   - dev/scripts/intel_oneapi_lock.py
   - dev/scripts/intel-oneapi.lock
   - build-config.env
+  - scripts/ci/test_ffmpeg_series_pin.py
+  - scripts/ci/tests/test_check_old_org_refs.py
+  - scripts/ci/tests/test_prefetch_go_modules.py
   - scripts/ci/tests/test_intel_oneapi_lock.py
 invariant: Use the CUDA installer, lock every oneAPI package and install rocm-hip-runtime-dev without rccl.
 ---

@@ -134,7 +134,7 @@ class BaseImageGate(unittest.TestCase):
         return output
 
     def test_external_from_is_rejected_with_or_without_digest(self) -> None:
-        for ref in ("alpine", "alpine:latest", "registry.example/base:1", self.pin):
+        for ref in ("alpine", "alpine:latest", "registry.invalid/base:1", self.pin):
             with self.subTest(ref=ref):
                 output = self.check(f"FROM {ref}\n", 1)
                 self.assertIn("hardcodes a base image", output)

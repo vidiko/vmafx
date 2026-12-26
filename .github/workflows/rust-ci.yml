@@ -149,7 +149,7 @@ jobs:
           sudo ldconfig
 
       - name: Set up the pinned Rust toolchain
-        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca  # stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1  # stable
         with:
           # Pinned by commit SHA, so the action cannot infer the toolchain from
           # its git ref — `toolchain` must be given explicitly or setup fails
@@ -304,7 +304,7 @@ jobs:
           persist-credentials: false
 
       - name: Run cargo-deny
-        uses: EmbarkStudios/cargo-deny-action@81891abc19297b21343b15ef67dc61e4aea74fda # v2.1.4
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           command: check
           # Match the project root's deny.toml location.

@@ -26,10 +26,11 @@ def tarball(
     base_commit: str,
     patches: dict[str, str],
     *,
+    tag: str = TAG,
     extra_members: dict[str, bytes] | None = None,
 ) -> tuple[Path, str]:
-    """Write ``ffmpeg-patches-<TAG>.tar.gz`` into *directory*; return it and its sha256."""
-    root = f"ffmpeg-patches-{TAG}"
+    """Write ``ffmpeg-patches-<tag>.tar.gz`` into *directory*; return it and its sha256."""
+    root = f"ffmpeg-patches-{tag}"
     members = {
         f"{root}/base.env": (
             f"FFMPEG_REMOTE=https://example.invalid/ffmpeg.git\n"
@@ -41,7 +42,7 @@ def tarball(
         members[f"{root}/patches/{name}"] = text.encode()
     members.update(extra_members or {})
     directory.mkdir(parents=True, exist_ok=True)
-    path = directory / f"ffmpeg-patches-{TAG}.tar.gz"
+    path = directory / f"ffmpeg-patches-{tag}.tar.gz"
     with tarfile.open(path, "w:gz") as archive:
         for name, data in members.items():
             info = tarfile.TarInfo(name)

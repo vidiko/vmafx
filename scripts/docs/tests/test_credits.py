@@ -287,6 +287,20 @@ class UnusedLicences(Fixture):
         )
         self.assertEqual(self.findings()["unused-licence"], [])
 
+    def test_a_dual_licensed_project_file_uses_the_second_licence(self) -> None:
+        self.put("LICENSES/GPL-2.0-only.txt", "text\n")
+        # REUSE-IgnoreStart
+        self.put("cmd/probe.bpf.c", "// SPDX-License-Identifier: EUPL-1.2 OR GPL-2.0-only\n")
+        # REUSE-IgnoreEnd
+        self.assertEqual(self.findings()["unused-licence"], [])
+
+    def test_a_file_without_an_own_licence_does_not_use_the_text(self) -> None:
+        self.put("LICENSES/GPL-2.0-only.txt", "text\n")
+        # REUSE-IgnoreStart
+        self.put("cmd/probe.bpf.c", "// SPDX-License-Identifier: GPL-2.0-only\n")
+        # REUSE-IgnoreEnd
+        self.assertEqual(len(self.findings()["unused-licence"]), 1)
+
     def test_own_licences_need_no_entry(self) -> None:
         self.assertEqual(self.findings()["unused-licence"], [])
 

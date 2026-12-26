@@ -3,7 +3,7 @@
 # Copyright 2026 Lusoris
 #
 # Containerfile.vmafx — self-contained 3-stage build of THIS branch's VMAFx
-# fork: libvmaf (SYCL-only) + ffmpeg (FFMPEG_TAG, n9.0.2) with the fork's
+# fork: libvmaf (SYCL-only) + ffmpeg (FFMPEG_TAG, n9.1) with the fork's
 # ffmpeg-patches/series.txt applied (`--enable-libvmafx`), targeting
 # Intel Arc/Xe via Level Zero.
 #
@@ -225,7 +225,7 @@ RUN mkdir -p /usr/local/include/libvmaf \
 # (+ golden) but not the libvmaf layer above.
 # Same tag and checkout helper as dev/Containerfile: series.txt is written
 # against this tag (rule 14).
-ARG FFMPEG_TAG=n9.0.2
+ARG FFMPEG_TAG=n9.1
 ARG FFMPEG_REMOTE=https://github.com/FFmpeg/FFmpeg.git
 COPY scripts/ci/checkout-annotated-tag.sh /tmp/vmafx/scripts/ci/checkout-annotated-tag.sh
 COPY scripts/ci/ffmpeg-shared-series.sh /tmp/vmafx/scripts/ci/ffmpeg-shared-series.sh

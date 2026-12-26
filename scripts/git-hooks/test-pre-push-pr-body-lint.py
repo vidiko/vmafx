@@ -105,10 +105,12 @@ class HookFixture(unittest.TestCase):
             GIT_CONFIG_GLOBAL=os.devnull,
             PATH=str(self.bin) + os.pathsep + self.environment["PATH"],
             VMAFX_PR_LOOKUP_TIMEOUT_SECONDS="1",
+            GIT_AUTHOR_NAME="Fixture",
+            GIT_AUTHOR_EMAIL="fixture@example.invalid",
+            GIT_COMMITTER_NAME="Fixture",
+            GIT_COMMITTER_EMAIL="fixture@example.invalid",
         )
         self.git("init", "-q", "--initial-branch=master")
-        self.git("config", "user.name", "Fixture")
-        self.git("config", "user.email", "fixture@example.invalid")
         self.git("remote", "add", "origin", "git@github.com:vidiko/vmafx.git")
         self.git("commit", "--allow-empty", "-qm", "base")
         self.git("update-ref", "refs/remotes/origin/master", "HEAD")

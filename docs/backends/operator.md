@@ -13,7 +13,7 @@ development and CRD details are in [the operator guide](../development/operator.
 
 | Registry | Image | Default tag | Platforms |
 | --- | --- | --- | --- |
-| `ghcr.io` | `vmafx/vmafx-operator` | release tag; `latest` only on the newest release | `linux/amd64`, `linux/arm64` |
+| `ghcr.io` | `vidiko/vmafx-operator` | release tag; `latest` only on the newest release | `linux/amd64`, `linux/arm64` |
 
 Pull by digest for production deployments:
 

@@ -43,7 +43,7 @@ Two verdicts changed from the first draft, both in integer ADM:
 ### OVERFLOW@16K
 
 1. \*\*Integer ADM decouple, scales 1-3: double → int32 out of range (CUDA and HIP).\*\*
-   - Location: `cuda/integer_adm/adm_decouple_inline.cuh:160`, `hip/integer_adm/adm_decouple_inline.hip:163`.
+   - Location: `cuda/integer_adm/adm_decouple_inline.cuh:160`, `hip/integer_adm/adm_decouple_inline.h:163`.
    - Expression: `int32_t rst = (int32_t)(((k * o_val) + 16384) >> 15) * adm_enhn_gain_limit;`
    - The `(int32_t)` cast binds to the shifted product only. The multiplication by the `double` gain yields a `double`, which is implicitly converted to `int32_t` \*before\* `min(rst, t_val)` / `max(rst, t_val)`.
    - Bound: |r| ≤ |o| ≤ 1.449e9 at scale 1 and ≤ 7.5e8 at scales 2-3. Those are the DWT band maxima; they agree with `adm_csf_fixed_point.h:88-90`.
@@ -170,7 +170,7 @@ Two verdicts changed from the first draft, both in integer ADM:
 ## Verification log
 
 - **Row 1:**
-  - Read `adm_decouple_inline.cuh:125-170` and `adm_decouple_inline.hip:150-170`.
+  - Read `adm_decouple_inline.cuh:125-170` and `adm_decouple_inline.h:150-170`.
   - Read the CPU `integer_adm_kernels.h:355-385`.
   - Confirmed the gain default 100.0 at `adm_options.h:40`.
 - **Row 2:**
@@ -270,11 +270,11 @@ Constants used by every row:
 
 | file:line | variable / expression | type (exact C type) | what it sums (per-term max, term count) | worst-case bound at 16K | at cap | verdict |
 |---|---|---|---|---|---|---|
-| CUDA `cuda/integer_adm/adm_decouple_inline.cuh:119-121`; HIP `hip/integer_adm/adm_decouple_inline.hip:122-124` | `ot_dp`, `o_mag_sq`, `t_mag_sq` = `(int32_t)oh*th + (int32_t)ov*tv` (scale 0). The CPU forms these in int64 | `int32_t` | Two int16 products, each ≤ 22,930² | ≤ 2·22930² = 1.0516e9 | same | SAFE (0.49·INT32_MAX; it would wrap only for \|band\| > 32,767, which the filter bound excludes) |
-| CUDA `adm_decouple_inline.cuh:90, 96-97`; HIP `adm_decouple_inline.hip:93, 99-100` | `(int64_t)adm_recip_q30(o)*t`; `k*(int32_t)o`; `(int32_t)(r)*gain` (scale 0) | `int64_t`; `int32_t`; `double` → `int32_t` | recip ≤ $2^{30}$ × \|t\| ≤ 22,930; k ≤ 32768; gain ≤ 100 (option max, `integer_adm_cuda.c:766`) | 2.46e13; 7.51e8; 2.29e6 | same | SAFE |
-| CUDA `adm_decouple_inline.cuh:53`; HIP `adm_decouple_inline.hip:56` | `q * (int32_t)o` in `adm_recip_q30` | `int32_t` | q ≈ $2^{30}$/o, product $2^{30}$ ± 63 (per the comment) | ≤ 1,073,741,887 | same | SAFE |
-| CUDA `adm_decouple_inline.cuh:152`, `:63`; HIP `adm_decouple_inline.hip:155`, `:66` | `(int64_t)(2^30/o_msb) * t * sign_o`; `(1 << (14 + kh_shift))`; `(1 << (k - 1))` | `int64_t`; `int` | $2^{30}$ × \|t\| ≤ 1.449e9. kh_shift = 17 − clz(\|o\|) ≤ 16 because \|o\| < $2^{31}$ | 1.556e18; 1<<30 | same | SAFE (5.9x below $2^{63}$; 1<<31 UB would need \|o\| ≥ $2^{31}$) |
-| \*\*CUDA `adm_decouple_inline.cuh:160`; HIP `adm_decouple_inline.hip:163`\*\* | \*\*`int32_t rst = (int32_t)(((k*o)+16384)>>15) * adm_enhn_gain_limit;` (scales 1-3)\*\* | \*\*`double` → `int32_t` (implicit)\*\* | \|r\| ≤ 1.449e9 (scale 1), ≤ 7.5e8 (scales 2-3), × gain ≤ 100, converted to int32 \*before\* `min(rst, t)`. Out of range whenever angle_flag holds and \|r\| > $2^{31}$/gain = 21,474,837 (gain 100): 1.5 % of the scale-1 band maximum, 2.9 % at scales 2-3. Ordinary edge content does this. The CPU (`integer_adm_kernels.h:380`, `rst = MIN(rst*gain, t)`) takes the minimum in double first, which is defined | r·gain ≤ 1.449e11 ≫ INT32_MAX (any frame size) | same | \*\*OVERFLOW@16K (defect, independent of frame size).\*\* The conversion is UB under C++ [conv.fpint] (LLVM fptosi gives poison). The scores match the CPU only if the device conversion saturates, in which case `min(INT32_MAX, t) = t`. The parity tests are bit-exact on RTX 4090 and gfx1036 (state row T-ADM-AIM-BARTEN), which is consistent with saturation. The PTX/ISA wording was not verified. Fix: `rst = (int32_t)min((double)r*gain, (double)t)`, as the CPU does |
+| CUDA `cuda/integer_adm/adm_decouple_inline.cuh:119-121`; HIP `hip/integer_adm/adm_decouple_inline.h:122-124` | `ot_dp`, `o_mag_sq`, `t_mag_sq` = `(int32_t)oh*th + (int32_t)ov*tv` (scale 0). The CPU forms these in int64 | `int32_t` | Two int16 products, each ≤ 22,930² | ≤ 2·22930² = 1.0516e9 | same | SAFE (0.49·INT32_MAX; it would wrap only for \|band\| > 32,767, which the filter bound excludes) |
+| CUDA `adm_decouple_inline.cuh:90, 96-97`; HIP `adm_decouple_inline.h:93, 99-100` | `(int64_t)adm_recip_q30(o)*t`; `k*(int32_t)o`; `(int32_t)(r)*gain` (scale 0) | `int64_t`; `int32_t`; `double` → `int32_t` | recip ≤ $2^{30}$ × \|t\| ≤ 22,930; k ≤ 32768; gain ≤ 100 (option max, `integer_adm_cuda.c:766`) | 2.46e13; 7.51e8; 2.29e6 | same | SAFE |
+| CUDA `adm_decouple_inline.cuh:53`; HIP `adm_decouple_inline.h:56` | `q * (int32_t)o` in `adm_recip_q30` | `int32_t` | q ≈ $2^{30}$/o, product $2^{30}$ ± 63 (per the comment) | ≤ 1,073,741,887 | same | SAFE |
+| CUDA `adm_decouple_inline.cuh:152`, `:63`; HIP `adm_decouple_inline.h:155`, `:66` | `(int64_t)(2^30/o_msb) * t * sign_o`; `(1 << (14 + kh_shift))`; `(1 << (k - 1))` | `int64_t`; `int` | $2^{30}$ × \|t\| ≤ 1.449e9. kh_shift = 17 − clz(\|o\|) ≤ 16 because \|o\| < $2^{31}$ | 1.556e18; 1<<30 | same | SAFE (5.9x below $2^{63}$; 1<<31 UB would need \|o\| ≥ $2^{31}$) |
+| \*\*CUDA `adm_decouple_inline.cuh:160`; HIP `adm_decouple_inline.h:163`\*\* | \*\*`int32_t rst = (int32_t)(((k*o)+16384)>>15) * adm_enhn_gain_limit;` (scales 1-3)\*\* | \*\*`double` → `int32_t` (implicit)\*\* | \|r\| ≤ 1.449e9 (scale 1), ≤ 7.5e8 (scales 2-3), × gain ≤ 100, converted to int32 \*before\* `min(rst, t)`. Out of range whenever angle_flag holds and \|r\| > $2^{31}$/gain = 21,474,837 (gain 100): 1.5 % of the scale-1 band maximum, 2.9 % at scales 2-3. Ordinary edge content does this. The CPU (`integer_adm_kernels.h:380`, `rst = MIN(rst*gain, t)`) takes the minimum in double first, which is defined | r·gain ≤ 1.449e11 ≫ INT32_MAX (any frame size) | same | \*\*OVERFLOW@16K (defect, independent of frame size).\*\* The conversion is UB under C++ [conv.fpint] (LLVM fptosi gives poison). The scores match the CPU only if the device conversion saturates, in which case `min(INT32_MAX, t) = t`. The parity tests are bit-exact on RTX 4090 and gfx1036 (state row T-ADM-AIM-BARTEN), which is consistent with saturation. The PTX/ISA wording was not verified. Fix: `rst = (int32_t)min((double)r*gain, (double)t)`, as the CPU does |
 | CUDA `cuda/integer_adm/adm_csf.cu:169-170`, `cuda/integer_adm/adm_cm.cu:154-155, 690-691`; HIP `hip/integer_adm/adm_csf.hip:191-192`, `hip/integer_adm/adm_cm.hip:208-209` (HIP widens to int64 there) | `dst_val = i_rfactor * (uint32_t)a_val` (wraps mod $2^{32}$, then converted to int32), then `dst_val + i_shiftsadd[band]` | `uint32_t` → `int32_t`; `int32_t` | \|a\| ≤ 22,930 × weight ≤ 65,535 (d); add ≤ 65535 | true product ≤ 1.5027e9, plus 65535 | same | SAFE (exact; < INT32_MAX) |
 | CUDA `adm_csf.cu:170`, `adm_cm.cu:155,691` (int16 return); HIP `adm_csf.hip:192`, `adm_cm.hip:209` | `i16_dst_val` / `csf_a` / `csf_r` = `(dst + add) >> 15` (h/v) or `>> 17` (d), narrowed to int16 | `int32_t` → `int16_t` | h/v: 22,930 × w < 46,603.4 → ≤ 32,611. d: ≤ 11,465 | ≤ 32,611 | same | SAFE (inside the budget; 0.5 % margin for h/v) |
 | CUDA `adm_csf.cu:171`, AIM `adm_cm.cu:844-847`; HIP `adm_csf.hip:193`, AIM `adm_cm.hip:658` | `flt = (4369*\|i16\| + 2048) >> 12`, narrowed to int16 (csf_f and the AIM neighbour) | `int` → `int16_t` | ≤ 4369·32,611/4096 = 34,786. It wraps negative once \|i16\| ≥ 30,720, i.e. weight·\|band\| ≥ 1.0066e9, i.e. an h/v weight ≥ 43,900 at \|band\| 22,930. Default weight 36,453 gives \|i16\| ≤ 25,509 and flt ≤ 27,212. The CPU narrows identically (`integer_adm_kernels.h:488-489`) | default: 27,212 fits | same | DEPENDS: on the CSF weight option, not on frame size. At default options it is SAFE. With a non-default h/v weight in [43,900, 46,603) (reachable through `adm_csf_scale` in Barten modes, or through viewing geometry) the int16 wraps negative, the threshold falls, and the excess can pass the ADR-1472 square budget (next table). Shared bit-for-bit with the CPU |
@@ -339,7 +339,7 @@ Constants used by every row:
 | `hip/integer_adm/adm_cm.hip` (848, full) | in the CM rows; plus the HIP-only scratch-index row and the two-pass s123 DLM reduction |
 | `hip/integer_adm/adm_csf.hip` (223) | in the CSF rows |
 | `hip/integer_adm/adm_csf_den.hip` (125, full) | in the csf_den rows (shared-memory `thread_sums` instead of warp_reduce) |
-| `hip/integer_adm/adm_decouple_inline.hip` (187, full) | in the decouple rows (identical arithmetic, including the double → int32 defect) |
+| `hip/integer_adm/adm_decouple_inline.h` (187, full) | in the decouple rows (identical arithmetic, including the double → int32 defect) |
 | `hip/integer_adm/adm_dwt2.hip` (381, full) | in the DWT rows (identical) |
 | `hip/integer_adm/adm_dwt2_rows.h` (71) | in the index-helper row |
 | `adm_cm_accumulator.h` (84, full) | `adm_cm_round_row_total` and `adm_csf_den_round_row_total` are folded into the CM and csf_den row rows; `adm_cm_excess_s0` has its own row |
@@ -1950,7 +1950,7 @@ Per-file row counts and "none" verdicts are in each group's own Coverage subsect
 | `hip/integer_adm/adm_cm.hip` | 848 | G1 |
 | `hip/integer_adm/adm_csf_den.hip` | 125 | G1 |
 | `hip/integer_adm/adm_csf.hip` | 223 | G1 |
-| `hip/integer_adm/adm_decouple_inline.hip` | 187 | G1 |
+| `hip/integer_adm/adm_decouple_inline.h` | 187 | G1 |
 | `hip/integer_adm/adm_dwt2.hip` | 381 | G1 |
 | `hip/integer_adm/adm_dwt2_rows.h` | 71 | G1 |
 | `hip/integer_adm_hip.c` | 1782 | G1 |

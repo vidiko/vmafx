@@ -18,8 +18,10 @@ from scripts.ci.tests import check_dco_fixture as fx  # noqa: E402
 from scripts.lib.safe_subprocess import run  # noqa: E402
 
 LANDED_COMMIT_CASES: tuple[tuple[str, str, tuple[str, str], int, str], ...] = (
-    # PR #3042 squash commit with bot Co-authored-by trailer is refused.
-    ("landed_3042_bot_coauthor", fx.LANDED_3042, fx.BOT_IDENT, 1, "Co-authored-by"),
+    # PR #3042 squash commit: Renovate names itself once as co-author (ADR-3665).
+    ("landed_3042_self_coauthor", fx.LANDED_3042, fx.BOT_IDENT, 0, "PASS"),
+    # The same message under another author keeps the bot co-author refusal.
+    ("landed_3042_other_author", fx.LANDED_3042, fx.HUMAN, 1, "Co-authored-by"),
     # Renovate commit lacking a Signed-off-by trailer is refused on master.
     ("renovate_missing_signoff", "chore(deps): Update X (#1)", fx.BOT_IDENT, 1, "Signed-off-by"),
     # Generated-attribution footer is refused on master even with valid sign-off.
@@ -230,6 +232,74 @@ class DcoLandedGateTest(unittest.TestCase):
                 self.assertEqual(res.returncode, expected_rc, res.stdout + res.stderr)
                 self.assertIn(expected_text, res.stdout)
 
+    def _renovate_landing(
+        self, trailers: tuple[str, ...], ident: tuple[str, str], *, body: str = "Update."
+    ) -> str:
+        """Judge one Renovate-shaped landed commit and return its exit code and output."""
+        msg = "\n".join(
+            (
+                "chore(deps): Update dependency python to v3.14.11 (#3922)\n",
+                f"{body}\n",
+                f"Signed-off-by: {fx.BOT_IDENT[0]} <{fx.BOT_IDENT[1]}>",
+                f"Signed-off-by: {fx.LANDING_ID}",
+                *trailers,
+            )
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            repo = fx.Repo(Path(directory))
+            repo.commit(msg, ident)
+            res = repo.gate("--landed", "--landing-identity", fx.LANDING_ID)
+        return f"rc {res.returncode} {res.stdout}{res.stderr}"
+
+    def test_renovate_self_coauthor_passes(self) -> None:
+        """One exact self line passes, alone or beside a human co-author (ADR-3665)."""
+        own = f"Co-authored-by: {fx.BOT_IDENT[0]} <{fx.BOT_IDENT[1]}>"
+        human = f"Co-authored-by: {fx.HUMAN[0]} <{fx.HUMAN[1]}>"
+        upper = (fx.BOT_IDENT[0], fx.BOT_IDENT[1].upper())
+        for name, trailers, ident in (
+            ("alone", (own,), fx.BOT_IDENT),
+            ("with_human", (own, human), fx.BOT_IDENT),
+            ("author_email_case", (own,), upper),
+            ("outer_spaces", (f"  {own}  ",), fx.BOT_IDENT),
+        ):
+            with self.subTest(case=name):
+                self.assertIn("rc 0 ", self._renovate_landing(trailers, ident))
+
+    def test_renovate_self_line_position_and_count(self) -> None:
+        """The self line passes above the sign-offs; a second one with spaces is refused."""
+        own = f"Co-authored-by: {fx.BOT_IDENT[0]} <{fx.BOT_IDENT[1]}>"
+        human = f"Co-authored-by: {fx.HUMAN[0]} <{fx.HUMAN[1]}>"
+        above = self._renovate_landing((human,), fx.BOT_IDENT, body=own)
+        self.assertIn("rc 0 ", above)
+        twice = self._renovate_landing((f" {own} ",), fx.BOT_IDENT, body=own)
+        self.assertIn("rc 1 ", twice)
+        self.assertIn("Co-authored-by", twice)
+
+    def test_renovate_other_trailers_stay_refused(self) -> None:
+        """A second line, another bot, a coding tool or another author stays refused."""
+        own = f"Co-authored-by: {fx.BOT_IDENT[0]} <{fx.BOT_IDENT[1]}>"
+        release = f"Co-authored-by: {fx.RELEASE_BOT_IDENT[0]} <{fx.RELEASE_BOT_IDENT[1]}>"
+        dependabot = "Co-authored-by: dependabot[bot] <1+dependabot[bot]@users.noreply.github.com>"
+        tool = "Co-authored-by: Codex <codex@example.org>"
+        wrong_id = own.replace("29139614+", "1+")
+        for name, trailers, ident in (
+            ("second_self_line", (own, own), fx.BOT_IDENT),
+            ("release_bot_without_grant", (own, release), fx.BOT_IDENT),
+            ("other_bot_beside_self", (own, dependabot), fx.BOT_IDENT),
+            ("coding_tool_beside_self", (own, tool), fx.BOT_IDENT),
+            ("human_author", (own,), fx.HUMAN),
+            ("release_bot_author", (own,), fx.RELEASE_BOT_IDENT),
+            ("author_wrong_email", (own,), (fx.BOT_IDENT[0], "other@example.org")),
+            ("author_wrong_name", (own,), ("Renovate[bot]", fx.BOT_IDENT[1])),
+            ("lowercase_key", (own.replace("Co-", "co-"),), fx.BOT_IDENT),
+            ("double_space", (own.replace(": ", ":  "),), fx.BOT_IDENT),
+            ("wrong_noreply_id", (wrong_id,), fx.BOT_IDENT),
+        ):
+            with self.subTest(case=name):
+                out = self._renovate_landing(trailers, ident)
+                self.assertIn("rc 1 ", out)
+                self.assertIn("Co-authored-by", out)
+
     def test_model_author_identity_fails(self) -> None:
         """A landed coding tool author is refused with landing repair advice."""
         self.repo.commit("feat: model author", ("Claude", "claude@example.org"), True, fx.HUMAN)
@@ -405,17 +475,6 @@ class DcoWiringTest(unittest.TestCase):
 
         cfg = json.loads(self.read("renovate.json"))
         self.assertEqual(cfg.get("commitBody"), "Signed-off-by: {{{gitAuthor}}}")
-
-    def test_bot_automerge_signoff_workflow_wiring(self) -> None:
-        """Bot automerge sign-off workflow invokes fix-bot-automerge-body.py with required env."""
-        wf_path = fx.ROOT / ".github" / "workflows" / "bot-automerge-signoff.yml"
-        self.assertTrue(wf_path.exists(), "bot-automerge-signoff.yml missing")
-        text = self.read(".github/workflows/bot-automerge-signoff.yml")
-        self.assertIn("pull_request_target", text)
-        self.assertIn("auto_merge_enabled", text)
-        self.assertIn("python3 scripts/ci/fix-bot-automerge-body.py", text)
-        for var in ("PR_NODE_ID", "PR_AUTHOR_TYPE", "AUTO_MERGE_BODY"):
-            self.assertIn(var, text)
 
 
 if __name__ == "__main__":

@@ -2,34 +2,41 @@
 paths:
   - .github/workflows/release-please.yml
   - .github/workflows/supply-chain.yml
+  - release-please-config.json
+  - .release-please-manifest.json
   - scripts/release/verify-release-version.sh
   - dev/Containerfile
   - scripts/release/tests/test_distribution.py
   - scripts/ci/tests/test_intel_oneapi_lock.py
-invariant: Single root package draft release; release-publish environment; native release-build stage; tag-bound recovery.
+invariant: Single root draft release; one-shot release-as/bootstrap-sha; release-publish env; native stage; tag-bound recovery.
 ---
 # Single SemVer release fan-out and supply chain (ADR-1127)
 
 ## Single SemVer release fan-out (ADR-1127)
 
-`release-please.yml` owns one root package, creates draft GitHub release.
-Publishing that draft is authenticated operation that creates `vX.Y.Z`
-tag (`vX.Y.Z-rc.N` for ADR-1201 release candidate), starts
-`supply-chain.yml` plus both Docker publication workflows. Never
+`release-please.yml` owns one root package. Release-PR merge creates public
+`vX.Y.Z` tag (`vX.Y.Z-rc.N` for ADR-1201 release candidate) plus draft GitHub
+release: `force-tag-creation: true` beside `draft: true` (ADR-3664; engine
+audit rule `release-own-publisher`). Publishing that draft is authenticated
+operation that starts `supply-chain.yml` plus both Docker publication
+workflows. Both acts need release go. Never move or reuse public tag: bad
+draft -> delete draft, cut next patch. Never
 split `release-please` back into unqualified component tags or make release
 non-draft without first providing and validating explicit downstream
 workflow trigger. Workflow pauses both `release-please` phases while one
 `vX.Y.Z` or `vX.Y.Z-rc.N` draft exists; later master pushes must not move or
 duplicate release waiting at human publication gate. Draft step's inline jq
 tag regex = exact shape `scripts/release/verify-release-version.sh` accepts;
-narrower hides waiting draft, re-runs `release-please` against untagged
+narrower hides waiting draft, re-runs `release-please` past unpublished
 release. `scripts/release/tests/test-release-please-draft-gate.sh` extracts
 step from workflow, proves parity. First cut (1.0.0-rc.1, ADR-1151 /
 ADR-1201) and 0.1.0 restart (ADR-3292) each selected by one-time
 `release-as` config field; release-PR rollover removes that field and
 `bootstrap-sha` before release PR merges, so neither override can affect
 later releases; `scripts/release/check-one-shot-fields.sh` refuses survivors.
-Later forced versions: `Release-As:` footer.
+Later forced versions: `Release-As:` footer. Release-line numbering,
+SONAME independence, single-marker `extra-files`, and `autorelease: cut`
+invariants: [release-line-invariants](../../scripts/release/AGENTS.d/release-line-invariants.md).
 
 Every job publishing to GHCR, uploading GitHub Release assets, or minting
 release-artifact Sigstore identity is bound to protected
@@ -41,7 +48,9 @@ release reviewer; read-only validation stays outside them. Provenance jobs
 write, `contents: read`, so they sit in `release-publish` too; they upload
 bundle only as workflow artifact. Environment-gated attachment job is sole
 release-asset writer. Never give provenance jobs `contents: write` or
-release-upload step.
+release-upload step. Server-side environment preflight, deployment-branch
+policy, and reviewer binding rules live in
+[publication-environment-binding](../../scripts/release/AGENTS.d/publication-environment-binding.md).
 
 `supply-chain.yml` runs `scripts/release/verify-release-version.sh` before any
 write or OIDC job. It keeps native and `vmaf-mcp` hashes in distinct provenance

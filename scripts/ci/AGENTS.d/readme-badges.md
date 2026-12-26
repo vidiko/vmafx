@@ -5,6 +5,7 @@ paths:
   - tools/badges/*
   - .github/workflows/readme-badges.yml
   - README.md
+  - scripts/ci/tests/test_check_old_org_refs.py
 invariant: README badge order = `BADGES`; README images pass `check-readme`; publish moves `refs/heads/badges` only, unforced.
 area: gates
 ---

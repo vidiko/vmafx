@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import copy
+import functools
 import hashlib
 import json
 import os
@@ -38,6 +39,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from scripts.ci import lint_exceptions, pelorus_mirror
 from scripts.lib.safe_subprocess import run as run_command
 
 if os.name == "posix":
@@ -54,18 +56,26 @@ COMPILE_ERROR_CHECK = "clang-diagnostic-error"
 NOLINT_RE = re.compile(r"NOLINT(?:NEXTLINE|BEGIN)?(?:\([^)]*\))?(?!END)")
 ADR_CITE_RE = re.compile(r"ADR-\d{4}")
 GITHUB_ACTIONS = os.environ.get("GITHUB_ACTIONS") == "true"
-
-PELORUS_MIRROR_MANIFEST = Path(__file__).with_name("pelorus-mirror-paths.txt")
-EXACT_PELORUS_MIRROR_PATHS = frozenset(
-    line.strip()
-    for line in PELORUS_MIRROR_MANIFEST.read_text(encoding="utf-8").splitlines()
-    if line.strip() and not line.lstrip().startswith("#")
-)
+COVERAGE_RULE = "clang-tidy-coverage"
 
 
-def is_exact_pelorus_mirror(path: str) -> bool:
-    """Return whether *path* is a manifest-owned Pelorus mirror (ADR-1113)."""
-    return path in EXACT_PELORUS_MIRROR_PATHS
+@functools.cache
+def excepted_mirrors(root: Path) -> frozenset[str]:
+    """Vendored Pelorus files (ADR-1113) with a declared coverage exception.
+
+    A mirrored file is fixed in Pelorus and re-vendored, so a finding in it can
+    outlive this repository's change. Only the declared entry keeps the file
+    out of the measurement: removing the entry brings it back, and the manifest
+    alone exempts nothing. *root* is the checkout being measured, which is not
+    always the one this script lies in (``--repo-root``). The expiry date is not
+    read here: ``scripts/ci/lint_exceptions.py`` and ``praetorctl audit`` fail
+    on an expired entry.
+    """
+    entries, findings = lint_exceptions.load(root)
+    if findings:
+        raise ValueError(f"lint exception list is malformed: {findings[0]}")
+    declared = {entry.path for entry in entries if entry.rule == COVERAGE_RULE}
+    return pelorus_mirror.EXACT_PELORUS_MIRROR_PATHS & declared
 
 
 def build_dir_prefix(build_dir: Path | None, repo_root: Path) -> str | None:
@@ -151,23 +161,17 @@ class Measurement:
     def from_json(cls, data: dict[str, Any]) -> Measurement:
         if data.get("schema") != BASELINE_SCHEMA:
             raise ValueError(f"unsupported baseline schema {data.get('schema')!r}")
-        sources = [str(path) for path in data.get("measured_sources", [])]
-        excluded_tus = sum(is_exact_pelorus_mirror(path) for path in sources)
 
-        def retained_counts(key: str) -> dict[str, int]:
-            return {
-                str(path): int(count)
-                for path, count in data.get(key, {}).items()
-                if not is_exact_pelorus_mirror(str(path))
-            }
+        def counts(key: str) -> dict[str, int]:
+            return {str(path): int(count) for path, count in data.get(key, {}).items()}
 
         return cls(
             lane=str(data.get("lane", "")),
-            tus=max(0, int(data.get("tus", 0)) - excluded_tus),
-            sources=[path for path in sources if not is_exact_pelorus_mirror(path)],
+            tus=int(data.get("tus", 0)),
+            sources=[str(path) for path in data.get("measured_sources", [])],
             compile_failures=list(data.get("compile_failures", [])),
-            warnings=retained_counts("warnings"),
-            nolint_uncited=retained_counts("nolint_uncited"),
+            warnings=counts("warnings"),
+            nolint_uncited=counts("nolint_uncited"),
             clang_tidy_version=str(data.get("clang_tidy_version", "")),
             cc_version=str(data.get("cc_version", "")),
         )
@@ -199,6 +203,7 @@ def parse_diagnostics(
     unusable.
     """
     build_prefix = build_dir_prefix(build_dir, repo_root)
+    excepted = excepted_mirrors(repo_root)
     diags: set[tuple[str, int, int, str]] = set()
     compile_failed = False
     for raw in output.splitlines():
@@ -216,7 +221,7 @@ def parse_diagnostics(
             compile_failed = True
             continue
         rel = relpath(match["path"], repo_root, cwd)
-        if rel is None or is_exact_pelorus_mirror(rel) or is_build_product(rel, build_prefix):
+        if rel is None or rel in excepted or is_build_product(rel, build_prefix):
             continue
         diags.add((rel, int(match["line"]), int(match["col"]), match["check"]))
     return diags, compile_failed
@@ -294,6 +299,7 @@ def load_compile_commands(build_dir: Path, repo_root: Path) -> list[tuple[Path, 
     except (OSError, ValueError) as exc:
         raise SystemExit(f"tidy-ratchet: cannot read {compdb}: {exc}") from exc
     build_prefix = build_dir_prefix(build_dir, repo_root)
+    excepted = excepted_mirrors(repo_root)
     seen: set[str] = set()
     units: list[tuple[Path, Path]] = []
     for entry in entries:
@@ -303,7 +309,7 @@ def load_compile_commands(build_dir: Path, repo_root: Path) -> list[tuple[Path, 
             rel is None
             or rel in seen
             or rel.startswith("subprojects/")
-            or is_exact_pelorus_mirror(rel)
+            or rel in excepted
             or is_build_product(rel, build_prefix)
         ):
             continue
@@ -510,6 +516,7 @@ def scan_nolints(
     are not checked-in sources and are skipped.
     """
     build_prefix = build_dir_prefix(build_dir, repo_root)
+    excepted = excepted_mirrors(repo_root)
     counts: dict[str, int] = {}
     paths = {u[0] for u in units}
     if lane == "cpu":
@@ -521,7 +528,7 @@ def scan_nolints(
             paths.update(p for p in root.rglob("*") if p.suffix in HEADER_SUFFIXES)
     for path in sorted(paths):
         rel = relpath(str(path), repo_root, repo_root)
-        if rel is None or is_exact_pelorus_mirror(rel) or is_build_product(rel, build_prefix):
+        if rel is None or rel in excepted or is_build_product(rel, build_prefix):
             continue
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
@@ -709,10 +716,8 @@ def tighten_metric(
     for path, count in after.items():
         if count > before.get(path, 0):
             raise ScopedRegressionError(f"{path}: {metric} would increase to {count}")
-    # Preserve historical exact-vendor entries byte-for-byte during a
-    # scoped write. They are normalized out of comparisons above, but a
-    # scoped update must never rewrite unselected baseline scope (ADR-1243).
-    # The next full generated write drops them naturally.
+    # A scoped write changes the selected files only; every other entry of the
+    # last full measurement stays as it is (ADR-1243).
     merged = dict(raw_before)
     for path in sorted(wanted):
         count = after.get(path, 0)

@@ -1,6 +1,9 @@
 ---
 paths:
+  - scripts/ci/tests/test_ci_aggregator_tier.py
+  - scripts/ci/tests/test_hiss_replay_contract.py
   - .github/workflows/required-aggregator.yml
+  - .github/workflows/aggregator-restart.yml
   - scripts/ci/check-aggregator-names.sh
   - scripts/ci/plan-ci-impact.py
 invariant: Aggregator runs on drafts; gates route in-job without paths filters; display names <=30 chars and match aggregator.
@@ -47,25 +50,37 @@ that mapping its two-minute missing-check grace can fail while legitimate work
 is still running. check-run query must remain paginated: converted
 workflows can put full run above API's 100-item page size.
 
+## One pass on pull requests (ADR-3669)
+
+`pull_request`: sibling workflow active + owed check missing or running ->
+end red, no `judged` output, no sleep. Never poll there while sibling is active:
+waiting jobs held 25 slots with 568 jobs queued (2026-12-24). `merge_group`,
+push, dispatch still poll. `aggregator-restart.yml` (`workflow_run` + hourly)
+starts run again; default branch checkout only, no PR code, head SHA only via
+env. New `pull_request` workflow -> add its `name:` to that list
+(`scripts/ci/tests/test_aggregator_restart.py`). Re-run has own concurrency
+group (`run_attempt`), so restart never cancels run of newer head.
+
 ## A push judges its own check suites
 
 Outside pull request aggregator leaves out every check run whose suite
 belongs to `pull_request` / `pull_request_target` workflow run on commit
-(`pullRequestSuites()`, re-read every poll). merge train fast-forwards, so
-landed commit is also its pull request head and train cancels those runs;
-counting them failed every master push
+(`pullRequestSuites()`, re-read every poll). No workflow here may start on
+`pull_request_target`: `scripts/ci/tests/test_no_pull_request_target.py`
+([ADR-3666](../../docs/adr/3666-remove-bot-automerge-signoff.md)). merge train
+fast-forwards, so landed commit is also its pull request head and train cancels
+those runs; counting them failed every master push
 (`T-CI-AGGREGATOR-READS-OTHER-EVENT-CHECKS-2026-10-06`). Suites of workflow runs
-on another branch than aggregator's own (`foreignRun()`, `context.ref`) are
-left out too: release-please's release-notes branch and verification branches
-sit on master head, and their cancelled push runs were read as master's
+on another branch than aggregator's own (`foreignRun()`, `context.ref`) are left
+out too: release-please's release-notes branch and verification branches sit on
+master head, and their cancelled push runs were read as master's
 (`T-CI-AGGREGATOR-READS-OTHER-BRANCH-RUNS-2026-10-06`). Suites of `schedule`
 workflow runs left out too: scheduled run lands on master head mid-poll, gate
 job skips on schedule, newer skipped check run replaced push result
-(`T-CI-AGGREGATOR-READS-SCHEDULE-RUNS-2026-10-15`). Do not widen filter
-to workflow_dispatch on own branch or to suites no workflow run owns (code
-scanning).
-`scripts/ci/tests/test_aggregator_event_scope.py` runs embedded script.
-Every owed name must succeed; absent or skipped fails except three named
+(`T-CI-AGGREGATOR-READS-SCHEDULE-RUNS-2026-10-15`). Do not widen filter to
+workflow_dispatch on own branch or to suites no workflow run owns (code
+scanning). `scripts/ci/tests/test_aggregator_event_scope.py` runs embedded
+script. Every owed name must succeed; absent or skipped fails except three named
 exemptions (tier not owed, `pullRequestOnly` on push, hardware switch off)
 (ADR-3293, `scripts/ci/tests/test_aggregator_absent_fails.py`).
 

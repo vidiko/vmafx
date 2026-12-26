@@ -2325,20 +2325,30 @@ def pins_any(lock: Path, packages: Sequence[str]) -> bool:
     return False
 
 
-def compile_command(
-    root: Path, entry: dict[str, Any], generated: Path, upgrade: Sequence[str]
-) -> list[str]:
-    """Return the uv argv of one lock; with ``upgrade``, keep other compatible pins.
+def seed_with_current_lock(root: Path, entry: dict[str, Any], generated: Path) -> None:
+    """Start a compile output as the current lock, so uv keeps every compatible pin.
 
-    uv reads an existing ``-o`` file as its preferred versions, so seeding the
-    output with the current lock and naming ``--upgrade-package`` moves the
-    named packages plus any pins their new releases require.
+    uv reads an existing ``-o`` file as its preferred versions. A lock that is
+    absent or has no pin compiles from scratch and says so. A symlink is refused:
+    a broken one would look like a lock that does not exist.
     """
+    current = root / entry["output"]
+    if current.is_symlink():
+        raise ContractError(f"{entry['output']} is a symbolic link; a lock must be a regular file")
+    if not current.exists():
+        print(f"{entry['output']} has no current lock; every pin resolves to its newest release")
+        return
+    shutil.copyfile(current, generated)
+    lines = current.read_text(encoding="utf-8", errors="replace").splitlines()
+    if not any(EXACT_REQUIREMENT_RE.match(line.lstrip()) for line in lines):
+        print(f"{entry['output']} has no pin to keep; every pin resolves to its newest release")
+
+
+def compile_command(entry: dict[str, Any], generated: Path, upgrade: Sequence[str]) -> list[str]:
+    """Return the uv argv of one lock, naming each package that may move."""
     command = ["pip", "compile", *entry["compile_args"], "-o", str(generated)]
-    if upgrade:
-        shutil.copyfile(root / entry["output"], generated)
-        for name in upgrade:
-            command += ["--upgrade-package", name]
+    for name in upgrade:
+        command += ["--upgrade-package", name]
     return command
 
 
@@ -2369,7 +2379,7 @@ def compile_entry(
         raise ContractError(
             f"manifest lock entry {entry['output']!r} compile_args must be a list of str"
         )
-    command = compile_command(root, entry, generated, upgrade)
+    command = compile_command(entry, generated, upgrade)
     result = _run_uv(resolved_uv, command, cwd=root)
     if result.returncode != 0:
         detail = result.stderr.strip() or result.stdout.strip()
@@ -2500,9 +2510,11 @@ def bootstrap_uv(root: Path, uv_binary: str, output: Path) -> int:
         output.unlink(missing_ok=True)
         print(f"uv {actual} matches uv_version; no bootstrap")
         return 0
-    # Start fresh: uv can reuse pins from an existing output during compilation.
+    # Never reuse a leftover output. Start from the committed lock instead, so the
+    # refresh job installs reviewed versions plus the reviewed uv, not new releases.
     output.unlink(missing_ok=True)
     try:
+        seed_with_current_lock(root, entry, output)
         compile_entry(root, resolved_uv, entry, output.absolute())
         _check_bootstrap_pin(output, version)
     except BaseException:
@@ -2556,8 +2568,14 @@ def _install_stamped_locks(planned: Sequence[tuple[str, Path, str | None, bytes]
             staged_path.unlink(missing_ok=True)
 
 
-def write(root: Path, uv_binary: str, upgrade: Sequence[str] = ()) -> int:
+def write(
+    root: Path, uv_binary: str, upgrade: Sequence[str] = (), *, keep_pins: bool = False
+) -> int:
     """Regenerate the manifest lockfiles using uv and verify the updated locks.
+
+    By default every lock resolves from scratch, so every unpinned package moves
+    to its newest release. With ``keep_pins``, every lock starts from its current
+    content and only what a changed input requires moves.
 
     With ``upgrade``, only the locks that pin one of those packages are
     regenerated: the named packages move, plus any pins their new releases
@@ -2576,6 +2594,8 @@ def write(root: Path, uv_binary: str, upgrade: Sequence[str] = ()) -> int:
         temp_root = Path(temporary)
         for index, (raw_entry, destination, before_digest) in enumerate(selected):
             generated = temp_root / f"{index}.txt"
+            if upgrade or keep_pins:
+                seed_with_current_lock(root, raw_entry, generated)
             compile_entry(root, resolved_uv, raw_entry, generated, upgrade)
             stamped = render_stamped_lock(root, manifest, raw_entry, generated)
             stamped_file = temp_root / f"{index}.stamped.txt"
@@ -2611,7 +2631,13 @@ def parse_args() -> argparse.Namespace:
     bootstrap.add_argument("--output", type=Path, required=True)
     for command in (writer, bootstrap):
         command.add_argument("--uv", default=None)
-    writer.add_argument(
+    moves = writer.add_mutually_exclusive_group()
+    moves.add_argument(
+        "--keep-pins",
+        action="store_true",
+        help="regenerate every lock from its current content; only changed inputs move pins",
+    )
+    moves.add_argument(
         "--upgrade-package",
         action="append",
         default=[],
@@ -2632,7 +2658,7 @@ def main() -> int:
             uv_bin = args.uv or find_default_uv(root)
             if args.command == "bootstrap-uv":
                 return bootstrap_uv(root, uv_bin, args.output)
-            return write(root, uv_bin, args.upgrade_package)
+            return write(root, uv_bin, args.upgrade_package, keep_pins=args.keep_pins)
         if args.command in ("outputs", "inputs"):
             listing = manifest_outputs(root) if args.command == "outputs" else manifest_inputs(root)
             print("\n".join(listing))

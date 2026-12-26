@@ -63,15 +63,6 @@ CATEGORY_CUTOFF = datetime.date(2026, 11, 28)
 # Parity-gate data fragments that borrow the .hip extension (ADR-1428). .standards.yaml declares
 # the directory under clang_tidy.data_paths, so praetor counts no unit there and needs no entry.
 DATA_PREFIX = "scripts/ci/exact_twins.d/"
-INCLUDED_HEADER_CATEGORY = "A"
-INCLUDED_HEADER_ENTERED = datetime.date(2026, 11, 2)
-INCLUDED_HEADERS = {
-    "core/src/feature/hip/integer_adm/adm_decouple_inline.hip": (
-        "Category A, interval to the stated expiry. "
-        "A header named like a HIP unit: adm_cm.hip and adm_csf.hip include it and clang-tidy "
-        "reads it through them (core/src/feature/hip/integer_adm/AGENTS.d)."
-    )
-}
 
 
 def rendered_expiry(
@@ -135,12 +126,7 @@ def exceptions(root: Path) -> list[Row]:
     for unit in tracked_units(root):
         if unit in covered or unit.startswith(DATA_PREFIX):
             continue
-        if unit in INCLUDED_HEADERS:
-            reason = INCLUDED_HEADERS[unit]
-            source_expires = PRAETOR_EXPIRY_CAP
-            category = INCLUDED_HEADER_CATEGORY
-            entered = INCLUDED_HEADER_ENTERED
-        elif unit in declared_cov:
+        if unit in declared_cov:
             entry = declared_cov[unit]
             reason = entry.reason
             source_expires = entry.expires
