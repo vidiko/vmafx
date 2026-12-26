@@ -272,12 +272,18 @@ whether each documented name exists, so that a command a reader copies does not
 fail with "not found". It reads `README.md` and `docs/**/*.md` without the
 record pages (decision records, research digests, the changelog archive, the
 state ledger and the rebase notes), and takes every `ghcr.io` or `docker.io`
-reference with a tag or digest and every GitHub release download address. When
-a page sets the registry and the tag as variables, as
+reference with a tag or digest and every GitHub release download address. It
+does not look up an image without a registry name, or a tag given as a Helm
+value.
+
+The check replaces shell variables the way a shell does. `$tag` stands for the
+value the page set last before that line, or for the first later value when the
+page sets it further down. A value that is itself a placeholder (`tag=vX.Y.Z`)
+does not count, so it cannot hide a real one. When a page sets variables of a
+compose file under `deploy/`, as
 [the compose guide](../observability/compose.md) does with
-`VMAFX_IMAGE_REGISTRY` and `VMAFX_TAG`, it looks up each image that a compose
-file under `deploy/` builds from both. It does not look up an image without a
-registry name, or a tag given as a Helm value.
+`VMAFX_IMAGE_REGISTRY` and `VMAFX_TAG`, the check looks up the images that file
+names with those values.
 
 ```bash
 make docs-downloads-check
@@ -288,7 +294,8 @@ It needs network access and no credentials. It exits 1 and prints
 stays unreachable after three tries, so an outage never counts as a pass. The
 docs workflow runs it in the `Docs Site Build` job.
 
-Placeholders such as `<tag>`, `$tag`, `vX.Y.Z` and `...` are not looked up.
+Placeholders such as `<tag>`, `vX.Y.Z`, `...` and a variable that the page never
+gives a usable value are not looked up.
 Two lists in the script name the other exceptions, each with its reason:
 `LOCAL_BUILDS` for images a documented command builds on your machine, and
 `HISTORICAL` for the tag of a withdrawn image that one page mentions as history.

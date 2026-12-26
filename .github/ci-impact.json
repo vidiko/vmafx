@@ -318,6 +318,8 @@
         "core/include/vmafx/*.h",
         "scripts/ci/check_api_doc_coverage.py",
         "scripts/docs/check_documented_downloads.py",
+        "scripts/ci/ci_tier.py",
+        "deploy/compose/**",
         "mkdocs.yml",
         "*.md",
         "**/*.md",

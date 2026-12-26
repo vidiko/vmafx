@@ -7,10 +7,16 @@
 
 Reads ``README.md`` and ``docs/**/*.md`` (without the record pages in
 ``SKIPPED_PATHS``), collects ``ghcr.io`` and ``docker.io`` references that
-carry a tag or a digest, and GitHub release download addresses. A page that sets
-the registry and the tag as variables (``VMAFX_TAG=v0.1.2``) names the images of
-the compose files that use both variables. Each image is looked up with an anonymous registry token and a manifest ``HEAD``, each
-download with a ``HEAD`` that follows redirects.
+carry a tag or a digest, and GitHub release download addresses.
+
+Variables are replaced first, as a shell would do it: ``$tag`` stands for the
+value the page set last before that line, or for the first later one when the
+page sets it below. A value that is itself a placeholder (``tag=vX.Y.Z``) does
+not count. A page that sets variables of a compose file under ``deploy/`` names
+that file's images with those values.
+
+Each image is looked up with an anonymous registry token and a manifest
+``HEAD``, each download with a ``HEAD`` that follows redirects.
 
 Exit status: 0 when every reference resolves, 1 when one does not (or a release
 pull request would rewrite it), 2 when a server cannot be reached after the
@@ -62,9 +68,9 @@ SKIPPED_PATHS = {
 # Forms that stand for a value the reader fills in. Nothing else is skipped.
 PLACEHOLDERS = (
     re.compile(r"<"),  # <tag>, <VERSION>, <digest>
-    re.compile(r"\$[{A-Za-z_]"),  # $tag, ${RUNNER_VERSION}
+    re.compile(r"\$"),  # $tag of a page that gives it no value, $(command)
     re.compile(r"vX\.Y\.Z"),
-    re.compile(r"\.\.\.|…"),
+    re.compile(r"(?:[:/]|sha256:[0-9a-f]*)(?:\.\.\.|…)"),
     re.compile(r":\*$"),  # every tag of one image
     re.compile(r"sha256:DIGEST$"),
 )
@@ -102,11 +108,21 @@ DOWNLOAD_RE = re.compile(
 )
 RELEASE_MARKER = "x-release-please"
 
-# `NAME=value` in a page, and `${NAME:-default}/image:${NAME:-default}` in a compose file.
-ASSIGNMENT_RE = re.compile(rf"(?<![\w.-])([A-Z][A-Z0-9_]*)=[\"']?([^{_STOP}=]+)")
-COMPOSE_IMAGE_RE = re.compile(
-    r"^\s*image:\s*[\"']?\$\{(\w+)(?::-[^}]*)?\}/([^\s:$\"']+):\$\{(\w+)(?::-[^}]*)?\}", re.M
+# HTML that may touch a reference in Markdown; `<tag>` and other placeholders are not in it.
+HTML_RE = re.compile(r"</?(?:a|b|br|code|dd|dt|em|i|kbd|li|p|pre|span|strong|td|th|tr)\b[^>]*>")
+
+# `name=value` (also after `export`), `$env:NAME = "value"`, `set -x NAME value`, `NAME: value`.
+_NAME = r"[A-Za-z_]\w*"
+ASSIGNMENT_RE = re.compile(
+    rf"(?:(?<![\w.?&/-])(?:\$env:|\$)?({_NAME})(?:=| = )"
+    rf"|\bset (?:-\w+ )+({_NAME}) "
+    rf"|^\s*(?:- )?({_NAME}): +)[\"']?([^{_STOP}]+)"
 )
+# `$name`, `$env:name`, `${name}` and `${name:-default}`.
+VARIABLE_RE = re.compile(rf"\$(?:env:)?(?:({_NAME})|\{{({_NAME})(?::?[-?]([^}}]*))?\}})")
+DEFAULT_RE = re.compile(rf"\$\{{{_NAME}:?-")
+MAX_NESTING = 2  # a default may name another variable
+COMPOSE_IMAGE_RE = re.compile(r"^\s*image:\s*[\"']?(.+?)[\"']?\s*(?:#.*)?$", re.M)
 
 REGISTRIES = {
     "ghcr.io": ("https://ghcr.io/token?service=ghcr.io", "https://ghcr.io"),
@@ -128,6 +144,8 @@ MANIFEST_TYPES = ", ".join(
 class Unreachable(RuntimeError):
     """A server gave no answer that says whether the reference exists."""
 
+    findings: tuple[str, ...] = ()  # what the check had found before
+
 
 class Missing(RuntimeError):
     """A server answered that the reference cannot be fetched."""
@@ -144,12 +162,12 @@ class Reference:
 
 
 @dataclass(frozen=True)
-class ComposeImage:
-    """An image a compose file builds from a registry and a tag variable."""
+class Assignment:
+    """One value a page gives to a variable."""
 
-    registry_variable: str
+    line: int
     name: str
-    tag_variable: str
+    value: str
 
 
 @dataclass
@@ -171,8 +189,8 @@ class Client:
 
 def _trim(token: str) -> str:
     """Drop sentence punctuation and the closing bracket of an autolink."""
-    if not token.endswith("..."):
-        token = token.rstrip(".;:")
+    if not PLACEHOLDERS[3].search(token):
+        token = token.rstrip(".;:…")
     if token.endswith("**"):  # the end of bold text; one star is the "every tag" form
         token = token[:-2]
     while token.endswith(">") and token.count(">") > token.count("<"):
@@ -196,50 +214,91 @@ def pages(root: Path) -> Iterator[tuple[str, Path]]:
             yield path, file
 
 
-def compose_images(root: Path) -> list[ComposeImage]:
-    """The images whose registry and tag a reader sets through variables."""
+def compose_images(root: Path) -> list[str]:
+    """The image lines of the compose files that use a variable."""
     files = sorted((root / "deploy").rglob("*compose*.y*ml"))
-    found = [
-        ComposeImage(*m) for f in files for m in COMPOSE_IMAGE_RE.findall(f.read_text("utf-8"))
-    ]
-    return list(dict.fromkeys(found))
+    found = [image for f in files for image in COMPOSE_IMAGE_RE.findall(f.read_text("utf-8"))]
+    return [image for image in dict.fromkeys(found) if "$" in image]
 
 
-def variable_references(
-    line: str, values: dict[str, str], images: list[ComposeImage]
-) -> Iterator[str]:
-    """The images `line` names by setting a variable; `values` keeps the page's earlier ones."""
-    changed = dict(ASSIGNMENT_RE.findall(line))
-    values.update(changed)
-    for image in images:
-        registry, tag = values.get(image.registry_variable), values.get(image.tag_variable)
-        if (
-            not registry
-            or not tag
-            or not {image.registry_variable, image.tag_variable} & set(changed)
-        ):
+def assignments(lines: list[str]) -> list[Assignment]:
+    """The values a page sets, in page order; a placeholder is kept as an empty value."""
+    found: list[Assignment] = []
+    values: dict[str, str] = {}
+    for number, line in enumerate(lines, start=1):
+        for match in ASSIGNMENT_RE.finditer(line):
+            name = match[1] or match[2] or match[3]
+            value = substitute(_trim(match[4]), values)
+            if any(form.search(value) for form in PLACEHOLDERS):
+                value = ""
+            values[name] = value or values.get(name, "")
+            found.append(Assignment(number, name, value))
+    return found
+
+
+def values_at(settings: list[Assignment], number: int, later: bool) -> dict[str, str]:
+    """The value of each variable on line `number`; `later` adds those set only below it."""
+    unusable = {s.name: "" for s in settings}
+    real = [s for s in settings if s.value]
+    below = {s.name: s.value for s in reversed(real) if later and s.line > number}
+    return unusable | below | {s.name: s.value for s in real if s.line <= number}
+
+
+def substitute(text: str, values: Mapping[str, str]) -> str:
+    """`text` with every variable that has a value or a default replaced."""
+
+    def value_of(match: re.Match[str]) -> str:
+        default = match[3] if DEFAULT_RE.match(match[0]) else ""
+        return values.get(match[1] or match[2], default) or match[0]
+
+    for _level in range(MAX_NESTING):
+        text = VARIABLE_RE.sub(value_of, text)
+    return text
+
+
+def compose_references(settings: list[Assignment], images: list[str]) -> Iterator[tuple[int, str]]:
+    """The compose images a page names, at the last line of each run of assignments."""
+    lines = {s.line for s in settings}
+    changed: set[str] = set()
+    for number in sorted(lines):
+        changed |= {s.name for s in settings if s.line == number}
+        if number + 1 in lines:
             continue
-        if registry.startswith(tuple(f"{host}/" for host in REGISTRIES)):
-            yield f"{registry}/{image.name}:{tag}"
+        values = values_at(settings, number, later=False)
+        for image in images:
+            if changed & {name or braced for name, braced, _ in VARIABLE_RE.findall(image)}:
+                yield number, substitute(image, values)
+        changed = set()
+
+
+def release_marked(lines: list[str]) -> set[int]:
+    """The numbers of the lines a release pull request rewrites."""
+    marked: set[int] = set()
+    in_block = False
+    for number, line in enumerate(lines, start=1):
+        in_block = in_block or f"{RELEASE_MARKER}-start" in line
+        if in_block or RELEASE_MARKER in line:
+            marked.add(number)
+        in_block = in_block and f"{RELEASE_MARKER}-end" not in line
+    return marked
 
 
 def page_references(
-    path: str, content: str, images: list[ComposeImage] | None = None
+    path: str, content: str, images: list[str] | None = None
 ) -> Iterator[Reference]:
     """Every reference of one page, placeholders and exceptions included."""
-    in_release_block = False
-    values: dict[str, str] = {}
-    for number, line in enumerate(content.splitlines(), start=1):
-        if f"{RELEASE_MARKER}-start" in line:
-            in_release_block = True
-        marked = in_release_block or RELEASE_MARKER in line
-        if f"{RELEASE_MARKER}-end" in line:
-            in_release_block = False
+    lines = [HTML_RE.sub(" ", line) for line in content.splitlines()]
+    marked = release_marked(content.splitlines())
+    settings = assignments(lines)
+    texts = [
+        (number, substitute(line, values_at(settings, number, later=True)))
+        for number, line in enumerate(lines, start=1)
+    ]
+    texts += compose_references(settings, images or [])
+    for number, text in texts:
         for pattern in (IMAGE_RE, DOWNLOAD_RE):
-            for match in pattern.finditer(line):
-                yield Reference(path, number, _trim(match.group(0)), marked)
-        for text in variable_references(line, values, images or []):
-            yield Reference(path, number, text, marked)
+            for match in pattern.finditer(text):
+                yield Reference(path, number, _trim(match.group(0)), number in marked)
 
 
 def collect(root: Path) -> list[Reference]:
@@ -359,6 +418,9 @@ def check(client: Client, references: list[Reference]) -> list[str]:
                 answers[ref.text] = ""
             except Missing as error:
                 answers[ref.text] = str(error)
+            except Unreachable as error:
+                error.findings = tuple(findings)
+                raise
         if answers[ref.text]:
             findings.append(f"{ref.path}:{ref.line} {ref.text}: {answers[ref.text]}")
     return findings
@@ -378,6 +440,8 @@ def main(argv: list[str] | None = None, client: Client | None = None) -> int:
         print(f"documented downloads: cannot read a page: {error}", file=sys.stderr)
         return 2
     except Unreachable as error:
+        for finding in error.findings:
+            print(finding, file=sys.stderr)
         print(f"documented downloads: server unreachable, not checked: {error}", file=sys.stderr)
         return 2
     for finding in findings:

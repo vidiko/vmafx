@@ -138,6 +138,65 @@ class VariableTests(Tree):
         self.page("docs/guide.md", "IMAGE_REGISTRY=ghcr.io/o APP_TAG=<tag>\n")
         self.assertEqual(check.collect(self.root), [])
 
+    def texts(self, content: str) -> list[str]:
+        """The references of one page that would be looked up."""
+        self.page("docs/guide.md", content)
+        return [ref.text for ref in check.collect(self.root)]
+
+    def test_every_way_to_set_a_page_variable_is_followed(self) -> None:
+        for setting in (
+            "tag=v9.9.9",
+            "TAG='v9.9.9'",
+            "export tag=v9.9.9",
+            "$tag = 'v9.9.9'",
+            '$env:TAG = "v9.9.9"',
+            "set -x tag v9.9.9",
+            "set -gx TAG v9.9.9",
+            "  TAG: v9.9.9",
+            "version=v9.9.9\ntag=$version",
+        ):
+            name = "TAG" if "TAG" in setting else "tag"
+            for use in (f"${name}", f"${{{name}}}", f"${{{name}:-v1}}"):
+                with self.subTest(setting=setting, use=use):
+                    found = self.texts(f"{setting}\n\ndocker pull {APP}:{use}-cuda13\n")
+                    self.assertEqual(found, [f"{APP}:v9.9.9-cuda13"])
+
+    def test_dead_tag_behind_a_page_variable_fails_where_it_is_used(self) -> None:
+        self.page("docs/guide.md", f"tag=v2\n\ndocker pull {APP}:$tag\n")
+        with StandIn(bodies={AUTH_PATH: AUTH_BODY, LIVE: b""}, unlisted_status=404) as server:
+            status, _, err = self.run_check(server)
+        self.assertEqual(status, 1)
+        self.assertIn(f"docs/guide.md:3 {APP}:v2: not found", err)
+
+    def test_a_placeholder_value_does_not_hide_the_real_one(self) -> None:
+        pull = f"docker pull {APP}:$tag\n"
+        self.assertEqual(self.texts(f"tag=v1\ntag=vX.Y.Z\n{pull}"), [f"{APP}:v1"])
+        self.assertEqual(self.texts(f"{pull}tag=v1\n"), [f"{APP}:v1"])
+        self.assertEqual(self.texts(f"tag=v1\n{pull}tag=v2\n{pull}"), [f"{APP}:v1", f"{APP}:v2"])
+
+    def test_a_variable_without_a_usable_value_stays_a_placeholder(self) -> None:
+        for setting in (
+            "",
+            "tag=<tag>",
+            "tag=vX.Y.Z",
+            "tag=$(git describe)",
+            "tag=$tag",
+            "--tag=v2",
+        ):
+            with self.subTest(setting=setting):
+                self.assertEqual(self.texts(f"{setting}\ndocker pull {APP}:$tag\n"), [])
+
+    def test_a_variable_may_hold_the_whole_name_or_part_of_an_address(self) -> None:
+        self.assertEqual(self.texts(f"image={APP}\ndocker pull $image:v2\n"), [f"{APP}:v2"])
+        address = "https://github.com/o/r/releases/download/v${V}/a-${V}.zip"
+        self.assertEqual(self.texts(f"V=3\ncurl {address}\n"), [address.replace("${V}", "3")])
+
+    def test_a_compose_image_line_of_another_form_is_read_too(self) -> None:
+        self.page(
+            "deploy/stack/compose.yaml", "    image: $IMAGE_REGISTRY/app:${APP_TAG:?set it}\n"
+        )
+        self.assertEqual(self.texts("IMAGE_REGISTRY=ghcr.io/o\nAPP_TAG=v2\n"), [f"{APP}:v2"])
+
 
 class DownloadTests(Tree):
     def setUp(self) -> None:
@@ -179,6 +238,13 @@ class DownloadTests(Tree):
         self.assertEqual((status, out), (2, ""))
         self.assertIn("server unreachable", err)
         self.assertEqual(len(server.requests), check.MAX_TRIES)
+
+    def test_an_outage_does_not_hide_an_earlier_finding(self) -> None:
+        self.page("README.md", f"{APP}:v1 x-release-please-version\n")
+        with StandIn(unlisted_status=503) as server:
+            status, _, err = self.run_check(server)
+        self.assertEqual(status, 2)
+        self.assertIn(f"README.md:1 {APP}:v1: on a release-please line", err)
 
     def test_refused_connection_is_unreachable(self) -> None:
         with StandIn() as server:
@@ -231,6 +297,14 @@ class CollectTests(Tree):
         self.page("README.md", f"Pull {APP}:v1. See <{DOWNLOAD}>.\n")
         self.assertEqual([ref.text for ref in check.collect(self.root)], [f"{APP}:v1", DOWNLOAD])
 
+    def test_html_and_an_ellipsis_do_not_hide_a_reference(self) -> None:
+        for text in (f"{APP}:v9<br>", f"<code>{APP}:v9</code>", f"{APP}:v9...", f"{APP}:v9\u2026"):
+            with self.subTest(text=text):
+                self.page("README.md", f"{text}\n")
+                self.assertEqual([r.text for r in check.collect(self.root)], [f"{APP}:v9"])
+        self.page("README.md", f"{APP}@sha256:12ab... {APP}@sha256:12ab\u2026\n")
+        self.assertEqual(check.collect(self.root), [])
+
     def test_bold_ends_a_reference_and_a_stuck_dash_is_a_finding(self) -> None:
         bold = check.page_references("docs/a.md", f"**{APP}:v1** and {APP}:*")
         self.assertEqual([r.text for r in bold], [f"{APP}:v1", f"{APP}:*"])
@@ -282,6 +356,11 @@ class RepositoryTests(unittest.TestCase):
         found = {r.text.split(":")[0] for r in check.collect(ROOT) if "compose.md" in r.path}
         names = ("server", "controller", "node")
         self.assertLessEqual({f"ghcr.io/vidiko/vmafx-{name}" for name in names}, found)
+
+    def test_the_production_guide_is_checked_through_its_tag(self) -> None:
+        found = {r.text for r in check.collect(ROOT) if "docker-production.md" in r.path}
+        suffixes = {text.partition("-")[2] for text in found if text.startswith(check._OURS + ":")}
+        self.assertLessEqual({"", "cuda13", "rocm10", "oneapi2026"}, suffixes)
 
     def test_every_listed_exception_is_still_documented(self) -> None:
         seen = {
