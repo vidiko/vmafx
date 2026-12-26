@@ -10,7 +10,7 @@ hide:
 <!-- markdownlint-disable MD013 MD024 MD025 MD038 -->
 # ADR titles
 
-Every ADR, one heading each (1485), so the site search finds an ADR by its title; ADR bodies are not in the search index ([ADR-1512](1512-docs-search-user-pages-only.md)).
+Every ADR, one heading each (1486), so the site search finds an ADR by its title; ADR bodies are not in the search index ([ADR-1512](1512-docs-search-user-pages-only.md)).
 
 ## ADR-0001: Treat uncommitted benchmark result JSON as noise
 
@@ -5815,6 +5815,10 @@ Every ADR, one heading each (1485), so the site search finds an ADR by its title
 ## ADR-3541: Pin Ubuntu development packages to one archive snapshot
 
 [3541-dev-image-apt-snapshot](3541-dev-image-apt-snapshot.md)
+
+## ADR-3543: User-facing CLI text is pinned against golden transcripts
+
+[3543-cli-text-golden-pins](3543-cli-text-golden-pins.md)
 
 ## ADR-3544: Refuse bot-authored commits outside the bot's own branch
 
