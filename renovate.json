@@ -483,6 +483,20 @@
       "allowedVersions": "<1.84.0"
     },
     {
+      "description": "k8s.io modules are held at 0.37.x, the minor that controller-runtime 0.25 is built against. k8s.io 0.38 moves to structured-merge-diff v7, and controller-runtime 0.25.3 and apiextensions-apiserver 0.37 still use v6, so the operator does not compile (PR 3927). Raise this limit together with the controller-runtime release that requires k8s.io 0.38.",
+      "matchDatasources": [
+        "go"
+      ],
+      "matchPackageNames": [
+        "k8s.io/api",
+        "k8s.io/apiextensions-apiserver",
+        "k8s.io/apimachinery",
+        "k8s.io/client-go",
+        "k8s.io/code-generator"
+      ],
+      "allowedVersions": "<0.38.0"
+    },
+    {
       "description": "onnx is held below 1.23: onnx 1.23 writes models at IR version 14, and onnxruntime 1.30, the runtime this repository pins, loads at most IR 13 (T-AI-ONNX-IR14-UNLOADABLE-2026-09-18). Raise this together with an onnxruntime that reads the newer IR, and with the cap in ai/pyproject.toml and tools/ensemble-training-kit/pyproject.toml.",
       "matchDatasources": [
         "pypi"

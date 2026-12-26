@@ -2375,6 +2375,59 @@ def shellcheck_hook_findings(config: dict[str, Any], read: Callable[[str], str])
     return findings
 
 
+def kubernetes_hold_findings(config: dict[str, Any], go_mod: str) -> list[str]:
+    """Check that one rule holds every released k8s.io module of go.mod."""
+    released = dict(re.findall(r"^\s*(k8s\.io/\S+) v0\.(\d+)\.\d+(?= |$)", go_mod, re.MULTILINE))
+    limits: dict[str, int] = {}
+    for rule in config["packageRules"]:
+        bound = re.fullmatch(r"<0\.(\d+)\.0", rule.get("allowedVersions", ""))
+        if bound and rule.get("matchDatasources") == ["go"]:
+            limits.update(dict.fromkeys(rule["matchPackageNames"], int(bound[1])))
+    findings = [f"{name} has no limit" for name in sorted(released.keys() - limits.keys())]
+    for name in sorted(released.keys() & limits.keys()):
+        if int(released[name]) >= limits[name]:
+            findings.append(f"{name} 0.{released[name]} is at or above its limit")
+    if not released:
+        findings.append("go.mod names no released k8s.io module")
+    if limits and "sigs.k8s.io/structured-merge-diff/v6 " not in go_mod:
+        findings.append("the limit is obsolete: structured-merge-diff v6 is gone")
+    return findings
+
+
+class KubernetesModuleHold(unittest.TestCase):
+    """Hold k8s.io at the minor that controller-runtime is built against."""
+
+    def setUp(self) -> None:
+        RenovateFilePatterns.setUpClass()
+        self.config = json.loads(json.dumps(RenovateFilePatterns.config))
+        self.go_mod = (Path(__file__).resolve().parents[3] / "go.mod").read_text(encoding="utf-8")
+
+    def test_checked_in_limit_covers_every_released_module(self) -> None:
+        self.assertEqual(kubernetes_hold_findings(self.config, self.go_mod), [])
+
+    def test_a_module_without_a_limit_fails(self) -> None:
+        for rule in self.config["packageRules"]:
+            if "k8s.io/api" in rule.get("matchPackageNames", []):
+                rule["matchPackageNames"].remove("k8s.io/client-go")
+        self.assertEqual(
+            kubernetes_hold_findings(self.config, self.go_mod), ["k8s.io/client-go has no limit"]
+        )
+
+    def test_a_version_at_the_limit_fails(self) -> None:
+        go_mod = re.sub(r"(k8s\.io/api) v0\.\d+\.\d+", r"\1 v0.38.0", self.go_mod)
+        self.assertEqual(
+            kubernetes_hold_findings(self.config, go_mod),
+            ["k8s.io/api 0.38 is at or above its limit"],
+        )
+
+    def test_the_limit_ends_with_structured_merge_diff_v6(self) -> None:
+        go_mod = self.go_mod.replace("structured-merge-diff/v6", "structured-merge-diff/v7")
+        self.assertEqual(
+            kubernetes_hold_findings(self.config, go_mod),
+            ["the limit is obsolete: structured-merge-diff v6 is gone"],
+        )
+
+
 class ShellCheckPreCommitPin(unittest.TestCase):
     """Positive: the checked-in config disables pre-commit and pip_requirements
     updates on the shellcheck-py hook rev, additional_dependencies pins, and

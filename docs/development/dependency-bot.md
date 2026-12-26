@@ -195,6 +195,19 @@ cases:
 - the `github-actions` or `nodenv` rule is turned back on;
 - the group rule is removed.
 
+### Kubernetes modules held with controller-runtime
+
+A package rule holds the `k8s.io` modules below 0.38.0. controller-runtime
+0.25 is built against `structured-merge-diff` v6, and k8s.io 0.38 moved to v7,
+so the operator does not compile with both. The Go group merges by itself, and
+without the rule each run would propose the update that breaks it. Raise the
+limit together with the controller-runtime release that requires k8s.io 0.38.
+
+`KubernetesModuleHold` in `scripts/ci/tests/test_renovate_file_patterns.py`
+fails when `go.mod` names a released `k8s.io` module the rule does not list,
+when a module reaches the limit, and when `structured-merge-diff` v6 leaves
+`go.mod` while the rule is still there.
+
 ### Images pinned in Go source
 
 The controller store tests start PostgreSQL from two Go constants in
