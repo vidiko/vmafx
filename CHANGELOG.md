@@ -6,6 +6,9 @@
 ## [Unreleased]
 ### Added
 
+- CI: the advisory `Verify All` job in [`standards-gate.yml`](.github/workflows/standards-gate.yml) now runs `make verify-all` on every light- or full-tier pull request and uploads `verify-all.log` plus a sha256 receipt as the `verify-all-<run id>-<run attempt>` artifact (#3645). The job does not replace the required Standards gate.
+
+
 - **Semgrep rule [`vmaf-py-new-session-leader-only-kill`](.semgrep.yml).** Adds a Semgrep rule that refuses leader-only `.kill()`, `.terminate()`, `.send_signal(...)` and `os.kill(proc.pid, ...)` calls on Python child processes started in their own session (`start_new_session=True`) or process group (`process_group=...`) unless the spawning function also signals that child's process group (`proc.pid`, `os.getpgid(proc.pid)`, or a local variable assigned from either) via [`signal_process_group`](scripts/lib/safe_subprocess.py) or `os.killpg` with a signal other than 0 (a signal-0 probe delivers nothing; every positional and keyword call form counts), so that detached descendants do not outlive the cleanup and hold pipes open. The rule reads one function at a time and needs the literal keyword on the spawn call: cleanup in a helper, on an attribute killed in another method, or behind a keyword dictionary is not reported, which includes the cleanup helpers of [`run_actionlint.py`](scripts/ci/run_actionlint.py) and the hook runner's [`common.py`](.config/lefthook/scripts/common.py) (issue 3935). [`test_semgrep_new_session_leader_kill.py`](scripts/ci/tests/test_semgrep_new_session_leader_kill.py) plants positive, negative, boundary and known-gap cases and requires zero findings across the repository.
 
 
@@ -21,6 +24,17 @@
 
 
 ### Changed
+
+- **The repeated MSVC C11-atomics flag has one meson-side owner.**
+  [`core/meson.build`](core/meson.build) adds `/experimental:c11atomics` as an MSVC project
+  argument (cl.exe only) instead of the four workflow steps and the Windows
+  tester bundle script injecting it through `CFLAGS`/`CXXFLAGS`; the icx-cl
+  SYCL builds keep going without it, as the SYCL leg already does (#3072).
+- **One composite action replaces six repeated release-PR exemption steps.**
+  `.github/actions/release-pr-exempt` carries the env block and script call
+  the six gates in `rule-enforcement.yml` used to repeat; the steps keep
+  their id and step-level `if:` (#3078).
+
 
 - **The four Python packages that do not extend the root ruff configuration say
   why.** `dev-llm`, `tools/rc1-tester`, `tools/vmaf-roi-score` and
@@ -39,6 +53,9 @@
 - Share the Go cgo environment through `GO_CGO_ENV` in the [Makefile](Makefile); `go-build`,
   `go-test` and `go-ort-runner` no longer repeat the `CGO_LDFLAGS` and
   `LD_LIBRARY_PATH` assignments (#3083).
+
+
+- **[`tests-and-quality-gates.yml`](.github/workflows/tests-and-quality-gates.yml) regains ~3.8 KiB of workflow-size headroom by deduplicating its two repeated step shapes.** The eight byte-identical `Plan CI impact` + `Not impacted` step pairs become one composite action (`.github/actions/plan-ci-impact`, parameterized by lane key and lane label — same planner command, same skip notice, outputs re-declared for the keys the workflow consumes), and the four Python coverage shard steps call one `scripts/ci/run-coverage-python-shard.sh` that holds the shared `run_pytest_shard.py` command line (same timeout wrapper, same selection). The file measures 60,197 bytes — 5,339 under the 65,536 bound, against 1,409 before; job names, step ids and every `steps.impact.outputs.*` consumer are unchanged.
 
 
 - **The node's eBPF source is now `EUPL-1.2 OR GPL-2.0-only`.**
@@ -115,6 +132,22 @@
   `pelorus_mirror.py load-manifest` command) that refuses unsorted or duplicate lists, and the gate fails when a
   listed path no longer exists so the manifest cannot go stale. Evidence:
   [`test-assertion-density.sh`](scripts/ci/tests/test-assertion-density.sh).
+
+
+- **Route GitHub release tool downloads through the repository's measured retry policy, so a short 5xx does not fail a required job (#3349).**
+  [`scripts/ci/download-release.sh`](scripts/ci/download-release.sh) validates a `github.com/<owner>/<repo>/releases/download/...` URL and runs
+  `compat/python-vmaf/tools/retrying_download.py` (seven attempts, waits of 5/10/20/40/80/120 s). Each transfer
+  is streamed with deadline-aware `read1` calls (each socket wait capped by the remaining 300 s deadline, plus a
+  60 s per-read timeout), and the deadline covers the wait for the headers, so a stalled answer or one that keeps
+  sending past the transfer deadline fails and is retried instead of hanging the job. Chunk framing may take
+  more than one socket read, but each socket wait is capped by the remaining deadline.
+  A `Content-Length` short-body check is kept. The Linux
+  workflow installers (Spectral and Trivy in `lint-and-format.yml`; Gitleaks in `security-scans.yml`;
+  kuttl in `e2e-k8s.yml`) and `scripts/ci/pinned-tool.sh` now call it instead of their own `curl` flags.
+  `scripts/ci/tests/test_release_downloads_retry.py` audits every workflow step and CI script, including
+  release URLs declared in workflow- or job-level `env`, refuses a direct `curl`/`wget` of a release asset,
+  and has planted cases. `scripts/ci/ffmpeg-shared-series.sh` gains
+  `FFMPEG_FIX_SERIES_SUMS_SIGSTORE_URL`, so a mirror can serve the signature bundle next to `SHA256SUMS`.
 
 
 - **Docs:** the [Python library page](docs/usage/python.md) now activates the virtualenv with the

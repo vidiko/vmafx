@@ -1613,3 +1613,4 @@ public authority; documentation never links into either local root.
 | [ADR-3665](3665-landed-renovate-self-coauthor.md) | Strip Renovate's own co-author line on landed commits | Accepted | ci |
 | [ADR-3666](3666-remove-bot-automerge-signoff.md) | Remove the bot auto-merge sign-off workflow | Accepted | ci |
 | [ADR-3669](3669-aggregator-one-pass.md) | The required aggregator takes one pass on a pull request | Accepted | ci |
+| [ADR-3543](3543-cli-text-golden-pins.md) | The user-facing CLI text (help, `--version` format, option-error and geometry-error transcripts, sidecar usage blocks) is pinned end to end against golden transcripts under `core/tools/test/golden/`, with argv[0] normalised and CRLF stripped; a text change regenerates the golden in the same pull request. | Accepted | testing, cli, tools |
