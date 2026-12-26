@@ -31,7 +31,9 @@ ROOT = Path(__file__).resolve().parents[3]
 GIT = shutil.which("git") or "/usr/bin/git"
 CONFIG = "build-config.env"
 CONFIG_LINE = re.compile(r'^([A-Z][A-Z0-9_]*)="([^"]*)"', re.MULTILINE)
-DOCKERFILE = re.compile(r"^(?:Dockerfile[^/]*|docker/Dockerfile[^/]*|dev/Containerfile[^/]*)$")
+DOCKERFILE = re.compile(
+    r"^(?:Containerfile[^/]*|Dockerfile[^/]*|docker/Dockerfile[^/]*|dev/Containerfile[^/]*)$"
+)
 CUDA_COMPAT = "docker/dev/ubuntu-26.04-cuda.Dockerfile"
 # The controller store tests' PostgreSQL images (#2656): Go string constants
 # of the form postgres:<tag>@sha256:<digest>, read by a custom manager.
