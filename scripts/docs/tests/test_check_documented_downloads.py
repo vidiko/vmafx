@@ -1,0 +1,235 @@
+#!/usr/bin/env python3
+# Copyright 2026 Lusoris
+# SPDX-License-Identifier: EUPL-1.2
+"""Positive, negative and boundary cases for check_documented_downloads.py.
+
+Every server is the loopback stand-in of ``scripts/lib/http_stand_in.py``; no
+test uses the network.
+"""
+
+import contextlib
+import io
+import json
+import sys
+import tempfile
+import unittest
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT))
+
+from scripts.docs import check_documented_downloads as check  # noqa: E402
+from scripts.lib.http_stand_in import StandIn  # noqa: E402
+
+APP = "ghcr.io/o/app"
+AUTH_PATH = "/token?service=ghcr.io&scope=repository:o/app:pull"
+AUTH_BODY = b'{"token": "anonymous"}'
+LIVE = "/v2/o/app/manifests/v1"
+ASSET = "/o/r/releases/download/v1/tool.tar.gz"
+DOWNLOAD = f"https://github.com{ASSET}"
+
+
+def http_opener() -> urllib.request.OpenerDirector:
+    """Like the https-only opener of the check, for the loopback stand-in."""
+    opener = urllib.request.OpenerDirector()
+    for handler in (
+        urllib.request.HTTPHandler(),
+        urllib.request.HTTPDefaultErrorHandler(),
+        urllib.request.HTTPErrorProcessor(),
+    ):
+        opener.add_handler(handler)
+    return opener
+
+
+class Tree(unittest.TestCase):
+    def setUp(self) -> None:
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        (self.root / "docs/adr").mkdir(parents=True)
+        self.pauses: list[float] = []
+
+    def page(self, path: str, content: str) -> None:
+        (self.root / path).write_text(content, encoding="utf-8")
+
+    def run_check(self, server: StandIn) -> tuple[int, str, str]:
+        client = check.Client(opener=http_opener(), origin=server.base, pause=self.pauses.append)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = check.main(["--root", str(self.root)], client=client)
+        return status, out.getvalue(), err.getvalue()
+
+
+class ImageTests(Tree):
+    def test_live_tag_passes(self) -> None:
+        self.page("README.md", f"Run `{APP}:v1`.\nAgain: {APP}:v1\n")
+        with StandIn(bodies={AUTH_PATH: AUTH_BODY, LIVE: b""}, unlisted_status=404) as server:
+            status, out, _ = self.run_check(server)
+        self.assertEqual(status, 0)
+        self.assertIn("resolved 1 references (2 mentions)", out)
+        self.assertEqual(server.requests, [AUTH_PATH, LIVE])
+
+    def test_dead_tag_fails_and_names_file_and_line(self) -> None:
+        self.page("docs/guide.md", f"# Guide\n\ndocker run {APP}:v2 \\\n")
+        with StandIn(bodies={AUTH_PATH: AUTH_BODY, LIVE: b""}, unlisted_status=404) as server:
+            status, _, err = self.run_check(server)
+        self.assertEqual(status, 1)
+        self.assertIn(f"docs/guide.md:3 {APP}:v2: not found", err)
+        self.assertEqual(self.pauses, [], "404 is not retried")
+
+    def test_digest_is_looked_up_by_digest(self) -> None:
+        digest = "sha256:" + "a" * 64
+        self.page("README.md", f"{APP}@{digest}\n")
+        path = f"/v2/o/app/manifests/{digest}"
+        with StandIn(bodies={AUTH_PATH: AUTH_BODY, path: b""}, unlisted_status=404) as server:
+            self.assertEqual(self.run_check(server)[0], 0)
+
+    def test_refused_token_is_a_finding_not_a_pass(self) -> None:
+        self.page("README.md", f"{APP}:v1\n")
+        with StandIn(unlisted_status=403) as server:
+            status, _, err = self.run_check(server)
+        self.assertEqual(status, 1)
+        self.assertIn("not publicly readable", err)
+
+    def test_token_answer_without_a_token_is_not_a_pass(self) -> None:
+        self.page("README.md", f"{APP}:v1\n")
+        with StandIn(body=json.dumps({}).encode()) as server:
+            self.assertEqual(self.run_check(server)[0], 2)
+
+
+class DownloadTests(Tree):
+    def setUp(self) -> None:
+        super().setUp()
+        self.page("README.md", f"curl -LO {DOWNLOAD}\n")
+
+    def test_dead_asset_fails(self) -> None:
+        with StandIn(unlisted_status=404) as server:
+            status, _, err = self.run_check(server)
+        self.assertEqual(status, 1)
+        self.assertIn(f"README.md:1 {DOWNLOAD}: not found", err)
+
+    def test_two_503_then_200_passes(self) -> None:
+        with StandIn([503, 503]) as server:
+            self.assertEqual(self.run_check(server)[0], 0)
+        self.assertEqual(server.requests, [ASSET] * 3)
+        self.assertEqual(self.pauses, list(check.PAUSES_S))
+
+    def test_429_is_retried(self) -> None:
+        with StandIn([429]) as server:
+            self.assertEqual(self.run_check(server)[0], 0)
+
+    def test_persistent_503_is_unreachable(self) -> None:
+        with StandIn([503] * 10) as server:
+            status, out, err = self.run_check(server)
+        self.assertEqual((status, out), (2, ""))
+        self.assertIn("server unreachable", err)
+        self.assertEqual(len(server.requests), check.MAX_TRIES)
+
+    def test_refused_connection_is_unreachable(self) -> None:
+        with StandIn() as server:
+            pass
+        self.assertEqual(self.run_check(server)[0], 2)
+
+    def test_redirect_is_followed(self) -> None:
+        with StandIn() as server:
+            server.redirects[ASSET] = "/storage/tool"
+            self.assertEqual(self.run_check(server)[0], 0)
+        self.assertEqual(server.requests, [ASSET, "/storage/tool"])
+
+    def test_redirect_to_another_scheme_is_refused(self) -> None:
+        with StandIn(redirects={ASSET: "ftp://example.invalid/tool"}) as server:
+            status, _, err = self.run_check(server)
+        self.assertEqual(status, 1)
+        self.assertIn("not https", err)
+
+    def test_redirect_loop_is_bounded(self) -> None:
+        with StandIn(redirects={ASSET: ASSET}) as server:
+            status, _, err = self.run_check(server)
+        self.assertEqual(status, 1)
+        self.assertIn("redirects", err)
+        self.assertEqual(len(server.requests), check.MAX_REDIRECTS + 1)
+
+
+class CollectTests(Tree):
+    def test_placeholders_are_skipped(self) -> None:
+        self.page(
+            "README.md",
+            f"{APP}:<tag> {APP}:<release tag> {APP}:$tag-cuda\n"
+            f"{APP}:vX.Y.Z-server {APP}@sha256:DIGEST {APP}:*\n"
+            f"{APP}:... https://github.com/o/r/releases/download/<TAG>/a-<V>.zip\n"
+            "https://github.com/o/r/releases/download/v${V}/a-${V}.tar.gz\n",
+        )
+        self.assertEqual(check.collect(self.root), [])
+
+    def test_unlisted_odd_tags_are_not_skipped(self) -> None:
+        odd = [
+            f"{APP}:v9.9.9-not-real",
+            f"{APP}:dev",
+            f"{APP}:local",
+            f"{APP}:DIGEST",
+            f"{APP}-thing:e2e-test",
+        ]
+        self.page("README.md", " ".join(odd) + "\n")
+        self.assertEqual([ref.text for ref in check.collect(self.root)], odd)
+
+    def test_punctuation_is_not_part_of_a_reference(self) -> None:
+        self.page("README.md", f"Pull {APP}:v1. See <{DOWNLOAD}>.\n")
+        self.assertEqual([ref.text for ref in check.collect(self.root)], [f"{APP}:v1", DOWNLOAD])
+
+    def test_record_pages_are_not_read(self) -> None:
+        self.page("docs/adr/0001-a.md", f"{APP}:v1\n")
+        self.page("docs/state.md", f"{APP}:v1\n")
+        self.assertEqual(check.collect(self.root), [])
+
+    def test_historical_name_is_allowed_on_its_page_only(self) -> None:
+        path, tag = next(iter(check.HISTORICAL))
+        self.assertTrue(check.is_skipped(path, f"{APP}:{tag}"))
+        self.assertFalse(check.is_skipped("README.md", f"{APP}:{tag}"))
+        self.assertFalse(check.is_skipped(path, f"{APP}:{tag}x"))
+
+    def test_release_marked_reference_fails(self) -> None:
+        self.page(
+            "README.md",
+            f"{APP}:v1 <!-- x-release-please-version -->\n"
+            f"<!-- x-release-please-start-version -->\n{APP}:v1\n"
+            f"<!-- x-release-please-end -->\n{APP}:v1\n",
+        )
+        with StandIn(bodies={AUTH_PATH: AUTH_BODY, LIVE: b""}) as server:
+            status, _, err = self.run_check(server)
+        self.assertEqual(status, 1)
+        self.assertEqual(err.count("release-please line"), 2)
+        self.assertNotIn("README.md:5", err)
+
+    def test_no_reference_at_all_is_not_a_pass(self) -> None:
+        self.page("README.md", "nothing here\n")
+        with StandIn() as server:
+            self.assertEqual(self.run_check(server)[0], 2)
+
+
+class RepositoryTests(unittest.TestCase):
+    """The real tree, without network access."""
+
+    def test_the_tree_has_references_to_check(self) -> None:
+        texts = [ref.text for ref in check.collect(ROOT)]
+        self.assertTrue(any(text.startswith("ghcr.io/") for text in texts))
+        self.assertTrue(any(text.startswith("https://github.com/") for text in texts))
+
+    def test_every_listed_exception_is_still_documented(self) -> None:
+        seen = {
+            (path, ref.text)
+            for path, file in check.pages(ROOT)
+            for ref in check.page_references(path, file.read_text(encoding="utf-8"))
+        }
+        texts = {text for _, text in seen}
+        self.assertEqual([k for k in check.LOCAL_BUILDS if ":".join(k) not in texts], [])
+        tags = {(path, text.rpartition(":")[2]) for path, text in seen}
+        self.assertEqual([k for k in check.HISTORICAL if k not in tags], [])
+
+    def test_the_docs_workflow_runs_the_check(self) -> None:
+        workflow = (ROOT / ".github/workflows/docs.yml").read_text(encoding="utf-8")
+        self.assertIn("run: python3 scripts/docs/check_documented_downloads.py\n", workflow)
+
+
+if __name__ == "__main__":
+    unittest.main()

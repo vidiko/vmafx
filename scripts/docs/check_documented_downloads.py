@@ -1,0 +1,335 @@
+#!/usr/bin/env python3
+# Copyright 2026 Lusoris
+# SPDX-License-Identifier: EUPL-1.2
+"""Check that every documented container image and release download exists.
+
+    python3 scripts/docs/check_documented_downloads.py
+
+Reads ``README.md`` and ``docs/**/*.md`` (without the record pages in
+``SKIPPED_PATHS``), collects ``ghcr.io`` and ``docker.io`` references that
+carry a tag or a digest, and GitHub release download addresses. Each image is
+looked up with an anonymous registry token and a manifest ``HEAD``, each
+download with a ``HEAD`` that follows redirects.
+
+Exit status: 0 when every reference resolves, 1 when one does not (or a release
+pull request would rewrite it), 2 when a server cannot be reached after the
+retries, a page cannot be read, or no reference is found at all.
+"""
+
+from __future__ import annotations
+
+import argparse
+import http.client
+import json
+import re
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from scripts.ci.ci_tier import HTTPS_OPENER  # noqa: E402 (needs ROOT on sys.path)
+
+TIMEOUT_S = 20.0
+MAX_TRIES = 3
+PAUSES_S = (1.0, 3.0)
+MAX_REDIRECTS = 5
+MAX_TOKEN_BYTES = 65_536
+NOT_FOUND = 404
+TOO_MANY = 429
+SERVER_ERRORS = 500
+REDIRECTS = (301, 302, 303, 307, 308)
+NOT_PUBLIC = (401, 403)
+
+# Record pages: they quote names as they were, so a name that is gone is correct there.
+SKIPPED_PATHS = {
+    "docs/adr/": "decision records describe the state at the time of the decision",
+    "docs/changelog-archive/": "released changelog entries are not rewritten",
+    "docs/research/": "research digests record what was measured on their date",
+    "docs/state.md": "the state ledger records past defects with the names they had",
+    "docs/state.d/": "fragments of the state ledger",
+    "docs/rebase-notes": "rebase notes record what a past change touched",
+}
+
+# Forms that stand for a value the reader fills in. Nothing else is skipped.
+PLACEHOLDERS = (
+    re.compile(r"<"),  # <tag>, <VERSION>, <digest>
+    re.compile(r"\$[{A-Za-z_]"),  # $tag, ${RUNNER_VERSION}
+    re.compile(r"vX\.Y\.Z"),
+    re.compile(r"\.\.\.|…"),
+    re.compile(r":\*$"),  # every tag of one image
+    re.compile(r"sha256:DIGEST$"),
+)
+
+# Exceptions are (image, tag) pairs: each names one tag of one image, nothing wider.
+_OURS = "ghcr.io/vidiko/vmafx"
+_E2E = "built and loaded by the kind test (docs/k8s/integration-tests.md)"
+
+# Names the documented commands build on the reader's machine; no registry has them.
+LOCAL_BUILDS = {
+    (f"{_OURS}-operator", "dev"): "docker build -t in docs/backends/operator.md",
+    (f"{_OURS}-controller", "e2e-test"): _E2E,
+    (f"{_OURS}-e2e-driver", "e2e-test"): _E2E,
+    (f"{_OURS}-node", "e2e-test"): _E2E,
+    (f"{_OURS}-operator", "e2e-test"): _E2E,
+    (f"{_OURS}-server", "e2e-test"): _E2E,
+    ("docker.io/library/vmaf-sycl-arc-runner", "local"): "built on the self-hosted runner host",
+}
+
+# Tags of withdrawn images a page mentions as history, allowed on that page only.
+HISTORICAL = {
+    ("docs/licensing.md", "v1.0.0-rc.1-rocm10"): (
+        "the page reports this image as withdrawn on 2026-10-04 (ADR-1578)"
+    ),
+}
+
+_STOP = r"\s\"'`()\[\]|,\\"
+IMAGE_RE = re.compile(
+    rf"(?<![\w.-])(?:ghcr|docker)\.io/[^{_STOP}:@?#]+"
+    rf"(?::[^{_STOP}@/]+(?:@[^{_STOP}]+)?|@[^{_STOP}]+)"
+)
+DOWNLOAD_RE = re.compile(
+    rf"https://github\.com/[^{_STOP}/]+/[^{_STOP}/]+/releases/"
+    rf"(?:download/[^{_STOP}/]+|latest/download)/[^{_STOP}]+"
+)
+RELEASE_MARKER = "x-release-please"
+
+REGISTRIES = {
+    "ghcr.io": ("https://ghcr.io/token?service=ghcr.io", "https://ghcr.io"),
+    "docker.io": (
+        "https://auth.docker.io/token?service=registry.docker.io",
+        "https://registry-1.docker.io",
+    ),
+}
+MANIFEST_TYPES = ", ".join(
+    (
+        "application/vnd.oci.image.index.v1+json",
+        "application/vnd.oci.image.manifest.v1+json",
+        "application/vnd.docker.distribution.manifest.list.v2+json",
+        "application/vnd.docker.distribution.manifest.v2+json",
+    )
+)
+
+
+class Unreachable(RuntimeError):
+    """A server gave no answer that says whether the reference exists."""
+
+
+class Missing(RuntimeError):
+    """A server answered that the reference cannot be fetched."""
+
+
+@dataclass(frozen=True)
+class Reference:
+    """One occurrence of an image or download address in a page."""
+
+    path: str
+    line: int
+    text: str
+    release_marked: bool = False
+
+
+@dataclass
+class Client:
+    """HTTP access; a test replaces the opener, the origin and the pause."""
+
+    opener: urllib.request.OpenerDirector = HTTPS_OPENER
+    origin: str | None = None
+    pause: Callable[[float], None] = time.sleep
+    tokens: dict[str, str] = field(default_factory=dict)
+
+    def url(self, address: str) -> str:
+        """`address`, moved to the stand-in origin when a test set one."""
+        if self.origin is None:
+            return address
+        parts = urllib.parse.urlsplit(address)
+        return self.origin + address[len(f"{parts.scheme}://{parts.netloc}") :]
+
+
+def _trim(token: str) -> str:
+    """Drop sentence punctuation and the closing bracket of an autolink."""
+    if not token.endswith("..."):
+        token = token.rstrip(".;:")
+    while token.endswith(">") and token.count(">") > token.count("<"):
+        token = token[:-1]
+    return token
+
+
+def is_skipped(path: str, text: str) -> bool:
+    """Whether `text` on `path` is a placeholder or a listed exception."""
+    if any(form.search(text) for form in PLACEHOLDERS):
+        return True
+    image, _, tag = text.rpartition(":")
+    return (image, tag) in LOCAL_BUILDS or (path, tag) in HISTORICAL
+
+
+def pages(root: Path) -> Iterator[tuple[str, Path]]:
+    """The scanned pages as (repository path, file)."""
+    for file in [root / "README.md", *sorted((root / "docs").rglob("*.md"))]:
+        path = file.relative_to(root).as_posix()
+        if file.is_file() and not path.startswith(tuple(SKIPPED_PATHS)):
+            yield path, file
+
+
+def page_references(path: str, content: str) -> Iterator[Reference]:
+    """Every reference of one page, placeholders and exceptions included."""
+    in_release_block = False
+    for number, line in enumerate(content.splitlines(), start=1):
+        if f"{RELEASE_MARKER}-start" in line:
+            in_release_block = True
+        marked = in_release_block or RELEASE_MARKER in line
+        if f"{RELEASE_MARKER}-end" in line:
+            in_release_block = False
+        for pattern in (IMAGE_RE, DOWNLOAD_RE):
+            for match in pattern.finditer(line):
+                yield Reference(path, number, _trim(match.group(0)), marked)
+
+
+def collect(root: Path) -> list[Reference]:
+    """The references that must resolve."""
+    found: list[Reference] = []
+    for path, file in pages(root):
+        content = file.read_text(encoding="utf-8")
+        found += [r for r in page_references(path, content) if not is_skipped(path, r.text)]
+    return found
+
+
+def _once(
+    client: Client, url: str, method: str, headers: Mapping[str, str]
+) -> tuple[int, str, bytes]:
+    """One request: (status, Location header, body)."""
+    request = urllib.request.Request(url, headers=dict(headers), method=method)  # noqa: S310
+    try:
+        with client.opener.open(request, timeout=TIMEOUT_S) as response:
+            return response.status, "", response.read(MAX_TOKEN_BYTES)
+    except urllib.error.HTTPError as error:
+        with error:
+            return error.code, error.headers.get("Location", ""), b""
+
+
+def _retrying(
+    client: Client, url: str, method: str, headers: Mapping[str, str]
+) -> tuple[int, str, bytes]:
+    """`_once`, repeated for 429, 5xx and connection errors only."""
+    problem = "no attempt made"
+    for attempt in range(MAX_TRIES):
+        if attempt:
+            client.pause(PAUSES_S[attempt - 1])
+        try:
+            answer = _once(client, url, method, headers)
+        except (OSError, http.client.HTTPException) as error:
+            problem = str(error)
+            continue
+        if answer[0] != TOO_MANY and answer[0] < SERVER_ERRORS:
+            return answer
+        problem = f"HTTP {answer[0]}"
+    raise Unreachable(f"{url}: {problem} after {MAX_TRIES} tries")
+
+
+def fetch(client: Client, address: str, method: str, headers: Mapping[str, str]) -> bytes:
+    """The body of a 200 answer, following redirects inside https."""
+    url = client.url(address)
+    allowed = f"{client.origin}/" if client.origin else "https://"
+    for _hop in range(MAX_REDIRECTS + 1):
+        if not url.startswith(allowed):
+            raise Missing("redirects to an address that is not https")
+        status, location, body = _retrying(client, url, method, headers)
+        if status == http.client.OK:
+            return body
+        if status not in REDIRECTS or not location:
+            raise Missing(_reason(status))
+        url = urllib.parse.urljoin(url, location)
+        headers = {}  # a token is for the registry only, never for a redirect target
+    raise Missing(f"more than {MAX_REDIRECTS} redirects")
+
+
+def _reason(status: int) -> str:
+    if status == NOT_FOUND:
+        return "not found"
+    if status in NOT_PUBLIC:
+        return f"not found (HTTP {status}: not publicly readable)"
+    return f"not found (HTTP {status})"
+
+
+def _token(client: Client, registry: str, name: str) -> str:
+    """An anonymous pull token for one repository, asked once."""
+    key = f"{registry}/{name}"
+    if key not in client.tokens:
+        address = f"{REGISTRIES[registry][0]}&scope=repository:{name}:pull"
+        try:
+            client.tokens[key] = str(json.loads(fetch(client, address, "GET", {}))["token"])
+        except (ValueError, KeyError, TypeError) as error:
+            raise Unreachable(f"{registry}: unusable token answer for {name}") from error
+    return client.tokens[key]
+
+
+def resolve(client: Client, text: str) -> None:
+    """Return when `text` exists; raise `Missing` or `Unreachable`."""
+    if text.startswith("https://"):
+        fetch(client, text, "HEAD", {})
+        return
+    registry, rest = text.split("/", 1)
+    rest, _, digest = rest.partition("@")
+    name, _, tag = rest.partition(":")
+    if registry == "docker.io" and "/" not in name:
+        name = f"library/{name}"
+    headers = {"Authorization": f"Bearer {_token(client, registry, name)}"}
+    headers["Accept"] = MANIFEST_TYPES
+    address = f"{REGISTRIES[registry][1]}/v2/{name}/manifests/{digest or tag}"
+    fetch(client, address, "HEAD", headers)
+
+
+def check(client: Client, references: list[Reference]) -> list[str]:
+    """One finding per occurrence that fails; each distinct text is asked once."""
+    answers: dict[str, str] = {}
+    findings: list[str] = []
+    for ref in references:
+        if ref.release_marked:
+            findings.append(
+                f"{ref.path}:{ref.line} {ref.text}: on a release-please line; the release "
+                "pull request would name it before it is published"
+            )
+        if ref.text not in answers:
+            try:
+                resolve(client, ref.text)
+                answers[ref.text] = ""
+            except Missing as error:
+                answers[ref.text] = str(error)
+        if answers[ref.text]:
+            findings.append(f"{ref.path}:{ref.line} {ref.text}: {answers[ref.text]}")
+    return findings
+
+
+def main(argv: list[str] | None = None, client: Client | None = None) -> int:
+    parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
+    parser.add_argument("--root", type=Path, default=ROOT, help="repository root")
+    root = parser.parse_args(argv).root
+    try:
+        references = collect(root)
+        if not references:
+            print("documented downloads: no reference found, nothing checked", file=sys.stderr)
+            return 2
+        findings = check(client or Client(), references)
+    except (OSError, UnicodeDecodeError) as error:
+        print(f"documented downloads: cannot read a page: {error}", file=sys.stderr)
+        return 2
+    except Unreachable as error:
+        print(f"documented downloads: server unreachable, not checked: {error}", file=sys.stderr)
+        return 2
+    for finding in findings:
+        print(finding, file=sys.stderr)
+    if findings:
+        return 1
+    distinct = len({ref.text for ref in references})
+    print(f"documented downloads: resolved {distinct} references ({len(references)} mentions)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

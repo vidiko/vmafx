@@ -117,6 +117,12 @@ jobs:
       - name: Check documentation charts against a fresh render
         if: steps.impact.outputs.docs == 'true'
         run: python3 scripts/docs/generate-charts.py --check --require-render
+      # Linux only (HISS-21): the answer comes from the registry and GitHub, not
+      # from the host. Pure standard library; its tests use a loopback server and
+      # run with the tooling suite. An unreachable server fails the step (exit 2).
+      - name: Check documented images and downloads exist
+        if: steps.impact.outputs.docs == 'true'
+        run: python3 scripts/docs/check_documented_downloads.py
       # Linux only (HISS-21). Docs Site Build runs only on ubuntu-26.04; skipped
       # on macOS and Windows to conserve CI compute. Alternate evidence: pure Python
       # standard-library implementation (pathlib, re, sys, argparse) tested across
