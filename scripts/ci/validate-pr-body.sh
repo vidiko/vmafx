@@ -141,6 +141,18 @@ if [ -z "$(printf '%s' "${body_text}" | tr -d '[:space:]')" ]; then
   exit 1
 fi
 
+# How to get the merge base with origin/master that is missing here. A clone of
+# one branch has no origin/master, and there a plain fetch does not create it.
+missing_base() {
+  if ! git rev-parse --verify --quiet origin/master >/dev/null; then
+    echo "origin/master not found; run 'git fetch origin master:refs/remotes/origin/master'"
+  elif [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+    echo "this shallow clone has no merge base with origin/master; run 'git fetch --unshallow origin'"
+  else
+    echo "HEAD and origin/master have no common commit"
+  fi
+}
+
 # ---------- Resolve diff source ----------
 
 # deliverables-check.sh consumes the diff via $BASE_SHA..$HEAD_SHA env
@@ -173,11 +185,10 @@ if [ -n "${diff_path}" ]; then
   fi
   cp -- "${diff_path}" "${tmpdir}/diff.txt"
 else
-  if ! git rev-parse --verify origin/master >/dev/null 2>&1; then
-    echo "validate-pr-body: origin/master not found; run 'git fetch origin master' or pass --diff." >&2
+  if ! base="$(git merge-base origin/master HEAD 2>/dev/null)"; then
+    echo "validate-pr-body: $(missing_base); or pass --diff." >&2
     exit 2
   fi
-  base="$(git merge-base origin/master HEAD)"
   git diff --name-only "${base}..HEAD" >"${tmpdir}/diff.txt"
 fi
 
@@ -197,7 +208,7 @@ head_rev="$("${real_git}" rev-parse --verify HEAD)"
 # such a list is refused. Any other list is judged alone, and the output says so.
 if ! base_rev="$("${real_git}" merge-base origin/master HEAD 2>/dev/null)"; then
   if grep -qE '^docs/state\.d/' "${tmpdir}/diff.txt"; then
-    echo "validate-pr-body: the listed state fragments need a base commit; run 'git fetch origin master'." >&2
+    echo "validate-pr-body: the listed state fragments need a base commit: $(missing_base)." >&2
     exit 2
   fi
   echo "validate-pr-body: no merge base with origin/master; judging the --diff list alone." >&2

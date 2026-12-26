@@ -70,6 +70,8 @@ BUG_ID = r"T-[A-Z0-9._-]+|T[0-9]+-[0-9]+|Netflix(?:/vmaf)?#[0-9]+"
 # section, with other columns, is not the list.
 LIVE_LIST_CELLS = 6
 HEADER_KEYS = ("section", "replaces", "old-row")
+# Enough for every order of eight fragments that share bug ids.
+ORDER_TRIES = 2048
 ROW_ID_RE = re.compile(rf"^\| (?:\*\*|\*)?({BUG_ID})")
 SEPARATOR_RE = re.compile(r"^\|\s*:?-+:?\s*\|")
 UPDATED_RE = re.compile(r"^_Updated[ :].*_$")
@@ -474,40 +476,61 @@ def refuse_unchanged(before: str, fragments: list[Fragment], after: str) -> None
         raise FragmentError(f"the pending fragments together change nothing in {LEDGER}")
 
 
-def fits(text: str, frag: Fragment, waiting: list[Fragment]) -> bool:
-    """Whether ``frag`` applies to ``text`` and spoils no other waiting fragment.
+def related_groups(fragments: list[Fragment]) -> list[list[Fragment]]:
+    """The fragments in groups that share no bug id, so each group has its own order."""
+    groups: list[tuple[set[str], list[Fragment]]] = []
+    for frag in fragments:
+        ids = {frag.row_id, frag.replaces} - {""}
+        members = [frag]
+        apart = []
+        for group_ids, group in groups:
+            if group_ids & ids:
+                ids |= group_ids
+                members = group + members
+            else:
+                apart.append((group_ids, group))
+        groups = [*apart, (ids, members)]
+    return [sorted(group, key=lambda frag: (bool(frag.replaces), frag.name)) for _, group in groups]
 
-    It spoils one that replaces the row of this id, but in another wording.
+
+def fitting_order(text: str, group: list[Fragment]) -> list[Fragment]:
+    """An order in which every fragment of ``group`` applies to the ledger ``text``.
+
+    A fragment that applies can still block the rest, so the search goes back
+    and tries another one. Which rows are there depends only on which fragments
+    were applied, so no set is tried twice. Without such an order, or after
+    ``ORDER_TRIES`` tries, the longest one found comes first and the others
+    follow: ``apply_all`` then names a row that does not fit.
     """
-    if any(
-        other.replaces == frag.row_id and other.old_row != row_digest(frag.row)
-        for other in waiting
-        if other is not frag
-    ):
-        return False
-    try:
-        apply_fragment(text, frag)
-    except FragmentError:
-        return False
-    return True
+    best: list[Fragment] = []
+    tried: set[frozenset[str]] = set()
+    open_steps = [(text, best, frag) for frag in reversed(group)]
+    for _ in range(ORDER_TRIES):
+        if not open_steps or len(best) == len(group):
+            break
+        before, applied, frag = open_steps.pop()
+        order = [*applied, frag]
+        names = frozenset(member.name for member in order)
+        if names in tried:
+            continue
+        try:
+            after = apply_fragment(before, frag)
+        except FragmentError:
+            continue
+        tried.add(names)
+        best = max(best, order, key=len)
+        open_steps += [(after, order, rest) for rest in reversed(group) if rest not in order]
+    return best + [frag for frag in group if frag not in best]
 
 
 def dependency_order(text: str, fragments: list[Fragment]) -> list[Fragment]:
-    """An order in which the fragments fit the ledger ``text``, new rows first.
+    """An order in which the fragments fit the ledger ``text``, if there is one.
 
-    Ties go by name. Fragments that do not fit come last, in that order too:
-    ``apply_all`` then names the row that does not fit.
+    Inside a group that shares bug ids, new rows go first and ties go by name
+    where the rows allow it.
     """
-    waiting = sorted(fragments, key=lambda frag: (bool(frag.replaces), frag.name))
-    ordered: list[Fragment] = []
-    for _ in range(len(waiting)):
-        found = next((frag for frag in waiting if fits(text, frag, waiting)), None)
-        if found is None:
-            break
-        text = apply_fragment(text, found)
-        ordered.append(found)
-        waiting.remove(found)
-    return ordered + waiting
+    by_name = sorted(fragments, key=lambda frag: frag.name)
+    return [frag for group in related_groups(by_name) for frag in fitting_order(text, group)]
 
 
 def load_without_history(root: Path) -> tuple[list[Fragment], bool]:

@@ -227,6 +227,27 @@ class RenderOnMasterTest(unittest.TestCase):
                 res = self.check("--group-base", base)
                 self.assert_status(res, 1, "is not docs/state.md of its parent")
 
+    def test_a_version_that_only_a_merged_branch_had_still_counts(self) -> None:
+        self.pending("x")
+        trunk = self.git("rev-parse", "--abbrev-ref", "HEAD").strip()
+        self.git("checkout", "-q", "-b", "side")
+        for age, text in ((9, "on the branch"), (8, "merged")):
+            edited = state_fragment("T-X").replace("broken", text)
+            self.commit({"docs/state.d/x.md": edited}, age_h=age)
+        self.git("checkout", "-q", trunk)
+        self.commit({"notes.txt": "other\n"}, age_h=7)
+        self.git("merge", "-q", "--no-ff", "-m", "merge side", "side")
+        self.consume({"notes.txt": "withdrawn\n"}, 5, "x")
+        base = self.git("rev-parse", "HEAD").strip()
+        row = ledger_row("T-X")
+        for text, status in (("on the branch", 1), ("merged", 1), ("never written", 0)):
+            with self.subTest(text):
+                self.git("reset", "-q", "--hard", base)
+                ledger = ledger_with("T-X").replace(row, row.replace("broken", text))
+                self.commit({"docs/state.md": ledger}, age_h=2)
+                res = self.check("--group-base", base)
+                self.assertEqual(res.returncode, status, res.stdout + res.stderr)
+
     def test_a_ledger_render_whose_only_fragment_was_withdrawn_fails(self) -> None:
         # The withdrawal deleted the fragment, so the render's merge deletes none.
         base = self.pending("x")

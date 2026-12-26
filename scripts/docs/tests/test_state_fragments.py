@@ -369,6 +369,37 @@ class Repository(unittest.TestCase):
         self.assertEqual([frag.name for frag in order], ["b-early.md", "c.md", "a-late.md"])
         self.assertIn("| late |", sf.apply_all(ledger, order))
 
+    def test_a_fragment_that_fits_but_blocks_the_rest_goes_later(self) -> None:
+        # "a-new" fits first, but then "b-rename" and "c-move" have no place left.
+        ledger = apply(fragment("open", open_row("T-B")))
+        same = open_row("T-X")
+        moved = open_row("T-B").replace("symptom", "moved")
+        waiting = [
+            sf.parse_fragment("a-new.md", fragment("open", same)),
+            sf.parse_fragment("b-rename.md", fragment("open", same, replaces="T-B")),
+            sf.parse_fragment(
+                "c-move.md", fragment("open", moved, replaces="T-X", old=same.strip())
+            ),
+        ]
+        order = sf.dependency_order(ledger, waiting)
+        self.assertEqual([frag.name for frag in order], ["b-rename.md", "c-move.md", "a-new.md"])
+        self.assertIn("| moved |", sf.apply_all(ledger, order))
+
+    def test_the_search_for_an_order_ends_and_keeps_every_fragment(self) -> None:
+        # Every subset of the new rows fits, and one fragment never does.
+        names = [f"T-N{number}" for number in range(12)]
+        chain = [
+            sf.parse_fragment(f"{name.lower()}.md", fragment("open", open_row(name)))
+            for name in names
+        ]
+        never = fragment("open", open_row("T-OTHER"), replaces="T-GONE", old=open_row("T-GONE"))
+        blocked = [sf.parse_fragment("blocked.md", never)]
+        order = sf.fitting_order(LEDGER, [*chain, *blocked])
+        self.assertEqual(len(order), 13)
+        self.assertEqual(order[-1].name, "blocked.md")
+        with self.assertRaisesRegex(sf.FragmentError, "T-GONE"):
+            sf.apply_all(LEDGER, order)
+
     def test_the_shallow_lint_follows_the_rows_not_the_names(self) -> None:
         # "a-" replaces the row that "b-" writes when it replaces the old one.
         self.add("c-open.md", fragment("open", open_row("T-ONE")))

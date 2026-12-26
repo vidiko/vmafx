@@ -247,14 +247,15 @@ def renders_ledger(changed: list[str]) -> bool:
 def fragment_rows(root: Path, commit: str, path: str) -> set[str]:
     """The table rows of every version that the fragment `path` had up to `commit`.
 
-    A render can be older than the last edit of the fragment it consumed.
+    A render can be older than the last edit of the fragment it consumed, and
+    it can come from a branch: versions that only a merged branch had count too.
     """
     versions = git(
         root,
-        *("log", "--first-parent", "--no-renames", "--diff-filter=AMT", "--format=%H"),
-        *("--end-of-options", commit, "--", path),
+        *("log", "-s", "--full-history", "--diff-merges=separate", "--no-renames"),
+        *("--diff-filter=AMT", "--format=%H", "--end-of-options", commit, "--", path),
     ).split()
-    texts = (git(root, "show", f"{sha}:{path}") for sha in versions)
+    texts = (git(root, "show", f"{sha}:{path}") for sha in dict.fromkeys(versions))
     return {line.strip() for text in texts for line in text.splitlines() if line.startswith("|")}
 
 

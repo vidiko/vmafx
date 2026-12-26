@@ -571,8 +571,11 @@ def test_t13_validator_without_a_base_refuses_a_list_with_state_fragments(tmp_pa
     parser.chmod(0o700)
     listed = tmp_path / "diff.txt"
     wanted = {
-        "docs/state.md\ndocs/state.d/some-bug.md\n": (2, "git fetch origin master"),
-        "docs/state.d/some-bug.md\n": (2, "git fetch origin master"),
+        "docs/state.md\ndocs/state.d/some-bug.md\n": (
+            2,
+            "git fetch origin master:refs/remotes/origin/master",
+        ),
+        "docs/state.d/some-bug.md\n": (2, "git fetch origin master:refs/remotes/origin/master"),
         "docs/state.md\ncore/src/a.c\n": (0, "judging the --diff list alone"),
     }
     validator = str(ROOT / "scripts/ci/validate-pr-body.sh")
@@ -590,6 +593,68 @@ def test_t13_validator_without_a_base_refuses_a_list_with_state_fragments(tmp_pa
         )
         assert (done.returncode, message in done.stderr) == (code, True), done.stderr
         assert ("parser ran" in done.stdout) == (code == 0)
+
+
+def test_t14_validator_names_the_fetch_that_gives_a_merge_base(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    _init_fixture_repo(source)
+    ident = (
+        "-c",
+        "user.name=Ada",
+        "-c",
+        "user.email=ada@example.org",
+        "-c",
+        "commit.gpgsign=false",
+    )
+    parser = source / "scripts/ci/deliverables-check.sh"
+    parser.write_text("#!/usr/bin/env bash\necho parser ran\n", encoding="utf-8")
+    parser.chmod(0o700)
+    git = shutil.which("git")
+    assert git is not None
+
+    def run(cwd: Path, *argv: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(  # noqa: S603  # nosec B603
+            argv,
+            cwd=cwd,
+            env={**_isolated_env(), "PR_BODY": "- [x] **Item**"},
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=SUBPROCESS_TIMEOUT_S,
+        )
+
+    def commit(name: str) -> None:
+        (source / name).write_text(name, encoding="utf-8")
+        run(source, git, "add", "-A").check_returncode()
+        run(source, git, *ident, "commit", "-q", "-m", f"test: {name}").check_returncode()
+
+    run(source, git, "branch", "-M", "master").check_returncode()
+    commit("base")
+    run(source, git, "checkout", "-q", "-b", "feature").check_returncode()
+    commit("a")
+    commit("b")
+    run(source, git, "checkout", "-q", "master").check_returncode()
+    commit("c")
+    clone = tmp_path / "clone"
+    url = source.as_uri()
+    branch = ("--single-branch", "--branch", "feature")
+    run(tmp_path, git, "clone", "-q", "--depth=1", *branch, url, str(clone)).check_returncode()
+    validator = str(ROOT / "scripts/ci/validate-pr-body.sh")
+    listed = tmp_path / "diff.txt"
+    listed.write_text("docs/state.d/some-bug.md\n", encoding="utf-8")
+    steps = (
+        ("git fetch origin master:refs/remotes/origin/master", ("--depth=1",)),
+        ("git fetch --unshallow origin", ()),
+    )
+    for command, shallow in steps:
+        for extra in ((), ("--diff", str(listed))):
+            done = run(clone, BASH, validator, *extra)
+            assert done.returncode == RC_USAGE, done.stderr
+            assert f"run '{command}'" in done.stderr
+        run(clone, git, *command.split()[1:], *shallow).check_returncode()
+    done = run(clone, BASH, validator, "--diff", str(listed))
+    assert (done.returncode, done.stderr) == (0, "")
 
 
 def test_t12_validator_shim_replaces_revisions_not_paths(tmp_path: Path) -> None:
