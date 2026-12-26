@@ -47,6 +47,8 @@ NEEDS = {
     gen.WIN32_ARGV_SOURCE: Path("/usr/x86_64-w64-mingw32/include/windows.h"),
     gen.BPF_SOURCE: Path("/usr/include/bpf/bpf_helpers.h"),
     gen.SYCL_CUDA_SOURCE: Path("/usr/include/ffnvcodec/dynlink_cuda.h"),
+    gen.MKDIRP_UNC_SOURCE: Path("/usr/x86_64-w64-mingw32/include/windows.h"),
+    gen.MKDIRP_ROOT_LOOKUPS_SOURCE: Path("/usr/x86_64-w64-mingw32/include/windows.h"),
 }
 
 
@@ -156,6 +158,13 @@ class GenerateEntries(unittest.TestCase):
         self.assertEqual(utf8[0], "clang++")
         self.assertIn(f"--target={gen.MINGW_TARGET}", utf8)
         self.assertIn("-std=c++23", utf8)
+        for source in (gen.MKDIRP_UNC_SOURCE, gen.MKDIRP_ROOT_LOOKUPS_SOURCE):
+            test = argv(source)
+            self.assertEqual(test[0], "clang")
+            self.assertIn(f"--target={gen.MINGW_TARGET}", test)
+            self.assertIn("-std=c23", test)
+            self.assertIn(f"-I{REPO / 'core/src'}", test)
+            self.assertIn(f"-I{REPO / 'core/test'}", test)
         bpf = argv(gen.BPF_SOURCE)
         self.assertEqual(bpf[:2], ["clang", "--target=bpfel"])
         self.assertIn(f"-I{REPO / 'cmd/vmafx-node/bpf'}", bpf)

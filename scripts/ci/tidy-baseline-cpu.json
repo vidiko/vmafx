@@ -4,7 +4,7 @@
   "generator": "scripts/ci/tidy-ratchet.py",
   "clang_tidy_version": "22.1.8",
   "cc_version": "gcc-15 (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
-  "tus": 560,
+  "tus": 563,
   "measured_sources": [
     "cmd/vmafx-node/bpf/rclone_bypass.bpf.c",
     "compat/python-vmaf/matlab/STMAD_2011_MatlabCode/ical_stat.c",
@@ -402,6 +402,9 @@
     "core/test/test_metal_ssimulacra2_parity.c",
     "core/test/test_metal_twin_option_parity.c",
     "core/test/test_mkdirp.c",
+    "core/test/test_mkdirp_read_only.c",
+    "core/test/test_mkdirp_root_lookups.c",
+    "core/test/test_mkdirp_unc.c",
     "core/test/test_mobilesal.c",
     "core/test/test_model.c",
     "core/test/test_model_collection_api.c",
@@ -577,5 +580,23 @@
     "compat/python-vmaf/matlab/strred/matlabPyrTools/MEX/edges.c": 6,
     "compat/python-vmaf/matlab/strred/matlabPyrTools/MEX/pointOp.c": 1
   },
-  "nolint_uncited": {}
+  "nolint_uncited": {},
+  "scoped_updates": [
+    {
+      "sources": [
+        "core/test/test_mkdirp_root_lookups.c",
+        "core/test/test_mkdirp_unc.c"
+      ],
+      "clang_tidy_version": "22.1.8",
+      "changes": {
+        "measured_sources": {
+          "added": [
+            "core/test/test_mkdirp_root_lookups.c",
+            "core/test/test_mkdirp_unc.c"
+          ]
+        }
+      },
+      "previous_baseline_sha256": "4c09f18a78f73d7b46cc865676aa9fd96519ed8326c9bf7202d3c81668469904"
+    }
+  ]
 }

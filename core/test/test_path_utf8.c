@@ -449,6 +449,75 @@ static char *check_invalid_utf8_error_paths(void)
 }
 #endif
 
+#ifdef _WIN32
+/* A vmaf_path_utf8_to_wide() call that must fail with err. */
+struct utf8_to_wide_refusal {
+    const char *path;
+    size_t len;
+    char *msg;
+    int with_buffer; /* pass the 4-unit buffer, else NULL */
+    int err;
+};
+
+static const struct utf8_to_wide_refusal utf8_to_wide_refusals[] = {
+    {.path = "a\xC3\xA9",
+     .len = 2,
+     .msg = "a buffer one unit short must fail with ENAMETOOLONG",
+     .with_buffer = 1,
+     .err = ENAMETOOLONG},
+    {.path = "\xFF\xFE",
+     .len = 4,
+     .msg = "invalid UTF-8 must fail with EILSEQ",
+     .with_buffer = 1,
+     .err = EILSEQ},
+    {.path = "a",
+     .len = 0,
+     .msg = "a zero capacity must fail with EINVAL",
+     .with_buffer = 1,
+     .err = EINVAL},
+    {.path = NULL,
+     .len = 4,
+     .msg = "a NULL path must fail with EINVAL",
+     .with_buffer = 1,
+     .err = EINVAL},
+    {.path = "a",
+     .len = 4,
+     .msg = "a NULL buffer must fail with EINVAL",
+     .with_buffer = 0,
+     .err = EINVAL},
+};
+
+/* Return the first unexpected refusal result. */
+static char *check_utf8_to_wide_refusals(wchar_t *wide)
+{
+    const size_t count = sizeof(utf8_to_wide_refusals) / sizeof(utf8_to_wide_refusals[0]);
+    for (size_t i = 0; i < count; i++) {
+        const struct utf8_to_wide_refusal *r = &utf8_to_wide_refusals[i];
+        errno = 0;
+        const int rc = vmaf_path_utf8_to_wide(r->path, r->with_buffer ? wide : NULL, r->len);
+        if (rc != -1 || errno != r->err)
+            return r->msg;
+    }
+    return NULL;
+}
+
+/* vmaf_path_utf8_to_wide(): a path that fits converts to UTF-16, and each
+ * refusal in the table returns -1 with its errno. */
+static char *test_utf8_to_wide(void)
+{
+    wchar_t *wide = (wchar_t *)calloc(4, sizeof(wchar_t));
+    mu_assert("allocating the UTF-16 buffer must succeed", wide != NULL);
+    wide[2] = L'X';
+    const int fits = vmaf_path_utf8_to_wide("a\xC3\xA9", wide, 3);
+    const int spelled = wide[0] == L'a' && wide[1] == 0x00E9 && wide[2] == L'\0';
+    char *msg = fits == 0 && spelled ? NULL : "a path that fits must convert to UTF-16";
+    if (msg == NULL)
+        msg = check_utf8_to_wide_refusals(wide);
+    free(wide);
+    return msg;
+}
+#endif
+
 static char *test_utf8_error_paths(void)
 {
     mu_assert_msg(check_utf8_null_error_paths());
@@ -465,6 +534,9 @@ char *run_tests(void)
     mu_run_test(test_open_utf8_roundtrip);
     mu_run_test(test_utf8_path_operations);
     mu_run_test(test_utf8_error_paths);
+#ifdef _WIN32
+    mu_run_test(test_utf8_to_wide);
+#endif
     return NULL;
 }
 
