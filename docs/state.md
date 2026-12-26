@@ -9,6 +9,13 @@ _Updated: 2026-12-17 (`fix/ffmpeg-n9.1-series-pin`): `T-FFMPEG-PATCH-STACK-NIGHT
 
 _Updated: 2026-12-17 (`fix/dev-container-oneapi-lock`): `T-CI-DEV-CONTAINER-ONEAPI-2026-3-2026-12-17` opened and closed — the dev image locks all 79 Intel toolkit packages from run 49774502783._
 
+_Updated: 2026-12-18 (`fix/mkdirp-unc-root-3741`, #3868): issue
+[#3741](https://github.com/vidiko/vmafx/issues/3741), the Windows `mkdirp` walk
+that tried to create the UNC server name, closes — the volume root
+(`\\server\share`, `\\?\C:\`, `\\?\UNC\server\share`) is parsed and skipped,
+incomplete UNC roots are rejected, and the parser is table-tested on every
+platform in `test_mkdirp_root`._
+
 _Updated: 2026-12-11 (`fix/apt-retry-window-30`, #3809): `T-GO-NETHTTP-GO-2026-7037-2026-12-11` opened and closed — Go 1.27.5 fixes six advisories that the vulnerability gate found reachable under Go 1.27.4._
 
 _Updated: 2026-11-28 (`test/issue-2889-reenable-golden-tests`, #2889): `T-PY-GOLDEN-SKIPS-REENABLE-2026-11-28` opened and closed — `test_to_xml` is re-enabled with its golden value byte-identical: `Result.to_xml()` emits attributes in the recorded order (score keys first, then `frameNum`/`method`) and renders score floats by default with Python 2's 12-digit `str(float)` semantics (`full_precision=True` restores shortest repr; `np.float32` scores stay on `str()` because a 12-digit rendering of a float32 prints conversion noise). `test_compare_two_quality_runners_on_dataset` stays skipped with a measured reason: the recorded golden nanmeans are only reachable when the dataset's two flat assets are tied in the correlation input, and live builds separate that pair by build noise (release 1.1e-12 / 2.6e-13, Coverage Gate debug 2.18e-4, ordering flipping), so the library keeps the statistic unrounded (the `nunique() < 2 → NaN` guard and the explicit legacy `RandomState(seed_resample)` stay)._
