@@ -87,3 +87,17 @@ def test_python_copy_matches_go_copy() -> None:
     if not go_copy.is_file():
         pytest.skip(f"Go copy not in this tree ({go_copy}); codegen --check covers it")
     assert go_copy.read_bytes() == encoder_registry.GENERATED.read_bytes()
+
+
+def test_grain_variants_are_implemented() -> None:
+    for adapter in ("libx264", "libx265"):
+        row = encoder_registry.variant(adapter, "grain")
+        assert row["kind"] == "tuning-profile"
+        assert row["status"] == encoder_registry.StatusImplemented
+
+
+def test_variant_lookup_rejects_unknown_pair() -> None:
+    with pytest.raises(KeyError, match="no encoder registry variant"):
+        encoder_registry.variant("libx264", "nope")
+    with pytest.raises(KeyError, match="no encoder registry variant"):
+        encoder_registry.variant("not-an-encoder", "grain")

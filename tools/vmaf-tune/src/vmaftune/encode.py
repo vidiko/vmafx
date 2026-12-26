@@ -98,6 +98,11 @@ class EncodeRequest:
     # bitstream instead of the null muxer, so that bitrate can be measured.
     abr_bitrate_kbps: float = 0.0
     pass1_output: Path | None = None
+    # ADAPTER@VARIANT argv contributed by a registry tuning profile
+    # (e.g. libx264@grain -> ("-tune", "grain")). Runtime forks leave it
+    # empty and only bind a token-local FFmpeg binary. Appended here so
+    # existing positional constructions keep their field order.
+    variant_codec_args: tuple[str, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -173,6 +178,10 @@ def _resolve_codec_args(req: EncodeRequest) -> list[str]:
         args = list(fn(req.preset, req.crf, pass_number=req.pass_number))
     else:
         args = list(fn(req.preset, req.crf))
+    # Registry tuning profiles append their codec argv after the quality
+    # knob and before adapter extra_params, so -tune grain stays alongside
+    # -preset/-crf rather than replacing them.
+    args.extend(req.variant_codec_args)
     # Append adapter-level extra_params (codec-specific flags that are
     # orthogonal to quality/preset — e.g. -svtav1-params for SVT-AV1,
     # -row-mt for libaom-av1, -b:v 0 for VBR-mode encoders). Every

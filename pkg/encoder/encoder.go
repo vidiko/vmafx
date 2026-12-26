@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/VMAFx/vmafx/pkg/corpus"
+	"github.com/VMAFx/vmafx/pkg/encoderregistry"
 )
 
 // defaultEncodeTimeout is the upper bound on a single ffmpeg encode
@@ -448,9 +449,33 @@ func KnownEncoders() []string {
 	return []string{"libx264", "libx265"}
 }
 
-// New returns an Encoder for the given codec name or an error when the codec
-// is not known. This covers only Stage-1 software encoders.
-func New(codec string) (Encoder, error) {
+// tuningProfileArgs is the codec argv each implemented tuning profile
+// contributes. Runtime forks contribute none: they only bind a token-local
+// FFmpeg binary in the Python tuner.
+var tuningProfileArgs = map[string][]string{
+	"libx264@grain": {"-tune", "grain"},
+	"libx265@grain": {"-tune", "grain"},
+}
+
+// tunedEncoder wraps a Stage-1 encoder and appends a registry tuning
+// profile's codec argv after the quality knob.
+type tunedEncoder struct {
+	base      Encoder
+	token     string
+	extraArgs []string
+}
+
+func (e tunedEncoder) Name() string { return e.base.Name() }
+
+func (e tunedEncoder) CRFRange() (int, int) { return e.base.CRFRange() }
+
+func (e tunedEncoder) Encode(src string, params EncodeParams) (EncodeResult, error) {
+	codecArgs := []string{"-c:v", e.base.Name(), "-crf", strconv.Itoa(params.CRF)}
+	codecArgs = append(codecArgs, e.extraArgs...)
+	return runEncodeArgv(src, params, e.base.Name(), codecArgs)
+}
+
+func baseEncoder(codec string) (Encoder, error) {
 	switch codec {
 	case "libx264":
 		return LibX264Encoder{}, nil
@@ -461,4 +486,34 @@ func New(codec string) (Encoder, error) {
 			"hardware encoders (NVENC, QSV, AMF) are Stage-2 scope",
 			codec, strings.Join(KnownEncoders(), ", "))
 	}
+}
+
+// New returns an Encoder for the given codec name or an error when the codec
+// is not known. This covers only Stage-1 software encoders. An
+// ADAPTER@VARIANT token resolves through the encoder registry; the variant
+// must be implemented and have a codec-argv mapping.
+func New(codec string) (Encoder, error) {
+	if strings.Contains(codec, "@") {
+		adapter, variant, _ := strings.Cut(codec, "@")
+		if adapter == "" || variant == "" {
+			return nil, fmt.Errorf("invalid encoder token %q: use ADAPTER or ADAPTER@VARIANT", codec)
+		}
+		row, err := encoderregistry.LookupVariant(adapter, variant)
+		if err != nil {
+			return nil, err
+		}
+		if row.Status != encoderregistry.StatusImplemented {
+			return nil, fmt.Errorf("encoder variant %q is %s, not implemented", codec, row.Status)
+		}
+		extra, ok := tuningProfileArgs[codec]
+		if !ok {
+			return nil, fmt.Errorf("encoder variant %q has no codec-argv mapping", codec)
+		}
+		base, err := baseEncoder(adapter)
+		if err != nil {
+			return nil, err
+		}
+		return tunedEncoder{base: base, token: codec, extraArgs: extra}, nil
+	}
+	return baseEncoder(codec)
 }

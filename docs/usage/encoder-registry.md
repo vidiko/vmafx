@@ -142,9 +142,9 @@ subcommand, not on the tool); pass `ID@VARIANT` to select a fork build
 | --- | --- | --- | --- | --- |
 | `libsvtav1@svt-av1-hdr` | runtime-fork | implemented | permissive | 2026-10-29 |
 | `libsvtav1@svt-av1-psyex` | runtime-fork | planned | permissive | 2026-10-29 |
-| `libx265@grain` | tuning-profile | planned | copyleft-strong | 2026-10-29 |
+| `libx265@grain` | tuning-profile | implemented | copyleft-strong | 2026-12-14 |
 | `libx265@texture` | tuning-profile | planned | copyleft-strong | 2026-10-29 |
 | `libx264@psy-rd` | tuning-profile | planned | copyleft-strong | 2026-10-29 |
 | `libx264@psy-trellis` | tuning-profile | planned | copyleft-strong | 2026-10-29 |
 | `libx264@mbtree` | tuning-profile | planned | copyleft-strong | 2026-10-29 |
-| `libx264@grain` | tuning-profile | planned | copyleft-strong | 2026-10-29 |
+| `libx264@grain` | tuning-profile | implemented | copyleft-strong | 2026-12-14 |
