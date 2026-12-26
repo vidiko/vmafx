@@ -4,6 +4,7 @@ paths:
   - scripts/ci/test-validate-pr-body.sh
   - core/test/test_parity_gate_covers_registered_twins.py
   - core/test/test_metal_report_rows_contract.py
+  - scripts/docs/tests/test_state_ledger_readers.py
   - tools/rc1-tester/tests/test_gpu_rows_contract.py
   - scripts/ci/tests/test_check_old_org_refs.py
   - scripts/ci/tests/test_markdownlint_fragment_scope.py
@@ -15,6 +16,7 @@ paths:
   - scripts/ci/tests/test_check_render_on_master.py
   - scripts/ci/tests/test_deliverables_render_only.py
   - scripts/ci/tests/test_open_render_pr.py
+  - scripts/docs/tests/test_state_fragments.py
 invariant: Enumerate tests via meson introspect; per-sanitizer exclusions track real open bugs; never widen without ADR.
 ---
 # Sanitizer matrix test-set scope (ADR-0347)
