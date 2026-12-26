@@ -2637,10 +2637,12 @@ entries:
   license: Apache-2.0
   paths:
   - .github/actions/image-licence-artifacts/action.yml
+  - .github/workflows/docker-publish-operator-node.yml
   - .github/workflows/docker-publish-production.yml
   - .github/workflows/docker-publish-tester.yml
   - .github/workflows/macos-tester-bundle.yml
   - .github/workflows/release-dry-run.yml
+  - .github/workflows/release-image.yml
   - .github/workflows/supply-chain.yml
   - .github/workflows/windows-tester-bundle.yml
 - id: action-actions-attest-build-provenance
