@@ -992,7 +992,8 @@ cosign verify ghcr.io/vmafx/vmafx@sha256:DIGEST \
     "https://github.com/VMAFx/vmafx/.github/workflows/docker-publish-production.yml@refs/heads/master" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
-# vmafx-server, vmafx-operator and vmafx-node come from the other workflow.
+# vmafx-server, vmafx-operator and vmafx-node came from another workflow, which
+# signed them up to v0.1.2.
 cosign verify ghcr.io/vmafx/vmafx-node@sha256:DIGEST \
   --certificate-identity \
     "https://github.com/VMAFx/vmafx/.github/workflows/docker-publish-operator-node.yml@refs/heads/master" \
@@ -1000,7 +1001,18 @@ cosign verify ghcr.io/vmafx/vmafx-node@sha256:DIGEST \
 ```
 
 A recovery run made after `v0.1.2` signs the operator, server, controller and
-CPU node images as `release-image.yml`, also when it rebuilds an older tag.
+CPU node images as `release-image.yml`, also when it rebuilds an older tag. The
+`docker-publish-operator-node.yml` command above fits only an image that the
+former workflow signed. For a newer recovery run, name the new signer and the
+repository that called it:
+
+```bash
+cosign verify ghcr.io/vidiko/vmafx-node@sha256:DIGEST \
+  --certificate-identity \
+    "https://github.com/vidiko/vmafx/.github/workflows/release-image.yml@refs/heads/master" \
+  --certificate-github-workflow-repository vidiko/vmafx \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
 
 For a recovered image the tag identities above fail with `no matching
 CertificateIdentity found`, and so does `gh attestation verify` pinned to the
