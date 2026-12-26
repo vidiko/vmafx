@@ -144,13 +144,6 @@ static int scaled_size(unsigned w, unsigned h, unsigned display_resolution, unsi
     const unsigned short_side = portrait ? w : h;
     const unsigned long_side = portrait ? h : w;
 
-    /* already at the display size: keep the source's dimensions exactly */
-    if (short_side == display_resolution) {
-        *scaled_w = w;
-        *scaled_h = h;
-        return 0;
-    }
-
     /* long side at the source's aspect ratio, rounded to the nearest even */
     const unsigned long long scaled =
         (((unsigned long long)long_side * display_resolution) + short_side) / (2ULL * short_side) *
@@ -163,6 +156,13 @@ static int scaled_size(unsigned w, unsigned h, unsigned display_resolution, unsi
                  "long side of %llu, over the limit of %u\n",
                  w, h, display_resolution, scaled, 4 * display_resolution);
         return -EINVAL;
+    }
+
+    /* already at the display size: keep the source's dimensions exactly */
+    if (short_side == display_resolution) {
+        *scaled_w = w;
+        *scaled_h = h;
+        return 0;
     }
 
     *scaled_w = portrait ? display_resolution : (unsigned)scaled;

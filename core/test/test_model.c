@@ -1169,18 +1169,29 @@ static char *test_model_conversion_target_rejects_bad_format_and_depth(void)
 static char *test_model_conversion_target_resolution(void)
 {
     VmafModel *model;
-    int err = load_model_with_block(
-        &model, "\"conversion_target\": {\"colorspace\": {\"range\": \"limited\", "
-                "\"primaries\": \"bt2020\", \"trc\": \"smpte2084\", "
-                "\"matrix\": \"ictcp\"}, \"resolution\": {\"display\": 2160}}, ");
-    mu_assert("problem loading model with a resolution", !err);
-    mu_assert("display should be parsed", model->conversion_target.display_resolution == 2160);
-    vmaf_model_destroy(model);
+    static const unsigned display_values[] = {480, 720, 1080, 2160};
 
-    err = load_model_with_block(&model,
-                                "\"conversion_target\": {\"colorspace\": {\"range\": \"limited\", "
-                                "\"primaries\": \"bt2020\", \"trc\": \"smpte2084\", "
-                                "\"matrix\": \"ictcp\"}}, ");
+    for (unsigned i = 0; i < sizeof(display_values) / sizeof(*display_values); i++) {
+        char block[512];
+        const int block_len =
+            snprintf(block, sizeof(block),
+                     "\"conversion_target\": {\"colorspace\": {\"range\": \"limited\", "
+                     "\"primaries\": \"bt2020\", \"trc\": \"smpte2084\", "
+                     "\"matrix\": \"ictcp\"}, \"resolution\": {\"display\": %u}}, ",
+                     display_values[i]);
+        mu_assert("the block fits its buffer",
+                  block_len > 0 && (size_t)block_len < sizeof(block));
+        int err = load_model_with_block(&model, block);
+        mu_assert("problem loading model with a resolution", !err);
+        mu_assert("display should be parsed",
+                  model->conversion_target.display_resolution == display_values[i]);
+        vmaf_model_destroy(model);
+    }
+
+    int err = load_model_with_block(&model,
+                                    "\"conversion_target\": {\"colorspace\": {\"range\": \"limited\", "
+                                    "\"primaries\": \"bt2020\", \"trc\": \"smpte2084\", "
+                                    "\"matrix\": \"ictcp\"}}, ");
     mu_assert("problem loading model without a resolution", !err);
     mu_assert("an absent resolution should mean keep the source's size",
               model->conversion_target.display_resolution == 0);
@@ -1194,7 +1205,7 @@ static char *test_model_conversion_target_rejects_bad_resolution(void)
     const char *colorspace = "\"colorspace\": {\"range\": \"limited\", \"primaries\": \"bt2020\", "
                              "\"trc\": \"smpte2084\", \"matrix\": \"ictcp\"}";
     const char *extra[] = {
-        "\"resolution\": {\"display\": 720}",
+        "\"resolution\": {\"display\": 1440}",
         "\"resolution\": {\"display\": \"1080\"}",
         "\"resolution\": {\"display\": 1080.5}",
         "\"resolution\": {}",
@@ -1211,6 +1222,9 @@ static char *test_model_conversion_target_rejects_bad_resolution(void)
         int err = load_model_with_block(&model, block);
         if (model)
             vmaf_model_destroy(model);
+        /* -EIO is a fixture or setup failure (read/splice), not the parser's
+         * rejection: fail it distinctly instead of counting it as a rejection. */
+        mu_assert("the model fixture loaded", err != -EIO);
         mu_assert("a bad resolution should be rejected", err);
     }
 

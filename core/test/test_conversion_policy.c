@@ -446,6 +446,13 @@ static char *test_scale_rejects_extreme_aspect_ratios(void)
               scale(1442, 360, 1080, &needs_conversion, &target) == -EINVAL);
     mu_assert("an extreme portrait should be rejected",
               scale(8, 2000, 1080, &needs_conversion, &target) == -EINVAL);
+    mu_assert("4:1 at the display size should be kept",
+              !scale(1920, 480, 480, &needs_conversion, &target) && target.w == 1920 &&
+                  target.h == 480);
+    mu_assert("wider than 4:1 at the display size should be rejected",
+              scale(1922, 480, 480, &needs_conversion, &target) == -EINVAL);
+    mu_assert("an extreme portrait at the display size should be rejected",
+              scale(720, 2882, 720, &needs_conversion, &target) == -EINVAL);
 
     return NULL;
 }
