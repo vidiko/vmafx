@@ -77,7 +77,10 @@ load-bearing for
   ref. `test-publication-environment-binding.sh` fails without either.
 - `release-image.yml` = no `cache-from`/`cache-to`, no `actions/cache`,
   buildx `cache-binary: false`. Shared cache lets other build feed layers into
-  signed image, breaks SLSA Build Level 3. Same test refuses it.
+  signed image, breaks SLSA Build Level 3. Same rule:
+  `docker-publish-operator-node.yml` and every local action either one uses.
+  Same test refuses it, + any action not in its `CACHE_FREE_ACTIONS`: read new
+  action for a cache first, then list it.
 - `cosign-installer` SHA-pin: every install step uses same pinned v4 SHA.
   When Renovate or manual bump updates it, every build/smoke job in both
   Docker workflows and both `supply-chain.yml` jobs must move together.

@@ -45,6 +45,22 @@ ATTEST_USES = re.compile(
 # tag, so it can never run there (v1.0.0-rc.2).
 USES_LINE = re.compile(r"(?m)^\s*(?:- )?uses:\s+(\S+)\s*$")
 PINNED_REF = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}$")
+# Actions a workflow that signs images may use. None restores a shared cache:
+# setup-buildx-action has one, which `cache-binary: false` turns off, and
+# build-push-action uses one only with the cache inputs refused below.
+CACHE_FREE_ACTIONS = {
+    "actions/attest",
+    "actions/attest-build-provenance",
+    "actions/checkout",
+    "actions/download-artifact",
+    "actions/upload-artifact",
+    "anchore/sbom-action/download-syft",
+    "docker/build-push-action",
+    "docker/login-action",
+    "docker/metadata-action",
+    "docker/setup-buildx-action",
+    "sigstore/cosign-installer",
+}
 VERIFY_TARGETS = {
     "docker-publish-production.yml": (
         '"${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@'
@@ -341,14 +357,27 @@ def called_workflow(block: str) -> str | None:
     return match.group(1) if match else None
 
 
-def validate_no_shared_cache(relative_path: str, text: str) -> None:
-    """No job that signs an image takes layers or tools that another build left.
+def validate_no_shared_cache(relative_path: str, texts: dict[str, str]) -> None:
+    """No image signed here takes layers or tools that another build left.
 
     SLSA Build Level 3 ("Isolated") asks that one build cannot feed a cache
-    that another build uses.
+    that another build uses. The local actions a workflow calls count too.
     """
-    if re.search(r"(?m)^\s*cache-(?:from|to):|actions/cache\b|type=gha\b", text):
+    text = active_text(texts[relative_path])
+    if re.search(r"\bcache-(?:from|to)\b|\btype=gha\b", text):
         raise AssertionError(f"{relative_path}: a signing job uses a shared cache")
+    if re.search(r"\bdocker\s+(?:buildx\s+)?(?:build|bake)\b", text):
+        raise AssertionError(f"{relative_path}: an image is built outside build-push-action")
+    for used in re.findall(r"(?m)^\s*(?:- )?uses:\s+(\S+)", text):
+        if used == IMAGE_WORKFLOW_CALL:
+            continue
+        if used.startswith("./"):
+            action = f"{used[2:]}/action.yml"
+            if action not in texts:
+                raise AssertionError(f"{relative_path}: {used} is not checked for a cache")
+            validate_no_shared_cache(action, {**texts, relative_path: ""})
+        elif used.partition("@")[0] not in CACHE_FREE_ACTIONS:
+            raise AssertionError(f"{relative_path}: {used} may restore a shared cache")
     if text.count("docker/setup-buildx-action@") != text.count("cache-binary: false"):
         raise AssertionError(f"{relative_path}: buildx may come from a shared cache")
 
@@ -365,7 +394,7 @@ def validate_image_workflow(texts: dict[str, str]) -> None:
     build = blocks["build"]
     if "download-artifact" in build:
         raise AssertionError(f"{IMAGE_WORKFLOW}: the build job imports an artifact")
-    validate_no_shared_cache(IMAGE_WORKFLOW, text)
+    validate_no_shared_cache(IMAGE_WORKFLOW, texts)
     # Built, signed and attested in one job, in this order, all on one digest.
     position = -1
     for snippet in (
@@ -403,7 +432,6 @@ def validate_signing_steps(job: str, block: str) -> None:
 
 def validate_images_gate(relative_path: str, text: str) -> None:
     """The closing job of the operator workflow reads the result of every need."""
-    validate_no_shared_cache(relative_path, active_text(text))
     block = jobs(text)["all-images"]
     needs = re.search(r"(?m)^    needs:\n((?:      - \S+\n)+)", block)
     if needs is None:
@@ -496,6 +524,7 @@ def validate(texts: dict[str, str]) -> None:
     parsed = {
         relative_path: jobs(active_text(text))
         for relative_path, text in texts.items()
+        if relative_path in workflow_paths
     }
     for relative_path, blocks in parsed.items():
         if relative_path != IMAGE_WORKFLOW and "    environment:" in blocks["validate-release"]:
@@ -554,6 +583,7 @@ def validate(texts: dict[str, str]) -> None:
     validate_attachment(supply_blocks["attach-to-release"])
     validate_image_workflow(texts)
     validate_images_gate(workflow_paths[2], active_text(texts[workflow_paths[2]]))
+    validate_no_shared_cache(workflow_paths[2], texts)
     for relative_path in workflow_paths[1:3]:
         validate_docker_identities(relative_path, active_text(texts[relative_path]))
 
@@ -628,6 +658,9 @@ texts = {
     relative_path: (root / relative_path).read_text(encoding="utf-8")
     for relative_path in workflow_paths
 }
+for used in re.findall(r"uses:\s+\./(\.github/actions/\S+)", "".join(texts.values())):
+    action_path = f"{used}/action.yml"
+    texts[action_path] = (root / action_path).read_text(encoding="utf-8")
 validate(texts)
 
 supply_path = workflow_paths[0]
@@ -994,6 +1027,25 @@ expect_rejected(
 expect_rejected(
     "a buildx binary from a shared cache",
     mutate(IMAGE_WORKFLOW, "cache-binary: false", "cache-binary: true"),
+)
+
+for path, anchor in (
+    (IMAGE_WORKFLOW, "      - name: Extract Docker metadata\n"),
+    (operator_path, "      - name: Attach SBOM via cosign attest\n"),
+):
+    for label, planted in (
+        ("setup-go with its default cache", f"      - uses: actions/setup-go@{'0' * 40}\n"),
+        ("a Rust cache", f"      - uses: Swatinem/rust-cache@{'0' * 40}\n"),
+        ("an unread local action", "      - uses: ./.github/actions/unread\n"),
+        ("a build in a shell step", "      - run: docker buildx build --push .\n"),
+        ("a registry cache in a shell step", "      - run: tool --cache-from type=registry,ref=x\n"),
+    ):
+        expect_rejected(f"{label} in {path}", mutate(path, anchor, planted + anchor))
+LICENCE_ACTION = ".github/actions/image-licence-artifacts/action.yml"
+SOURCE_TARGET = "        target: ${{ inputs.source-target }}\n"
+expect_rejected(
+    "a shared cache in the action that builds the source image",
+    mutate(LICENCE_ACTION, SOURCE_TARGET, SOURCE_TARGET + "        cache-from: type=gha\n"),
 )
 
 print("PASS: every publication write is environment-bound")

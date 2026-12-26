@@ -38,6 +38,12 @@ source image reuses the layers in the builder of the same job. The images of
 `docker-publish-production.yml` still build with a shared cache; this statement
 does not cover them.
 
+`test-publication-environment-binding.sh` checks this for both workflow files and
+for each local action they use, such as `image-licence-artifacts`. It accepts
+only the actions in its `CACHE_FREE_ACTIONS` list, and it refuses an image build
+in a shell step. Before you add an action to that list, read whether it restores
+a cache.
+
 ## Inputs
 
 | Input | Meaning |
