@@ -169,3 +169,9 @@ forge write.
 - Source: ledger id `vmafx-go-latest-0x` (paraphrased): ship the retraction in
   v0.1.0, claim only the measured scope, and tell Go consumers to pin v0.1.0.
 - Related: epic #2567 (Rust core), milestone renumbering of 2026-10-12.
+
+### Status update 2026-12-14
+
+[ADR-3398](3398-delete-withdrawn-rc-releases.md) supersedes Decision 3 only:
+the withdrawn 1.0.0 candidate and tester releases are deleted after 0.1.0
+instead of kept. The other decisions of this record stand.
