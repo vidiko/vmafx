@@ -431,15 +431,34 @@ def validate_signing_steps(job: str, block: str) -> None:
 
 
 def validate_images_gate(relative_path: str, text: str) -> None:
-    """The closing job of the operator workflow reads the result of every need."""
+    """The closing job of the operator workflow requires every need to succeed.
+
+    The job may hold its one check step and nothing else: a condition, a
+    tolerated failure, another shell or an early exit would all let a failed
+    image pass.
+    """
     block = jobs(text)["all-images"]
     needs = re.search(r"(?m)^    needs:\n((?:      - \S+\n)+)", block)
     if needs is None:
         raise AssertionError(f"{relative_path}: all-images names no needs")
-    for need in re.findall(r"- (\S+)", needs.group(1)):
-        check = re.escape(f'if [[ "${{{{ needs.{need}.result }}}}" != "success" ]]; then')
-        if re.search(rf"(?m)^( *){check}\n(?:\1  .*\n)*?\1  exit 1\n\1fi$", block) is None:
-            raise AssertionError(f"{relative_path}: all-images ignores the result of {need}")
+    head, steps = block.split("    steps:\n", 1)
+    if re.findall(r"(?m)^    ([\w-]+):", head) != ["name", "if", "needs", "runs-on", "timeout-minutes"]:
+        raise AssertionError(f"{relative_path}: all-images has another job setting")
+    if re.search(r"(?m)^    if: always\(\) && \([^|]*(?:\|\|[^|]*)?\)$", head) is None:
+        raise AssertionError(f"{relative_path}: all-images can skip after a failed image")
+    checks = "".join(
+        f'          if [[ "${{{{ needs.{need}.result }}}}" != "success" ]]; then\n'
+        f'            echo "{need} failed"\n'
+        "            exit 1\n"
+        "          fi\n"
+        for need in re.findall(r"- (\S+)", needs.group(1))
+    )
+    expected = (
+        "      - name: Check results\n        run: |\n"
+        f'{checks}          echo "All images published and smoke-tested."\n'
+    )
+    if steps.rstrip("\n") != expected.rstrip("\n"):
+        raise AssertionError(f"{relative_path}: all-images must only check every needed result")
 
 
 def validate_docker_identities(relative_path: str, text: str) -> None:
@@ -1041,6 +1060,16 @@ for path, anchor in (
         ("a registry cache in a shell step", "      - run: tool --cache-from type=registry,ref=x\n"),
     ):
         expect_rejected(f"{label} in {path}", mutate(path, anchor, planted + anchor))
+CHECK_STEP = "      - name: Check results\n"
+CHECK_JOB = "    name: Images published\n"
+for label, anchor, replacement in (
+    ("a skipped result check", CHECK_STEP, CHECK_STEP + "        if: false\n"),
+    ("a tolerated result check", CHECK_STEP, CHECK_STEP + "        continue-on-error: true\n"),
+    ("a result check in a tolerant shell", CHECK_STEP, CHECK_STEP + "        shell: 'true {0}'\n"),
+    ("a result job that tolerates failure", CHECK_JOB, CHECK_JOB + "    continue-on-error: true\n"),
+    ("a result job skipped after a failure", CHECK_JOB + "    if: always() && ", CHECK_JOB + "    if: "),
+):
+    expect_rejected(label, mutate(operator_path, anchor, replacement))
 LICENCE_ACTION = ".github/actions/image-licence-artifacts/action.yml"
 SOURCE_TARGET = "        target: ${{ inputs.source-target }}\n"
 expect_rejected(

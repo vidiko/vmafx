@@ -34,8 +34,10 @@ load-bearing for
   add other trigger, never import artifact or restore attested files before
   attest step, never move attest back to caller. Callers pass
   `validate-release` outputs unchanged, `needs: validate-release`.
-  Certificate identity = `release-image.yml@<ref>`; images up to v0.1.2 carry
-  `docker-publish-operator-node.yml@<ref>`: keep both in consumer docs.
+  Certificate identity = `release-image.yml@<ref>`. Original builds up to
+  v0.1.2 carry `docker-publish-operator-node.yml@<ref>`; recovery run after
+  v0.1.2 signs older tag as `release-image.yml` too: keep all three in
+  consumer docs (`docs/development/release.md`).
 - Both Docker workflows start with tag-bound validation job. Release or
   manual recovery must identify same published, non-prerelease ordinary
   SemVer tag through input, `GITHUB_REF`, `GITHUB_SHA`, checkout, and
