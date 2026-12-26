@@ -740,9 +740,9 @@ class TrainContract(unittest.TestCase):
             [dict(self.train.metadata, number=True)],
             [dict(self.train.metadata, isCrossRepository=1)],
         ]
-        for batch in invalid:
+        for index, batch in enumerate(invalid):
             with (
-                self.subTest(size=len(batch)),
+                self.subTest(case=index),
                 patch.object(self.train, "gh", return_value=json.dumps(batch)),
                 patch.object(self.train, "guard") as check,
                 self.assertRaises(guard.Refused),
