@@ -568,6 +568,24 @@ def test_a_poll_after_the_attempt_expired_does_not_cost_the_retry(tmp_path: Path
         stop_children(run)
 
 
+def test_a_hung_first_attempt_is_tried_again_without_a_pause(tmp_path: Path) -> None:
+    run = run_script(tmp_path, ("hang", "ok"), "-AttemptSeconds", "2", retry_pause=5)
+    try:
+        assert (run.returncode, run.calls, len(run.children)) == (0, 2, 1), run.output
+        assert "Waiting " not in run.output
+    finally:
+        stop_children(run)
+
+
+def test_a_hung_later_attempt_is_not_tried_again(tmp_path: Path) -> None:
+    run = run_script(tmp_path, ("fail", "hang", "ok"), "-AttemptSeconds", "2")
+    try:
+        assert (run.calls, len(run.children), run.exports) == (2, 1, ()), run.output
+        assert run.returncode != 0
+    finally:
+        stop_children(run)
+
+
 def test_two_hung_attempts_fail_the_step(tmp_path: Path) -> None:
     run = run_script(tmp_path, ("hang", "hang", "ok"), "-AttemptSeconds", "2")
     try:
@@ -743,13 +761,14 @@ def test_attempts_stop_at_the_bound(tmp_path: Path) -> None:
     assert f"vcpkg install failed for {TRIPLET} after 4 attempt(s)" in run.output
 
 
+MIN_OUTAGE_ATTEMPTS = 3
 RETRY_SLEEP = ("        Start-Sleep -Seconds $pause\n", "")
 
 
 def test_the_retries_outlast_a_download_server_that_answers_503(tmp_path: Path) -> None:
     run = run_script(tmp_path, ("outage",) * 4, retry_pause=2, outage_seconds=15)
     assert (run.returncode, len(run.exports)) == (0, 2), run.output
-    assert run.calls > len(run.exports), run.output
+    assert run.calls >= MIN_OUTAGE_ATTEMPTS, run.output
     assert "status code 503" in run.output
     waits = [f"Waiting {seconds} s before vcpkg install attempt" for seconds in (2, 6)]
     assert all(wait in run.output for wait in waits), run.output
@@ -757,18 +776,18 @@ def test_the_retries_outlast_a_download_server_that_answers_503(tmp_path: Path) 
 
 def test_retries_without_a_pause_do_not_outlast_the_503(tmp_path: Path) -> None:
     script = mutant(tmp_path, *RETRY_SLEEP)
-    run = run_script(tmp_path, ("outage",) * 4, script=script, retry_pause=2, outage_seconds=600)
+    run = run_script(tmp_path, ("outage",) * 4, script=script, retry_pause=2, outage_seconds=15)
     assert (run.calls, run.exports) == (4, ()), run.output
     assert run.returncode != 0
 
 
 def test_a_late_failure_is_not_tried_a_third_time(tmp_path: Path) -> None:
-    """A pause that would end after one hung attempt and its stop gives up instead."""
+    """The time already used counts: 39 s fits the 40 s limit, but not after the first 13 s."""
     limits = ("-AttemptSeconds", "20", "-StopSeconds", "20")
-    run = run_script(tmp_path, ("fail", "fail", "ok"), *limits, retry_pause=14)
+    run = run_script(tmp_path, ("fail", "fail", "ok"), *limits, retry_pause=13)
     assert (run.calls, run.exports) == (2, ()), run.output
     assert run.returncode != 0
-    assert "Waiting 14 s before vcpkg install attempt 2 of 4" in run.output
+    assert "Waiting 13 s before vcpkg install attempt 2 of 4" in run.output
 
 
 def test_the_first_pause_is_cut_to_the_time_left(tmp_path: Path) -> None:

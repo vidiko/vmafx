@@ -30,14 +30,14 @@ param(
     [int]$AttemptSeconds = 900,
 
     # Attempts in all, the first one included. An attempt that ran past its limit
-    # is tried again once only; see Get-RetryPause.
+    # is tried again only if it was the first; see Get-RetryPause.
     [ValidateRange(1, 5)]
     [int]$Attempts = 4,
 
     # Pause before the retry of an attempt that exited with an error. Each further
     # pause is three times as long: 30, 90 and 270 s. A download server that
-    # answers 503 needs minutes, not seconds, to come back (job run 51758540137,
-    # 2026-12-25: two attempts failed within seconds).
+    # answers 503 needs minutes, not seconds, to come back (workflow run
+    # 51758540137, 2026-12-25: two attempts failed within seconds).
     [ValidateRange(0, 300)]
     [int]$RetryPauseSeconds = 30,
 

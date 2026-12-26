@@ -1358,15 +1358,17 @@ unreadable status goes through the same cleanup before the next attempt, up
 to `-Attempts` in all (default 4). The error for the last attempt gives its
 reason and any available exit code.
 
-An attempt that hung is tried again once, at once. An attempt that exited with
-an error is tried again after a pause of `-RetryPauseSeconds` (default 30), and
-each further pause is three times as long: 30, 90 and 270 seconds. On
-2026-12-25 a download server answered 503 and both attempts of that time failed
-within seconds (workflow run 51758540137); four attempts now cover an outage of
-about six and a half minutes. A third or fourth attempt starts only inside the
-time that one hung attempt and its stop may take (`-AttemptSeconds` plus
-`-StopSeconds`). The longest failure is therefore still two hung attempts:
-about 32 minutes, plus time to read the process table and issue the stops.
+A first attempt that hung is tried again once, at once; a later one that hung
+is not tried again. An attempt that exited with an error is tried again after a
+pause of `-RetryPauseSeconds` (default 30), and each further pause is three
+times as long: 30, 90 and 270 seconds. On 2026-12-25 a download server answered
+503 and both attempts of that time failed within seconds (workflow run
+51758540137); four attempts now cover an outage of about six and a half
+minutes. An error that no retry can cure therefore fails the job that much
+later. A third or fourth attempt starts only inside the time that one hung
+attempt and its stop may take (`-AttemptSeconds` plus `-StopSeconds`). The
+longest failure is therefore still two hung attempts: about 32 minutes, plus
+time to read the process table and issue the stops.
 
 While an attempt runs, the script waits up to 2 seconds between reads of the
 process table. The time between observations also includes the time to read
