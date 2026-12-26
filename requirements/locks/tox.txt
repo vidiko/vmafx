@@ -38,9 +38,9 @@ pluggy==1.7.0 \
     --hash=sha256:7dd7b0d8832ba3cb632c306926ded123429211b83641b35dc5c41ad2d34f9bec \
     --hash=sha256:d1eaa46ebb595891b860ab086b4d09c8588af65ebd4361b8e8f4bb8920b90ba8
     # via tox
-pyproject-api==1.12.6 \
-    --hash=sha256:422f037b711cebc650241102a83496aeee6eba088597ce84b58b473760740ad7 \
-    --hash=sha256:499d27d6ccc486c2f116b35322bbd4993f35f7b216a0b8fe718ac5ff2ce99d73
+pyproject-api==1.12.7 \
+    --hash=sha256:5365b0a28f831ae754aed6eff9baf322544a9b088eec2cfdc255dfb1c3190deb \
+    --hash=sha256:9ee495877e7edb77e0782d8f5523088e22a1c80e95a14c91edefb49b0e84a95c
     # via tox
 python-discovery==1.9.10 \
     --hash=sha256:048422aae4cada8777488c9925f653e6831130016fa0809d6e07fa2c87df5dd1 \
