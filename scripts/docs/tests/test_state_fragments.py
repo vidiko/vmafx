@@ -385,20 +385,67 @@ class Repository(unittest.TestCase):
         self.assertEqual([frag.name for frag in order], ["b-rename.md", "c-move.md", "a-new.md"])
         self.assertIn("| moved |", sf.apply_all(ledger, order))
 
-    def test_the_search_for_an_order_ends_and_keeps_every_fragment(self) -> None:
-        # Every subset of the new rows fits, and one fragment never does.
-        names = [f"T-N{number}" for number in range(12)]
-        chain = [
-            sf.parse_fragment(f"{name.lower()}.md", fragment("open", open_row(name)))
-            for name in names
+    def test_a_row_that_never_fits_is_named_and_every_fragment_is_kept(self) -> None:
+        new = [
+            sf.parse_fragment(f"n{number}.md", fragment("open", open_row(f"T-N{number}")))
+            for number in range(12)
         ]
         never = fragment("open", open_row("T-OTHER"), replaces="T-GONE", old=open_row("T-GONE"))
-        blocked = [sf.parse_fragment("blocked.md", never)]
-        order = sf.fitting_order(LEDGER, [*chain, *blocked])
+        order = sf.dependency_order(LEDGER, [sf.parse_fragment("blocked.md", never), *new])
         self.assertEqual(len(order), 13)
         self.assertEqual(order[-1].name, "blocked.md")
         with self.assertRaisesRegex(sf.FragmentError, "T-GONE"):
             sf.apply_all(LEDGER, order)
+
+    def test_a_ring_of_renames_goes_before_the_new_rows_it_frees(self) -> None:
+        # Each of the new rows fits at the start and then blocks the ring for good.
+        size = 40
+        text = [open_row(f"T-X{number}") for number in range(size)]
+        renamed = [row.replace("symptom", "renamed") for row in text]
+        waiting = [
+            sf.parse_fragment(f"a{number:02}.md", fragment("open", text[number]))
+            for number in range(1, size)
+        ]
+        for number in range(size):
+            old = renamed[number] if number else text[0]
+            ring = fragment(
+                "open", renamed[(number + 1) % size], replaces=f"T-X{number}", old=old.strip()
+            )
+            waiting.append(sf.parse_fragment(f"z{number:02}.md", ring))
+        ledger = apply(fragment("open", text[0]))
+        order = sf.dependency_order(ledger, waiting)
+        self.assertEqual(len(order), len(waiting))
+        self.assertIn(renamed[0].strip(), sf.apply_all(ledger, order))
+
+    def test_a_row_replaced_by_its_own_text_does_not_wait_for_itself(self) -> None:
+        row = open_row("T-X")
+        waiting = [
+            sf.parse_fragment("a-same.md", fragment("open", row, replaces="T-X", old=row.strip())),
+            sf.parse_fragment("b-new.md", fragment("open", row)),
+        ]
+        order = sf.dependency_order(LEDGER, waiting)
+        self.assertEqual([frag.name for frag in order], ["b-new.md", "a-same.md"])
+
+    def test_too_many_equal_rows_ask_for_history(self) -> None:
+        # Two fragments write each row, and nothing says which one is replaced.
+        waiting = []
+        for number in range(11):
+            row = open_row(f"T-X{number}")
+            moved = fragment(
+                "open", open_row(f"T-Y{number}"), replaces=f"T-X{number}", old=row.strip()
+            )
+            waiting += [
+                sf.parse_fragment(f"{name}{number:02}.md", content)
+                for name, content in (
+                    ("a", fragment("open", row)),
+                    ("b", fragment("open", row)),
+                    ("c", moved),
+                )
+            ]
+        fits = sf.dependency_order(LEDGER, waiting[:-3])
+        self.assertIn("T-X9", sf.apply_all(LEDGER, fits))
+        with self.assertRaisesRegex(sf.FragmentError, "clone with history"):
+            sf.dependency_order(LEDGER, waiting)
 
     def test_the_shallow_lint_follows_the_rows_not_the_names(self) -> None:
         # "a-" replaces the row that "b-" writes when it replaces the old one.

@@ -33,6 +33,8 @@ area: release
   rollover's changed paths into script. Exact file only, never
   `.config/lint-exceptions.d/*`. Cut runs `make docs-render` -> `docs/state.md`
   and `docs/state.d/[!_]*.md` listed too (ADR-3668); guide `_README.md` not.
+  State path in diff needs `docs/state.md` + `CHANGELOG.md` in same diff: merge
+  queue replays ledger only with rendered file (`renders_ledger`).
 - New gate added to aggregator's `required` array must be checked against
   release PR's shape (`.release-please-manifest.json` + coordinated
   version-marker diff, and rendered-changelog body) before promoted.

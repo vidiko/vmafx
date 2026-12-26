@@ -352,8 +352,12 @@ Each of those four jobs therefore runs `scripts/ci/release-pr-exempt.sh` first
 and skips its work step when the predicate says the PR is machine-generated.
 The predicate requires **both** a `release-please--` head ref **and** a bot
 author, so pushing a branch named `release-please--anything` does not disarm a
-required gate. The jobs still report — they report green, not absent, which
-keeps them distinguishable from a path-filter skip.
+required gate. A release PR of the maintainer account is exempt only when its
+diff holds nothing but release files. If it changes the bug ledger or its
+fragments, `docs/state.md` and `CHANGELOG.md` must both be in the diff, because
+the merge queue then replays the ledger and refuses a lost entry. The jobs
+still report — they report green, not absent, which keeps them distinguishable
+from a path-filter skip.
 
 The remaining two stay armed on release PRs on purpose:
 

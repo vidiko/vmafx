@@ -32,6 +32,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import importlib.util
+import itertools
+import math
 import os
 import re
 import sys
@@ -70,8 +72,9 @@ BUG_ID = r"T-[A-Z0-9._-]+|T[0-9]+-[0-9]+|Netflix(?:/vmaf)?#[0-9]+"
 # section, with other columns, is not the list.
 LIVE_LIST_CELLS = 6
 HEADER_KEYS = ("section", "replaces", "old-row")
-# Enough for every order of eight fragments that share bug ids.
-ORDER_TRIES = 2048
+# Choices between fragments that write equal rows for one id, before
+# ``dependency_order`` asks for the landing order instead.
+ORDER_CHOICES = 1024
 ROW_ID_RE = re.compile(rf"^\| (?:\*\*|\*)?({BUG_ID})")
 SEPARATOR_RE = re.compile(r"^\|\s*:?-+:?\s*\|")
 UPDATED_RE = re.compile(r"^_Updated[ :].*_$")
@@ -285,8 +288,8 @@ def apply_fragment(text: str, frag: Fragment) -> str:
     return "\n".join(lines)
 
 
-def apply_all(text: str, fragments: list[Fragment]) -> str:
-    """Apply fragments in order; two may not replace the same row."""
+def refuse_two_replacers(fragments: list[Fragment]) -> None:
+    """Refuse a second fragment for one replaced row; no order can fit both."""
     replaced: dict[str, str] = {}
     for frag in fragments:
         if frag.replaces and frag.replaces in replaced:
@@ -296,6 +299,12 @@ def apply_all(text: str, fragments: list[Fragment]) -> str:
             )
         if frag.replaces:
             replaced[frag.replaces] = frag.name
+
+
+def apply_all(text: str, fragments: list[Fragment]) -> str:
+    """Apply fragments in order; two may not replace the same row."""
+    refuse_two_replacers(fragments)
+    for frag in fragments:
         text = apply_fragment(text, frag)
     return text
 
@@ -476,61 +485,74 @@ def refuse_unchanged(before: str, fragments: list[Fragment], after: str) -> None
         raise FragmentError(f"the pending fragments together change nothing in {LEDGER}")
 
 
-def related_groups(fragments: list[Fragment]) -> list[list[Fragment]]:
-    """The fragments in groups that share no bug id, so each group has its own order."""
-    groups: list[tuple[set[str], list[Fragment]]] = []
-    for frag in fragments:
-        ids = {frag.row_id, frag.replaces} - {""}
-        members = [frag]
-        apart = []
-        for group_ids, group in groups:
-            if group_ids & ids:
-                ids |= group_ids
-                members = group + members
-            else:
-                apart.append((group_ids, group))
-        groups = [*apart, (ids, members)]
-    return [sorted(group, key=lambda frag: (bool(frag.replaces), frag.name)) for _, group in groups]
+def writers_first(text: str, fragments: list[Fragment]) -> dict[str, list[str]]:
+    """For each replaced id the fragments that may write the replaced row first.
 
-
-def fitting_order(text: str, group: list[Fragment]) -> list[Fragment]:
-    """An order in which every fragment of ``group`` applies to the ledger ``text``.
-
-    A fragment that applies can still block the rest, so the search goes back
-    and tries another one. Which rows are there depends only on which fragments
-    were applied, so no set is tried twice. Without such an order, or after
-    ``ORDER_TRIES`` tries, the longest one found comes first and the others
-    follow: ``apply_all`` then names a row that does not fit.
+    ``old-row`` names the text of that row. A row the ledger ``text`` holds
+    already needs no writer, and neither does one that nothing writes.
     """
-    best: list[Fragment] = []
-    tried: set[frozenset[str]] = set()
-    open_steps = [(text, best, frag) for frag in reversed(group)]
-    for _ in range(ORDER_TRIES):
-        if not open_steps or len(best) == len(group):
+    held = {row_id(line) for line in text.split("\n")}
+    found = {}
+    for frag in fragments:
+        if frag.replaces and frag.replaces not in held:
+            found[frag.replaces] = [
+                other.name
+                for other in fragments
+                if other is not frag
+                and other.row_id == frag.replaces
+                and row_digest(other.row) == frag.old_row
+            ]
+    return {bug: names for bug, names in found.items() if names}
+
+
+def sorted_by_rows(fragments: list[Fragment], first: dict[str, str]) -> list[Fragment]:
+    """Sort so that a row is written, then replaced, then its id is written again.
+
+    ``first`` names the writer whose row is replaced. New rows go first and ties
+    go by name. Fragments that wait for each other are missing in the result.
+    """
+    replacer = {frag.replaces: frag.name for frag in fragments if frag.replaces}
+    before: dict[str, set[str]] = {frag.name: set() for frag in fragments}
+    for frag in fragments:
+        if frag.replaces in first:
+            before[frag.name].add(first[frag.replaces])
+        if frag.row_id in replacer and first.get(frag.row_id) != frag.name:
+            before[frag.name].add(replacer[frag.row_id])
+        before[frag.name].discard(frag.name)
+    waiting = sorted(fragments, key=lambda frag: (bool(frag.replaces), frag.name))
+    order: list[Fragment] = []
+    for _ in range(len(fragments)):
+        placed = {frag.name for frag in order}
+        ready = next((frag for frag in waiting if before[frag.name] <= placed), None)
+        if ready is None:
             break
-        before, applied, frag = open_steps.pop()
-        order = [*applied, frag]
-        names = frozenset(member.name for member in order)
-        if names in tried:
-            continue
-        try:
-            after = apply_fragment(before, frag)
-        except FragmentError:
-            continue
-        tried.add(names)
-        best = max(best, order, key=len)
-        open_steps += [(after, order, rest) for rest in reversed(group) if rest not in order]
-    return best + [frag for frag in group if frag not in best]
+        waiting.remove(ready)
+        order.append(ready)
+    return order
 
 
 def dependency_order(text: str, fragments: list[Fragment]) -> list[Fragment]:
     """An order in which the fragments fit the ledger ``text``, if there is one.
 
-    Inside a group that shares bug ids, new rows go first and ties go by name
-    where the rows allow it.
+    An id is replaced at most once, so the rows fix the order. Only where two
+    fragments write the same text for a replaced id, either can be the first,
+    and each choice is tried. Without a fitting order the longest one found
+    comes first: ``apply_all`` then names a row that does not fit.
     """
-    by_name = sorted(fragments, key=lambda frag: frag.name)
-    return [frag for group in related_groups(by_name) for frag in fitting_order(text, group)]
+    writers = writers_first(text, fragments)
+    if math.prod(len(names) for names in writers.values()) > ORDER_CHOICES:
+        raise FragmentError(
+            f"more than {ORDER_CHOICES} orders are possible because fragments write equal "
+            "rows for one id; run this in a clone with history, which has the landing order"
+        )
+    best: list[Fragment] = []
+    for choice in itertools.product(*writers.values()):
+        best = max(
+            best, sorted_by_rows(fragments, dict(zip(writers, choice, strict=True))), key=len
+        )
+        if len(best) == len(fragments):
+            break
+    return best + [frag for frag in fragments if frag not in best]
 
 
 def load_without_history(root: Path) -> tuple[list[Fragment], bool]:

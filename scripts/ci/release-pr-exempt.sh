@@ -237,13 +237,18 @@ elif [ "${release_branch}" = "true" ] && [ -n "${pr_author}" ] && [ "${pr_author
     reason="head ref '${head_ref}' looks like a release branch but author '${pr_author}' is not a bot (PAT release diff not satisfied: no changed files detected) — gates stay armed"
   else
     first_disallowed=""
-    state_fragment=""
+    state_path=""
     state_ledger="false"
+    changelog="false"
     for p in "${changed_paths[@]}"; do
       [ -z "$p" ] && continue
       case "${p#./}" in
-        docs/state.d/*) state_fragment="$p" ;;
-        docs/state.md) state_ledger="true" ;;
+        docs/state.d/*) state_path="$p" ;;
+        docs/state.md)
+          state_path="$p"
+          state_ledger="true"
+          ;;
+        CHANGELOG.md) changelog="true" ;;
       esac
       if ! is_allowed_release_path "$p"; then
         first_disallowed="$p"
@@ -254,10 +259,13 @@ elif [ "${release_branch}" = "true" ] && [ -n "${pr_author}" ] && [ "${pr_author
     if [ -n "$first_disallowed" ]; then
       exempt="false"
       reason="head ref '${head_ref}' looks like a release branch but author '${pr_author}' is not a bot (PAT release diff not satisfied: touches non-release file '${first_disallowed}') — gates stay armed"
-    elif [ -n "$state_fragment" ] && [ "$state_ledger" = "false" ]; then
-      # A cut deletes the fragments it renders into the ledger (ADR-3668).
+    elif [ -n "$state_path" ] && [ "${state_ledger}${changelog}" != "truetrue" ]; then
+      # A cut deletes the fragments it renders into the ledger (ADR-3668). The
+      # merge queue replays the ledger of a commit that writes it together with
+      # a rendered file (check_render_on_master.py renders_ledger). CHANGELOG.md
+      # is the only one allowed above, so without it nothing proves the transfer.
       exempt="false"
-      reason="head ref '${head_ref}' looks like a release branch but author '${pr_author}' is not a bot (PAT release diff not satisfied: touches '${state_fragment}' without docs/state.md) — gates stay armed"
+      reason="head ref '${head_ref}' looks like a release branch but author '${pr_author}' is not a bot (PAT release diff not satisfied: touches '${state_path}' without both docs/state.md and CHANGELOG.md) — gates stay armed"
     else
       exempt="true"
       reason="machine-generated release PR in PAT mode (head ref '${head_ref}', author '${pr_author}') — ADR-1388 verified diff touches only release markers and changelog"
