@@ -26,6 +26,7 @@ retries, a page cannot be read, or no reference is found at all.
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import http.client
 import json
 import re
@@ -126,6 +127,13 @@ VARIABLE_RE = re.compile(rf"\$(?:env:)?(?:({_NAME})|\{{({_NAME})(?::?[-?]({_DEFA
 DEFAULT_RE = re.compile(rf"\$\{{{_NAME}:?-")
 VARIABLE_NAME_RE = re.compile(rf"\$(?:env:)?\{{?({_NAME})")
 MAX_NESTING = 3
+# The compose files, in the words of the `docs` selector in .github/ci-impact.json, so
+# that the check reads exactly the files that start it. `*` also matches a `/`.
+COMPOSE_FILES = "deploy/*compose*.y*ml"
+# Names `docker compose` finds without `-f`, so a page may name only their directory.
+DEFAULT_COMPOSE_NAMES = {
+    f"{stem}.{end}" for stem in ("compose", "docker-compose") for end in ("yaml", "yml")
+}
 # The value may follow on the next line: `image: >-` and `image: |` are block scalars.
 COMPOSE_IMAGE_RE = re.compile(
     r"^\s*image:\s*(?:[>|][-+\d]*[ \t]*(?:#.*)?\n\s*)?[\"']?(.+?)[\"']?\s*(?:#.*)?$", re.M
@@ -221,11 +229,25 @@ def pages(root: Path) -> Iterator[tuple[str, Path]]:
             yield path, file
 
 
-def compose_images(root: Path) -> list[str]:
-    """The image lines of the compose files that use a variable."""
-    files = sorted((root / "deploy").rglob("*compose*.y*ml"))
-    found = [image for f in files for image in COMPOSE_IMAGE_RE.findall(f.read_text("utf-8"))]
-    return [image for image in dict.fromkeys(found) if "$" in image]
+def compose_images(root: Path) -> dict[str, list[str]]:
+    """The image lines that use a variable, for each compose file (repository path)."""
+    found: dict[str, list[str]] = {}
+    for file in sorted((root / "deploy").rglob("*")):
+        path = file.relative_to(root).as_posix()
+        if not fnmatch.fnmatchcase(path, COMPOSE_FILES) or not file.is_file():
+            continue
+        images = dict.fromkeys(COMPOSE_IMAGE_RE.findall(file.read_text(encoding="utf-8")))
+        found[path] = [image for image in images if "$" in image]
+    return found
+
+
+def names_compose_file(content: str, path: str) -> bool:
+    """Whether a page names the compose file `path`, or the directory of a default name."""
+    directory, _, name = path.rpartition("/")
+    names = [path]
+    if name in DEFAULT_COMPOSE_NAMES and "/" in directory:
+        names.append(directory)
+    return any(re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-]|[./]\w)", content) for n in names)
 
 
 def assignments(lines: list[str]) -> list[Assignment]:
@@ -256,6 +278,8 @@ def substitute(text: str, values: Mapping[str, str]) -> str:
 
     def value_of(match: re.Match[str]) -> str:
         default = match[3] if DEFAULT_RE.match(match[0]) else ""
+        # An empty value is a placeholder the reader fills in: a shell then takes that value
+        # and not the default, so the reference stays unresolved.
         return values.get(match[1] or match[2], default) or match[0]
 
     for _level in range(MAX_NESTING):
@@ -291,9 +315,10 @@ def release_marked(lines: list[str]) -> set[int]:
 
 
 def page_references(
-    path: str, content: str, images: list[str] | None = None
+    path: str, content: str, compose: Mapping[str, list[str]] | None = None
 ) -> Iterator[Reference]:
     """Every reference of one page, placeholders and exceptions included."""
+    used = [images for file, images in (compose or {}).items() if names_compose_file(content, file)]
     lines = [HTML_RE.sub(" ", line) for line in content.splitlines()]
     marked = release_marked(content.splitlines())
     settings = assignments(lines)
@@ -301,7 +326,7 @@ def page_references(
         (number, substitute(line, values_at(settings, number, later=True)))
         for number, line in enumerate(lines, start=1)
     ]
-    texts += compose_references(settings, images or [])
+    texts += compose_references(settings, list(dict.fromkeys(i for part in used for i in part)))
     for number, text in texts:
         for pattern in (IMAGE_RE, DOWNLOAD_RE):
             for match in pattern.finditer(text):
@@ -311,10 +336,12 @@ def page_references(
 def collect(root: Path) -> list[Reference]:
     """The references that must resolve."""
     found: list[Reference] = []
-    images = compose_images(root)
+    compose = compose_images(root)
     for path, file in pages(root):
         content = file.read_text(encoding="utf-8")
-        found += [r for r in page_references(path, content, images) if not is_skipped(path, r.text)]
+        found += [
+            r for r in page_references(path, content, compose) if not is_skipped(path, r.text)
+        ]
     return found
 
 

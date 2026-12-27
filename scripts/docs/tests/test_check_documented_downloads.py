@@ -105,6 +105,7 @@ COMPOSE = """services:
   other:
     image: prom/prometheus:v3
 """
+UP = "docker compose -f deploy/stack/compose.yaml up"
 
 
 class VariableTests(Tree):
@@ -114,7 +115,7 @@ class VariableTests(Tree):
         self.page("deploy/stack/compose.yaml", COMPOSE)
 
     def test_live_tag_in_a_variable_passes(self) -> None:
-        self.page("docs/guide.md", "IMAGE_REGISTRY=ghcr.io/o APP_TAG=v1 \\\n  docker compose up\n")
+        self.page("docs/guide.md", f"IMAGE_REGISTRY=ghcr.io/o APP_TAG=v1 \\\n  {UP}\n")
         with StandIn(bodies={AUTH_PATH: AUTH_BODY, LIVE: b""}, unlisted_status=404) as server:
             status, out, _ = self.run_check(server)
         self.assertEqual((status, server.requests), (0, [AUTH_PATH, LIVE]))
@@ -122,8 +123,8 @@ class VariableTests(Tree):
 
     def test_dead_tag_in_a_variable_fails(self) -> None:
         for page in (
-            "x\nIMAGE_REGISTRY=ghcr.io/o APP_TAG=v2 docker compose up\n",
-            "export IMAGE_REGISTRY=ghcr.io/o\nexport APP_TAG='v2'\n",
+            f"x\nIMAGE_REGISTRY=ghcr.io/o APP_TAG=v2 {UP}\n",
+            f"export IMAGE_REGISTRY=ghcr.io/o\nexport APP_TAG='v2'\n{UP}\n",
         ):
             with self.subTest(page=page):
                 self.page("docs/guide.md", page)
@@ -134,9 +135,9 @@ class VariableTests(Tree):
 
     def test_local_registry_and_placeholder_tag_are_not_looked_up(self) -> None:
         images = check.compose_images(self.root)
-        local = "IMAGE_REGISTRY=local APP_TAG=dev\n"
+        local = f"IMAGE_REGISTRY=local APP_TAG=dev {UP}\n"
         self.assertEqual(list(check.page_references("docs/a.md", local, images)), [])
-        self.page("docs/guide.md", "IMAGE_REGISTRY=ghcr.io/o APP_TAG=<tag>\n")
+        self.page("docs/guide.md", f"IMAGE_REGISTRY=ghcr.io/o APP_TAG=<tag> {UP}\n")
         self.assertEqual(check.collect(self.root), [])
 
     def texts(self, content: str) -> list[str]:
@@ -196,16 +197,41 @@ class VariableTests(Tree):
         self.page(
             "deploy/stack/compose.yaml", "    image: $IMAGE_REGISTRY/app:${APP_TAG:?set it}\n"
         )
-        self.assertEqual(self.texts("IMAGE_REGISTRY=ghcr.io/o\nAPP_TAG=v2\n"), [f"{APP}:v2"])
+        self.assertEqual(self.texts(f"IMAGE_REGISTRY=ghcr.io/o\nAPP_TAG=v2\n{UP}\n"), [f"{APP}:v2"])
 
     def test_a_default_that_names_another_variable_keeps_its_braces(self) -> None:
         image = f"{APP}:${{A:-${{B:-${{C:-v3}}}}}}"
         self.page("deploy/stack/compose.yaml", f"    image: {image}\n")
         for setting, tag in (("A=v1", "v1"), ("B=v2", "v2"), ("C=v4", "v4")):
             with self.subTest(setting=setting):
-                self.assertEqual(self.texts(f"{setting}\n"), [f"{APP}:{tag}"])
+                self.assertEqual(self.texts(f"{setting}\n{UP}\n"), [f"{APP}:{tag}"])
         self.assertEqual(self.texts(f"docker pull {image}\n"), [f"{APP}:v3"])
         self.assertEqual(self.texts(f"docker pull {APP}:${{A:-${{B}}}}\n"), [])
+
+    def test_a_value_the_reader_fills_in_keeps_the_default_out(self) -> None:
+        """With `A=<tag>` a shell takes the reader's value, so no default is ever pulled."""
+        pull = f"docker pull {APP}:${{A:-${{B:-v3}}}}\n"
+        self.assertEqual(self.texts(f"A=<tag>\nB=v2\n{pull}"), [])
+        self.assertEqual(self.texts(f"B=v2\n{pull}"), [f"{APP}:v2"])
+        self.assertEqual(self.texts(f"A=v1\nA=<tag>\n{pull}"), [f"{APP}:v1"])
+
+    def test_a_page_is_paired_only_with_the_compose_files_it_names(self) -> None:
+        (self.root / "deploy/two").mkdir()
+        self.page("deploy/two/compose.yaml", "    image: ghcr.io/o/two:${APP_TAG}\n")
+        self.page("deploy/two/compose.gpu.yaml", "    image: ghcr.io/o/gpu:${APP_TAG}\n")
+        setting = "IMAGE_REGISTRY=ghcr.io/o\nAPP_TAG=v1\n"
+        two, gpu = (f"ghcr.io/o/{name}:v1" for name in ("two", "gpu"))
+        for command, found in (
+            (UP, [f"{APP}:v1"]),
+            ("docker compose -f deploy/two/compose.yaml up", [two]),
+            ("docker compose -f deploy/two/compose.gpu.yaml up", [gpu]),
+            ("cd deploy/two && docker compose up", [two]),
+            ("see [the stack](../deploy/two/).", [two]),
+            ("cat deploy/two/README.md deploy/two-more", []),
+            ("docker compose up", []),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(self.texts(f"{setting}{command}\n"), found)
 
     def test_an_image_in_a_block_scalar_is_read(self) -> None:
         for header in (">-", "|", "|2-", ">-  # folded", ""):
@@ -214,7 +240,7 @@ class VariableTests(Tree):
                     "deploy/stack/compose.yaml",
                     f"  app:\n    image: {header}\n      {APP}:${{APP_TAG:-dev}}\n    ports: []\n",
                 )
-                self.assertEqual(self.texts("APP_TAG=v2\n"), [f"{APP}:v2"])
+                self.assertEqual(self.texts(f"APP_TAG=v2\n{UP}\n"), [f"{APP}:v2"])
 
 
 class DownloadTests(Tree):
@@ -405,6 +431,7 @@ class RepositoryTests(unittest.TestCase):
     def test_every_input_of_the_check_starts_the_docs_job(self) -> None:
         impact = json.loads((ROOT / ".github/ci-impact.json").read_text(encoding="utf-8"))
         patterns = impact["selectors"]["docs"]["patterns"]
+        self.assertIn(check.COMPOSE_FILES, patterns)
         for path in (
             "deploy/stack/compose.yaml",
             "deploy/docker-compose.prod.yml",
@@ -414,6 +441,15 @@ class RepositoryTests(unittest.TestCase):
         ):
             with self.subTest(path=path):
                 self.assertTrue(any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns))
+
+    def test_every_file_that_starts_the_job_is_read(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            for path in ("deploy/compose/a/other.yaml", "deploy/a/compose.yml", "deploy/a/b.yaml"):
+                file = Path(folder, path)
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text("image: $A\n", encoding="utf-8")
+            read = check.compose_images(Path(folder))
+        self.assertEqual(sorted(read), ["deploy/a/compose.yml", "deploy/compose/a/other.yaml"])
 
     def test_the_docs_workflow_runs_the_check(self) -> None:
         workflow = (ROOT / ".github/workflows/docs.yml").read_text(encoding="utf-8")
