@@ -318,6 +318,9 @@ class VariableTests(Tree):
         for page, found in (
             (f"text\n{one}\n", [(2, f"{OWNER}/more:old")]),
             (f"A=v1\n{one}\n", [(1, f"{OWNER}/one:v1"), (2, f"{OWNER}/more:old")]),
+            # A value set below the command does not reach it.
+            (f"{one}\nC=new {one}\n", [(1, f"{OWNER}/more:old"), (2, f"{OWNER}/more:new")]),
+            (f"{one}\nC=<tag>\n", [(1, f"{OWNER}/more:old")]),
             # The reader fills in the value, so the default is not what is pulled.
             (f"C=<tag>\n{one}\n", []),
         ):

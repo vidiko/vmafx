@@ -76,7 +76,7 @@ PLACEHOLDERS = (
     re.compile(r"sha256:DIGEST$"),
 )
 
-# Exceptions are (image, tag) pairs: each names one tag of one image, nothing wider.
+# Exceptions are pairs: LOCAL_BUILDS names a tag of one image, HISTORICAL a tag on one page.
 _OURS = "ghcr.io/vidiko/vmafx"
 _E2E = "built and loaded by the kind test (docs/k8s/integration-tests.md)"
 
@@ -338,7 +338,9 @@ def compose_references(
         if not files:
             # The files of this command are unknown, but the values above it are its own.
             taken |= set(current.values())
-        values = values_at(settings, number, later=False)
+        # A value set below a command does not reach it, so its default counts there.
+        known = settings if left_over else [s for s in settings if s.line <= number]
+        values = values_at(known, number, later=False)
         for image in dict.fromkeys(i for file in files for i in used[file]):
             reads: set[str] = set()
             text = substitute(image, values, reads)
