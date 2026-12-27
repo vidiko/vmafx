@@ -13,7 +13,7 @@ import shutil
 import signal
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -2575,7 +2575,7 @@ def _isolated_git_env() -> dict[str, str]:
 
 
 def _write_port_manifest(
-    vcpkg_root: Path, port: str, payload: dict[str, object] | str | None
+    vcpkg_root: Path, port: str, payload: Mapping[str, object] | str | None
 ) -> None:
     """Write or omit one vcpkg port manifest under ports/<port>/vcpkg.json."""
     if payload is None:
@@ -2588,8 +2588,8 @@ def _write_port_manifest(
 
 def init_vcpkg_repo(
     vcpkg_root: Path,
-    zimg_manifest: dict[str, object] | str | None,
-    pkgconf_manifest: dict[str, object] | str | None,
+    zimg_manifest: Mapping[str, object] | str | None,
+    pkgconf_manifest: Mapping[str, object] | str | None,
     *,
     extra_commit: bool = False,
 ) -> str:

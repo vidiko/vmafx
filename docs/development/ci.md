@@ -1378,8 +1378,10 @@ key `vmaf-zimg-vcpkg-v1-<triplet>-<vcpkg commit>-<zimg>-<pkgconf>` from
 `-PrintCacheKey` (no `restore-keys`). Passing `-CacheRoot` gives `vcpkg` a
 local binary cache (`binary`, `VCPKG_BINARY_SOURCES`) and asset cache
 (`assets`, `X_VCPKG_ASSET_SOURCES`, without `x-block-origin`), so a cache hit
-needs no external download and a miss still fetches from upstream with the same
-retry limits. `windows-tester-bundle.yml` calls the script directly without a
+serves the stored downloads and packages, and a miss still fetches from upstream
+with the same retry limits. The key does not name the compiler: when the runner
+image brings a new one, vcpkg builds the packages again from the stored
+downloads. `windows-tester-bundle.yml` calls the script directly without a
 cache: it builds a bundle that is handed out, and such builds do not restore
 layers another workflow wrote
 ([ADR-1346](../adr/1346-hosted-slim-container-release-build.md)).

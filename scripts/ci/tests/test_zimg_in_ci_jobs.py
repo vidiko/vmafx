@@ -17,6 +17,7 @@ APT_LISTS = REPO / ".github" / "apt"
 MATRIX = WORKFLOWS / "libvmaf-build-matrix.yml"
 ZIMG_ACTION = "./.github/actions/zimg-windows"
 ACTION_MANIFEST = REPO / ".github" / "actions" / "zimg-windows" / "action.yml"
+INSTALL_EXIT_LINE = "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }"
 NETFLIX_FIXTURES_MANIFEST = REPO / ".github" / "actions" / "netflix-fixtures" / "action.yml"
 CACHE_PIN_RE = re.compile(
     r"uses:\s+actions/cache/restore@([0-9a-f]{40}  # v[0-9]+\.[0-9]+\.[0-9]+)"
@@ -326,6 +327,21 @@ def _cache_step_problems(
     return problems
 
 
+def _swallowed_failure_problems(
+    steps: list[dict[str, Any]], install_step: dict[str, Any]
+) -> list[str]:
+    """Report a failed install that the action would count as a success."""
+    problems = [
+        f"step {step.get('name')!r} must not set continue-on-error"
+        for step in steps
+        if "continue-on-error" in step
+    ]
+    run_lines = [line.strip() for line in str(install_step.get("run", "")).splitlines()]
+    if not run_lines or run_lines[-1] != INSTALL_EXIT_LINE:
+        problems.append(f"install step must end with {INSTALL_EXIT_LINE!r}")
+    return problems
+
+
 def _action_step_problems(steps: list[dict[str, Any]], pin_sha: str) -> list[str]:
     """Validate the key, restore, install, and save steps of zimg-windows/action.yml."""
     if len(steps) != EXPECTED_ACTION_STEP_COUNT:
@@ -343,6 +359,7 @@ def _action_step_problems(steps: list[dict[str, Any]], pin_sha: str) -> list[str
     return [
         *_pwsh_script_step_problems(key_step, "key", "-PrintCacheKey", require_output=True),
         *_pwsh_script_step_problems(install_step, "install", "-CacheRoot"),
+        *_swallowed_failure_problems(steps, install_step),
         *_cache_step_problems(restore_step, save_step, install_id, expected_cache_with, pin_sha),
     ]
 
@@ -376,6 +393,12 @@ def test_zimg_windows_composite_action_saves_only_on_miss_with_script_key() -> N
         ("save-on-failure", raw.replace("outcome == 'success'", "outcome != 'skipped'")),
         ("always-save", raw.replace("if: ", "if: always() && ")),
         ("hardcoded-key", raw.replace("-PrintCacheKey", "-Triplet x")),
+        ("swallowed-exit", raw.replace("{ exit $LASTEXITCODE }", "{ exit 0 }")),
+        ("dropped-exit", raw.replace(INSTALL_EXIT_LINE, "")),
+        (
+            "ignored-install-failure",
+            raw.replace("id: install\n", "id: install\n      continue-on-error: true\n"),
+        ),
         (
             "restore-keys",
             raw.replace(
@@ -385,4 +408,5 @@ def test_zimg_windows_composite_action_saves_only_on_miss_with_script_key() -> N
             ),
         ),
     ):
+        assert broken != raw, label
         assert zimg_action_problems(broken, pin) != [], label
