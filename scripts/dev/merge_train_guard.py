@@ -59,11 +59,16 @@ GATES = (("make", "lint"), ("make", "test"))
 HEX_SHA_RE = re.compile(r"[0-9a-f]{40}")
 DECISIVE_REVIEW_STATES = frozenset({"APPROVED", "CHANGES_REQUESTED", "DISMISSED"})
 IGNORED_REVIEW_STATES = frozenset({"COMMENTED", "PENDING"})
+QUEUE_FIELDS = (
+    " { entries(first: 100) { totalCount nodes { "
+    "state pullRequest { number isCrossRepository headRefOid } "
+    "} } }"
+)
 QUEUE_QUERY = (
     'query { repository(owner: "vidiko", name: "vmafx") { '
-    'mergeQueue(branch: "master") { entries(first: 100) { nodes { '
-    "state pullRequest { number isCrossRepository headRefOid } "
-    "} } } } }"
+    f'mergeQueue(branch: "master"){QUEUE_FIELDS} '
+    f'maintenance: mergeQueue(branch: "release-0.1.x"){QUEUE_FIELDS} '
+    "} }"
 )
 
 
@@ -349,14 +354,21 @@ def _select_fork_approval(
     return (reviewer, submitted_at), ""
 
 
-def _queue_nodes(payload: Any) -> list[dict[str, Any]]:
+def _queue_nodes(payload: Any, queue: str) -> list[dict[str, Any]]:
     if not isinstance(payload, dict) or payload.get("errors"):
         raise Refused("GitHub returned malformed or failed mergeQueue response")
     cursor: Any = payload
-    for key in ("data", "repository", "mergeQueue", "entries"):
+    for key in ("data", "repository", queue, "entries"):
         cursor = cursor.get(key) if isinstance(cursor, dict) else None
     nodes = cursor.get("nodes") if isinstance(cursor, dict) else None
-    if not isinstance(nodes, list) or len(nodes) >= INVENTORY_LIMIT:
+    total = cursor.get("totalCount") if isinstance(cursor, dict) else None
+    if (
+        not isinstance(nodes, list)
+        or len(nodes) >= INVENTORY_LIMIT
+        or isinstance(total, bool)
+        or not isinstance(total, int)
+        or total != len(nodes)
+    ):
         raise Refused("GitHub returned incomplete or malformed mergeQueue entries")
     return nodes
 
@@ -810,7 +822,8 @@ class Train:
 
     def queue_entries(self) -> list[dict[str, Any]]:
         raw = execute(["gh", "api", "graphql", "-f", f"query={QUEUE_QUERY}"], self.root)
-        nodes = _queue_nodes(json.loads(raw))
+        payload = json.loads(raw)
+        nodes = _queue_nodes(payload, "mergeQueue") + _queue_nodes(payload, "maintenance")
         for node in nodes:
             _parse_queue_entry(node)
             if not isinstance(node.get("state"), str) or not node["state"]:

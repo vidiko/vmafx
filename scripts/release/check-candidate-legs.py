@@ -12,8 +12,8 @@ publish run of 2026-10-07). The cut therefore asks the forge, per workflow of
 ``scripts/release/candidate-legs.json``, for runs of that exact commit and requires each
 listed job to have concluded ``success`` in one of them. A run counts for the candidate
 when it is a push or a schedule run on the candidate commit, or a dispatch whose run title
-carries the candidate's full SHA (``run-name`` of the tester workflows: a dispatch titled
-for ``master`` or a tag proves nothing about a commit). ``skipped`` is not green.
+names only the candidate's full SHA as the source. A dispatch titled for ``master`` or a
+tag proves nothing about a commit. ``skipped`` is not green.
 
 An entry with ``events`` names a workflow that always builds the commit it runs on, such
 as ``release-dry-run.yml``: only a run of one of those events on the candidate counts.
@@ -119,7 +119,11 @@ def counts_for(run: Mapping[str, Any], sha: str, events: Sequence[str] = ()) -> 
     if events:
         return run.get("event") in events and run.get("head_sha") == sha
     if run.get("event") == "workflow_dispatch":
-        return sha in str(run.get("display_title", ""))
+        title = run.get("display_title")
+        if not isinstance(title, str):
+            return False
+        label, _, source = title.partition(", source ")
+        return bool(label) and source == sha
     return run.get("event") in SELF_TITLED_EVENTS and run.get("head_sha") == sha
 
 

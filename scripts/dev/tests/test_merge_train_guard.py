@@ -1261,10 +1261,40 @@ class TrainContract(unittest.TestCase):
         }
 
     @staticmethod
-    def _queue_graphql(*nodes: object) -> str:
-        return json.dumps(
-            {"data": {"repository": {"mergeQueue": {"entries": {"nodes": list(nodes)}}}}}
-        )
+    def _queue_graphql(*nodes: object, maintenance: tuple[object, ...] = ()) -> str:
+        repository = {
+            key: {"entries": {"nodes": list(items), "totalCount": len(items)}}
+            for key, items in (("mergeQueue", nodes), ("maintenance", maintenance))
+        }
+        return json.dumps({"data": {"repository": repository}})
+
+    def test_queue_audit_includes_maintenance_forks(self) -> None:
+        real_train = guard.Train(self.root, self.state)
+        payload = self._queue_graphql(maintenance=(self._queue_node(),))
+        with (
+            patch.object(guard, "execute", return_value=payload) as query,
+            patch.object(real_train, "reviews", return_value=[]),
+            patch.object(real_train, "policy", return_value={"fork_reviewers": ["alice"]}),
+        ):
+            problems = real_train.audit_queue()
+        self.assertIn("PR #1421", " ".join(problems))
+        text = query.call_args.args[0][-1]
+        self.assertIn('mergeQueue(branch: "master")', text)
+        self.assertIn('maintenance: mergeQueue(branch: "release-0.1.x")', text)
+        self.assertIn("totalCount", text)
+
+    def test_queue_entries_refuse_missing_or_incomplete_queues(self) -> None:
+        real_train = guard.Train(self.root, self.state)
+        for key in ("mergeQueue", "maintenance"):
+            for value in (None, {"entries": {"nodes": [], "totalCount": 1}}):
+                payload = json.loads(self._queue_graphql())
+                payload["data"]["repository"][key] = value
+                with (
+                    self.subTest(key=key, value=value),
+                    patch.object(guard, "execute", return_value=json.dumps(payload)),
+                    self.assertRaises(guard.Refused),
+                ):
+                    real_train.queue_entries()
 
     def test_queue_entries_parse_and_accept_a_null_head_commit(self) -> None:
         real_train = guard.Train(self.root, self.state)

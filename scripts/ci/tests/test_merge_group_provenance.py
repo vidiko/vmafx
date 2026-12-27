@@ -36,6 +36,8 @@ def test_queue_prefix() -> None:
         ([(1, "a", True), (2, "ours", False)], False),
         ([(1, "ours", False), (2, "b", True)], True),
         ([(1, "ours", False)], True),
+        ([(2, "ours", False)], False),
+        ([(1, "a", False), (3, "ours", False)], False),
         ([(1, "a", False)], False),
         ([], False),
     ]:

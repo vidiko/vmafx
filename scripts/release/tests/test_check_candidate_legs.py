@@ -137,7 +137,14 @@ class Red(unittest.TestCase):
         self.assertEqual(len(only_windows(forge)), 1)
 
     def test_a_dispatch_for_another_source_proves_nothing(self) -> None:
-        for title in ("Publish Windows Tester Bundle", f"Windows tester zips, source {OTHER}"):
+        for title in (
+            "Publish Windows Tester Bundle",
+            f"Windows tester zips, source {OTHER}",
+            SHA,
+            f"Windows tester zips, source {SHA}~11",
+            f"Windows tester zips, source refs/heads/{SHA}",
+            f"Windows tester zips, source {SHA}, source {SHA}",
+        ):
             with self.subTest(title=title):
                 forge = Forge(
                     {"windows-tester-bundle.yml": [run(2, "workflow_dispatch", SHA, title)]},
@@ -200,7 +207,8 @@ class DryRun(unittest.TestCase):
         """A run can be present in both the head and dispatch listings."""
         for entry in (DRY_RUN, WINDOWS):
             filename = entry["file"]
-            forge = Forge({filename: [run(1, "workflow_dispatch", SHA, SHA)]}, {})
+            title = "Release Dry Run" if entry == DRY_RUN else f"Windows tester zips, source {SHA}"
+            forge = Forge({filename: [run(1, "workflow_dispatch", SHA, title)]}, {})
             selected = legs_check.workflow_runs(forge, REPO, filename, SHA, entry.get("events", ()))
             self.assertEqual([row["id"] for row in selected], [1])
 
@@ -327,7 +335,9 @@ class Declaration(unittest.TestCase):
                 continue
             text = (ROOT / ".github/workflows" / entry["file"]).read_text()
             with self.subTest(workflow=entry["file"]):
-                self.assertRegex(text, r"(?m)^run-name: .*github\.event\.inputs\.ref")
+                self.assertRegex(
+                    text, r"(?m)^run-name: .*, source \{0\}.*github\.event\.inputs\.ref"
+                )
 
 
 if __name__ == "__main__":
