@@ -1,11 +1,11 @@
 name: Landed commit messages
 
-# ADR-3389: verify that squash commits landed on master carry a valid sign-off
+# ADR-3389: verify that squash commits landed on either protected line carry a valid sign-off
 # and no machine-generated or bot Co-authored-by trailers.
 
 on:
   push:
-    branches: [master]
+    branches: [master, release-0.1.x]
 
 permissions:
   contents: read

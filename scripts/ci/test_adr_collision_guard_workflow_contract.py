@@ -549,6 +549,29 @@ class AdrCollisionGuardPhaseTwo(unittest.TestCase):
             out,
         )
 
+    def test_stale_head_does_not_reintroduce_a_deleted_adr(self) -> None:
+        """Only additions since the fork point belong to the pull request."""
+        carried = self.branch("carried", {CARRIED_ADR: "initial\n"})
+        head = self.branch("unrelated", {"README.md": "example\n"}, start=carried)
+        self.git("checkout", "-q", "-b", "advanced", carried)
+        self.git("rm", "-q", CARRIED_ADR)
+        self.git("commit", "-q", "-m", "retire")
+        advanced = self.git("rev-parse", "HEAD").strip()
+        code, out = self.run_step(self.phase_one, head, {"BASE_SHA": advanced})
+        self.assertEqual(code, 0, out)
+        self.assertIn("no new ADR files", out)
+
+    def test_maintenance_backport_must_match_the_master_record(self) -> None:
+        """A byte-identical ADR can follow its change, but a second decision cannot reuse its id."""
+        original = self.branch("source", {CARRIED_ADR: "original\n"})
+        self.git("update-ref", "refs/remotes/origin/master", original)
+        for index, content in enumerate(("original\n", "another decision\n")):
+            head = self.branch(f"carry-{index}", {CARRIED_ADR: content})
+            code, out = self.run_step(self.phase_one, head, {"TARGET_BRANCH": "release-0.1.x"})
+            self.assertEqual(code, index, out)
+            if index:
+                self.assertIn("collision with master", out)
+
     def test_new_adrs_with_distinct_numbers_pass(self) -> None:
         head = self.branch("this", {CARRIED_ADR: "carried\n", "docs/adr/0901-next.md": "next\n"})
         code, out = self.check_added(head)

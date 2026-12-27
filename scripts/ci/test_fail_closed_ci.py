@@ -188,6 +188,7 @@ def python_lint_job_problems(job: str) -> list[str]:
     if (
         "VMAFX_MYPY_BASE_REF:" not in check
         or "github.event.before" not in check
+        or "github.event.merge_group.base_sha" not in check
         or "github.event.pull_request.base.sha" not in check
         or "origin/master" not in check
     ):
@@ -2511,6 +2512,8 @@ class FailClosedCIContract(unittest.TestCase):
             "shallow checkout": job.replace("fetch-depth: 0", "fetch-depth: 1", 1),
             "unhashed checker": job.replace(" --require-hashes", "", 1),
             "missing push base": job.replace("github.event.before", "github.sha", 1),
+            "missing queue base": job.replace("github.event.merge_group.base_sha || ", "", 1),
+            "missing PR base": job.replace("github.event.pull_request.base.sha || ", "", 1),
             "advisory status": job.replace(
                 "python3 scripts/git-hooks/pre-push-mypy.py",
                 'python3 scripts/git-hooks/pre-push-mypy.py || echo "advisory"',

@@ -19,7 +19,11 @@ Use `release-0.1.x` for fixes that must ship before the next minor. Keep
 features on `master`. Start the line at the verified `v0.1.2` commit. Apply
 the same protection policy in `.github/repository-security-policy.json` and
 backport the pull request and merge queue workflow changes before accepting
-fixes. Verify both branches require the same aggregator and merge queue.
+fixes. Include the queue checker (`scripts/release/check-candidate-legs.py`)
+and its `candidate-legs.json` inventory with the Standards workflow. Verify
+the queue can run `--cut-head` and both branches require the same aggregator
+and merge queue. Check that the release package in `release-please-config.json`
+sets both `draft` and `force-tag-creation` to true.
 
 Open a pull request against the maintenance branch with the original
 signed-off fixes, tests and changelog fragments. After it merges, run the
@@ -30,12 +34,17 @@ gh workflow run release-please.yml --ref master -f target=release-0.1.x
 ```
 
 Check that the generated pull request targets `release-0.1.x` and proposes the
-next patch. Use its base SHA for the tester runs described below. Dispatch the
+next patch. Preview that branch with `/prep-release --target=release-0.1.x`.
+Use its base SHA for the tester runs described below. Dispatch the
 dry run with `gh workflow run release-dry-run.yml --ref release-0.1.x`. Verify
 that its head equals that base SHA. Follow the same changelog and cut
 procedure. After the cut merges, run release-please again to create the
 tag and draft. A pending draft blocks both lines. Publish through the normal
 release process.
+
+Before publishing another 0.1 patch after a newer stable minor ships, check
+the Homebrew formula and the GitHub latest release setting. Keep both on the
+newest stable line. Do not merge a tap update that would downgrade users.
 
 ## Version scheme
 
@@ -1204,7 +1213,7 @@ maintenance publication request. A frozen cut pauses updates to its own
 release pull request. A draft blocks both lines.
 
 ```bash
-TARGET=master
+TARGET=${TARGET:-master}
 SHA=$(git rev-parse "origin/$TARGET")
 for wf in windows-tester-bundle.yml macos-tester-bundle.yml docker-publish-tester.yml; do
   gh workflow run "$wf" -R vidiko/vmafx --ref master -f ref="$SHA"

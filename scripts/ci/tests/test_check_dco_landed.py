@@ -467,7 +467,7 @@ class DcoWiringTest(unittest.TestCase):
         wf_path = fx.ROOT / ".github" / "workflows" / "landed-commit-messages.yml"
         self.assertTrue(wf_path.exists(), "landed-commit-messages.yml missing")
         text = self.read(".github/workflows/landed-commit-messages.yml")
-        self.assertIn("branches: [master]", text)
+        self.assertIn("branches: [master, release-0.1.x]", text)
         self.assertIn("python3 scripts/ci/check-dco.py --landed", text)
         self.assertIn("BASE_SHA: ${{ github.event.before }}", text)
         self.assertIn("HEAD_SHA: ${{ github.sha }}", text)

@@ -9,7 +9,7 @@ description: Dry-run `release-please` locally, preview CHANGELOG diff, verify si
 ## Invocation
 
 ```text
-/prep-release [--next-version=auto|<semver>]
+/prep-release [--next-version=auto|<semver>] [--target=master|release-0.1.x]
 ```
 
 ## Steps
@@ -22,13 +22,15 @@ description: Dry-run `release-please` locally, preview CHANGELOG diff, verify si
    - `bash scripts/release/check-release-bot-secrets.sh`: 2 release-bot secret
      names exist (ADR-1151 / ADR-1171). NO-GO if exit non-zero; master workflow
      stays idle-green without them, will not say so.
-2. Run `release-please release-pr --dry-run --repo-url=<fork>` (via
+2. Set `TARGET` to the selected branch (default `master`). Refuse any target
+   other than `master` or `release-0.1.x`. Check it matches the release PR base.
+   Run `release-please release-pr --dry-run --repo-url=<fork> --target-branch="$TARGET"` (via
    `release-please` CLI or scripted equivalent), from origin-faithful clone.
    Repo fetches Netflix upstream tags into shared local tag namespace.
    Risk: dry-run against ordinary dev checkout can mistake upstream-only
    `vX.Y.Z` tag for VMAFx release -> bypasses configured bootstrap SHA.
    Simulation clone: only tags advertised by `vidiko/vmafx`, plus candidate
-   master tree. GitHub token: protected file descriptor or file path only,
+   tree from the selected branch. GitHub token: protected file descriptor or file path only,
    never literal command-line value.
 3. Parse proposed release: version bump, CHANGELOG delta, affected packages.
 4. Display diff: version old -> new, CHANGELOG section added, tag created.

@@ -133,6 +133,23 @@ def _scratch_clone(tmp_path: Path, env: dict[str, str]) -> tuple[Path, str]:
     return work, _git(env, work, "rev-parse", "HEAD")
 
 
+def _maintenance_candidate(
+    tmp_path: Path, work: Path, env_base: dict[str, str], extra_env: dict[str, str]
+) -> str:
+    """Return a fresh or stale patch commit from the synthetic origin."""
+    origin = tmp_path / "origin"
+    _git(env_base, origin, "checkout", "-q", "-b", "release-0.1.x")
+    _git(env_base, origin, "commit", "-q", "--allow-empty", "-m", "backport")
+    candidate = _git(env_base, origin, "rev-parse", "HEAD")
+    if extra_env["CANDIDATE"] == "stale":
+        _git(env_base, origin, "commit", "-q", "--allow-empty", "-m", "next")
+    _git(env_base, work, "fetch", "-q", "origin")
+    helper = Path("scripts/release/check-maintenance-candidate.sh")
+    (work / helper).parent.mkdir(parents=True)
+    shutil.copyfile(ROOT / helper, work / helper)
+    return candidate
+
+
 def run_validate(
     name: str, event: str, ref: str, extra_env: dict[str, str] | None = None
 ) -> tuple[int, dict[str, str], str]:
@@ -150,6 +167,9 @@ def run_validate(
             "GIT_COMMITTER_EMAIL": "t@example.invalid",
         }
         work, sha = _scratch_clone(tmp_path, env_base)
+        if extra_env and extra_env.get("CANDIDATE"):
+            candidate = _maintenance_candidate(tmp_path, work, env_base, extra_env)
+            extra_env = {**extra_env, "REF": candidate, "SOURCE_REF": candidate}
         out = tmp_path / "output"
         out.touch()
         (tmp_path / "summary").touch()
@@ -217,6 +237,41 @@ def assert_routed_in_job(case: unittest.TestCase, name: str, selector: str) -> N
     case.assertIn("needs.impact.outputs.selected == 'true'", wf["jobs"]["validate"]["if"])
 
 
+class MaintenanceTester(unittest.TestCase):
+    """Run the actual validation scripts against a divergent maintenance commit."""
+
+    def test_dispatch_only_verifies_the_tip(self) -> None:
+        """Exercise tip, stale and publication requests through each validation step."""
+        for name in (TesterImage.NAME, WindowsBundle.NAME, MacosBundle.NAME):
+            for case in ("tip", "stale", "publish"):
+                if case == "publish" and name == TesterImage.NAME:
+                    continue
+                with self.subTest(workflow=name, case=case):
+                    env = {"CANDIDATE": case, "PUBLISH_INPUT": str(case == "publish").lower()}
+                    rc, out, err = run_validate(name, "workflow_dispatch", "refs/heads/master", env)
+                    if case == "tip":
+                        self.assertEqual(rc, 0, err)
+                        self.assertTrue(out["source_sha"])
+                        self.assertEqual(out.get("publish", "false"), "false")
+                    else:
+                        self.assertNotEqual(rc, 0)
+                        self.assertIn("ERROR:", err)
+
+    def test_windows_maintenance_queue_does_not_publish(self) -> None:
+        """Only the exact maintenance queue prefix may verify a Windows build."""
+        for branch in ("release-0.1.x", "release-0.1.xx"):
+            ref = f"refs/heads/gh-readonly-queue/{branch}/pr-7"
+            rc, out, err = run_validate(
+                WindowsBundle.NAME, "merge_group", ref, {"SELECTED": "true"}
+            )
+            if branch == "release-0.1.x":
+                self.assertEqual(rc, 0, err)
+                self.assertEqual(out["publish"], "false")
+            else:
+                self.assertNotEqual(rc, 0)
+                self.assertIn("ERROR:", err)
+
+
 class TesterImage(unittest.TestCase):
     NAME = "docker-publish-tester.yml"
 
@@ -238,6 +293,24 @@ class TesterImage(unittest.TestCase):
     def test_build_job_takes_its_matrix_from_validate(self) -> None:
         build = load(self.NAME)["jobs"]["build"]
         self.assertIn("needs.validate.outputs.matrix", build["strategy"]["matrix"])
+
+    def test_local_test_images_receive_no_package_credentials(self) -> None:
+        """Only publication steps may pass a token into the build."""
+        jobs = load(self.NAME)["jobs"]
+        for job in ("build", "build-gpu"):
+            builds = [
+                step
+                for step in jobs[job]["steps"]
+                if step.get("uses", "").startswith("docker/build-push-action@")
+                and step.get("if") != "needs.validate.outputs.publish == 'true'"
+            ]
+            self.assertEqual(len(builds), 1, job)
+            inputs = builds[0]["with"]
+            self.assertEqual(inputs.get("github-token"), "", job)
+            self.assertEqual(inputs["context"], ".", job)
+            for channel in ("secrets", "secret-envs", "secret-files"):
+                self.assertNotIn(channel, inputs, job)
+            self.assertNotIn("token", str(inputs).lower().replace("github-token", ""), job)
 
     def test_gpu_images_and_publishing_are_off_on_a_pull_request(self) -> None:
         jobs = load(self.NAME)["jobs"]

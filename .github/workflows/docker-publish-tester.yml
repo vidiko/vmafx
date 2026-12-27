@@ -332,6 +332,9 @@ jobs:
           file: docker/Dockerfile.tester
           target: final
           platforms: ${{ matrix.platform }}
+          # Local verification accepts a protected maintenance candidate.
+          # Its build scripts must not receive the publication token.
+          github-token: ''
           load: true
           tags: ${{ env.LOCAL_IMAGE }}
           build-contexts: |
@@ -801,10 +804,11 @@ jobs:
           file: docker/Dockerfile.tester
           target: final-${{ matrix.kit }}
           platforms: linux/amd64
+          # Local verification accepts a protected maintenance candidate.
+          # Its build scripts must not receive the publication token.
+          github-token: ''
           load: true
           tags: ${{ env.LOCAL_IMAGE }}
-          secrets: |
-            github_token=${{ secrets.GITHUB_TOKEN }}
           cache-from: type=gha,scope=tester-${{ matrix.kit }}
           cache-to: type=gha,scope=tester-${{ matrix.kit }},mode=max
           build-args: |

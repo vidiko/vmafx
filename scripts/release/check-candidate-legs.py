@@ -130,10 +130,19 @@ def workflow_runs(
     and the recent dispatches (their head is the dispatching commit, the title names the source)."""
     base = f"/repos/{repo}/actions/workflows/{filename}/runs"
     own = _pages(fetch, f"{base}?head_sha={sha}&status=completed", "workflow_runs", MAX_RUN_PAGES)
-    dispatched = _pages(
-        fetch, f"{base}?event=workflow_dispatch&status=completed", "workflow_runs", MAX_RUN_PAGES
-    )
-    runs = [run for run in own + dispatched if counts_for(run, sha, events)]
+    # Event-bound legs always require this exact head. Only tester workflows
+    # can build a source named in the title of a dispatch from another ref.
+    if not events:
+        own.extend(
+            _pages(
+                fetch,
+                f"{base}?event=workflow_dispatch&status=completed",
+                "workflow_runs",
+                MAX_RUN_PAGES,
+            )
+        )
+    unique = {run["id"]: run for run in own if counts_for(run, sha, events)}
+    runs = list(unique.values())
     runs.sort(key=lambda run: str(run.get("created_at", "")), reverse=True)
     return runs[:MAX_RUNS_READ]
 

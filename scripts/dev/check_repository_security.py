@@ -184,7 +184,8 @@ def check_effective_rules(
     """Record the effective policy separately for each release target."""
     errors: list[str] = []
     refs = desired["conditions"]["ref_name"]["include"]
-    if set(refs) != {"refs/heads/master", "refs/heads/release-0.1.x"}:
+    expected = {"refs/heads/master", "refs/heads/release-0.1.x"}
+    if len(refs) != len(expected) or set(refs) != expected:
         raise ValueError("unexpected protected branch declaration")
     for ref in refs:
         branch = ref.removeprefix("refs/heads/")

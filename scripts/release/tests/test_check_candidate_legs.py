@@ -183,6 +183,14 @@ class DryRun(unittest.TestCase):
         found: list[str] = legs_check.check(forge, REPO, [DRY_RUN], SHA)
         return found
 
+    def test_matching_dispatch_counts_once(self) -> None:
+        """A run can be present in both the head and dispatch listings."""
+        for entry in (DRY_RUN, WINDOWS):
+            filename = entry["file"]
+            forge = Forge({filename: [run(1, "workflow_dispatch", SHA, SHA)]}, {})
+            selected = legs_check.workflow_runs(forge, REPO, filename, SHA, entry.get("events", ()))
+            self.assertEqual([row["id"] for row in selected], [1])
+
     def test_a_full_run_on_the_candidate_counts(self) -> None:
         for event in ("workflow_dispatch", "schedule"):
             with self.subTest(event=event):
