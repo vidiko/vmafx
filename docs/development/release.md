@@ -267,7 +267,8 @@ The workflow refuses a tag outside `fixtures-*` and an asset whose sha256 differ
 ### Acts that need a release go
 
 Two steps of a release cannot be taken back, and each needs a release go from
-the maintainer ([ADR-3664](../adr/3664-release-tag-at-merge.md)):
+the maintainer
+([ADR-3664](https://github.com/vidiko/vmafx/blob/e58685fa34345b8fa16b0555cad4c8cfbe6e289a/docs/adr/3664-release-tag-at-merge.md)):
 
 | Act | What becomes public | What a mistake costs |
 | --- | --- | --- |

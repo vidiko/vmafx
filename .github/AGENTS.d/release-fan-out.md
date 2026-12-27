@@ -23,7 +23,7 @@ lines. Unpublished draft freezes both. Never publish from maintenance CI.
 
 `release-please.yml` owns one root package. Release-PR merge creates public
 `vX.Y.Z` tag (`vX.Y.Z-rc.N` for ADR-1201 release candidate) plus draft GitHub
-release: `force-tag-creation: true` beside `draft: true` (ADR-3664; engine
+release: `force-tag-creation: true` beside `draft: true` (e58685fa34; engine
 audit rule `release-own-publisher`). Publishing that draft is authenticated
 operation that starts `supply-chain.yml` plus both Docker publication
 workflows. Both acts need release go. Never move or reuse public tag: bad
