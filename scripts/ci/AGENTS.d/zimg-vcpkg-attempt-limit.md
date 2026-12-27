@@ -1,9 +1,12 @@
 ---
 paths:
+  - .github/actions/zimg-windows/action.yml
   - scripts/ci/setup-zimg-windows.ps1
   - scripts/ci/tests/test_setup_zimg_windows.py
+  - scripts/ci/tests/test_zimg_in_ci_jobs.py
+  - scripts/ci/tests/test_ci_impact.py
   - docs/development/ci.md
-invariant: vcpkg attempt bounded; kill errors final; settle on exit on Windows.
+invariant: vcpkg attempt bounded; kill errors final; settle on exit on Windows; CI action caches binary+assets, bundle uncached.
 area: gates
 ---
 # Windows zimg vcpkg attempt limit
@@ -74,6 +77,8 @@ Script: `setup-zimg-windows.ps1`. Hang record: job 143457007517 (2026-12-02),
   stopped process reports nonzero (-1 Windows `TerminateProcess`, 137 Linux).
 - No step `timeout-minutes`: step limit stops without retry and counts against
   job limit (ADR-3367). Defaults change -> recheck job-limit table in `ci.md`.
+- Cache (`zimg-windows`): `-CacheRoot` binary+assets, `-PrintCacheKey`, no
+  `x-block-origin`; tester bundle uncached.
 - Tests: `scripts/ci/tests/test_setup_zimg_windows.py`, pwsh + bash stand-in
   vcpkg (`hang` / `hang3` / `orphan` / `fail` / `failchild` / `ok` per call;
   wrong arguments exit 8; process of earlier call still running exit 10).

@@ -1370,6 +1370,20 @@ attempt and its stop may take (`-AttemptSeconds` plus `-StopSeconds`). The
 longest failure is therefore still two hung attempts: about 32 minutes, plus
 time to read the process table and issue the stops.
 
+The CI build legs (`build.yml`, `ffmpeg-integration.yml` and both MSVC jobs of
+`libvmaf-build-matrix.yml`) wrap the script in
+`.github/actions/zimg-windows/action.yml`. It restores and, after a cache miss
+whose install succeeded, saves `${{ runner.temp }}/vcpkg-cache` under the exact
+key `vmaf-zimg-vcpkg-v1-<triplet>-<vcpkg commit>-<zimg>-<pkgconf>` from
+`-PrintCacheKey` (no `restore-keys`). Passing `-CacheRoot` gives `vcpkg` a
+local binary cache (`binary`, `VCPKG_BINARY_SOURCES`) and asset cache
+(`assets`, `X_VCPKG_ASSET_SOURCES`, without `x-block-origin`), so a cache hit
+needs no external download and a miss still fetches from upstream with the same
+retry limits. `windows-tester-bundle.yml` calls the script directly without a
+cache: it builds a bundle that is handed out, and such builds do not restore
+layers another workflow wrote
+([ADR-1346](../adr/1346-hosted-slim-container-release-build.md)).
+
 While an attempt runs, the script waits up to 2 seconds between reads of the
 process table. The time between observations also includes the time to read
 and walk the table. On Windows, the script holds a process handle before

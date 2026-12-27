@@ -16,12 +16,21 @@
 # static link reads it: `link` then stops at LNK1181 on stdc++.lib. MSVC has no
 # such library and its own C++ runtime links on its own, so the name is removed.
 #
-# Usage: pwsh -File scripts/ci/setup-zimg-windows.ps1 -Triplet <vcpkg triplet>
+# Usage:
+#   pwsh -File scripts/ci/setup-zimg-windows.ps1 -Triplet <vcpkg triplet> [-CacheRoot <dir>]
+#   pwsh -File scripts/ci/setup-zimg-windows.ps1 -Triplet <vcpkg triplet> -PrintCacheKey
 
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
     [string]$Triplet,
+
+    # Optional directory holding `binary` (VCPKG_BINARY_SOURCES) and `assets`
+    # (X_VCPKG_ASSET_SOURCES) caches for this vcpkg run.
+    [string]$CacheRoot,
+
+    # Print the immutable vcpkg cache key for this triplet and vcpkg tree, then exit.
+    [switch]$PrintCacheKey,
 
     # One vcpkg install attempt may run this long; then it and every process it
     # started are stopped. The slowest healthy install measured took 541 s (31
@@ -675,6 +684,119 @@ function Get-RetryPause {
         return -1
     }
     [int]$pause
+}
+
+function Read-VcpkgPortManifest {
+    param([string]$ManifestPath)
+    if (-not (Test-Path -LiteralPath $ManifestPath -PathType Leaf)) {
+        throw "missing vcpkg port manifest: $ManifestPath"
+    }
+    $raw = Get-Content -LiteralPath $ManifestPath -Raw -Encoding utf8
+    if ([string]::IsNullOrWhiteSpace($raw)) {
+        throw "empty vcpkg port manifest: $ManifestPath"
+    }
+    $manifest = ConvertFrom-Json -InputObject $raw -AsHashtable -ErrorAction Stop
+    if ($manifest -isnot [System.Collections.IDictionary]) {
+        throw "vcpkg port manifest is not a JSON object: $ManifestPath"
+    }
+    return $manifest
+}
+
+function Read-VcpkgPortSuffix {
+    param([System.Collections.IDictionary]$Manifest, [string]$ManifestPath)
+    if (-not $Manifest.ContainsKey('port-version')) {
+        return ''
+    }
+    $portVersion = $Manifest['port-version']
+    $allowed = $portVersion -is [int] -or $portVersion -is [long] -or $portVersion -is [string]
+    if (-not $allowed -or "$portVersion" -notmatch '^[0-9]+$') {
+        throw "unreadable port-version in $ManifestPath"
+    }
+    return "#$portVersion"
+}
+
+function Read-VcpkgPortVersion {
+    param([string]$VcpkgRoot, [string]$Port)
+    $manifestPath = [IO.Path]::Combine($VcpkgRoot, 'ports', $Port, 'vcpkg.json')
+    $manifest = Read-VcpkgPortManifest -ManifestPath $manifestPath
+    $versionValue = $null
+    foreach ($field in 'version', 'version-semver', 'version-date', 'version-string') {
+        if ($manifest.ContainsKey($field)) {
+            $candidate = $manifest[$field]
+            if ($candidate -isnot [string] -or [string]::IsNullOrWhiteSpace($candidate)) {
+                throw "unreadable $field in $manifestPath"
+            }
+            $versionValue = $candidate.Trim()
+            break
+        }
+    }
+    if ($null -eq $versionValue -or $versionValue -match '(^#|#$|\s)') {
+        throw "unreadable or missing version in $manifestPath"
+    }
+    $suffix = Read-VcpkgPortSuffix -Manifest $manifest -ManifestPath $manifestPath
+    return ("$versionValue$suffix" -replace '#', '-')
+}
+
+function Get-ZimgVcpkgCacheKey {
+    param([string]$TargetTriplet)
+    $cleanTriplet = $TargetTriplet.Trim()
+    if ([string]::IsNullOrWhiteSpace($cleanTriplet) -or $cleanTriplet -match '\s') {
+        throw "unreadable vcpkg triplet: '$TargetTriplet'"
+    }
+    $vcpkgRoot = $env:VCPKG_INSTALLATION_ROOT
+    if ([string]::IsNullOrWhiteSpace($vcpkgRoot) -or
+        -not (Test-Path -LiteralPath $vcpkgRoot -PathType Container)) {
+        throw "VCPKG_INSTALLATION_ROOT is missing or not a directory: '$vcpkgRoot'"
+    }
+    $commitLines = @(& git -C $vcpkgRoot rev-parse HEAD)
+    if ($LASTEXITCODE -ne 0 -or $commitLines.Count -ne 1) {
+        throw "git rev-parse HEAD failed in '$vcpkgRoot' (exit $LASTEXITCODE)"
+    }
+    $commit = "$($commitLines[0])".Trim()
+    if ($commit -notmatch '^[0-9a-fA-F]{7,64}$') {
+        throw "unreadable vcpkg commit in '$vcpkgRoot': '$commit'"
+    }
+    $zimgVersion = Read-VcpkgPortVersion -VcpkgRoot $vcpkgRoot -Port 'zimg'
+    $pkgconfVersion = Read-VcpkgPortVersion -VcpkgRoot $vcpkgRoot -Port 'pkgconf'
+    return "vmaf-zimg-vcpkg-v1-$cleanTriplet-$commit-$zimgVersion-$pkgconfVersion"
+}
+
+function Format-AssetCacheUrl {
+    param([string]$AssetsPath)
+    $forward = ($AssetsPath -replace '\\', '/').TrimEnd('/')
+    if ($forward.StartsWith('//')) {
+        return "file:$forward/"
+    }
+    if ($forward.StartsWith('/')) {
+        return "file://$forward/"
+    }
+    return "file:///$forward/"
+}
+
+function Initialize-VcpkgCache {
+    param([string]$RootPath)
+    if ([string]::IsNullOrWhiteSpace($RootPath)) {
+        throw 'CacheRoot must not be empty'
+    }
+    $resolvedRoot = [IO.Path]::GetFullPath($RootPath, $PWD.ProviderPath)
+    $binaryDir = [IO.Path]::Combine($resolvedRoot, 'binary')
+    $assetsDir = [IO.Path]::Combine($resolvedRoot, 'assets')
+    $null = New-Item -ItemType Directory -Force -Path $binaryDir, $assetsDir
+    $binaryCount = @(Get-ChildItem -LiteralPath $binaryDir -Recurse -File -Force).Count
+    $assetCount = @(Get-ChildItem -LiteralPath $assetsDir -Recurse -File -Force).Count
+    $assetUrl = Format-AssetCacheUrl -AssetsPath $assetsDir
+    $env:VCPKG_BINARY_SOURCES = "clear;files,$binaryDir,readwrite"
+    $env:X_VCPKG_ASSET_SOURCES = "clear;x-azurl,$assetUrl,,readwrite"
+    Write-Host "vcpkg cache at ${resolvedRoot}: $binaryCount binary file(s), $assetCount asset file(s)"
+}
+
+if ($PrintCacheKey) {
+    Write-Output (Get-ZimgVcpkgCacheKey -TargetTriplet $Triplet)
+    exit 0
+}
+
+if ($PSBoundParameters.ContainsKey('CacheRoot')) {
+    Initialize-VcpkgCache -RootPath $CacheRoot
 }
 
 # A vcpkg download can hang without end: on 2026-12-02 one stopped at
