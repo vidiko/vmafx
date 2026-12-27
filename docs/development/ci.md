@@ -658,12 +658,14 @@ repository's only landing path.
   locally with
   `python3 -m pytest -q scripts/ci/tests/test_aggregator_event_scope.py` and
   `python3 -m pytest -q scripts/ci/tests/test_merge_group_workflow_contract.py`.
-- In a merge group the aggregator waits up to 340 minutes for its siblings, so
-  a job that waits long for a runner does not remove a green change. The limit
-  stays below the 360-minute response time of the queue
-  (`check_response_timeout_minutes` in
-  `.github/repository-security-policy.json`). A sibling that is still queued at
-  the limit, or that failed, was cancelled or never reported, is a failure.
+- In a merge group the aggregator waits up to 340 minutes for its siblings,
+  counted from its own start. The queue gives up 360 minutes after it asked for
+  the checks (`check_response_timeout_minutes` in
+  `.github/repository-security-policy.json`), so the time the aggregator itself
+  waits for a runner comes out of those 360 minutes. If that wait is longer than
+  about 20 minutes, the queue ends the group first. A sibling that is still
+  queued or running at the limit, or that failed, was cancelled or never
+  reported, is a failure.
   `scripts/ci/tests/test_aggregator_group_deadline.py` checks the limits and
   each of these cases.
 

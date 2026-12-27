@@ -100,4 +100,6 @@ area: gates
   360 min queue response time (`check_response_timeout_minutes`) and hosted cap.
 - Change one limit -> change all, keep order; `test_aggregator_group_deadline.py`
   refuses broken order.
+- Limits count from job start, queue counts from its request: aggregator runner
+  wait over ~20 min -> queue ends group first. Never claim full coverage.
 - One-pass red not usable in merge group: failed required check drops change.

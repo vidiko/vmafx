@@ -25,7 +25,7 @@ ENV = {
     "CI_TIER_FULL_ONLY": json.dumps(CONFIG["full_only"]),
 }
 CHECK = "Coverage Gate"
-# The old deadline was 240 minutes; the sibling of 2026-12-27 started after it.
+# Past the old deadline of 240 minutes and before the new one of 340.
 LATE_MIN = 300
 
 
@@ -74,7 +74,9 @@ class LateSibling(unittest.TestCase):
         for conclusion in ("failure", "cancelled", "timed_out"):
             with self.subTest(conclusion=conclusion):
                 failures = merge_group(listing(conclusion))
-                self.assertTrue(any(CHECK in line for line in failures), failures)
+                self.assertTrue(
+                    any(f"{CHECK}: {conclusion}" in line for line in failures), failures
+                )
 
     def test_vanished_sibling_fails(self) -> None:
         late = [item for item in listing("success") if item["name"] != CHECK]

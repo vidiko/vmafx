@@ -114,13 +114,20 @@ grouping cannot give it.
 
 - On 2026-12-26 the merge group of PR 3963 left the queue because the
   aggregator reached its 240-minute deadline (CI run 52001429173, job
-  160782361772, 20:29:31 to 00:29:39 UTC). Every sibling was green except
-  `Coverage Gate`, which had waited for a runner since 23:38:57 UTC.
+  160782361772, 20:29:31 to 00:29:39 UTC). The only open sibling was
+  `Coverage Gate`: its first attempt had failed, and the second one, created at
+  23:38:57 UTC, got a runner at 00:26:28 UTC and was running at the deadline.
+  It was cancelled with the group, so its result is unknown.
 - The one-pass result that pull requests use does not fit a merge group: a
   failed required check removes the change from the queue at once.
 - The aggregator therefore keeps polling and waits up to 340 minutes for its
   siblings, inside a 345-minute run budget and a 350-minute job timeout. All
-  three stay below the 360-minute response time of the queue ruleset and the
+  three are below the 360-minute response time of the queue ruleset and the
   360-minute limit of a hosted job.
-- A sibling that failed, was cancelled, never reported, or is still queued at
-  the deadline stays red.
+- The three limits count from the start of the aggregator job, the response time
+  from the moment the queue asks for checks. In the group above the aggregator
+  got its runner 24.5 minutes after that moment, so the queue would have ended
+  the group about 4 minutes before the new deadline. The new limit gives a late
+  sibling up to 100 more minutes. It does not cover every runner shortage.
+- A sibling that failed, was cancelled, never reported, or is still queued or
+  running at the deadline stays red.
