@@ -946,14 +946,14 @@ repos:
         name: Every workflow job's time limit covers the sum of its step limits
         entry: python3 scripts/ci/check_job_timeout_budget.py
         language: system
-        files: '^(\.github/workflows/|scripts/ci/(check_job_timeout_budget|lint_exceptions)\.py$|\.config/lint-exceptions\.d/checkout-limit\.toml$)'
+        files: '^(\.github/workflows/|scripts/ci/check_job_timeout_budget\.py$)'
         pass_filenames: false
 
       - id: test-check-job-timeout-budget
         name: Job time-limit budget keeps positive, negative and boundary cases
         entry: python3 scripts/ci/tests/test_check_job_timeout_budget.py
         language: system
-        files: '^(\.github/workflows/|\.config/lint-exceptions\.d/checkout-limit\.toml$|scripts/ci/((check_job_timeout_budget|lint_exceptions)\.py|tests/test_check_job_timeout_budget\.py)|\.pre-commit-config\.yaml$)'
+        files: '^(\.github/workflows/|scripts/ci/(check_job_timeout_budget\.py|tests/test_check_job_timeout_budget\.py)|\.pre-commit-config\.yaml$)'
         pass_filenames: false
 
       - id: check-agent-copyright-rule
@@ -1395,7 +1395,7 @@ repos:
         # cases, then scans the repository.
         entry: python3 -m unittest discover -s scripts/ci/tests -p test_semgrep_new_session_leader_kill.py
         language: python
-        additional_dependencies: ['semgrep>=1.186.0,<2.0; sys_platform != "darwin" or platform_machine != "x86_64"', 'semgrep>=1.186.0,<1.187; sys_platform == "darwin" and platform_machine == "x86_64"', "pyyaml==6.0.4"]
+        additional_dependencies: ['semgrep>=1.190.0,<2.0; sys_platform != "darwin" or platform_machine != "x86_64"', 'semgrep>=1.190.0,<1.191; sys_platform == "darwin" and platform_machine == "x86_64"', "pyyaml==6.0.4"]
         require_serial: true
         files: '^(\.semgrep\.yml|\.semgrepignore|\.pre-commit-config\.yaml|scripts/ci/tests/test_semgrep_(new_session_leader_kill|vendored_scope)\.py|(scripts|tools|\.config|ai|compat|core|dev-llm|mcp-server|python|testdata)/.*\.py)$'
         pass_filenames: false

@@ -38,28 +38,15 @@ jobs:
     if: needs.tier.outputs.full == 'true'
     name: Plan FFmpeg impact
     runs-on: ubuntu-26.04
-    # Two 3-minute checkouts and the work after them, at most 6 s measured (ADR-3671).
-    timeout-minutes: 7
+    # 5-minute floor: hosted runner setup and checkout jitter; bound is max(5, 2 x p95).
+    timeout-minutes: 5
     outputs:
       selected: ${{ steps.impact.outputs.c_core }}
       consumers: ${{ steps.impact.outputs.upstream_consumers }}
     steps:
-      - name: Check out the full history
-        id: checkout
-        continue-on-error: true  # one retry follows (ADR-3671)
-        timeout-minutes: 3
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
-          filter: blob:none
-          persist-credentials: false
-      - name: Check out again after a failed or slow checkout
-        if: steps.checkout.outcome != 'success'
-        timeout-minutes: 3
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          fetch-depth: 0
-          filter: blob:none
           persist-credentials: false
       - name: Plan CI impact (ADR-1140)
         id: impact
@@ -373,14 +360,12 @@ jobs:
 
       # Static, so the install holds vmaf.lib and vmafx.lib (ADR-2752); the
       # release buildtype compiles with /MD, the runtime the smoke script gives
-      # FFmpeg. `/experimental:c11atomics` as on every MSVC leg. No tests: the
-      # MSVC legs of libvmaf-build-matrix.yml build and run them; this leg
-      # needs the library and the vmaf CLI.
+      # FFmpeg. `/experimental:c11atomics` as on every MSVC leg, now supplied by
+      # core/meson.build's MSVC project arguments (audit C2-13, #3072). No
+      # tests: the MSVC legs of libvmaf-build-matrix.yml build and run them;
+      # this leg needs the library and the vmaf CLI.
       - name: Build libvmaf (static, MSVC)
         shell: cmd
-        env:
-          CFLAGS: /experimental:c11atomics
-          CXXFLAGS: /experimental:c11atomics
         run: |
           meson setup core core\build -Dwerror=true --buildtype release ^
             --prefix %CD%\install ^

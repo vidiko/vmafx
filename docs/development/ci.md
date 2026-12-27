@@ -84,7 +84,7 @@ required and which ADR owns it, see
 | [`lint-and-format.yml`](../../.github/workflows/lint-and-format.yml) `Trivy` | Trivy config + fs scans ([ADR-3330](../adr/3330-ci-trivy-config-fs.md)). |
 | [`lint-and-format.yml`](../../.github/workflows/lint-and-format.yml) | Pre-commit, clang-tidy (changed files plus the whole-tree ratchet, ADR-1142), cppcheck, mypy, registry validate, twin-drift gate (ADR-1135), `buf lint` + `buf breaking` on `proto/` ([API generation](api-generation.md)). |
 | [`lint-and-format.yml`](../../.github/workflows/lint-and-format.yml) `Spectral OpenAPI Lint` | Spectral (`spectral:oas`) on `api/openapi/` ([API generation](api-generation.md), [ADR-3331](../adr/3331-ci-spectral-openapi-lint.md)). |
-| [`standards-gate.yml`](../../.github/workflows/standards-gate.yml) | Required HISS and context verification and the fail-closed duplicate-implementation scan. |
+| [`standards-gate.yml`](../../.github/workflows/standards-gate.yml) | Required HISS and context verification and the fail-closed duplicate-implementation scan. The advisory `Verify All` job checks out `github.event.pull_request.head.sha` on `ubuntu-26.04`, runs `make verify-all`, and publishes the log and a sha256 receipt as the `verify-all-<run id>-<run attempt>` artifact (issue #3645); every step has its own time limit and their sum stays below the job limit, so a `make verify-all` cut off after 25 minutes still leaves the partial log and a receipt with `exit_code=none`; macOS/Windows HISS replay remains in the Standards matrix. |
 | [`rule-enforcement.yml`](../../.github/workflows/rule-enforcement.yml) | ADR-0100, 0106, 0108 and 0165 process gates. |
 | [`tests-and-quality-gates.yml`](../../.github/workflows/tests-and-quality-gates.yml) | Netflix golden, sanitizers, tiny-AI, MCP, coverage, assertion density, the test-suite registry and tooling suite (`Tooling Tests`) and the Python package suites (`Python Package Tests (<suite>)`); which job runs which test suite: [test suites](test-suites.md). |
 | [`security-scans.yml`](../../.github/workflows/security-scans.yml) | Semgrep, CodeQL, Gitleaks, Dependency Review and the OpenSSF Scorecard PR policy (`Scorecard PR Gate`, ADR-1247). |
@@ -1384,31 +1384,6 @@ runs), and on 2026-10-23 a `Tidy Ratchet` install took 5.2 minutes and hit the
 5-minute limit it had then (job 120415869295). The jobs holding such a step
 (`Tidy Changed`, `Tidy Ratchet`, `Tidy SYCL`, `fuzz`, the three sanitizer jobs)
 gained the same 5 minutes; `clang-tidy-full` already had the headroom.
-
-## A slow checkout gets one retry (ADR-3671)
-
-Short lint and policy jobs fetch the full history, because they compare the
-change with its merge base. On 2026-12-25 one such fetch hung, `Python Lint`
-reached its five-minute limit inside the checkout, and a pull request without a
-fault left the merge queue (job 160128883515).
-
-Two hours later the plan job of `Tidy Metal` spent its ten minutes the same way
-(job 160217760116) and blocked another pull request.
-
-A job of up to ten minutes with `fetch-depth: 0` therefore has two checkout
-steps. The first may take three minutes and may fail; the second runs only then,
-with the same limit. The slowest normal checkout measured on 2026-12-25 took
-37 seconds.
-
-`filter: blob:none` leaves old file contents out of the fetch. A check that reads
-an old version of a file downloads it at that moment. The secret scan reads all
-of them; it, `Pre-Commit`, the silent-revert guard and the landed-commit check
-keep the full fetch. The last one forbids Git to fetch a missing file later.
-
-`scripts/ci/check_job_timeout_budget.py` names every checkout that lacks the
-limit or the retry, and every retry that differs from its first step.
-The one exception is `praetor-docs.yml`, which the Praetor engine locks byte for
-byte; it is a dated entry in `.config/lint-exceptions.d/checkout-limit.toml`.
 
 ## vcpkg install of zimg on Windows (2026-12-02)
 

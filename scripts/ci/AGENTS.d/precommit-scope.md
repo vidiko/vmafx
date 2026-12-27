@@ -1,6 +1,5 @@
 ---
 paths:
-  - scripts/ci/test_fail_closed_ci.py
   - scripts/ci/precommit_scope.py
   - scripts/ci/tests/test_precommit_scope.py
   - .github/workflows/lint-and-format.yml

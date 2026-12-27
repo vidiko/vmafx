@@ -75,22 +75,9 @@ jobs:
       describe: ${{ steps.src.outputs.describe }}
       release-tag: ${{ steps.src.outputs.release_tag }}
     steps:
-      - name: Check out the full history
-        id: checkout
-        continue-on-error: true  # one retry follows (ADR-3671)
-        timeout-minutes: 3
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
-          filter: blob:none
-          persist-credentials: false
-      - name: Check out again after a failed or slow checkout
-        if: steps.checkout.outcome != 'success'
-        timeout-minutes: 3
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          fetch-depth: 0
-          filter: blob:none
           persist-credentials: false
       - name: Resolve the source and refuse anything not on master
         id: src

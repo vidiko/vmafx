@@ -278,21 +278,9 @@ jobs:
       contents: read
       security-events: write
     steps:
-      - name: Check out the full history
-        id: checkout
-        continue-on-error: true  # one retry follows (ADR-3671)
-        timeout-minutes: 3
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
-          filter: blob:none
-      - name: Check out again after a failed or slow checkout
-        if: steps.checkout.outcome != 'success'
-        timeout-minutes: 3
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          fetch-depth: 0
-          filter: blob:none
       - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
         with:
           languages: actions
@@ -308,23 +296,12 @@ jobs:
     # required-aggregator
     name: Gitleaks
     runs-on: ubuntu-26.04
-    # Two 3-minute checkouts and the work after them, at most 45 s measured (ADR-3671).
-    timeout-minutes: 7
+    timeout-minutes: 5
     permissions:
       contents: read
       security-events: write   # upload-sarif to Security tab
     steps:
-      - name: Check out the full history
-        id: checkout
-        continue-on-error: true  # one retry follows (ADR-3671)
-        timeout-minutes: 3
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          fetch-depth: 0
-      - name: Check out again after a failed or slow checkout
-        if: steps.checkout.outcome != 'success'
-        timeout-minutes: 3
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
       # Run gitleaks CLI directly to avoid the GITLEAKS_LICENSE org-repo
@@ -335,8 +312,9 @@ jobs:
       - name: Install gitleaks
         run: |
           GITLEAKS_VERSION=8.24.3
-          curl --retry 3 --retry-all-errors -sSfL --max-time 300 -o "$RUNNER_TEMP/gitleaks.tar.gz" \
-            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          bash scripts/ci/download-release.sh \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            "$RUNNER_TEMP/gitleaks.tar.gz"
           tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C /usr/local/bin gitleaks
           rm -f "$RUNNER_TEMP/gitleaks.tar.gz"
           gitleaks version
@@ -396,7 +374,7 @@ jobs:
           fi
           url="https://github.com/google/osv-scanner/releases/download/${version}/osv-scanner_linux_amd64"
           mkdir -p "${RUNNER_TEMP}/osv-scanner"
-          curl -fsSL --retry 3 --retry-all-errors --max-time 300 -o "${RUNNER_TEMP}/osv-scanner/osv-scanner" "${url}"
+          bash scripts/ci/download-release.sh "${url}" "${RUNNER_TEMP}/osv-scanner/osv-scanner"
           echo "${sha}  ${RUNNER_TEMP}/osv-scanner/osv-scanner" | sha256sum -c -
           chmod +x "${RUNNER_TEMP}/osv-scanner/osv-scanner"
           echo "${RUNNER_TEMP}/osv-scanner" >> "${GITHUB_PATH}"

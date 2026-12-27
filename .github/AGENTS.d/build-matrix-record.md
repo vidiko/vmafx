@@ -1,6 +1,5 @@
 ---
 paths:
-  - scripts/ci/test_fail_closed_ci.py
   - scripts/ci/tests/test_ci_impact.py
   - .github/workflows/libvmaf-build-matrix.yml
   - .github/workflows/build.yml

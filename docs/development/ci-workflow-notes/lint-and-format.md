@@ -272,24 +272,6 @@ scripts/dev/tidy-lane.sh runs in the dev container, so both measure
 the same translation units (T-TIDY-RATCHET-UNMEASURED-AS-CLEAN-2026-10-06).
 ```
 
-## clang-tidy-lanes
-
-```text
-Q-315 / ADR-2796: every clang-tidy ratchet lane is a hosted, required check,
-each routed by its own selector (tidy_<lane> in .github/ci-impact.json,
-"own_paths_only", ADR-1700): the leg always starts, so the context always
-reports, and it measures the lane only when a file of that lane changed. The
-cpu lane is `Tidy Ratchet` above; metal is `Tidy Metal` (tidy-metal.yml, a
-macOS runner). A leg that did not run prints why and the lane it skipped: a
-skipped lane is never reported as clean (HISS-18). The toolchains (nvcc,
-hipcc, icpx, the aarch64 cross compiler, the GStreamer and FFmpeg build
-dependencies of the integrations lane, #2860; the rust lane installs the
-pinned Rust toolchain, #2880) come from the dev container, pinned by digest in
-.github/actions/tidy-lane/action.yml; bump the digest in the pull request that
-re-measures the baselines after a dev/Containerfile change
-(docs/development/tidy-ratchet.md, "Hosted lanes").
-```
-
 ## clang-tidy-sycl
 
 ```text

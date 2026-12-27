@@ -1,1 +1,0 @@
-| [ADR-3671](3671-checkout-has-its-own-limit-and-retry.md) | A full-history checkout in a job under ten minutes has a three-minute limit and one retry, and fetches no old file contents; `scripts/ci/check_job_timeout_budget.py` refuses the old shape | Accepted | ci, github-actions, timeouts |

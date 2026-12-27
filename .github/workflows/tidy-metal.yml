@@ -62,22 +62,9 @@ jobs:
       mode: ${{ steps.impact.outputs.mode }}
       reason: ${{ steps.impact.outputs.reason }}
     steps:
-      - name: Check out the full history
-        id: checkout
-        continue-on-error: true  # one retry follows (ADR-3671)
-        timeout-minutes: 3
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
-          filter: blob:none
-          persist-credentials: false
-      - name: Check out again after a failed or slow checkout
-        if: steps.checkout.outcome != 'success'
-        timeout-minutes: 3
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          fetch-depth: 0
-          filter: blob:none
           persist-credentials: false
       - name: Plan CI impact (ADR-1140)
         id: impact
