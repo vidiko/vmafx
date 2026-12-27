@@ -14,17 +14,23 @@ Negative: direct and helper APT fetches below the retry-window floor fail.
 Boundary: an unexpired exception exempts its file only; a limit equal to the
 step sum passes; steps without a cap add nothing; an APT step at the floor
 passes; a reusable-workflow call job (no steps) is skipped.
+Checkout rule: a short job with a full-history checkout needs an own limit and
+one retry on it. The job of 2026-12-25 without them is refused, and a planted
+stalled checkout leaves that job red and the repaired one green, while a real
+lint error keeps both red.
 """
 
 from __future__ import annotations
 
 import datetime
 import io
+import os
 import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -41,6 +47,159 @@ def job(limit: str, *step_caps: str) -> str:
     return (
         "on: pull_request\njobs:\n  a:\n    runs-on: ubuntu-26.04\n" + head + "    steps:\n" + steps
     )
+
+
+def checkout_steps(**change: Any) -> list[dict[str, Any]]:
+    """A bounded full-history checkout and its retry; ``change`` edits the retry."""
+    base = {"uses": "actions/checkout@abc", "with": {"fetch-depth": 0, "filter": "blob:none"}}
+    first = {"id": "checkout", "continue-on-error": True, "timeout-minutes": 3, **base}
+    again = {"if": "steps.checkout.outcome != 'success'", "timeout-minutes": 3, **base, **change}
+    return [first, again]
+
+
+def run_job(steps: list[dict[str, Any]], minutes_of: list[int], lint_rc: int, limit: int) -> str:
+    """The job conclusion GitHub gives: each checkout takes the next of ``minutes_of``.
+
+    A step over its own limit fails, a job over its limit is cancelled, and a
+    failed step with ``continue-on-error`` does not fail the job. The retry is
+    the only condition modelled; every other step counts as run.
+    """
+    left, taken, outcomes, failed = limit, iter(minutes_of), {}, False
+    for step in steps:
+        is_retry = step.get("if") == "steps.checkout.outcome != 'success'"
+        if failed or (is_retry and outcomes.get("checkout") == "success"):
+            continue
+        is_fetch = budget.is_checkout(step)
+        needs = next(taken) if is_fetch else 0
+        cap = step.get("timeout-minutes", limit)
+        left -= min(needs, cap)
+        if left <= 0:
+            return "cancelled"
+        ok = needs < cap if is_fetch else lint_rc == 0
+        outcomes[step.get("id", "")] = "success" if ok else "failure"
+        failed = not ok and not step.get("continue-on-error")
+    return "failure" if failed else "success"
+
+
+class CheckoutRuleTest(unittest.TestCase):
+    def findings(self, steps: list[dict[str, Any]], limit: int = 9) -> list[str]:
+        doc = {"jobs": {"lint": {"timeout-minutes": limit, "steps": steps}}}
+        return budget.job_findings("w.yml", doc)
+
+    def test_planted_unbounded_checkout_is_refused(self) -> None:
+        """The Python Lint job of 2026-12-25: a full history in a 5-minute job."""
+        step = {"uses": "actions/checkout@abc", "with": {"fetch-depth": 0}}
+        self.assertEqual(
+            self.findings([step, {"run": "lint"}], limit=5),
+            [
+                "w.yml: job lint, step 0: full-history checkout in a job of up to 10 minutes"
+                " has no own time limit with one retry (ADR-3671)"
+            ],
+        )
+
+    def test_bounded_checkout_with_retry_passes(self) -> None:
+        self.assertEqual(self.findings([*checkout_steps(), {"run": "lint"}]), [])
+
+    def test_each_missing_part_is_refused(self) -> None:
+        first, again = checkout_steps()
+        for key in ("id", "timeout-minutes", "continue-on-error"):
+            with self.subTest(first=key):
+                short = {name: value for name, value in first.items() if name != key}
+                self.assertTrue(self.findings([short, again]))
+        retries: tuple[dict[str, Any], ...] = (
+            {"if": "always()"},
+            {"continue-on-error": True},
+            {"uses": "actions/checkout@def"},
+            {"with": {"fetch-depth": 1}},
+        )
+        for change in retries:
+            with self.subTest(again=change):
+                self.assertTrue(self.findings(checkout_steps(**change)))
+        unbounded = {name: value for name, value in again.items() if name != "timeout-minutes"}
+        self.assertTrue(self.findings([first, unbounded]))
+        self.assertTrue(self.findings([first]))
+        self.assertTrue(self.findings([first, {"run": "true"}, again]))
+
+    def test_the_action_name_is_read_in_any_letter_case(self) -> None:
+        step = {"uses": "Actions/Checkout@abc", "with": {"fetch-depth": 0}}
+        self.assertEqual(len(self.findings([step])), 1)
+
+    def test_shallow_checkouts_and_longer_jobs_are_not_held(self) -> None:
+        shallow = {"uses": "actions/checkout@abc", "with": {"fetch-depth": 1}}
+        full = {"uses": "actions/checkout@abc", "with": {"fetch-depth": 0}}
+        self.assertEqual(self.findings([shallow, {"uses": "actions/checkout@abc"}]), [])
+        self.assertEqual(self.findings([full], limit=budget.SHORT_JOB_MINUTES + 1), [])
+        self.assertTrue(self.findings([full], limit=budget.SHORT_JOB_MINUTES))
+
+    def test_checked_in_short_jobs_use_the_bounded_checkout(self) -> None:
+        """Every retry in the tree sits in a job that can hold both attempts."""
+        jobs = 0
+        for path in sorted(budget.WORKFLOW_DIR.glob("*.yml")):
+            doc = budget.yaml.safe_load(path.read_text(encoding="utf-8"))
+            for job_id, body in doc["jobs"].items():
+                steps = body.get("steps") or []
+                if not any(step.get("id") == "checkout" for step in steps):
+                    continue
+                jobs += 1
+                with self.subTest(job=f"{path.name}:{job_id}"):
+                    limit = body["timeout-minutes"]
+                    self.assertEqual(run_job(steps, [99, 1, 1], 0, limit), "success")
+                    self.assertEqual(run_job(steps, [99, 1, 1], 1, limit), "failure")
+        self.assertEqual(jobs, 30)
+
+    def test_the_landed_commit_check_gets_every_old_file(self) -> None:
+        """``check-dco.py --landed`` reads an old manifest and forbids a later fetch of it."""
+        readers = [
+            path.name
+            for path in sorted((budget.ROOT / "scripts" / "ci").glob("*.py"))
+            if "--no-lazy-fetch" in path.read_text(encoding="utf-8")
+        ]
+        self.assertEqual(readers, ["check-dco.py"], "a new reader needs an unfiltered checkout")
+        jobs = 0
+        for path in sorted(budget.WORKFLOW_DIR.glob("*.yml")):
+            doc = budget.yaml.safe_load(path.read_text(encoding="utf-8"))
+            for job_id, body in doc["jobs"].items():
+                steps = body.get("steps") or []
+                if not any("check-dco.py --landed" in str(step.get("run")) for step in steps):
+                    continue
+                jobs += 1
+                for step in filter(budget.is_checkout, steps):
+                    with self.subTest(job=f"{path.name}:{job_id}", step=step["name"]):
+                        self.assertNotIn("filter", step["with"])
+        self.assertEqual(jobs, 1)
+
+    def locked_findings(self, day: str) -> list[str]:
+        """The checkout findings of the tree on ``day``, declared exceptions applied."""
+        with mock.patch.dict(os.environ, {"LINT_EXCEPTIONS_TODAY": day}):
+            return [line for line in budget.check(budget.WORKFLOW_DIR) if "ADR-3671" in line]
+
+    def test_the_locked_workflow_is_excepted_until_its_date(self) -> None:
+        """The one file the engine locks is named, dated and reported again afterwards."""
+        self.assertEqual(self.locked_findings("2027-04-24"), [])
+        late = self.locked_findings("2027-04-25")
+        self.assertEqual(len(late), 1)
+        self.assertIn("praetor-docs.yml", late[0])
+
+    def test_an_exception_does_not_cover_a_file_elsewhere(self) -> None:
+        source = budget.WORKFLOW_DIR / "praetor-docs.yml"
+        with tempfile.TemporaryDirectory() as folder:
+            copy = Path(folder) / source.name
+            copy.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
+            self.assertEqual(len(budget.check(Path(folder))), 1)
+
+    def test_stalled_checkout_ends_red_only_without_the_retry(self) -> None:
+        lint = {"run": "lint"}
+        old = [{"uses": "actions/checkout@abc", "with": {"fetch-depth": 0}}, lint]
+        new = [*checkout_steps(), lint]
+        self.assertEqual(run_job(old, [99], 0, 5), "cancelled")
+        self.assertEqual(run_job(new, [99, 1], 0, 9), "success")
+        self.assertEqual(run_job(new, [1], 0, 9), "success")
+
+    def test_lint_error_and_two_stalls_stay_red(self) -> None:
+        steps = [*checkout_steps(), {"run": "lint"}]
+        self.assertEqual(run_job(steps, [1], 1, 9), "failure")
+        self.assertEqual(run_job(steps, [99, 1], 1, 9), "failure")
+        self.assertEqual(run_job(steps, [99, 99], 0, 9), "failure")
 
 
 class JobTimeoutBudgetTest(unittest.TestCase):

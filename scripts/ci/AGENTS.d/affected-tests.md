@@ -1,5 +1,7 @@
 ---
 paths:
+  - scripts/ci/tests/test_python_dependency_locks.py
+  - scripts/ci/test_fail_closed_ci.py
   - scripts/githooks/tests/test_commit_msg_stage.py
   - scripts/ci/run_affected_suites.py
   - scripts/ci/tests/test_run_affected_suites.py

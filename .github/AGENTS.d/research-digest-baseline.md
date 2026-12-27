@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_edit_supersede_guard.py
   - .github/workflows/rule-enforcement.yml
   - scripts/ci/check-research-digest-ids.py
 invariant: Rules workflow passes PR exact base.sha to check-research-digest-ids; full-history checkout; no bootstrap-from-ref.

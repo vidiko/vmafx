@@ -1385,6 +1385,31 @@ runs), and on 2026-10-23 a `Tidy Ratchet` install took 5.2 minutes and hit the
 (`Tidy Changed`, `Tidy Ratchet`, `Tidy SYCL`, `fuzz`, the three sanitizer jobs)
 gained the same 5 minutes; `clang-tidy-full` already had the headroom.
 
+## A slow checkout gets one retry (ADR-3671)
+
+Short lint and policy jobs fetch the full history, because they compare the
+change with its merge base. On 2026-12-25 one such fetch hung, `Python Lint`
+reached its five-minute limit inside the checkout, and a pull request without a
+fault left the merge queue (job 160128883515).
+
+Two hours later the plan job of `Tidy Metal` spent its ten minutes the same way
+(job 160217760116) and blocked another pull request.
+
+A job of up to ten minutes with `fetch-depth: 0` therefore has two checkout
+steps. The first may take three minutes and may fail; the second runs only then,
+with the same limit. The slowest normal checkout measured on 2026-12-25 took
+37 seconds.
+
+`filter: blob:none` leaves old file contents out of the fetch. A check that reads
+an old version of a file downloads it at that moment. The secret scan reads all
+of them; it, `Pre-Commit`, the silent-revert guard and the landed-commit check
+keep the full fetch. The last one forbids Git to fetch a missing file later.
+
+`scripts/ci/check_job_timeout_budget.py` names every checkout that lacks the
+limit or the retry, and every retry that differs from its first step.
+The one exception is `praetor-docs.yml`, which the Praetor engine locks byte for
+byte; it is a dated entry in `.config/lint-exceptions.d/checkout-limit.toml`.
+
 ## vcpkg install of zimg on Windows (2026-12-02)
 
 Every Windows job that builds the library installs zimg and pkgconf with
