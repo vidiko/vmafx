@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_nvtx_include_single_source.py
   - core/src/feature/sycl/sycl_exact_fp.h
   - core/src/meson.build
 invariant: Every TU is strict-clean; SYCL strict FP line load-bearing, one line for every TU.

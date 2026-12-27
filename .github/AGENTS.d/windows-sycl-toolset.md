@@ -1,5 +1,8 @@
 ---
 paths:
+  - scripts/ci/tests/test_cuda_pin_single_source.py
+  - scripts/ci/tests/test_nvtx_include_single_source.py
+  - scripts/ci/tests/test_install_cuda_toolkit.py
   - scripts/ci/tests/test_ci_impact.py
   - .github/workflows/libvmaf-build-matrix.yml
   - .github/workflows/windows-tester-bundle.yml

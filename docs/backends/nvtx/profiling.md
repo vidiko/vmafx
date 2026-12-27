@@ -8,7 +8,9 @@ wall.
 ## Build
 
 Run from the repository root. `enable_nvtx` needs the CUDA toolkit headers,
-so it must be combined with `enable_cuda`:
+so it must be combined with `enable_cuda`. Put the toolkit's `nvcc` on `PATH`:
+the NVTX headers are taken from that toolkit. Meson's CUDA lookup must find a
+toolkit too; set `CUDA_PATH` when it is not in a conventional place:
 
 ```bash
 meson setup build core -Denable_cuda=true -Denable_nvtx=true

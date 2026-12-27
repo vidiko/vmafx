@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_nvtx_include_single_source.py
   - core/src/meson.build
   - core/src/feature/sycl/sycl_compat.h
 invariant: Orientation for agents on per-feature SYCL kernels and governing ADRs.

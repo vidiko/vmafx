@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_nvtx_include_single_source.py
   - core/src/meson.build
   - core/src/feature/feature_extractor.cpp
 invariant: Cross-feature plumbing lives in parent directory; feature/x86 contains kernel TUs.
