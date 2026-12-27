@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/release/tests/test_check_candidate_legs.py
   - scripts/ci/test_ffmpeg_patch_workflow_contract.py
   - .github/workflows/required-aggregator.yml
   - scripts/ci/check-aggregator-names.sh
