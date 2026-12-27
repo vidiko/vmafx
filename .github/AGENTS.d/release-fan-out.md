@@ -43,7 +43,7 @@ ADR-1201) and 0.1.0 restart (ADR-3292) each selected by one-time
 later releases; `scripts/release/check-one-shot-fields.sh` refuses survivors.
 Later forced versions: `Release-As:` footer. Release-line numbering,
 SONAME independence, single-marker `extra-files`, and `autorelease: cut`
-invariants: [release-line-invariants](../../scripts/release/AGENTS.d/release-line-invariants.md).
+invariants: [release-line-invariants](../../scripts/release/AGENTS.md#release-line-invariants-adr-1151).
 
 Every job publishing to GHCR, uploading GitHub Release assets, or minting
 release-artifact Sigstore identity is bound to protected
@@ -57,7 +57,7 @@ bundle only as workflow artifact. Environment-gated attachment job is sole
 release-asset writer. Never give provenance jobs `contents: write` or
 release-upload step. Server-side environment preflight, deployment-branch
 policy, and reviewer binding rules live in
-[publication-environment-binding](../../scripts/release/AGENTS.d/publication-environment-binding.md).
+[publication-environment-binding](../../scripts/release/AGENTS.md#publication-environment-binding).
 
 `supply-chain.yml` runs `scripts/release/verify-release-version.sh` before any
 write or OIDC job. It keeps native and `vmaf-mcp` hashes in distinct provenance

@@ -65,3 +65,26 @@ re-filed with its own category and trigger; renewing the shared window again
 needs a new decision (maintainer decision, paraphrased;
 vmafx-old-org-exceptions-expired-20261212, 2026-12-12, old organisation
 exception renewal).
+
+### Status update 2026-12-22
+
+The shared window ends. Each exception now has its own MEL category, entry date
+and trigger, as the 2026-12-12 decision required:
+
+| Exception | Category, expiry | Trigger |
+| --- | --- | --- |
+| Vendored Pelorus files, the interoperability guide and its inline markers | D, 2027-04-21 | Pelorus is re-vendored from vidiko/pelorus |
+| Files rendered by Praetor | D, 2027-04-21 | Praetor renders the new names |
+| `FFMPEG_FIX_SERIES_REPO` in `build-config.env` | C, 2027-01-01 | the pin moves to a series signed under vidiko ([issue 3917](https://github.com/vidiko/vmafx/issues/3917)) |
+| Kubernetes and chart image references | C, 2027-01-01 | the vidiko image packages are public ([issue 3916](https://github.com/vidiko/vmafx/issues/3916)) |
+
+The first two depend on releases of other repositories, so a ten-day window only
+repeated the renewal. The last two are changes this repository makes itself and
+keep the short window. `ENTRY` and `EXPIRY` are gone from
+[`check-old-org-refs.py`](../../scripts/ci/check-old-org-refs.py), and `expiry`
+is a required field of `ExceptionRule`.
+[`test_check_old_org_refs.py`](../../scripts/ci/tests/test_check_old_org_refs.py)
+checks that each window matches its category and plants the day after expiry for
+both categories (maintainer decision, paraphrased;
+vmafx-old-org-exceptions-expired-20261212, 2026-12-12, old organisation
+exception renewal).
