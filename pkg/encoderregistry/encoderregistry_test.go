@@ -30,6 +30,33 @@ func TestLookupUnknown(t *testing.T) {
 	}
 }
 
+func TestLookupVariantBoundaries(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name    string
+		adapter string
+		variant string
+	}{
+		{"empty adapter", "", "grain"},
+		{"empty variant", "libx264", ""},
+		{"both empty", "", ""},
+		{"unknown adapter", "no-such-encoder", "grain"},
+		{"unknown variant", "libx264", "no-such-variant"},
+	}
+	for _, tc := range cases {
+		if _, err := LookupVariant(tc.adapter, tc.variant); err == nil {
+			t.Errorf("%s: LookupVariant(%q, %q) succeeded, want error", tc.name, tc.adapter, tc.variant)
+		}
+	}
+	row, err := LookupVariant("libx264", "grain")
+	if err != nil {
+		t.Fatalf("LookupVariant(libx264, grain): %v", err)
+	}
+	if row.Status != StatusImplemented {
+		t.Errorf("libx264@grain status = %q, want %q", row.Status, StatusImplemented)
+	}
+}
+
 func TestParseRejects(t *testing.T) {
 	t.Parallel()
 	cases := map[string]string{

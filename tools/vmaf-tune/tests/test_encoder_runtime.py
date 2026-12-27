@@ -33,6 +33,23 @@ def test_parse_runtime_variant_keeps_base_adapter() -> None:
     assert spec.token == "libsvtav1@svt-av1-hdr"
     assert spec.adapter == "libsvtav1"
     assert spec.variant == "svt-av1-hdr"
+    assert spec.codec_args == ()
+
+
+def test_parse_grain_profile_carries_tune_args() -> None:
+    spec = parse_encoder_runtime_token("libx264@grain")
+
+    assert spec.token == "libx264@grain"
+    assert spec.adapter == "libx264"
+    assert spec.variant == "grain"
+    assert spec.codec_args == ("-tune", "grain")
+
+
+def test_parse_rejects_planned_and_unknown_variants() -> None:
+    with pytest.raises(ValueError, match="planned, not implemented"):
+        parse_encoder_runtime_token("libx264@psy-rd")
+    with pytest.raises(ValueError, match="unknown encoder variant"):
+        parse_encoder_runtime_token("libx264@nope")
 
 
 def test_resolve_encoder_runtime_specs_binds_exact_token_ffmpeg() -> None:
@@ -58,4 +75,4 @@ def test_resolve_encoder_runtime_specs_rejects_unknown_binding_key() -> None:
 
 def test_resolve_encoder_runtime_specs_rejects_duplicate_display_token() -> None:
     with pytest.raises(ValueError, match="duplicate encoder token"):
-        resolve_encoder_runtime_specs(["libsvtav1@hdr", "libsvtav1@hdr"])
+        resolve_encoder_runtime_specs(["libx264@grain", "libx264@grain"])

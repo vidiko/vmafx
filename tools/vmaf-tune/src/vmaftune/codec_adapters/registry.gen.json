@@ -3062,10 +3062,10 @@
       "adapter": "libx265",
       "variant": "grain",
       "kind": "tuning-profile",
-      "status": "planned",
+      "status": "implemented",
       "licence_class": "copyleft-strong",
       "upstream": "https://bitbucket.org/multicoreware/x265_git",
-      "checked": "2026-10-29",
+      "checked": "2026-12-14",
       "notes": "--tune grain: film-grain retention"
     },
     {
@@ -3112,10 +3112,10 @@
       "adapter": "libx264",
       "variant": "grain",
       "kind": "tuning-profile",
-      "status": "planned",
+      "status": "implemented",
       "licence_class": "copyleft-strong",
       "upstream": "https://code.videolan.org/videolan/x264",
-      "checked": "2026-10-29",
+      "checked": "2026-12-14",
       "notes": "--tune grain"
     }
   ]

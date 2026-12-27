@@ -220,19 +220,22 @@ def probe_argv(
         _resolve_codec_args,
         with_upload_filter,
     )
+    from .encoder_runtime import parse_encoder_runtime_token
 
+    spec = parse_encoder_runtime_token(encoder)
     req = EncodeRequest(
         source=Path("testsrc2"),
         width=width,
         height=height,
         pix_fmt=pix_fmt,
         framerate=framerate,
-        encoder=encoder,
+        encoder=spec.adapter,
         preset=preset,
         crf=quality,
         output=out,
+        variant_codec_args=spec.codec_args,
     )
-    adapter = _registered_adapter(encoder)
+    adapter = _registered_adapter(spec.adapter)
     return [
         ffmpeg_bin,
         "-y",

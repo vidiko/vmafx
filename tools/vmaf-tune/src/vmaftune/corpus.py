@@ -52,6 +52,7 @@ from .encode import (
     run_encode_with_stats,
     run_two_pass_encode,
 )
+from .encoder_runtime import parse_encoder_runtime_token, reject_unbound_runtime_fork
 from .encoder_stats import aggregate_stats
 from .hdr import HdrInfo, detect_hdr, hdr_codec_args, select_hdr_vmaf_model
 from .per_shot import ShotMetadata, _detect_shots_with_status, summarise_shots
@@ -659,6 +660,7 @@ class _Sweep:
     score_model: str = ""
     ffmpeg_version: str = ""
     fingerprint: Any | None = None
+    variant_codec_args: tuple[str, ...] = ()
 
 
 def _open_tune_cache(
@@ -831,7 +833,9 @@ def _prepare_sweep(
     clip window, shot metadata, HDR signaling, the score model and the
     reference decode all run here, before the first cell is evaluated.
     """
-    adapter = get_adapter(opts.encoder)
+    spec = parse_encoder_runtime_token(opts.encoder)
+    reject_unbound_runtime_fork(spec, command="vmaf-tune corpus")
+    adapter = get_adapter(spec.adapter)
     src_hash = _sha256_file(job.source) if (opts.src_sha256 and job.source.exists()) else ""
 
     opts.encode_dir.mkdir(parents=True, exist_ok=True)
@@ -847,7 +851,7 @@ def _prepare_sweep(
     hdr_info, hdr_forced = _resolve_hdr(job, opts, probe_runner=probe_runner)
     hdr_extra_params: tuple[str, ...] = ()
     if hdr_info is not None:
-        hdr_extra_params = hdr_codec_args(opts.encoder, hdr_info)
+        hdr_extra_params = hdr_codec_args(spec.adapter, hdr_info)
     warned = [False]
     score_model = _sweep_score_model(job, opts, hdr_info, warned)
 
@@ -875,6 +879,7 @@ def _prepare_sweep(
         score_model=score_model,
         ffmpeg_version=ffmpeg_version,
         fingerprint=fingerprint,
+        variant_codec_args=spec.codec_args,
     )
 
 
@@ -1359,6 +1364,7 @@ def _cell_encode_request(sweep: _Sweep, preset: str, crf: int, out: Path) -> Enc
         crf=crf,
         output=out,
         extra_params=tuple(sweep.hdr_extra_params) + scale_extra,
+        variant_codec_args=getattr(sweep, "variant_codec_args", ()),
         source_color_params=tuple(color_tag_args(sweep.hdr_extra_params)),
         sample_clip_seconds=sweep.clip_seconds,
         sample_clip_start_s=sweep.start_s,
@@ -1939,7 +1945,7 @@ def coarse_search_window(encoder: str) -> tuple[int, int]:
     An adapter whose range lies outside the window (ProRes tiers 0..5)
     searches its whole range.
     """
-    lo, hi = get_adapter(encoder).quality_range
+    lo, hi = get_adapter(parse_encoder_runtime_token(encoder).adapter).quality_range
     window_lo, window_hi = max(COARSE_WINDOW[0], lo), min(COARSE_WINDOW[1], hi)
     return (window_lo, window_hi) if window_lo <= window_hi else (int(lo), int(hi))
 
@@ -1958,7 +1964,7 @@ def _resolve_search_window(
     hi = default_hi if crf_max is None else int(crf_max)
     if lo > hi:
         raise ValueError(f"crf_min ({lo}) > crf_max ({hi})")
-    adapter = get_adapter(encoder)
+    adapter = get_adapter(parse_encoder_runtime_token(encoder).adapter)
     for preset in presets:
         for crf in (lo, hi):
             try:
@@ -2037,7 +2043,9 @@ def _coarse_to_fine_rows(
     coarse_grid = coarse_grid_crfs(
         crf_min=shape.crf_min, crf_max=shape.crf_max, coarse_step=shape.coarse_step
     )
-    higher_is_better = not getattr(get_adapter(opts.encoder), "invert_quality", True)
+    higher_is_better = not getattr(
+        get_adapter(parse_encoder_runtime_token(opts.encoder).adapter), "invert_quality", True
+    )
     for preset in presets:
         coarse_job = dataclasses.replace(job, cells=tuple((preset, c) for c in coarse_grid))
         coarse_rows: list[dict] = []

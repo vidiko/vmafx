@@ -200,8 +200,9 @@ def _default_sampler_preset(encoder: str) -> str:
     # the import path for callers that only use ``convex_hull`` /
     # ``select_knees`` / ``emit_manifest``.
     from .codec_adapters import get_adapter
+    from .encoder_runtime import parse_encoder_runtime_token
 
-    adapter = get_adapter(encoder)
+    adapter = get_adapter(parse_encoder_runtime_token(encoder).adapter)
     presets = tuple(adapter.presets)
     if "medium" in presets:
         return "medium"

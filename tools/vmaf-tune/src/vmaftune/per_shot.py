@@ -46,6 +46,7 @@ from io import StringIO
 from pathlib import Path
 
 from .codec_adapters import get_adapter
+from .encoder_runtime import parse_encoder_runtime_token
 
 # Pluggable predicate signature: given a shot + target VMAF + encoder
 # name, return ``(crf, measured_or_predicted_vmaf)``. The CLI calls
@@ -388,12 +389,13 @@ def tune_per_shot(
     """
     if not shots:
         raise ValueError("tune_per_shot requires at least one shot")
-    adapter = get_adapter(encoder)
+    spec = parse_encoder_runtime_token(encoder)
+    adapter = get_adapter(spec.adapter)
     pred = predicate or _default_predicate
 
     recs: list[ShotRecommendation] = []
     for shot in shots:
-        crf, predicted = pred(shot, target_vmaf, encoder)
+        crf, predicted = pred(shot, target_vmaf, spec.token)
         lo, hi = adapter.quality_range
         clamped = max(lo, min(hi, int(crf)))
         recs.append(ShotRecommendation(shot=shot, crf=clamped, predicted_vmaf=float(predicted)))
@@ -408,7 +410,8 @@ def _default_predicate(shot: Shot, target_vmaf: float, encoder: str) -> tuple[in
     quality value alongside the requested target VMAF.
     """
     _ = shot  # length unused in the trivial predicate
-    adapter = get_adapter(encoder)
+    spec = parse_encoder_runtime_token(encoder)
+    adapter = get_adapter(spec.adapter)
     return (adapter.quality_default, float(target_vmaf))
 
 
@@ -450,7 +453,8 @@ def merge_shots(
     """
     if not recommendations:
         raise ValueError("merge_shots requires at least one recommendation")
-    adapter = get_adapter(encoder)
+    spec = parse_encoder_runtime_token(encoder)
+    adapter = get_adapter(spec.adapter)
 
     seg_dir = segment_dir or output.parent / "segments"
     segment_cmds: list[tuple[str, ...]] = []
@@ -465,6 +469,7 @@ def merge_shots(
             output=seg_path,
             adapter=adapter,
             ffmpeg_bin=ffmpeg_bin,
+            variant_codec_args=spec.codec_args,
         )
         segment_cmds.append(cmd)
         # concat-demuxer expects POSIX-style escaped paths.
@@ -493,6 +498,7 @@ def _segment_command(
     adapter: object,
     ffmpeg_bin: str,
     preset: str | None = None,
+    variant_codec_args: tuple[str, ...] = (),
 ) -> tuple[str, ...]:
     """Build the per-shot FFmpeg argv.
 
@@ -534,6 +540,7 @@ def _segment_command(
         "-frames:v",
         str(shot.length),
         *codec_args,
+        *variant_codec_args,
         str(output),
     )
 

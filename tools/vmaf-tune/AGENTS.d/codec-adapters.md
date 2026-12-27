@@ -99,6 +99,18 @@ invariant: CodecAdapter Protocol declares all fields; ten-name preset vocabulary
   *user-visible* range on `--crf NNN`, do that at CLI layer, not
   in `adapter.validate`.
 
+- **`ADAPTER@VARIANT` is parsed once at every encode boundary.**
+  `encoder_runtime.parse_encoder_runtime_token` returns the base
+  adapter plus `variant_codec_args`; `EncodeRequest` carries the argv
+  after the adapter's quality flags. CLI choices enumerate implemented
+  variants only, and planned/unknown variants fail in the runtime
+  parser with a specific error. Runtime-fork rows carry no argv and
+  are rejected where the command has no per-token
+  `--encoder-ffmpeg-bin`; compare still binds them per token. Go
+  `encoder.New` resolves the base encoder directly (no recursion);
+  `tunedEncoder.Name()` returns the base FFmpeg codec name, never the
+  registry token.
+
 ## Phase scope (codec registry)
 
 Phase A (original scaffold): grid sweep + JSONL emit, x264 only.
