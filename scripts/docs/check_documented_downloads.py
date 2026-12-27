@@ -125,7 +125,6 @@ ASSIGNMENT_RE = re.compile(
 _DEFAULT = r"(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*"
 VARIABLE_RE = re.compile(rf"\$(?:env:)?(?:({_NAME})|\{{({_NAME})(?::?[-?]({_DEFAULT}))?\}})")
 DEFAULT_RE = re.compile(rf"\$\{{{_NAME}:?-")
-VARIABLE_NAME_RE = re.compile(rf"\$(?:env:)?\{{?({_NAME})")
 MAX_NESTING = 3
 # The compose files, in the words of the `docs` selector in .github/ci-impact.json, so
 # that the check reads exactly the files that start it. `*` also matches a `/`.
@@ -274,10 +273,15 @@ def values_at(settings: list[Assignment], number: int, later: bool) -> dict[str,
     return unusable | below | {s.name: s.value for s in real if s.line <= number}
 
 
-def substitute(text: str, values: Mapping[str, str]) -> str:
-    """`text` with every variable that has a value or a default replaced."""
+def substitute(text: str, values: Mapping[str, str], reads: set[str] | None = None) -> str:
+    """`text` with every variable that has a value or a default replaced.
+
+    `reads` collects the names that were looked up; a default that is not used is not read.
+    """
 
     def value_of(match: re.Match[str]) -> str:
+        if reads is not None:
+            reads.add(match[1] or match[2])
         default = match[3] if DEFAULT_RE.match(match[0]) else ""
         # An empty value is a placeholder the reader fills in: a shell then takes that value
         # and not the default, so the reference stays unresolved.
@@ -320,6 +324,8 @@ def compose_references(
 ) -> Iterator[tuple[int, str]]:
     """The compose images a page names, at the last assignment that sets one of their values.
 
+    An image of a command that takes no value from the page is at the line of the command.
+
     A compose command takes its own files and the values set above it. Values that no
     compose command takes, as in an example `.env`, go to every compose file of the page.
     """
@@ -334,13 +340,16 @@ def compose_references(
             taken |= set(current.values())
         values = values_at(settings, number, later=False)
         for image in dict.fromkeys(i for file in files for i in used[file]):
-            own = {current[name] for name in VARIABLE_NAME_RE.findall(image) if name in current}
+            reads: set[str] = set()
+            text = substitute(image, values, reads)
+            own = {current[name] for name in reads if name in current}
             if left_over:
                 own = {s for s in own - taken if ends[s.line] == number}
             else:
                 taken |= own
-            if own:
-                yield max(s.line for s in own), substitute(image, values)
+            # A command also pulls an image that has only defaults.
+            if own or not left_over:
+                yield max((s.line for s in own), default=number), text
 
 
 def release_marked(lines: list[str]) -> set[int]:

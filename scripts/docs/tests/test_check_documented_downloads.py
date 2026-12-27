@@ -304,6 +304,28 @@ class VariableTests(Tree):
         found = [(ref.line, ref.text) for ref in check.collect(self.root)]
         self.assertEqual(found, [(1, f"{OWNER}/one:v1"), (2, f"{OWNER}/two:v2")])
 
+    def test_a_default_that_is_not_used_takes_no_value(self) -> None:
+        one, _ = self.two_stacks()
+        self.page("deploy/one/compose.yaml", "    image: ghcr.io/o/one:${A:-${B}}\n")
+        self.page("docs/guide.md", f"deploy/two/compose.yaml\n\nA=v1\nB=v2\n{one}\n")
+        found = [(ref.line, ref.text) for ref in check.collect(self.root)]
+        self.assertEqual(found, [(3, f"{OWNER}/one:v1"), (4, f"{OWNER}/two:v2")])
+
+    def test_an_image_with_only_a_default_is_read_at_its_command(self) -> None:
+        one, _ = self.two_stacks()
+        images = "    image: ghcr.io/o/one:${A}\n    image: ghcr.io/o/more:${C:-old}\n"
+        self.page("deploy/one/compose.yaml", images)
+        for page, found in (
+            (f"text\n{one}\n", [(2, f"{OWNER}/more:old")]),
+            (f"A=v1\n{one}\n", [(1, f"{OWNER}/one:v1"), (2, f"{OWNER}/more:old")]),
+            # The reader fills in the value, so the default is not what is pulled.
+            (f"C=<tag>\n{one}\n", []),
+        ):
+            with self.subTest(page=page):
+                self.page("docs/guide.md", page)
+                refs = [ref for ref in check.collect(self.root) if "$" not in ref.text]
+                self.assertEqual([(ref.line, ref.text) for ref in refs], found)
+
     def test_an_image_in_a_block_scalar_is_read(self) -> None:
         for header in (">-", "|", "|2-", ">-  # folded", ""):
             with self.subTest(header=header):
