@@ -718,6 +718,7 @@ func executePlanCell(
 	}
 }
 
+// scorePlanCell records setup and decode failures just like an unsuccessful score.
 func scorePlanCell(
 	ctx context.Context, reference string, referenceErr error, req EncodeRequest, params Params,
 	width, height int, log *slog.Logger,
