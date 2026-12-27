@@ -1392,7 +1392,7 @@ change with its merge base. On 2026-12-25 one such fetch hung, `Python Lint`
 reached its five-minute limit inside the checkout, and a pull request without a
 fault left the merge queue (job 160128883515).
 
-Two hours later the plan job of `Tidy Metal` spent its ten minutes the same way
+Later that day the plan job of `Tidy Metal` spent its ten minutes the same way
 (job 160217760116) and blocked another pull request.
 
 A job of up to ten minutes with `fetch-depth: 0` therefore has two checkout

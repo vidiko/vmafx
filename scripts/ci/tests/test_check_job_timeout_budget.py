@@ -64,7 +64,8 @@ def run_job(steps: list[dict[str, Any]], minutes_of: list[int], lint_rc: int, li
     failed step with ``continue-on-error`` does not fail the job. The retry is
     the only condition modelled; every other step counts as run.
     """
-    left, taken, outcomes, failed = limit, iter(minutes_of), {}, False
+    left, taken, failed = limit, iter(minutes_of), False
+    outcomes: dict[str, str] = {}
     for step in steps:
         is_retry = step.get("if") == "steps.checkout.outcome != 'success'"
         if failed or (is_retry and outcomes.get("checkout") == "success"):
@@ -84,7 +85,8 @@ def run_job(steps: list[dict[str, Any]], minutes_of: list[int], lint_rc: int, li
 class CheckoutRuleTest(unittest.TestCase):
     def findings(self, steps: list[dict[str, Any]], limit: int = 9) -> list[str]:
         doc = {"jobs": {"lint": {"timeout-minutes": limit, "steps": steps}}}
-        return budget.job_findings("w.yml", doc)
+        found: list[str] = budget.job_findings("w.yml", doc)
+        return found
 
     def test_planted_unbounded_checkout_is_refused(self) -> None:
         """The Python Lint job of 2026-12-25: a full history in a 5-minute job."""
@@ -188,8 +190,11 @@ class CheckoutRuleTest(unittest.TestCase):
             self.assertEqual(len(budget.check(Path(folder))), 1)
 
     def test_stalled_checkout_ends_red_only_without_the_retry(self) -> None:
-        lint = {"run": "lint"}
-        old = [{"uses": "actions/checkout@abc", "with": {"fetch-depth": 0}}, lint]
+        lint: dict[str, Any] = {"run": "lint"}
+        old: list[dict[str, Any]] = [
+            {"uses": "actions/checkout@abc", "with": {"fetch-depth": 0}},
+            lint,
+        ]
         new = [*checkout_steps(), lint]
         self.assertEqual(run_job(old, [99], 0, 5), "cancelled")
         self.assertEqual(run_job(new, [99, 1], 0, 9), "success")
