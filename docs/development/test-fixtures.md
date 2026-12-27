@@ -191,6 +191,14 @@ test files and accepts prefix hits within v2. To include fixtures added by
 overlaying the canonical clips, then call `finish` after tox and bundle
 cleanup. Other jobs call `finish` immediately after `get`.
 
+The Dev Container build and publish workflows restore the clips the same way
+before they build `dev/Containerfile`. The image receives them through its
+`COPY python/` step: the `*.yuv` line in `.dockerignore` matches files at the
+top of the build context only, not those in `python/test/resource/yuv/`. The
+build then runs `scripts/test/fetch-test-yuvs.sh`, which checks every MD5 sum
+and downloads only what is missing or wrong. A local `docker build` works
+alike: clips you have already fetched are not downloaded again.
+
 `scripts/ci/tests/test_fetch_test_yuvs.py` checks that workflows use the
 fixture actions for direct fetches and caching. If the canonical content
 in `Netflix/vmaf_resource` changes, update the script's expected MD5 list.
