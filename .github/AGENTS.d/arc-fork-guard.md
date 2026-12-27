@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/test_git_fixture_isolation.py
   - scripts/ci/test_fail_closed_ci.py
   - scripts/ci/test_ffmpeg_patch_workflow_contract.py
   - .github/workflows/tests-and-quality-gates.yml

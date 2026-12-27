@@ -1,9 +1,14 @@
 ---
 paths:
+  - scripts/ci/test_fail_closed_ci.py
+  - scripts/ci/test_ffmpeg_patch_workflow_contract.py
+  - scripts/ci/tests/test-dedupe-gate.sh
+  - scripts/ci/tests/test_codacy_config.py
   - scripts/ci/run_affected_suites.py
   - scripts/ci/tests/test_run_affected_suites.py
   - scripts/lib/push_head.py
   - .pre-commit-config.yaml
+  - scripts/ci/test_git_fixture_isolation.py
 invariant: Focused push tests reuse registry; clean selected HEAD paths, unmapped-file discovery, NOT RUN reasons + CI coverage.
 area: gates
 ---

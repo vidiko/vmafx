@@ -1,5 +1,5 @@
 // Copyright 2026 Lusoris
-// SPDX-License-Identifier: EUPL-1.2
+// SPDX-License-Identifier: EUPL-1.2 OR GPL-2.0-only
 
 // rclone_bypass.bpf.c — eBPF program for FUSE read-path bypass.
 //
@@ -177,10 +177,10 @@ int tp_close_enter(struct trace_event_raw_sys_enter *ctx)
     return 0;
 }
 
-// The licence the kernel sees (ADR-1559). This file is EUPL-1.2; loaded into
-// the kernel the program is combined with GPL-2.0 code and calls GPL-only
-// helpers (bpf_probe_read_user_str, bpf_probe_read_kernel), so it declares
-// "GPL" under EUPL-1.2's compatibility clause (Article 5 and the Appendix,
-// which lists the GPL v. 2 and v. 3). Never a licence the project did not
-// grant, such as "Dual BSD/GPL".
+// The licence the kernel sees (ADR-3662). This file is dual-licensed
+// EUPL-1.2 OR GPL-2.0-only; loaded into the kernel the program is combined
+// with GPL-2.0 code and calls GPL-only helpers (bpf_probe_read_user_str,
+// bpf_probe_read_kernel), so it declares "GPL", which the GPL-2.0-only arm
+// grants. Never a licence the project did not grant, such as
+// "Dual BSD/GPL".
 char LICENSE[] SEC("license") = "GPL";

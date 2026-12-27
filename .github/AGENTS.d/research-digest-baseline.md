@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/test_e2e_runtime_contract.py
   - scripts/ci/tests/test_check_dco_landed.py
   - scripts/ci/test_adr_collision_guard_workflow_contract.py
   - .github/workflows/rule-enforcement.yml

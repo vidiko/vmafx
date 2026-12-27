@@ -1,7 +1,13 @@
 ---
 paths:
+  - scripts/ci/test_fail_closed_ci.py
+  - scripts/ci/tests/test_check_dco_landed.py
+  - scripts/ci/tests/test_check_dco_release_bump.py
+  - scripts/ci/tests/test_codacy_config.py
   - pyproject.toml
   - renovate.json
+  - scripts/ci/test_git_fixture_isolation.py
+  - scripts/dev/tests/test_relicense_fork_files.py
 invariant: Root pyproject.toml keeps requires-python >=3.14 without patch component; renovate excludes root requires-python.
 ---
 # Root Python requirement stays minor-series scoped

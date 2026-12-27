@@ -1,10 +1,16 @@
 ---
 paths:
+  - scripts/ci/test_adr_collision_guard_workflow_contract.py
+  - scripts/ci/test_ffmpeg_patch_workflow_contract.py
+  - scripts/ci/tests/test_check_dco_release_bump.py
+  - scripts/ci/tests/test_codacy_config.py
+  - scripts/release/tests/test_check_candidate_legs.py
   - scripts/ci/readme_badges.py
   - scripts/ci/tests/test_readme_badges.py
   - tools/badges/*
   - .github/workflows/readme-badges.yml
   - README.md
+  - scripts/ci/tests/test_check_old_org_refs.py
 invariant: README badge order = `BADGES`; README images pass `check-readme`; publish moves `refs/heads/badges` only, unforced.
 area: gates
 ---

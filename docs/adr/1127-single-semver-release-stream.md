@@ -59,3 +59,7 @@ supersedes [ADR-0011](0011-versioning-lusoris-suffix.md).
 - [Research-1127](../research/1127-single-semver-release-stream.md)
 - Source: `req` — "all this will be a .x patch of course, not a minor version"
 - Source: `req` — "we should just use an one semver version and forget upstream"
+
+### Status update 2026-12-23: The tag exists from the release PR's merge
+
+[ADR-3664](3664-release-tag-at-merge.md) replaces one part of this record: publishing the draft no longer creates the tag. Merging the release PR creates it together with the draft, and publishing the draft starts the publication workflows as before. The single release stream is unchanged.

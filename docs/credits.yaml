@@ -133,6 +133,17 @@ entries:
   evidence:
   - tools/vmaf-tune/tests/test_near_dup_verify.py
   note: luoye-cpu wrote the unit tests for the two-leg near-duplicate spot check and its fail-closed cases, in PR 3444.
+- id: contribution-luoye-cpu-python-venv-posix
+  name: luoye-cpu's POSIX virtualenv activation in the Python guide
+  url: https://github.com/vidiko/vmafx/pull/3530
+  kind: text
+  relation: adapted
+  license: EUPL-1.2
+  paths:
+  - docs/usage/python.md
+  evidence:
+  - docs/usage/python.md
+  note: luoye-cpu replaced the bash-only `source` with the POSIX `.` builtin in the virtualenv steps, in PR 3530.
 - id: libsvm
   name: libsvm
   url: https://github.com/cjlin1/libsvm
@@ -493,15 +504,6 @@ entries:
   paths:
   - tools/figures/third_party/interfig/
   note: Figure engine vendored for interactive figures (ADR-0015).
-- id: react-figures
-  name: React, react-dom and scheduler (Meta)
-  url: https://github.com/facebook/react
-  kind: library
-  relation: shipped
-  license: MIT
-  paths:
-  - tools/figures/player/
-  note: Bundled in the figure player; texts in player/THIRD-PARTY-LICENSES.txt.
 - id: prometheus-pushgateway-chart
   name: Prometheus Pushgateway Helm chart
   url: https://github.com/prometheus-community/helm-charts
@@ -1877,6 +1879,15 @@ entries:
   - docker/dev/alpine-3.20.Dockerfile
   - docker/dev/arch.Dockerfile
   - scripts/ci/tests/test-native-pre-commit.sh
+- id: jscpd
+  name: jscpd
+  url: https://github.com/kucherenko/jscpd
+  kind: tool
+  relation: used-by-CI
+  license: MIT
+  paths:
+  - tools/jscpd/package.json
+  - tools/jscpd/package-lock.json
 - id: markdownlint-cli2
   name: markdownlint-cli2
   url: https://github.com/DavidAnson/markdownlint-cli2

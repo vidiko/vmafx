@@ -1,5 +1,9 @@
 ---
 paths:
+  - scripts/ci/test_fail_closed_ci.py
+  - scripts/ci/test_ffmpeg_patch_workflow_contract.py
+  - scripts/ci/tests/test-dedupe-gate.sh
+  - scripts/ci/tests/test_codacy_config.py
   - scripts/ci/test_git_fixture_isolation.py
   - .pre-commit-config.yaml
 invariant: ADR-3535 Python fixture filters exclude whole `GIT_` prefix; fixture files assign global + system config isolation.

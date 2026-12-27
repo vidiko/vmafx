@@ -1,10 +1,15 @@
 ---
 paths:
+  - scripts/ci/test_fail_closed_ci.py
+  - scripts/ci/test_ffmpeg_patch_workflow_contract.py
+  - scripts/ci/tests/test-dedupe-gate.sh
+  - scripts/ci/tests/test_codacy_config.py
   - scripts/ci/suite_registry.py
   - .pre-commit-config.yaml
   - scripts/ci/tests/test_suite_registry.py
   - .github/test-suites.json
   - requirements/locks/tooling-tests.in
+  - scripts/ci/test_git_fixture_isolation.py
 invariant: Every test file is in one suite with required checks; Tooling Tests runs registry, not hand list.
 area: tests
 ---

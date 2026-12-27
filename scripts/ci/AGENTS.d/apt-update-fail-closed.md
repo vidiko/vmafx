@@ -1,5 +1,8 @@
 ---
 paths:
+  - scripts/ci/test_ffmpeg_patch_workflow_contract.py
+  - scripts/ci/tests/test-dedupe-gate.sh
+  - scripts/ci/tests/test_codacy_config.py
   - scripts/ci/test_fail_closed_ci.py
   - scripts/ci/apt-install-cached.sh
   - scripts/ci/tests/test-apt-install-cached.sh
@@ -18,6 +21,7 @@ paths:
   - mcp-server/vmaf-mcp/Dockerfile
   - .pre-commit-config.yaml
   - scripts/ci/tests/test_intel_oneapi_lock.py
+  - scripts/ci/test_git_fixture_isolation.py
 invariant: ADR-3537 enforces fail-closed flags on every tracked apt refresh command (continuation lines joined).
 area: gates
 ---

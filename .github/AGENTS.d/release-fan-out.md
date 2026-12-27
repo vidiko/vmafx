@@ -24,7 +24,7 @@ lines. Unpublished draft freezes both. Never publish from maintenance CI.
 
 `release-please.yml` owns one root package. Release-PR merge creates public
 `vX.Y.Z` tag (`vX.Y.Z-rc.N` for ADR-1201 release candidate) plus draft GitHub
-release: `force-tag-creation: true` beside `draft: true` (e58685fa34; engine
+release: `force-tag-creation: true` beside `draft: true` (ADR-3664; engine
 audit rule `release-own-publisher`). Publishing that draft is authenticated
 operation that starts `supply-chain.yml` plus both Docker publication
 workflows. Both acts need release go. Never move or reuse public tag: bad
@@ -44,7 +44,7 @@ ADR-1201) and 0.1.0 restart (ADR-3292) each selected by one-time
 later releases; `scripts/release/check-one-shot-fields.sh` refuses survivors.
 Later forced versions: `Release-As:` footer. Release-line numbering,
 SONAME independence, single-marker `extra-files`, and `autorelease: cut`
-invariants: [release-line-invariants](../../scripts/release/AGENTS.md#release-line-invariants-adr-1151).
+invariants: [release-line-invariants](../../scripts/release/AGENTS.d/release-line-invariants.md).
 
 Every job publishing to GHCR, uploading GitHub Release assets, or minting
 release-artifact Sigstore identity is bound to protected
@@ -58,7 +58,7 @@ bundle only as workflow artifact. Environment-gated attachment job is sole
 release-asset writer. Never give provenance jobs `contents: write` or
 release-upload step. Server-side environment preflight, deployment-branch
 policy, and reviewer binding rules live in
-[publication-environment-binding](../../scripts/release/AGENTS.md#publication-environment-binding).
+[publication-environment-binding](../../scripts/release/AGENTS.d/publication-environment-binding.md).
 
 `supply-chain.yml` runs `scripts/release/verify-release-version.sh` before any
 write or OIDC job. It keeps native and `vmaf-mcp` hashes in distinct provenance

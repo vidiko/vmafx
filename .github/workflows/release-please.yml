@@ -2,8 +2,7 @@
 # release when a completed release PR is present; otherwise open or update that
 # release PR. Changelog fragments own CHANGELOG.md (ADR-1128). The merge makes
 # the `vMAJOR.MINOR.PATCH` tag public (`vMAJOR.MINOR.PATCH-rc.N` for a release
-# candidate, ADR-1201). For force-tag-creation, see the original decision linked
-# in docs/development/release.md#acts-that-need-a-release-go. Publishing the draft fires
+# candidate, ADR-1201; force-tag-creation, ADR-3664). Publishing the draft fires
 # release workflows for signing, SBOM, build provenance, and container
 # publication (ADR-1127).
 
