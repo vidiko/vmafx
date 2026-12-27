@@ -26,12 +26,12 @@ on:
         type: boolean
         default: false
   pull_request:
-    branches: [master]
+    branches: [master, release-0.1.x]
     # ADR-2169: draft pull requests do not run; promoting one to ready does.
     types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
     types: [checks_requested]
-    branches: [master]
+    branches: [master, release-0.1.x]
   push:
     branches: [master]
 

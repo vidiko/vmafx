@@ -142,6 +142,12 @@ class OldOrgTests(unittest.TestCase):
     def test_live_header_is_checked(self) -> None:
         self.assertTrue(self.hits(f"{OLD_HOST}/{OLD_ORG}/vmafx", ADR_HEADER))
 
+    def test_helm_images_require_current_registry(self) -> None:
+        for path in (K8S_VALUES, ".github/workflows/helm-chart.yml"):
+            with self.subTest(path=path):
+                self.assertTrue(self.hits(f"{LEGACY_IMAGE}-operator", path))
+                self.assertEqual([], self.hits("ghcr.io/vidiko/vmafx-operator", path))
+
     def test_dated_exceptions(self) -> None:
         entries = [
             ("core/include/libvmaf/pelorus/x.h", f"{OLD_ORG}/x"),
@@ -152,7 +158,6 @@ class OldOrgTests(unittest.TestCase):
             ("lua/standards.lua", f"{OLD_ORG}/x"),
             ("tools/markdownlint/package.json", f"{OLD_ORG}/x"),
             ("tools/markdownlint/package-lock.json", f"{OLD_ORG}/x"),
-            (K8S_VALUES, f"{LEGACY_IMAGE}-operator"),
             ("docs/api/pelorus-interop.md", f"{OLD_ORG}/x # {INLINE_MARKER}"),
         ]
         for path, line in entries:

@@ -41,6 +41,15 @@ class RepositorySecurityTests(unittest.TestCase):
             ],
         }
 
+        self.responses["/repos/vidiko/vmafx/rules/branches/release-0.1.x?per_page=100"] = (
+            copy.deepcopy(self.responses["/repos/vidiko/vmafx/rules/branches/master?per_page=100"])
+        )
+
+    def test_missing_maintenance_queue_is_detected(self) -> None:
+        rules = self.responses["/repos/vidiko/vmafx/rules/branches/release-0.1.x?per_page=100"]
+        rules[:] = [rule for rule in rules if rule["type"] != "merge_queue"]
+        self.assertIn("maintenance_effective_rules", " ".join(self.inspect()))
+
     def inspect(self) -> list[str]:
         with patch.object(CHECK, "get_json", side_effect=self.responses.__getitem__):
             errors, _ = CHECK.inspect(self.policy)

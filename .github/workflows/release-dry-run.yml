@@ -30,7 +30,7 @@ name: Release Dry Run
 
 on:
   pull_request:
-    branches: [master]
+    branches: [master, release-0.1.x]
     types: [opened, synchronize, reopened, ready_for_review]
   schedule:
     - cron: "41 3 * * 3"
