@@ -120,8 +120,12 @@ def test_network_error_and_output(capsys: pytest.CaptureFixture[str]) -> None:
     assert capsys.readouterr().out == "::error::queue lookup error\n::notice::ok\n"
 
 
-@pytest.mark.parametrize("branch", ["master", "release-0.1.x", "release-0.1.xx", "other"])
-def test_query_uses_the_protected_queue_only(branch: str) -> None:
+def test_query_uses_the_protected_queue_only() -> None:
+    for branch in ("master", "release-0.1.x", "release-0.1.xx", "other"):
+        check_queue_target(branch)
+
+
+def check_queue_target(branch: str) -> None:
     seen: list[str] = []
 
     def queue(owner: str, name: str, token: str, target: str) -> dict[str, Any]:
