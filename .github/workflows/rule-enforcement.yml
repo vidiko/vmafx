@@ -231,7 +231,7 @@ jobs:
           git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null \
             || git fetch --no-tags origin "${HEAD_SHA}"
 
-          git diff --name-only "${BASE_SHA}".."${HEAD_SHA}" > /tmp/diff_files.txt
+          git diff --name-only "${BASE_SHA}"..."${HEAD_SHA}" > /tmp/diff_files.txt
 
           # Per-PR opt-out for refactor / bug-fix / test-only PRs that
           # genuinely have no user-visible delta. Stripping markdown
@@ -621,7 +621,7 @@ jobs:
           git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null \
             || git fetch --no-tags origin "${HEAD_SHA}"
 
-          git diff --name-only "${BASE_SHA}".."${HEAD_SHA}" > /tmp/diff_files.txt
+          git diff --name-only "${BASE_SHA}"..."${HEAD_SHA}" > /tmp/diff_files.txt
 
           adr_added=0
           if grep -qE '^docs/adr/[0-9]+-' /tmp/diff_files.txt; then
@@ -679,12 +679,14 @@ jobs:
       - uses: ./.github/actions/edit-supersede-guard
 
       - name: Fetch origin/master (cross-branch collision baseline)
+        if: github.base_ref == 'release-0.1.x'
         run: |
           set -euo pipefail
-          git fetch origin master --quiet
+          git fetch origin master:refs/remotes/origin/master --quiet
 
       - name: Check for ADR number collisions with origin/master
         env:
+          TARGET_BRANCH: ${{ github.base_ref }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
@@ -706,7 +708,7 @@ jobs:
           # Collect every ADR file ADDED (status A) or RENAMED to (status R)
           # between the base and head tips of the event.
           listing="$(mktemp)"
-          git diff -z -M --name-only --diff-filter=AR "${BASE_SHA}" "${HEAD_SHA}" \
+          git diff -z -M --name-only --diff-filter=AR "${BASE_SHA}"..."${HEAD_SHA}" \
             -- docs/adr/ > "${listing}"
           added_adrs=()
           while IFS= read -r -d '' f; do
@@ -753,6 +755,27 @@ jobs:
           # The recursive listing holds blobs only, never a directory entry.
           base_listing="$(mktemp)"
           git ls-tree -z -r --name-only "${BASE_SHA}" -- docs/adr/ > "${base_listing}"
+          # A maintenance backport may carry an identical record from master.
+          # Compare the tree entries, including mode and full path.
+          if [[ "${TARGET_BRANCH:-}" == release-0.1.x ]]; then
+            master_listing="$(mktemp)"
+            git ls-tree -z -r --name-only refs/remotes/origin/master -- docs/adr/ > "$master_listing"
+            for adr_file in "${added_adrs[@]}"; do
+              ours="$(git ls-tree "$HEAD_SHA" -- "$adr_file")"
+              name="${adr_file##*/}"
+              num="${name:0:4}"
+              while IFS= read -r -d '' f; do
+                name="${f##*/}"
+                if [[ "$f" =~ ${adr_re} && "${name:0:4}" == "$num" ]]; then
+                  theirs="$(git ls-tree refs/remotes/origin/master -- "$f")"
+                  if [[ "$ours" != "$theirs" ]]; then
+                    echo "::error::ADR number collision with master: $adr_file and $f"
+                    fail=1
+                  fi
+                fi
+              done < "$master_listing"
+            done
+          fi
           for adr_file in "${added_adrs[@]}"; do
             name="${adr_file##*/}"
             num="${name:0:4}"
@@ -807,7 +830,7 @@ jobs:
 
           # Collect ADR files added by THIS PR (same listing as phase 1).
           listing="$(mktemp)"
-          git diff -z -M --name-only --diff-filter=AR "${BASE_SHA}" "${HEAD_SHA}" \
+          git diff -z -M --name-only --diff-filter=AR "${BASE_SHA}"..."${HEAD_SHA}" \
             -- docs/adr/ > "${listing}"
           added_files=()
           while IFS= read -r -d '' f; do

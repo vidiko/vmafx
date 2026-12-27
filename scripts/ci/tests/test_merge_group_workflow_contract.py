@@ -384,7 +384,17 @@ def _replace_in_workflow_copy(tmp: str, wf_name: str, old: str, new: str) -> lis
 class MergeGroupWorkflowContractTests(unittest.TestCase):
     """Static and planted-mutation tests for the merge_group workflow trigger contract."""
 
+    def test_maintenance_runbook_preserves_target(self) -> None:
+        """Both preview and evidence commands must keep the selected release line."""
+        guide = (ROOT / "docs/development/release.md").read_text()
+        skill = (ROOT / ".claude/skills/prep-release/SKILL.md").read_text()
+        self.assertIn("/prep-release --target=release-0.1.x", guide)
+        self.assertIn('--target-branch="$TARGET"', skill)
+        self.assertIn('TARGET=${TARGET:-master}\nSHA=$(git rev-parse "origin/$TARGET")', guide)
+        self.assertIn('release-dry-run.yml -R vidiko/vmafx --ref "$TARGET"', guide)
+
     def test_maintenance_tester_paths(self) -> None:
+        """Pin validation and publication guards in all three tester workflows."""
         for name in ("windows-tester-bundle", "macos-tester-bundle", "docker-publish-tester"):
             workflow = (ROOT / ".github/workflows" / f"{name}.yml").read_text()
             with self.subTest(workflow=name):
