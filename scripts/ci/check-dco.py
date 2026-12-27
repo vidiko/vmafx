@@ -204,7 +204,7 @@ PYTHON_LOCK_SUBJECT = "chore(deps): refresh Python dependency locks"
 # A pre-push release-please version bump already on the remote branch (ADR-3661): the
 # exact release subject in ASCII digits, and only the manifest and the configured markers.
 RELEASE_BUMP_SUBJECT_RE = re.compile(
-    r"chore\(master\): release [0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[0-9]+)?"
+    r"chore\((?:master|release-0\.1\.x)\): release [0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[0-9]+)?"
 )
 RELEASE_PLEASE_CONFIG = "release-please-config.json"
 RELEASE_PLEASE_MANIFEST = ".release-please-manifest.json"

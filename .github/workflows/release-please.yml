@@ -112,6 +112,7 @@ jobs:
       - name: Detect a hand-finished release PR frozen for merge
         id: cut
         env:
+          RELEASE_TARGET: ${{ inputs.target || 'master' }}
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           # release-please force-recreates `release-please--branches--...` on
@@ -127,8 +128,9 @@ jobs:
           prs="$RUNNER_TEMP/open-prs.json"
           gh api --paginate --slurp \
             "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" > "$prs"
-          frozen="$(jq -r '
+          frozen="$(jq -r --arg target "$RELEASE_TARGET" '
             [ .[][]
+              | select(.base.ref == $target)
               | select(.head.ref | startswith("release-please--"))
               | select([.labels[].name] | index("autorelease: cut"))
               | .number

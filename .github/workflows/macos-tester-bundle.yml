@@ -32,7 +32,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: "Commit SHA reachable from master, or `master`, to build the source from (give this or tag)"
+        description: "master or its commit SHA, or the full release-0.1.x tip SHA for verification only (give this or tag)"
         required: false
       tag:
         description: "Existing published vX.Y.Z[-rc.N] tag to build the source from (give this or ref)"
@@ -79,11 +79,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Resolve the source and refuse anything not on master
+      - name: Resolve the source and restrict maintenance commits to verification
         id: src
         env:
           GH_TOKEN: ${{ github.token }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PUBLISH_INPUT: ${{ github.event.inputs.publish }}
         run: |
           if [[ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
             echo "ERROR: dispatch this workflow on $DEFAULT_BRANCH, not $GITHUB_REF" >&2
@@ -112,10 +113,8 @@ jobs:
           else
             [[ "$REF" == "$DEFAULT_BRANCH" ]] && REF="origin/$DEFAULT_BRANCH"
             source_sha="$(git rev-parse --verify "$REF^{commit}")"
-            if ! git merge-base --is-ancestor "$source_sha" "origin/$DEFAULT_BRANCH"; then
-              echo "ERROR: $source_sha is not reachable from $DEFAULT_BRANCH" >&2
-              exit 1
-            fi
+            git merge-base --is-ancestor "$source_sha" "origin/$DEFAULT_BRANCH" ||
+              bash scripts/release/check-maintenance-candidate.sh "$?" "$REF" "$source_sha" "$PUBLISH_INPUT"
           fi
           # Only v*.*.* tags name a version: the tester prereleases tag master
           # commits as tester-<date>-<sha8>, and an unrestricted describe would

@@ -1166,17 +1166,22 @@ push skips a leg whose inputs did not change, so a leg can be red for days
 unseen (the x64 SYCL Windows zip was, from 2026-10-05 to the rc.3 publish run).
 Before you label the release pull request `autorelease: cut`, dispatch every leg
 at the commit the release is cut on (the release pull request's base, the head
-of `master`) with the **full SHA**, so the run title names its source:
+of the target branch) with the **full SHA**, so the run title names its source.
+For a maintenance cut, set `TARGET=release-0.1.x`. The tester workflows run
+from master and only verify the current maintenance tip. They refuse a
+maintenance publication request. A frozen cut pauses updates to its own
+release pull request. A draft blocks both lines.
 
 ```bash
-SHA=$(git rev-parse origin/master)
+TARGET=master
+SHA=$(git rev-parse "origin/$TARGET")
 for wf in windows-tester-bundle.yml macos-tester-bundle.yml docker-publish-tester.yml; do
   gh workflow run "$wf" -R vidiko/vmafx --ref master -f ref="$SHA"
 done
-gh workflow run release-dry-run.yml -R vidiko/vmafx --ref master
+gh workflow run release-dry-run.yml -R vidiko/vmafx --ref "$TARGET"
 ```
 
-The dry run takes no `ref`: it builds the head of `master` at the moment of the
+The dry run takes no `ref` input. It builds the target branch head at the
 dispatch, and only counts when that is `$SHA`.
 
 Then check them (the same script the cut pull request runs, see below):

@@ -102,7 +102,13 @@ def test_network_error_and_output(capsys: pytest.CaptureFixture[str]) -> None:
         raise OSError("offline")
 
     result = provenance.run(
-        {"GITHUB_REPOSITORY": "a/b", "GITHUB_SHA": "ours", "GH_TOKEN": "x" * 3}, fail
+        {
+            "GITHUB_REPOSITORY": "a/b",
+            "GITHUB_SHA": "ours",
+            "GH_TOKEN": "x" * 3,
+            "GITHUB_REF": "refs/heads/gh-readonly-queue/master/pr-1",
+        },
+        fail,
     )
     assert result == (False, "queue lookup error")
     with tempfile.TemporaryDirectory() as tmp:
@@ -112,3 +118,23 @@ def test_network_error_and_output(capsys: pytest.CaptureFixture[str]) -> None:
         provenance.write_output(str(path), (True, "ok"))
         assert path.read_text().endswith("same_repo=true\nreason=ok\n")
     assert capsys.readouterr().out == "::error::queue lookup error\n::notice::ok\n"
+
+
+@pytest.mark.parametrize("branch", ["master", "release-0.1.x", "release-0.1.xx", "other"])
+def test_query_uses_the_protected_queue_only(branch: str) -> None:
+    seen: list[str] = []
+
+    def queue(owner: str, name: str, token: str, target: str) -> dict[str, Any]:
+        seen.append(target)
+        return response([(1, "ours", False)])
+
+    env = {
+        "GITHUB_REPOSITORY": "a/b",
+        "GITHUB_SHA": "ours",
+        "GH_TOKEN": "x" * 3,
+        "GITHUB_REF": f"refs/heads/gh-readonly-queue/{branch}/pr-1",
+    }
+    allowed = branch in ("master", "release-0.1.x")
+    assert provenance.run(env, queue)[0] is allowed
+    assert seen == ([branch] if allowed else [])
+    assert "mergeQueue(branch: $branch)" in provenance.QUERY

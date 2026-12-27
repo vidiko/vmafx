@@ -15,9 +15,9 @@ from scripts.ci import ci_tier
 
 MAX_QUEUE_NODES = 100
 
-QUERY = """query($owner: String!, $name: String!) {
+QUERY = """query($owner: String!, $name: String!, $branch: String!) {
   repository(owner: $owner, name: $name) {
-    mergeQueue(branch: "master") {
+    mergeQueue(branch: $branch) {
       entries(first: %d) {
         pageInfo { hasNextPage }
         nodes { position headCommit { oid } pullRequest { number isCrossRepository } }
@@ -75,13 +75,13 @@ def decide(response: Any, sha: str) -> tuple[bool, str]:
         return False, "missing or invalid response field"
 
 
-def fetch(owner: str, name: str, token: str) -> Any:
+def fetch(owner: str, name: str, token: str, branch: str) -> Any:
     """Fetch queue data using the workflow token."""
     return ci_tier.api_request(
         "POST",
         "https://api.github.com/graphql",
         token,
-        {"query": QUERY, "variables": {"owner": owner, "name": name}},
+        {"query": QUERY, "variables": {"owner": owner, "name": name, "branch": branch}},
     )
 
 
@@ -92,7 +92,12 @@ def run(environ: Any, fetcher: Callable[..., Any] = fetch) -> tuple[bool, str]:
         sha, token = environ["GITHUB_SHA"], environ["GH_TOKEN"]
         if not owner or not name or not sha or not token:
             raise ValueError("empty input")
-        return decide(fetcher(owner, name, token), sha)
+        prefix = "refs/heads/gh-readonly-queue/"
+        ref = environ["GITHUB_REF"]
+        branch, _, entry = ref.removeprefix(prefix).partition("/")
+        if not ref.startswith(prefix) or branch not in ("master", "release-0.1.x") or not entry:
+            return False, "invalid queue reference"
+        return decide(fetcher(owner, name, token, branch), sha)
     except Exception:  # Network, JSON, HTTP and configuration errors all fail closed.
         return False, "queue lookup error"
 

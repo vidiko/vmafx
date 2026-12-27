@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/test_fail_closed_ci.py
   - scripts/ci/test_ffmpeg_patch_workflow_contract.py
   - scripts/ci/precommit_scope.py
   - scripts/ci/tests/test_precommit_scope.py
