@@ -297,9 +297,12 @@ def run_ends(settings: list[Assignment]) -> dict[int, int]:
 
 
 def compose_commands(lines: list[str], files: Iterable[str]) -> Iterator[tuple[int, list[str]]]:
-    """The line of each compose command with its files: those it names, else those named last."""
+    """The line of each compose command with its files: those it names, else those named last.
+
+    A command that names no file and stands above every named file has an empty list.
+    """
     named = list(files)
-    last = named
+    last: list[str] = []
     start = 0
     for number, line in enumerate(lines, start=1):
         start = start or number
@@ -315,7 +318,7 @@ def compose_commands(lines: list[str], files: Iterable[str]) -> Iterator[tuple[i
 def compose_references(
     lines: list[str], settings: list[Assignment], used: Mapping[str, list[str]]
 ) -> Iterator[tuple[int, str]]:
-    """The compose images a page names, at the end of the assignments that set their values.
+    """The compose images a page names, at the last assignment that sets one of their values.
 
     A compose command takes its own files and the values set above it. Values that no
     compose command takes, as in an example `.env`, go to every compose file of the page.
@@ -323,17 +326,21 @@ def compose_references(
     ends = run_ends(settings)
     uses = [(number, files, False) for number, files in compose_commands(lines, used)]
     uses += [(end, list(used), True) for end in sorted(set(ends.values()))]
-    taken: set[int] = set()
+    taken: set[Assignment] = set()
     for number, files, left_over in uses:
-        if left_over and number in taken:
-            continue
+        current = {s.name: s for s in settings if s.value and s.line <= number}
+        if not files:
+            # The files of this command are unknown, but the values above it are its own.
+            taken |= set(current.values())
         values = values_at(settings, number, later=False)
-        runs = {s.name: ends[s.line] for s in settings if s.line <= number}
         for image in dict.fromkeys(i for file in files for i in used[file]):
-            set_at = {runs[name] for name in VARIABLE_NAME_RE.findall(image) if name in runs}
-            if set_at and (not left_over or number in set_at):
-                taken |= set_at
-                yield max(set_at), substitute(image, values)
+            own = {current[name] for name in VARIABLE_NAME_RE.findall(image) if name in current}
+            if left_over:
+                own = {s for s in own - taken if ends[s.line] == number}
+            else:
+                taken |= own
+            if own:
+                yield max(s.line for s in own), substitute(image, values)
 
 
 def release_marked(lines: list[str]) -> set[int]:

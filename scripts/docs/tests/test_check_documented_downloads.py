@@ -274,6 +274,36 @@ class VariableTests(Tree):
             with self.subTest(page=page):
                 self.assertEqual(self.texts(page), found)
 
+    def two_stacks(self) -> tuple[str, str]:
+        """Compose files that use `${A}` and `${B}`, and the command of each."""
+        for name, variable in (("one", "A"), ("two", "B")):
+            (self.root / f"deploy/{name}").mkdir()
+            image = f"    image: ghcr.io/o/{name}:${{{variable}}}\n"
+            self.page(f"deploy/{name}/compose.yaml", image)
+        one, two = (f"docker compose -f deploy/{name}/compose.yaml up" for name in ("one", "two"))
+        return one, two
+
+    def test_a_bare_compose_command_does_not_take_a_file_named_below_it(self) -> None:
+        _, two = self.two_stacks()
+        bare = "docker compose up"
+        for page, found in (
+            (f"B=v2\n{bare}\nB=v1\n{two}\n", [f"{OWNER}/two:v1"]),
+            (f"B=v1\n{two}\nB=v2\n{bare}\n", [f"{OWNER}/two:v1", f"{OWNER}/two:v2"]),
+        ):
+            with self.subTest(page=page):
+                self.assertEqual(self.texts(page), found)
+
+    def test_a_value_no_command_takes_is_kept_beside_one_that_is_taken(self) -> None:
+        one, _ = self.two_stacks()
+        page = f"deploy/two/compose.yaml\n\nA=v1\nB=v2\n{one}\n"
+        self.assertEqual(self.texts(page), [f"{OWNER}/one:v1", f"{OWNER}/two:v2"])
+
+    def test_a_compose_image_is_reported_where_its_own_value_is_set(self) -> None:
+        one, two = self.two_stacks()
+        self.page("docs/guide.md", f"A=v1 {one}\nB=v2 {two}\n")
+        found = [(ref.line, ref.text) for ref in check.collect(self.root)]
+        self.assertEqual(found, [(1, f"{OWNER}/one:v1"), (2, f"{OWNER}/two:v2")])
+
     def test_an_image_in_a_block_scalar_is_read(self) -> None:
         for header in (">-", "|", "|2-", ">-  # folded", ""):
             with self.subTest(header=header):
