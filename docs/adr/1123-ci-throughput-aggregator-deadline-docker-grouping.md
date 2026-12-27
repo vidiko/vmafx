@@ -112,12 +112,14 @@ grouping) over raising the ceiling again.
 The merge queue needs a longer deadline than the pull request path, and
 grouping cannot give it.
 
-- On 2026-12-26 the merge group of PR 3963 left the queue because the
+- On 2026-12-27 the merge group of PR 3963 left the queue because the
   aggregator reached its 240-minute deadline (CI run 52001429173, job
-  160782361772, 20:29:31 to 00:29:39 UTC). The only open sibling was
-  `Coverage Gate`: its first attempt had failed, and the second one, created at
-  23:38:57 UTC, got a runner at 00:26:28 UTC and was running at the deadline.
-  It was cancelled with the group, so its result is unknown.
+  160782361772, 20:29:31 to 00:29:39 UTC). Its log names two required checks
+  that were still open. `Windows Tester Zip` had waited for a runner since
+  00:14:06 UTC; it got one at 00:38:31 UTC and succeeded three seconds later.
+  `Coverage Gate` had failed once; its second attempt, created at 23:38:57 UTC,
+  got a runner at 00:26:28 UTC and was running. It was cancelled after the group
+  had left the queue, so its result is unknown.
 - The one-pass result that pull requests use does not fit a merge group: a
   failed required check removes the change from the queue at once.
 - The aggregator therefore keeps polling and waits up to 340 minutes for its
