@@ -143,6 +143,17 @@ class ReleaseBumpPrePushTest(unittest.TestCase):
         self.assertIn(f"dco: skip {bump[:12]} {SUBJECT}", done.stdout)
         self.assertIn("PASS - 1 commit(s)", done.stdout)
 
+    def test_maintenance_release_subject(self) -> None:
+        bump = self.bump(message="chore(release-0.1.x): release 0.1.3")
+        self.rollover()
+        done = push_to(self.repo, bump)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_lookalike_release_subject_is_refused(self) -> None:
+        bump = self.bump(message="chore(release-0x1xx): release 0.1.3")
+        self.rollover()
+        self.assert_refused(bump, bump)
+
     def test_planted_bump_not_on_remote_is_refused(self) -> None:
         """Planted: the same bump as outgoing work (no remote ref) is still refused."""
         bump = self.bump()

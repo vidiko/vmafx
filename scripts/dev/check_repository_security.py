@@ -183,7 +183,11 @@ def check_effective_rules(
 ) -> list[str]:
     """Record the effective policy separately for each release target."""
     errors: list[str] = []
-    for branch in ("master", "release-0.1.x"):
+    refs = desired["conditions"]["ref_name"]["include"]
+    if set(refs) != {"refs/heads/master", "refs/heads/release-0.1.x"}:
+        raise ValueError("unexpected protected branch declaration")
+    for ref in refs:
+        branch = ref.removeprefix("refs/heads/")
         effective = get_json(f"{prefix}/rules/branches/{branch}?per_page=100")
         key = "effective_rules" if branch == "master" else "maintenance_effective_rules"
         data[key] = effective

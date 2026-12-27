@@ -52,6 +52,20 @@ def fail(message: str) -> NoReturn:
     raise SystemExit(f"FAIL: {message}")
 
 
+source = "\n".join(lines)
+guard = """    if: >-
+      github.ref == 'refs/heads/master' &&
+      (github.event_name == 'push' || inputs.target == 'master' || inputs.target == 'release-0.1.x')"""
+if "  push:\n    branches: [master]\n" not in source or guard not in source:
+    fail("only master can start release-please")
+if "        options:\n          - master\n          - release-0.1.x\n\n" not in source:
+    fail("release dispatch must offer only the protected targets")
+cut = "\n".join(next(step for step in steps if "        id: cut" in step))
+if "RELEASE_TARGET: ${{ inputs.target || 'master' }}" not in cut:
+    fail("cut guard must use the selected target")
+if 'jq -r --arg target "$RELEASE_TARGET"' not in cut or "select(.base.ref == $target)" not in cut:
+    fail("a finished cut must freeze only its base branch")
+
 drafts = [step for step in steps if "        id: draft" in step]
 if len(drafts) != 1:
     fail(f"expected exactly one step with 'id: draft', found {len(drafts)}")
@@ -93,6 +107,35 @@ for invocation in invocations:
 print("PASS: both release-please invocations use the selected branch and retain the draft gate")
 PY
 pass=$((pass + 2))
+
+# Exercise the maintenance guard without touching live refs or publication.
+candidate="$REPO_ROOT/scripts/release/check-maintenance-candidate.sh"
+(
+  export GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/master
+  mkdir -p "$scratch/candidate"
+  cat >"$scratch/candidate/git" <<'STUB'
+#!/usr/bin/env bash
+[[ "$*" == "rev-parse --verify refs/remotes/origin/release-0.1.x^{commit}" ]] || exit 2
+echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+STUB
+  chmod +x "$scratch/candidate/git"
+  candidate_path="$scratch/candidate:$PATH"
+  tip=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  other=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  env PATH="$candidate_path" bash "$candidate" 1 "$tip" "$tip" false
+  for bad in "128 $tip $tip false" "1 $other $other false" "1 $tip $tip true" "1 HEAD $tip false"; do
+    read -r status ref sha publish <<<"$bad"
+    if env PATH="$candidate_path" bash "$candidate" "$status" "$ref" "$sha" "$publish" 2>/dev/null; then
+      echo "FAIL: accepted invalid candidate $bad" >&2
+      exit 1
+    fi
+  done
+  if GITHUB_REF=refs/heads/other env PATH="$candidate_path" bash "$candidate" 1 "$tip" "$tip" false 2>/dev/null; then
+    echo "FAIL: accepted dispatch from another branch" >&2
+    exit 1
+  fi
+)
+pass=$((pass + 1))
 
 # --- stub gh: serves a fixture as `gh api --paginate --slurp` output --------
 mkdir -p "$scratch/bin" "$scratch/empty-repo"

@@ -188,6 +188,7 @@ def python_lint_job_problems(job: str) -> list[str]:
     if (
         "VMAFX_MYPY_BASE_REF:" not in check
         or "github.event.before" not in check
+        or "github.event.pull_request.base.sha" not in check
         or "origin/master" not in check
     ):
         problems.append("Python Lint must select a PR or push merge-base authority")

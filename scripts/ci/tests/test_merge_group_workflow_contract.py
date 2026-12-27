@@ -384,6 +384,21 @@ def _replace_in_workflow_copy(tmp: str, wf_name: str, old: str, new: str) -> lis
 class MergeGroupWorkflowContractTests(unittest.TestCase):
     """Static and planted-mutation tests for the merge_group workflow trigger contract."""
 
+    def test_maintenance_tester_paths(self) -> None:
+        for name in ("windows-tester-bundle", "macos-tester-bundle", "docker-publish-tester"):
+            workflow = (ROOT / ".github/workflows" / f"{name}.yml").read_text()
+            with self.subTest(workflow=name):
+                self.assertIn("git merge-base --is-ancestor", workflow)
+                self.assertIn('bash scripts/release/check-maintenance-candidate.sh "$?"', workflow)
+                if name == "windows-tester-bundle":
+                    self.assertIn('!= "refs/heads/gh-readonly-queue/release-0.1.x/"*', workflow)
+                if name == "docker-publish-tester":
+                    self.assertIn(
+                        '"$SOURCE_REF" "$source_sha" false\n              publish=false', workflow
+                    )
+                else:
+                    self.assertIn('"$REF" "$source_sha" "$PUBLISH_INPUT"', workflow)
+
     def test_repository_workflows_satisfy_merge_group_contract(self) -> None:
         """Require merge_group on required-aggregator.yml and every feeding workflow only."""
         self.assertEqual(check_merge_group_workflow_contract(WORKFLOWS_DIR), [])

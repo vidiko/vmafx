@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/test_fail_closed_ci.py
   - scripts/ci/test_ffmpeg_patch_workflow_contract.py
   - .github/workflows/lint-and-format.yml
   - scripts/sync-pelorus-interop.sh

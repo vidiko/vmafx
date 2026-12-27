@@ -45,6 +45,12 @@ class RepositorySecurityTests(unittest.TestCase):
             copy.deepcopy(self.responses["/repos/vidiko/vmafx/rules/branches/master?per_page=100"])
         )
 
+    def test_policy_covers_both_protected_branches(self) -> None:
+        self.assertCountEqual(
+            self.rule["conditions"]["ref_name"]["include"],
+            ["refs/heads/master", "refs/heads/release-0.1.x"],
+        )
+
     def test_missing_maintenance_queue_is_detected(self) -> None:
         rules = self.responses["/repos/vidiko/vmafx/rules/branches/release-0.1.x?per_page=100"]
         rules[:] = [rule for rule in rules if rule["type"] != "merge_queue"]
