@@ -118,11 +118,18 @@ ASSIGNMENT_RE = re.compile(
     rf"|\bset (?:-\w+ )+({_NAME}) "
     rf"|^\s*(?:- )?({_NAME}): +)[\"']?([^{_STOP}]+)"
 )
-# `$name`, `$env:name`, `${name}` and `${name:-default}`.
-VARIABLE_RE = re.compile(rf"\$(?:env:)?(?:({_NAME})|\{{({_NAME})(?::?[-?]([^}}]*))?\}})")
+# `$name`, `$env:name`, `${name}` and `${name:-default}`. A default may name another
+# variable, `${a:-${b:-${c}}}`: the pattern takes two such levels with their braces,
+# and each pass of `substitute` opens one.
+_DEFAULT = r"(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*"
+VARIABLE_RE = re.compile(rf"\$(?:env:)?(?:({_NAME})|\{{({_NAME})(?::?[-?]({_DEFAULT}))?\}})")
 DEFAULT_RE = re.compile(rf"\$\{{{_NAME}:?-")
-MAX_NESTING = 2  # a default may name another variable
-COMPOSE_IMAGE_RE = re.compile(r"^\s*image:\s*[\"']?(.+?)[\"']?\s*(?:#.*)?$", re.M)
+VARIABLE_NAME_RE = re.compile(rf"\$(?:env:)?\{{?({_NAME})")
+MAX_NESTING = 3
+# The value may follow on the next line: `image: >-` and `image: |` are block scalars.
+COMPOSE_IMAGE_RE = re.compile(
+    r"^\s*image:\s*(?:[>|][-+\d]*[ \t]*(?:#.*)?\n\s*)?[\"']?(.+?)[\"']?\s*(?:#.*)?$", re.M
+)
 
 REGISTRIES = {
     "ghcr.io": ("https://ghcr.io/token?service=ghcr.io", "https://ghcr.io"),
@@ -266,7 +273,7 @@ def compose_references(settings: list[Assignment], images: list[str]) -> Iterato
             continue
         values = values_at(settings, number, later=False)
         for image in images:
-            if changed & {name or braced for name, braced, _ in VARIABLE_RE.findall(image)}:
+            if changed.intersection(VARIABLE_NAME_RE.findall(image)):
                 yield number, substitute(image, values)
         changed = set()
 
@@ -327,30 +334,40 @@ def _once(
 def _retrying(
     client: Client, url: str, method: str, headers: Mapping[str, str]
 ) -> tuple[int, str, bytes]:
-    """`_once`, repeated for 408, 429, 5xx and connection errors only."""
+    """`_once`, repeated for 408, 429, 5xx and connection errors only.
+
+    The message never holds `url`: a redirect target may be a signed address.
+    """
     problem = "no attempt made"
     for attempt in range(MAX_TRIES):
         if attempt:
             client.pause(PAUSES_S[attempt - 1])
         try:
             answer = _once(client, url, method, headers)
-        except (OSError, http.client.HTTPException) as error:
+        except OSError as error:
             problem = str(error)
+            continue
+        except http.client.HTTPException as error:  # its text may quote the address
+            problem = type(error).__name__
             continue
         if answer[0] not in RETRIED and answer[0] < SERVER_ERRORS:
             return answer
         problem = f"HTTP {answer[0]}"
-    raise Unreachable(f"{url}: {problem} after {MAX_TRIES} tries")
+    raise Unreachable(f"{problem} after {MAX_TRIES} tries")
 
 
 def fetch(client: Client, address: str, method: str, headers: Mapping[str, str]) -> bytes:
     """The body of a 200 answer, following redirects inside https."""
     url = client.url(address)
     allowed = f"{client.origin}/" if client.origin else "https://"
-    for _hop in range(MAX_REDIRECTS + 1):
+    for hop in range(MAX_REDIRECTS + 1):
         if not url.startswith(allowed):
             raise Missing("redirects to an address that is not https")
-        status, location, body = _retrying(client, url, method, headers)
+        try:
+            status, location, body = _retrying(client, url, method, headers)
+        except Unreachable as error:
+            where = f"{address} (redirect {hop})" if hop else address
+            raise Unreachable(f"{where}: {error}") from error
         if status == http.client.OK:
             return body
         if status == FORBIDDEN and address.startswith("https://github.com/"):

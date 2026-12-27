@@ -8,6 +8,7 @@ test uses the network.
 """
 
 import contextlib
+import fnmatch
 import io
 import json
 import sys
@@ -197,6 +198,24 @@ class VariableTests(Tree):
         )
         self.assertEqual(self.texts("IMAGE_REGISTRY=ghcr.io/o\nAPP_TAG=v2\n"), [f"{APP}:v2"])
 
+    def test_a_default_that_names_another_variable_keeps_its_braces(self) -> None:
+        image = f"{APP}:${{A:-${{B:-${{C:-v3}}}}}}"
+        self.page("deploy/stack/compose.yaml", f"    image: {image}\n")
+        for setting, tag in (("A=v1", "v1"), ("B=v2", "v2"), ("C=v4", "v4")):
+            with self.subTest(setting=setting):
+                self.assertEqual(self.texts(f"{setting}\n"), [f"{APP}:{tag}"])
+        self.assertEqual(self.texts(f"docker pull {image}\n"), [f"{APP}:v3"])
+        self.assertEqual(self.texts(f"docker pull {APP}:${{A:-${{B}}}}\n"), [])
+
+    def test_an_image_in_a_block_scalar_is_read(self) -> None:
+        for header in (">-", "|", "|2-", ">-  # folded", ""):
+            with self.subTest(header=header):
+                self.page(
+                    "deploy/stack/compose.yaml",
+                    f"  app:\n    image: {header}\n      {APP}:${{APP_TAG:-dev}}\n    ports: []\n",
+                )
+                self.assertEqual(self.texts("APP_TAG=v2\n"), [f"{APP}:v2"])
+
 
 class DownloadTests(Tree):
     def setUp(self) -> None:
@@ -256,6 +275,16 @@ class DownloadTests(Tree):
             server.redirects[ASSET] = "/storage/tool"
             self.assertEqual(self.run_check(server)[0], 0)
         self.assertEqual(server.requests, [ASSET, "/storage/tool"])
+
+    def test_an_unreachable_redirect_target_is_not_printed(self) -> None:
+        # a control character makes http.client quote the address in its own error
+        for target in ("/storage/tool?sig=s3cret", "/storage/to\x7fol?sig=s3cret"):
+            with self.subTest(target=target):
+                with StandIn(redirects={ASSET: target}, unlisted_status=503) as server:
+                    status, out, err = self.run_check(server)
+                self.assertEqual(status, 2)
+                self.assertIn(f"{DOWNLOAD} (redirect 1)", err)
+                self.assertNotIn("s3cret", out + err)
 
     def test_redirect_to_another_scheme_is_refused(self) -> None:
         with StandIn(redirects={ASSET: "ftp://example.invalid/tool"}) as server:
@@ -372,6 +401,19 @@ class RepositoryTests(unittest.TestCase):
         self.assertEqual([k for k in check.LOCAL_BUILDS if ":".join(k) not in texts], [])
         tags = {(path, text.rpartition(":")[2]) for path, text in seen}
         self.assertEqual([k for k in check.HISTORICAL if k not in tags], [])
+
+    def test_every_input_of_the_check_starts_the_docs_job(self) -> None:
+        impact = json.loads((ROOT / ".github/ci-impact.json").read_text(encoding="utf-8"))
+        patterns = impact["selectors"]["docs"]["patterns"]
+        for path in (
+            "deploy/stack/compose.yaml",
+            "deploy/docker-compose.prod.yml",
+            "deploy/compose/observability/compose.yaml",
+            "scripts/docs/check_documented_downloads.py",
+            "docs/a/b.md",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns))
 
     def test_the_docs_workflow_runs_the_check(self) -> None:
         workflow = (ROOT / ".github/workflows/docs.yml").read_text(encoding="utf-8")

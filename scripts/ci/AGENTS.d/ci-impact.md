@@ -6,6 +6,7 @@ paths:
   - .github/ci-tier.json
   - .github/workflows/ci-*.yml
   - scripts/ci/ci_*.py
+  - scripts/docs/tests/test_check_documented_downloads.py
 invariant: Planner fails closed to `mode=full`; planner/work/gate; one tier file.
 area: gates
 ---

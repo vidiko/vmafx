@@ -283,7 +283,8 @@ does not count, so it cannot hide a real one. When a page sets variables of a
 compose file under `deploy/`, as
 [the compose guide](../observability/compose.md) does with
 `VMAFX_IMAGE_REGISTRY` and `VMAFX_TAG`, the check looks up the images that file
-names with those values.
+names with those values. A default may name another variable
+(`${VMAFX_TAG:-${DEFAULT_TAG}}`), up to two levels deep.
 
 ```bash
 make docs-downloads-check
