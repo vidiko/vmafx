@@ -1827,6 +1827,18 @@ STOP_ABORTS = (
     '        $Stop.Errors.Add("$Phase process table read failed: $($_.Exception.Message)")',
     '        throw "$Phase process table read failed: $($_.Exception.Message)"',
 )
+# Ends the attempt right after its first complete poll read, whatever the clock says.
+ONE_POLL = (
+    """            Add-ProcessTree -Root $Root -Seen $Seen -Unidentified $Unidentified
+        }
+        catch {
+            throw "poll process table read failed""",
+    """            Add-ProcessTree -Root $Root -Seen $Seen -Unidentified $Unidentified
+            return $false
+        }
+        catch {
+            throw "poll process table read failed""",
+)
 DETACH_OUTPUT = (
     " -NoNewWindow -PassThru",
     " -PassThru -RedirectStandardOutput (Join-Path $env:STUB_DIR 'vcpkg-out')"
@@ -1837,9 +1849,11 @@ DETACH_OUTPUT = (
 def test_process_table_read_failure_still_stops_the_tree(tmp_path: Path) -> None:
     # A plant that aborts cleanup leaves vcpkg live. Keep its pipes separate
     # so the harness can observe the step's error and then tear down the stand-in.
-    # The final case leaves room for one poll read (at 2 s) before the attempt expires: the
-    # attempt then gives up without another poll, so the planted second read is the stop's.
-    for phase, seconds, abort in (("poll", "5", POLL_ABORTS), ("final", "3", STOP_ABORTS)):
+    # The second read is the planted one. The final case ends the attempt after one poll read,
+    # so its second read is the stop's. Neither case depends on how fast the machine is: the
+    # attempt limit is far above the two polls.
+    seconds = "60"
+    for phase, abort, ending in (("poll", POLL_ABORTS, ()), ("final", STOP_ABORTS, (ONE_POLL,))):
         for cleanup in (True, False):
             case = tmp_path / f"{phase}-{cleanup}"
             case.mkdir()
@@ -1850,7 +1864,13 @@ def test_process_table_read_failure_still_stops_the_tree(tmp_path: Path) -> None
                 "if ($member -eq $Root.Process) { $member.Kill() } else { $member.Kill($true) }",
             )
             script = mutant(
-                case, *SECOND_READ_THROWS, READ_COUNTER, root_only, DETACH_OUTPUT, *plant
+                case,
+                *SECOND_READ_THROWS,
+                READ_COUNTER,
+                root_only,
+                DETACH_OUTPUT,
+                *ending,
+                *plant,
             )
             run = run_mutant_attempt(case, script, "-AttemptSeconds", seconds, mode="hang3")
             try:
