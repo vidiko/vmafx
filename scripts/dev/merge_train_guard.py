@@ -74,6 +74,10 @@ class Refused(RuntimeError):
     """The action has no safe, current authorization."""
 
 
+class InspectionFailed(Refused):
+    """The train cannot decide eligibility without a successful PR lookup."""
+
+
 def _is_sha(value: Any) -> TypeGuard[str]:
     return isinstance(value, str) and HEX_SHA_RE.fullmatch(value) is not None
 
@@ -574,7 +578,10 @@ class Train:
             raise Refused("train is paused")
         if number in self.held():
             raise Refused(f"PR #{number} is held")
-        pr = self.pr(number)
+        try:
+            pr = self.pr(number)
+        except (Refused, OSError, ValueError) as exc:
+            raise InspectionFailed(f"PR #{number}: inspection failed: {exc}") from exc
         if _hold_labelled(pr):
             raise Refused(f"PR #{number} carries the label {HOLD_LABEL}")
         if pr.get("state") != "OPEN" or pr.get("baseRefName") != "master":
@@ -1043,10 +1050,11 @@ class Train:
             seen.add(number)
         return prs
 
-    def cycle(self, apply: bool, window: int) -> None:
-        """Bound one train pass; every action repeats the shared fresh guard."""
+    def _inspect_cycle(self) -> list[dict[str, Any]]:
+        """Complete the whole inspection and report armed exclusions before any action."""
         eligible = []
         armed = []
+        refused = set()
         for pr in self._open_inventory()[:OPEN_PR_LIMIT]:
             number = pr["number"]
             try:
@@ -1054,17 +1062,33 @@ class Train:
                 if pr["isCrossRepository"]:
                     raise Refused("cross-repository PRs require an explicit owner")
                 current = self.guard(number)
+            except InspectionFailed:
+                raise
             except Refused as exc:
                 print(f"PR #{number}: refused: {exc}")
+                refused.add(number)
                 if pr["autoMergeRequest"] is not None:
+                    print(f"PR #{number}: server auto-merge enabled, owner must disarm", flush=True)
                     armed.append(f"#{number}")
                 continue
             eligible.append(current)
             print(f"PR #{number}: eligible {'draft' if current['isDraft'] else 'ready'}")
+        if refused and not armed:
+            # One batched refresh covers both rejected candidates and excluded forks.
+            armed = [
+                f"#{row['number']}"
+                for row in self._open_inventory()
+                if row["number"] in refused and row["autoMergeRequest"] is not None
+            ]
         if armed:
             raise Refused(
                 f"ineligible PRs with server auto-merge: {', '.join(armed)}; owner must disarm"
             )
+        return eligible
+
+    def cycle(self, apply: bool, window: int) -> None:
+        """Bound one train pass; every action repeats the shared fresh guard."""
+        eligible = self._inspect_cycle()
         if not apply:
             return
         ready = [pr for pr in eligible if not pr["isDraft"]]
