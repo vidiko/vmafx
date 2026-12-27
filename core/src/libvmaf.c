@@ -3172,15 +3172,9 @@ static int threaded_read_pictures_batch(VmafContext *vmaf, VmafPicture *ref, Vma
     return upload_err | vmaf_picture_unref(ref) | vmaf_picture_unref(dist);
 }
 
-/* The two pictures of a pair agree in size, format, depth and buffer type. A
- * model's display resolution scales different-sized inputs before this check,
- * so the size test only fails when no scaling is set (Netflix/vmaf
- * cf9a6ec51b). */
-static int validate_pic_pair(const VmafPicture *ref, const VmafPicture *dist)
+/* Both pictures of an unscaled pair must have the same luma dimensions. */
+static int validate_pic_size(const VmafPicture *ref, const VmafPicture *dist)
 {
-    const VmafPicturePrivate *ref_priv = ref->priv;
-    const VmafPicturePrivate *dist_priv = dist->priv;
-
     if ((ref->w[0] != dist->w[0]) || (ref->h[0] != dist->h[0])) {
         vmaf_log(VMAF_LOG_LEVEL_ERROR,
                  "when no scaling is set in the models, the reference "
@@ -3189,33 +3183,14 @@ static int validate_pic_pair(const VmafPicture *ref, const VmafPicture *dist)
                  ref->w[0], ref->h[0], dist->w[0], dist->h[0]);
         return -EINVAL;
     }
-    if ((ref->pix_fmt != dist->pix_fmt) || (ref->bpc != dist->bpc))
-        return -EINVAL;
-    if (ref_priv->buf_type != dist_priv->buf_type)
-        return -EINVAL;
     return 0;
 }
 
-/* `pic_params` is what the extractors and the device pool are built for: the
- * preallocated pool's format, else that of the first valid pair. Both are
- * compared after the model's conversion, so a pool may describe the conversion
- * target. A pair that disagrees with itself sets nothing. */
-static int validate_pic_params(VmafContext *vmaf, const VmafPicture *ref, const VmafPicture *dist)
+/* Every accepted picture must match the stream or preallocated pool size. */
+static int validate_stream_size(const VmafContext *vmaf, const VmafPicture *ref)
 {
-    const VmafPicturePrivate *ref_priv = ref->priv;
-
-    const int pair_err = validate_pic_pair(ref, dist);
-    if (pair_err)
-        return pair_err;
-
-    if (!vmaf->pic_params.w) {
-        vmaf->pic_params.w = ref->w[0];
-        vmaf->pic_params.h = ref->h[0];
-        vmaf->pic_params.pix_fmt = ref->pix_fmt;
-        vmaf->pic_params.bpc = ref->bpc;
-    }
-    vmaf->pic_params.buf_type = ref_priv->buf_type;
-
+    if (!vmaf->pic_params.w)
+        return 0;
     if ((ref->w[0] != vmaf->pic_params.w) || (ref->h[0] != vmaf->pic_params.h)) {
         vmaf_log(VMAF_LOG_LEVEL_ERROR,
                  "the picture size changed from %ux%u to %ux%u; every picture "
@@ -3223,10 +3198,54 @@ static int validate_pic_params(VmafContext *vmaf, const VmafPicture *ref, const 
                  vmaf->pic_params.w, vmaf->pic_params.h, ref->w[0], ref->h[0]);
         return -EINVAL;
     }
+    return 0;
+}
+
+/* The two pictures of a pair agree in size, format, depth and buffer type. A
+ * model's display resolution scales different-sized inputs before this check,
+ * so the size test only fails when no scaling is set (Netflix/vmaf
+ * cf9a6ec51b). */
+static int validate_pic_pair(const VmafPicture *ref, const VmafPicture *dist)
+{
+    const VmafPicturePrivate *ref_priv = ref->priv;
+    const VmafPicturePrivate *dist_priv = dist->priv;
+    const int size_err = validate_pic_size(ref, dist);
+    if (size_err)
+        return size_err;
+    if ((ref->pix_fmt != dist->pix_fmt) || (ref->bpc != dist->bpc))
+        return -EINVAL;
+    if (ref_priv->buf_type != dist_priv->buf_type)
+        return -EINVAL;
+    return 0;
+}
+
+/* Validate `ref` and `dist` against each other and any existing `pic_params`
+ * without mutating `vmaf->pic_params` on invalid input. */
+static int check_pic_params(const VmafContext *vmaf, const VmafPicture *ref,
+                            const VmafPicture *dist)
+{
+    int err = validate_pic_pair(ref, dist);
+    if (err || !vmaf->pic_params.w)
+        return err;
+    err = validate_stream_size(vmaf, ref);
+    if (err)
+        return err;
     if ((ref->pix_fmt != vmaf->pic_params.pix_fmt) || (ref->bpc != vmaf->pic_params.bpc))
         return -EINVAL;
-
     return 0;
+}
+
+/* Commit the validated frame geometry and buffer type to `vmaf->pic_params`. */
+static void commit_pic_params(VmafContext *vmaf, const VmafPicture *ref)
+{
+    const VmafPicturePrivate *ref_priv = ref->priv;
+    if (!vmaf->pic_params.w) {
+        vmaf->pic_params.w = ref->w[0];
+        vmaf->pic_params.h = ref->h[0];
+        vmaf->pic_params.pix_fmt = ref->pix_fmt;
+        vmaf->pic_params.bpc = ref->bpc;
+    }
+    vmaf->pic_params.buf_type = ref_priv->buf_type;
 }
 
 /* The non-temporal, CPU-side half of the threaded flush.  Split out of
@@ -3873,6 +3892,74 @@ static int read_pictures_dispatch_one(VmafContext *vmaf, VmafFeatureExtractorCon
     return err;
 }
 
+/* Validate sample range on both inputs when `check_sample_range` is enabled. */
+static int check_sample_ranges(const VmafContext *vmaf, const VmafPicture *ref,
+                               const VmafPicture *dist)
+{
+    if (!vmaf->check_sample_range)
+        return 0;
+    const int err = vmaf_picture_check_sample_range(ref, "reference");
+    return err ? err : vmaf_picture_check_sample_range(dist, "distorted");
+}
+
+/* Validate pair, stream geometry/format and sample range before staging pic_params. */
+static int validate_and_stage_pic_params(VmafContext *vmaf, const VmafPicture *ref,
+                                         const VmafPicture *dist, unsigned *prev_w,
+                                         enum VmafPictureBufferType *prev_buf_type)
+{
+    int err = check_pic_params(vmaf, ref, dist);
+    if (!err)
+        err = check_sample_ranges(vmaf, ref, dist);
+    if (err)
+        return err;
+    *prev_w = vmaf->pic_params.w;
+    *prev_buf_type = vmaf->pic_params.buf_type;
+    commit_pic_params(vmaf, ref);
+    return 0;
+}
+
+/* Restore `vmaf->pic_params` when a post-staging prep step rejects the frame. */
+static void restore_pic_params(VmafContext *vmaf, unsigned prev_w,
+                               enum VmafPictureBufferType prev_buf_type)
+{
+    if (!prev_w)
+        memset(&vmaf->pic_params, 0, sizeof(vmaf->pic_params));
+    else
+        vmaf->pic_params.buf_type = prev_buf_type;
+}
+
+/* Reject format or depth mismatches that the model's target will not convert. */
+static int precheck_unconverted_format(const VmafContext *vmaf, const VmafPicture *ref,
+                                       const VmafPicture *dist)
+{
+    const enum VmafPixelFormat want_fmt =
+        vmaf->pic_params.w ? vmaf->pic_params.pix_fmt : ref->pix_fmt;
+    if (!vmaf->convert.target.pix_fmt && (ref->pix_fmt != want_fmt || dist->pix_fmt != want_fmt))
+        return -EINVAL;
+    const unsigned want_bpc = vmaf->pic_params.w ? vmaf->pic_params.bpc : ref->bpc;
+    if (!vmaf->convert.target.bpc && (ref->bpc != want_bpc || dist->bpc != want_bpc))
+        return -EINVAL;
+    return 0;
+}
+
+/* Reject invalid index or unscaled geometry/format mismatches before conversion. */
+static int read_pictures_precheck(const VmafContext *vmaf, const VmafPicture *ref,
+                                  const VmafPicture *dist, unsigned index)
+{
+    /* Enforce monotonically-increasing index: motion / motion2 / motion3
+     * use sliding windows keyed by `index % N`, so out-of-order submission
+     * silently corrupts their internal state (Netflix#910, ADR-0152). */
+    if (vmaf->have_last_index && index <= vmaf->last_index)
+        return -EINVAL;
+    if (!vmaf->convert.display_resolution) {
+        const int size_err = validate_pic_size(ref, dist);
+        const int stream_err = size_err ? size_err : validate_stream_size(vmaf, ref);
+        if (stream_err)
+            return stream_err;
+    }
+    return precheck_unconverted_format(vmaf, ref, dist);
+}
+
 /* Upstream dispatch function. `ref` / `dist` are only read on the CPU
  * configuration cppcheck analyses,
  * but the SYCL build hands them to vmaf_sycl_shared_frame_upload(), whose
@@ -3882,36 +3969,27 @@ static int read_pictures_dispatch_one(VmafContext *vmaf, VmafFeatureExtractorCon
 static int read_pictures_validate_and_prep(VmafContext *vmaf, VmafPicture *ref, VmafPicture *dist,
                                            unsigned index)
 {
-    /* Enforce monotonically-increasing index: motion / motion2 / motion3
-     * use sliding windows keyed by `index % N`, so out-of-order submission
-     * silently corrupts their internal state (Netflix#910, ADR-0152).
-     * Duplicate indices are also rejected because the sliding-window
-     * state would be ambiguous. */
-    if (vmaf->have_last_index && index <= vmaf->last_index)
-        return -EINVAL;
+    unsigned prev_w = 0;
+    enum VmafPictureBufferType prev_buf_type = VMAF_PICTURE_BUFFER_TYPE_HOST;
+    int err = validate_and_stage_pic_params(vmaf, ref, dist, &prev_w, &prev_buf_type);
+    if (err)
+        return err;
 
-    int err = validate_pic_params(vmaf, ref, dist);
-    if (err)
-        return err;
-    if (vmaf->check_sample_range) {
-        err = vmaf_picture_check_sample_range(ref, "reference");
-        err = err ? err : vmaf_picture_check_sample_range(dist, "distorted");
-        if (err)
-            return err;
-    }
-    err = check_picture_pool(vmaf);
-    if (err)
-        return err;
+    err = resolve_context_fallbacks(vmaf);
+    if (!err)
+        err = check_picture_pool(vmaf);
 #ifdef HAVE_CUDA
-    err = check_ring_buffer(vmaf);
-    if (err)
-        return err;
+    if (!err)
+        err = check_ring_buffer(vmaf);
 #endif
 #ifdef HAVE_SYCL
-    err = read_pictures_sycl_prep(vmaf, ref, dist, index);
-    if (err)
-        return err;
+    if (!err)
+        err = read_pictures_sycl_prep(vmaf, ref, dist, index);
 #endif
+    if (err) {
+        restore_pic_params(vmaf, prev_w, prev_buf_type);
+        return err;
+    }
     vmaf->last_index = index;
     vmaf->have_last_index = true;
     return 0;
@@ -4359,33 +4437,30 @@ static int read_pictures_frame_cleanup_after_batch(VmafContext *vmaf, ReadPictur
     return err;
 }
 
+/* Read and score one owned reference/distorted pair, releasing both on every path. */
 static int read_pictures_owned(VmafContext *vmaf, VmafPicture *ref, VmafPicture *dist,
                                unsigned index)
 {
     /* From here on the context owns both pictures whatever the result: every
-     * return below releases them (Netflix/vmaf#1420, ADR-1431). A picture
-     * left behind on a failure stays out of the picture pool, and the CLI's
-     * vmaf_close() then waits for it forever. */
+     * return below releases them (Netflix/vmaf#1420, ADR-1431). */
     ReadPicturesFrame fr = {.ref = ref, .dist = dist};
     if (vmaf->flushed)
         return read_pictures_frame_cleanup(vmaf, &fr, -EINVAL);
-    /* The provenance record names what the caller submitted: read it before
-     * the conversion replaces the pictures. */
+    int err = read_pictures_precheck(vmaf, ref, dist, index);
+    if (err)
+        return read_pictures_frame_cleanup(vmaf, &fr, err);
+    /* Provenance names what the caller submitted before conversion replaces it. */
     const VmafFrameFormat submitted = {ref->w[0], ref->h[0], ref->bpc, ref->pix_fmt};
-    /* Before validation and before any device upload: the model's
-     * conversion_target (Netflix/vmaf a6c0ba6d5) changes the format the rest
-     * of the call sees. */
-    int err = vmaf_conversion_state_convert(&vmaf->convert, ref, dist);
+    const bool had_ref_conv = vmaf->convert.ref != NULL;
+    const bool had_dist_conv = vmaf->convert.dist != NULL;
+    err = vmaf_conversion_state_convert(&vmaf->convert, ref, dist);
     if (err)
         return read_pictures_frame_cleanup(vmaf, &fr, err);
     err = read_pictures_validate_and_prep(vmaf, ref, dist, index);
-    if (err)
+    if (err) {
+        vmaf_conversion_state_restore(&vmaf->convert, had_ref_conv, had_dist_conv);
         return read_pictures_frame_cleanup(vmaf, &fr, err);
-    err = resolve_context_fallbacks(vmaf);
-    if (err)
-        return read_pictures_frame_cleanup(vmaf, &fr, err);
-    /* Increment only after successful validation so a retry on transient
-     * -ENOMEM does not double-count the frame and corrupt FPS / end-index. */
+    }
     vmaf->pic_cnt++;
     run_note_frame(vmaf, submitted);
 
@@ -5275,6 +5350,12 @@ bool vmaf_engine_is_flushed(const VmafContext *vmaf)
     return vmaf && vmaf->flushed;
 }
 
+/* Return true once the engine accepted `index` as its latest frame. */
+bool vmaf_engine_accepted_index(const VmafContext *vmaf, unsigned index)
+{
+    return vmaf && vmaf->have_last_index && vmaf->last_index == index;
+}
+
 unsigned vmaf_engine_thread_count(const VmafContext *vmaf)
 {
     return vmaf ? vmaf->cfg.n_threads : 0u;
@@ -5583,6 +5664,22 @@ int vmaf_context_resolve_context_fallbacks_for_test(VmafContext *vmaf,
         vmaf->pic_params.pix_fmt = pic_cfg->pic_params.pix_fmt;
     }
     return resolve_context_fallbacks(vmaf);
+}
+
+/* Return `vmaf->pic_params.buf_type`, or -EINVAL when `vmaf` is NULL. */
+int vmaf_context_pic_buf_type_for_test(const VmafContext *vmaf)
+{
+    return vmaf ? (int)vmaf->pic_params.buf_type : -EINVAL;
+}
+
+/* Override `pic->priv->buf_type` for unit tests of buffer-type validation. */
+int vmaf_picture_set_buf_type_for_test(VmafPicture *pic, int buf_type)
+{
+    if (!pic || !pic->priv)
+        return -EINVAL;
+    VmafPicturePrivate *const priv = pic->priv;
+    priv->buf_type = (enum VmafPictureBufferType)buf_type;
+    return 0;
 }
 
 /* NOLINTEND(modernize-use-nullptr) */

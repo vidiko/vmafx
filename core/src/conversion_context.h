@@ -93,6 +93,12 @@ int vmaf_conversion_state_convert(VmafConversionState *state, VmafPicture *ref, 
 int vmaf_conversion_state_refuse_zero_copy(const VmafConversionState *state,
                                            const char *entry_point);
 
+/**
+ * Roll back any zimg context created since `(had_ref, had_dist)` was sampled,
+ * so a rejected frame pair does not pin its geometry or colour on the context.
+ */
+void vmaf_conversion_state_restore(VmafConversionState *state, bool had_ref, bool had_dist);
+
 /** Release the zimg contexts. */
 void vmaf_conversion_state_close(VmafConversionState *state);
 
