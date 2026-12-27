@@ -13,7 +13,7 @@ Variables are replaced first, as a shell would do it: ``$tag`` stands for the
 value the page set last before that line, or for the first later one when the
 page sets it below. A value that is itself a placeholder (``tag=vX.Y.Z``) does
 not count. A page that sets variables of a compose file under ``deploy/`` names
-that file's images with those values.
+that file's images with those values: a compose command takes the values above it.
 
 Each image is looked up with an anonymous registry token and a manifest
 ``HEAD``, each download with a ``HEAD`` that follows redirects.
@@ -35,7 +35,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -134,6 +134,7 @@ COMPOSE_FILES = "deploy/*compose*.y*ml"
 DEFAULT_COMPOSE_NAMES = {
     f"{stem}.{end}" for stem in ("compose", "docker-compose") for end in ("yaml", "yml")
 }
+COMPOSE_COMMAND_RE = re.compile(r"\bdocker[ -]compose\b")
 # The value may follow on the next line: `image: >-` and `image: |` are block scalars.
 COMPOSE_IMAGE_RE = re.compile(
     r"^\s*image:\s*(?:[>|][-+\d]*[ \t]*(?:#.*)?\n\s*)?[\"']?(.+?)[\"']?\s*(?:#.*)?$", re.M
@@ -245,7 +246,7 @@ def names_compose_file(content: str, path: str) -> bool:
     """Whether a page names the compose file `path`, or the directory of a default name."""
     directory, _, name = path.rpartition("/")
     names = [path]
-    if name in DEFAULT_COMPOSE_NAMES and "/" in directory:
+    if name in DEFAULT_COMPOSE_NAMES:
         names.append(directory)
     return any(re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-]|[./]\w)", content) for n in names)
 
@@ -287,19 +288,52 @@ def substitute(text: str, values: Mapping[str, str]) -> str:
     return text
 
 
-def compose_references(settings: list[Assignment], images: list[str]) -> Iterator[tuple[int, str]]:
-    """The compose images a page names, at the last line of each run of assignments."""
-    lines = {s.line for s in settings}
-    changed: set[str] = set()
-    for number in sorted(lines):
-        changed |= {s.name for s in settings if s.line == number}
-        if number + 1 in lines:
+def run_ends(settings: list[Assignment]) -> dict[int, int]:
+    """The last line of the run of neighbouring assignment lines, for each such line."""
+    ends: dict[int, int] = {}
+    for line in sorted({s.line for s in settings}, reverse=True):
+        ends[line] = ends.get(line + 1, line)
+    return ends
+
+
+def compose_commands(lines: list[str], files: Iterable[str]) -> Iterator[tuple[int, list[str]]]:
+    """The line of each compose command with its files: those it names, else those named last."""
+    named = list(files)
+    last = named
+    start = 0
+    for number, line in enumerate(lines, start=1):
+        start = start or number
+        if line.rstrip().endswith("\\") and number < len(lines):
+            continue
+        command = "\n".join(lines[start - 1 : number])
+        last = [file for file in named if names_compose_file(command, file)] or last
+        if COMPOSE_COMMAND_RE.search(command):
+            yield number, last
+        start = 0
+
+
+def compose_references(
+    lines: list[str], settings: list[Assignment], used: Mapping[str, list[str]]
+) -> Iterator[tuple[int, str]]:
+    """The compose images a page names, at the end of the assignments that set their values.
+
+    A compose command takes its own files and the values set above it. Values that no
+    compose command takes, as in an example `.env`, go to every compose file of the page.
+    """
+    ends = run_ends(settings)
+    uses = [(number, files, False) for number, files in compose_commands(lines, used)]
+    uses += [(end, list(used), True) for end in sorted(set(ends.values()))]
+    taken: set[int] = set()
+    for number, files, left_over in uses:
+        if left_over and number in taken:
             continue
         values = values_at(settings, number, later=False)
-        for image in images:
-            if changed.intersection(VARIABLE_NAME_RE.findall(image)):
-                yield number, substitute(image, values)
-        changed = set()
+        runs = {s.name: ends[s.line] for s in settings if s.line <= number}
+        for image in dict.fromkeys(i for file in files for i in used[file]):
+            set_at = {runs[name] for name in VARIABLE_NAME_RE.findall(image) if name in runs}
+            if set_at and (not left_over or number in set_at):
+                taken |= set_at
+                yield max(set_at), substitute(image, values)
 
 
 def release_marked(lines: list[str]) -> set[int]:
@@ -318,7 +352,6 @@ def page_references(
     path: str, content: str, compose: Mapping[str, list[str]] | None = None
 ) -> Iterator[Reference]:
     """Every reference of one page, placeholders and exceptions included."""
-    used = [images for file, images in (compose or {}).items() if names_compose_file(content, file)]
     lines = [HTML_RE.sub(" ", line) for line in content.splitlines()]
     marked = release_marked(content.splitlines())
     settings = assignments(lines)
@@ -326,7 +359,10 @@ def page_references(
         (number, substitute(line, values_at(settings, number, later=True)))
         for number, line in enumerate(lines, start=1)
     ]
-    texts += compose_references(settings, list(dict.fromkeys(i for part in used for i in part)))
+    filled = [text for _, text in texts]
+    page = "\n".join([content, *filled])
+    used = {f: images for f, images in (compose or {}).items() if names_compose_file(page, f)}
+    texts += compose_references(filled, settings, used)
     for number, text in texts:
         for pattern in (IMAGE_RE, DOWNLOAD_RE):
             for match in pattern.finditer(text):
@@ -359,9 +395,11 @@ def _once(
 
 
 def _retrying(
-    client: Client, url: str, method: str, headers: Mapping[str, str]
+    client: Client, url: str, method: str, headers: Mapping[str, str], refusal: int | None = None
 ) -> tuple[int, str, bytes]:
     """`_once`, repeated for 408, 429, 5xx and connection errors only.
+
+    `refusal` is one more status that stands for a server that refuses for now.
 
     The message never holds `url`: a redirect target may be a signed address.
     """
@@ -377,7 +415,7 @@ def _retrying(
         except http.client.HTTPException as error:  # its text may quote the address
             problem = type(error).__name__
             continue
-        if answer[0] not in RETRIED and answer[0] < SERVER_ERRORS:
+        if answer[0] not in (*RETRIED, refusal) and answer[0] < SERVER_ERRORS:
             return answer
         problem = f"HTTP {answer[0]}"
     raise Unreachable(f"{problem} after {MAX_TRIES} tries")
@@ -387,18 +425,18 @@ def fetch(client: Client, address: str, method: str, headers: Mapping[str, str])
     """The body of a 200 answer, following redirects inside https."""
     url = client.url(address)
     allowed = f"{client.origin}/" if client.origin else "https://"
+    # GitHub answers 403 to a client it throttles, never for a file that does not exist.
+    refusal = FORBIDDEN if address.startswith("https://github.com/") else None
     for hop in range(MAX_REDIRECTS + 1):
         if not url.startswith(allowed):
             raise Missing("redirects to an address that is not https")
         try:
-            status, location, body = _retrying(client, url, method, headers)
+            status, location, body = _retrying(client, url, method, headers, refusal)
         except Unreachable as error:
             where = f"{address} (redirect {hop})" if hop else address
             raise Unreachable(f"{where}: {error}") from error
         if status == http.client.OK:
             return body
-        if status == FORBIDDEN and address.startswith("https://github.com/"):
-            raise Unreachable(f"{address}: HTTP 403, GitHub refuses requests for now")
         if status not in REDIRECTS or not location:
             raise Missing(_reason(status))
         url = urllib.parse.urljoin(url, location)

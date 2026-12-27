@@ -11,6 +11,7 @@ import contextlib
 import fnmatch
 import io
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -99,6 +100,7 @@ class ImageTests(Tree):
             self.assertEqual(self.run_check(server)[0], 2)
 
 
+OWNER = "ghcr.io/o"
 COMPOSE = """services:
   app:
     image: ${IMAGE_REGISTRY:-local}/app:${APP_TAG:-dev}
@@ -233,6 +235,45 @@ class VariableTests(Tree):
             with self.subTest(command=command):
                 self.assertEqual(self.texts(f"{setting}{command}\n"), found)
 
+    def test_a_default_compose_file_directly_under_deploy_is_found(self) -> None:
+        for name in ("compose.yaml", "docker-compose.yml"):
+            with self.subTest(name=name):
+                self.page(f"deploy/{name}", "    image: ghcr.io/o/top:${APP_TAG}\n")
+                found = self.texts("APP_TAG=v2\ncd deploy && docker compose up\n")
+                self.assertEqual(found, [f"{OWNER}/top:v2"])
+                self.assertEqual(self.texts("APP_TAG=v2\ncd deploy-old && docker compose up\n"), [])
+                (self.root / f"deploy/{name}").unlink()
+
+    def test_a_variable_in_the_path_of_a_compose_file_is_replaced_first(self) -> None:
+        self.page("deploy/stack/compose.gpu.yaml", "    image: ghcr.io/o/gpu:${APP_TAG}\n")
+        command = "docker compose -f deploy/stack/compose.${FLAVOUR}.yaml up\n"
+        self.assertEqual(self.texts(f"FLAVOUR=gpu\nAPP_TAG=v2\n{command}"), [f"{OWNER}/gpu:v2"])
+        self.assertEqual(self.texts(f"FLAVOUR=cpu\nAPP_TAG=v2\n{command}"), [])
+
+    def test_each_compose_command_takes_its_own_files_and_values(self) -> None:
+        (self.root / "deploy/two").mkdir()
+        for name in ("stack", "two"):
+            self.page(f"deploy/{name}/compose.yaml", f"    image: ghcr.io/o/{name}:${{APP_TAG}}\n")
+        one, two = (
+            "docker compose -f deploy/{}/compose.yaml up".format(n) for n in ("stack", "two")
+        )
+        own = [f"{OWNER}/stack:v1", f"{OWNER}/two:v2"]
+        for page, found in (
+            (f"APP_TAG=v1\n{one}\nAPP_TAG=v2\n{two}\n", own),
+            (f"APP_TAG=v1 {one}\nAPP_TAG=v2 {two}\n", own),
+            (f"APP_TAG=v1 \\\n  {one}\n\nAPP_TAG=v2 \\\n  {two}\n", own),
+            (
+                "cd deploy/stack\nAPP_TAG=v1 docker compose up\n"
+                "cd deploy/two\nAPP_TAG=v2 docker compose up\n",
+                own,
+            ),
+            (f"APP_TAG=v1\n{one}\n{two}\n", [f"{OWNER}/stack:v1", f"{OWNER}/two:v1"]),
+            # No command takes the value of an example file, so every named stack gets it.
+            (f"{one}\n{two}\n\nAPP_TAG=v3\n", [f"{OWNER}/stack:v3", f"{OWNER}/two:v3"]),
+        ):
+            with self.subTest(page=page):
+                self.assertEqual(self.texts(page), found)
+
     def test_an_image_in_a_block_scalar_is_read(self) -> None:
         for header in (">-", "|", "|2-", ">-  # folded", ""):
             with self.subTest(header=header):
@@ -269,6 +310,12 @@ class DownloadTests(Tree):
             status, _, err = self.run_check(server)
         self.assertEqual(status, 2)
         self.assertIn("HTTP 403", err)
+        self.assertEqual(len(server.requests), check.MAX_TRIES)
+
+    def test_a_403_of_github_that_clears_passes(self) -> None:
+        with StandIn([403]) as server:
+            self.assertEqual(self.run_check(server)[0], 0)
+        self.assertEqual(self.pauses, list(check.PAUSES_S[:1]))
 
     def test_an_address_without_https_fails(self) -> None:
         self.page("README.md", DOWNLOAD.replace("https:", "http:") + "\n")
@@ -450,6 +497,16 @@ class RepositoryTests(unittest.TestCase):
                 file.write_text("image: $A\n", encoding="utf-8")
             read = check.compose_images(Path(folder))
         self.assertEqual(sorted(read), ["deploy/a/compose.yml", "deploy/compose/a/other.yaml"])
+
+    def test_every_file_with_services_under_deploy_is_read(self) -> None:
+        """A compose file with another name would be left out without a word."""
+        files = {
+            file.relative_to(ROOT).as_posix()
+            for file in (ROOT / "deploy").rglob("*.y*ml")
+            if re.search(r"^services:", file.read_text(encoding="utf-8"), re.M)
+        }
+        self.assertTrue(files)
+        self.assertEqual(files - set(check.compose_images(ROOT)), set())
 
     def test_the_docs_workflow_runs_the_check(self) -> None:
         workflow = (ROOT / ".github/workflows/docs.yml").read_text(encoding="utf-8")
