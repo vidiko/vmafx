@@ -37,7 +37,7 @@ BINARY_SAMPLE_BYTES = 8192
 
 
 # Every dated rule names its own MEL category (C = 10 days, D = 120 days), entry
-# date and trigger; no window is shared (ADR-3642, status update 2026-12-22).
+# date and trigger; no window is shared (ADR-3642 at 5dbeada2f8, 2026-12-22).
 INLINE_MARKER = "old-org-" "ok"
 
 

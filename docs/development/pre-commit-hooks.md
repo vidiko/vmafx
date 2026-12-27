@@ -930,6 +930,8 @@ that name pre-move images. Inline exceptions use the marker defined as
 that marker only in the paths listed by `MARKER_RULE` in the same module,
 through 2027-04-21, and refuses it anywhere else.
 
+The 0.1 branch follows the
+[2026-12-22 decision](https://github.com/vidiko/vmafx/blob/5dbeada2f85ffebde2f4cfa123280b675d9cdf2a/docs/adr/3642-old-org-exception-renewal.md#status-update-2026-12-22).
 Each dated exception carries its own MEL category, entry date and trigger in
 `scripts/ci/check-old-org-refs.py`. Category C lasts 10 days and category D 120
 days. A dated rule without its own window fails the tests, and a rule that
