@@ -12,6 +12,15 @@ on:
   push:
     branches: [master]
   workflow_dispatch:
+    inputs:
+      target:
+        description: Protected release branch
+        type: choice
+        required: true
+        default: master
+        options:
+          - master
+          - release-0.1.x
 
 permissions:
   contents: read
@@ -25,6 +34,11 @@ concurrency:
 
 jobs:
   release-please:
+    # Only master owns the release App. A maintenance run reads the target
+    # manifest through release-please, without executing that branch's code.
+    if: >-
+      github.ref == 'refs/heads/master' &&
+      (github.event_name == 'push' || inputs.target == 'master' || inputs.target == 'release-0.1.x')
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     # ADR-1151 — every write is made with the release-bot App installation
@@ -137,6 +151,7 @@ jobs:
         uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc  # v5.0.4
         id: release
         with:
+          target-branch: ${{ inputs.target || 'master' }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
           token: ${{ steps.app-token.outputs.token }}
@@ -149,6 +164,7 @@ jobs:
           steps.release.outputs.release_created != 'true'
         uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc  # v5.0.4
         with:
+          target-branch: ${{ inputs.target || 'master' }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
           token: ${{ steps.app-token.outputs.token }}

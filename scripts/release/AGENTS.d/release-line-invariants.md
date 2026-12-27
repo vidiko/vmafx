@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/release/tests/test-release-please-draft-gate.sh
   - release-please-config.json
   - .release-please-manifest.json
   - scripts/release/rollover-changelog-fragments.sh

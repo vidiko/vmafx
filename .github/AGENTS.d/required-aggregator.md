@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/test_ffmpeg_patch_workflow_contract.py
   - scripts/ci/tests/test_ci_aggregator_tier.py
   - scripts/ci/tests/test_hiss_replay_contract.py
   - .github/workflows/required-aggregator.yml

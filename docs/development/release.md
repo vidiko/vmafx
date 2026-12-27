@@ -13,6 +13,30 @@ and a draft release; publishing the draft triggers the full build, signing and
 publication pipeline. The [automation flow](#automation-flow) below shows each
 step.
 
+## Patch releases from the 0.1 line
+
+Use `release-0.1.x` for fixes that must ship before the next minor. Keep
+features on `master`. Start the line at the verified `v0.1.2` commit. Apply
+the same protection policy in `.github/repository-security-policy.json` and
+backport the pull request and merge queue workflow changes before accepting
+fixes. Verify both branches require the same aggregator and merge queue.
+
+Open a pull request against the maintenance branch with the original
+signed-off fixes, tests and changelog fragments. After it merges, run the
+workflow from `master` so it uses the reviewed release automation.
+
+```bash
+gh workflow run release-please.yml --ref master -f target=release-0.1.x
+```
+
+Check that the generated pull request targets `release-0.1.x` and proposes the
+next patch. Use its base SHA for the tester runs described below. Dispatch the
+dry run with `gh workflow run release-dry-run.yml --ref release-0.1.x`. Verify
+that its head equals that base SHA. Follow the same changelog and cut
+procedure. After the cut merges, run release-please again to create the
+tag and draft. A pending draft blocks both lines. Publish through the normal
+release process.
+
 ## Version scheme
 
 Releases follow ordinary SemVer tags, `vX.Y.Z`:

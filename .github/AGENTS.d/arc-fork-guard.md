@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/test_ffmpeg_patch_workflow_contract.py
   - scripts/ci/tests/test_plan_ci_impact_action.py
   - scripts/ci/tests/test_ci_impact.py
   - .github/workflows/tests-and-quality-gates.yml

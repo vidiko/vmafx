@@ -87,7 +87,10 @@ if len(invocations) != RELEASE_PLEASE_PHASES:
 for invocation in invocations:
     if "steps.draft.outputs.exists != 'true'" not in "\n".join(invocation):
         fail(f"release-please step not gated on the draft: {invocation[0].strip()}")
-print("PASS: both release-please invocations are gated on the draft")
+    target = "target-branch: ${{ inputs.target || 'master' }}"
+    if sum(line.strip() == target for line in invocation) != 1:
+        fail(f"release-please phase does not target the selected branch: {invocation[0].strip()}")
+print("PASS: both release-please invocations use the selected branch and retain the draft gate")
 PY
 pass=$((pass + 2))
 

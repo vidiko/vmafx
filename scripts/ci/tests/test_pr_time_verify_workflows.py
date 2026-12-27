@@ -206,7 +206,7 @@ def assert_routed_in_job(case: unittest.TestCase, name: str, selector: str) -> N
     """ADR-1687: the workflow always starts and the impact planner routes the build."""
     wf = load(name)
     on = triggers(wf)
-    case.assertEqual(on["pull_request"]["branches"], ["master"])
+    case.assertEqual(on["pull_request"]["branches"], ["master", "release-0.1.x"])
     case.assertEqual(on["push"]["branches"], ["master"])
     for event in ("pull_request", "push"):
         case.assertNotIn("paths", on[event])
@@ -397,7 +397,7 @@ class ReleaseDryRun(unittest.TestCase):
 
     def test_runs_on_pull_requests_and_weekly(self) -> None:
         on = triggers(self.wf)
-        self.assertEqual(on["pull_request"]["branches"], ["master"])
+        self.assertEqual(on["pull_request"]["branches"], ["master", "release-0.1.x"])
         self.assertNotIn("paths", on["pull_request"])  # routed in-job, ADR-1140
         self.assertEqual(len(on["schedule"]), 1)
         self.assertIn("workflow_dispatch", on)

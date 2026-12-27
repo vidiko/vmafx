@@ -148,8 +148,10 @@ def _validate_merge_group_trigger(wf_name: str, on_map: dict[str, Any]) -> str |
     branches = cfg.get("branches")
     if types != ["checks_requested"]:
         return f"{wf_name}: merge_group.types must be ['checks_requested'], got {types!r}"
-    if branches != ["master"]:
-        return f"{wf_name}: merge_group.branches must be ['master'], got {branches!r}"
+    if branches != ["master", "release-0.1.x"]:
+        return (
+            f"{wf_name}: merge_group.branches must be ['master', 'release-0.1.x'], got {branches!r}"
+        )
     return None
 
 
@@ -450,6 +452,20 @@ class MergeGroupWorkflowContractTests(unittest.TestCase):
             bad = {"types": ["checks_requested"], "branches": ["main"]}
             errors = _mutate_workflow_copy(tmp, "go-ci.yml", bad)
         self.assertTrue(any(err.startswith("go-ci.yml: merge_group.branches") for err in errors))
+
+    def test_missing_maintenance_target_fails_closed(self) -> None:
+        """A master-only gate must not strand the maintenance queue."""
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = {"types": ["checks_requested"], "branches": ["master"]}
+            errors = _mutate_workflow_copy(tmp, "go-ci.yml", bad)
+        self.assertTrue(any(err.startswith("go-ci.yml: merge_group.branches") for err in errors))
+
+    def test_maintenance_pull_requests_run_the_same_checks(self) -> None:
+        """Every workflow filtering PRs to master must also accept the patch line."""
+        for workflow, doc in wr.load_workflows(WORKFLOWS_DIR).items():
+            event = wr.triggers_of(doc).get("pull_request")
+            if isinstance(event, dict) and "master" in event.get("branches", []):
+                self.assertIn("release-0.1.x", event["branches"], workflow)
 
     def test_forbidden_workflows_gaining_merge_group_fail_closed(self) -> None:
         """Fail when release-dry-run.yml, scorecard.yml or rule-enforcement.yml gains merge_group."""

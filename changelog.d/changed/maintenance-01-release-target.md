@@ -1,0 +1,1 @@
+- The [release workflow](.github/workflows/release-please.yml) can target a protected 0.1 maintenance branch for bug fixes while work on the next minor continues.

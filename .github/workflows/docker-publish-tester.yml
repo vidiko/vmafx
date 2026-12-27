@@ -61,11 +61,11 @@ on:
   # workflow starts on every pull request and master push and routes in-job
   # (ADR-1140). The inputs are selector `tester_image` of .github/ci-impact.json.
   pull_request:
-    branches: [master]
+    branches: [master, release-0.1.x]
     types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
     types: [checks_requested]
-    branches: [master]
+    branches: [master, release-0.1.x]
   push:
     branches: [master]
   # Nightly build and test of master (ADR-1701). Ends, at the job timeouts, before

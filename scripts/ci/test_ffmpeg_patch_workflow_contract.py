@@ -146,7 +146,7 @@ class FFmpegWorkflowContract(unittest.TestCase):
             "\npermissions:\n", maxsplit=1
         )[0]
         self.assertIn("  push:\n    branches: [master]", events)
-        self.assertIn("  pull_request:\n    branches: [master]", events)
+        self.assertIn("  pull_request:\n    branches: [master, release-0.1.x]", events)
         self.assertIn("ready_for_review", events)
         self.assertNotRegex(events, r"(?m)^\s+paths(?:-ignore)?:")
         self.assertNotIn("pull_request_target", events)
