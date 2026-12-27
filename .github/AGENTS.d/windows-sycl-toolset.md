@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/release/tests/test_check_candidate_legs.py
   - scripts/ci/tests/test_ci_impact.py
   - .github/workflows/libvmaf-build-matrix.yml
   - .github/workflows/windows-tester-bundle.yml
