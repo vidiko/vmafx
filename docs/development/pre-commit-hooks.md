@@ -416,9 +416,9 @@ Two consequences worth knowing:
 
 The delta keeps inherited debt from blocking unrelated changes. The required
 hosted `Python Lint` job and the local hook both run this same gate; neither
-uses a separate whole-tree exception list. Pull requests compare with the
-fetched `origin/master`, while a master push supplies the event's exact prior
-commit through `VMAFX_MYPY_BASE_REF`, so post-merge CI checks the Python paths
+uses a separate whole-tree exception list. Pull requests and merge groups use
+their event's base SHA. A master push supplies its exact prior commit
+through `VMAFX_MYPY_BASE_REF`, so post-merge CI checks the Python paths
 that actually landed rather than comparing `HEAD` with itself.
 
 Both blocking callers pass `--no-site-packages` and

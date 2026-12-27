@@ -1122,7 +1122,9 @@ the final manifest and version-marker updates.
 
     ```bash
     make docs-render
-    git commit -am 'docs(release): render final 0.1.0 notes'  # skip if nothing changed
+    git add -- CHANGELOG.md docs/adr/README.md docs/adr/titles.md docs/research/titles.md \
+      docs/adr/by-tag docs/rebase-notes.md
+    git commit -s -S -m 'docs(release): render final 0.1.0 notes'  # skip if nothing changed
     ```
 
 3. Roll the fragments over into the versioned section. Replace the example
@@ -1185,7 +1187,8 @@ release pull request. A draft blocks both lines.
 ```bash
 TARGET=${TARGET:-master}
 SHA=$(git rev-parse "origin/$TARGET")
-for wf in windows-tester-bundle.yml macos-tester-bundle.yml docker-publish-tester.yml; do
+gh workflow run docker-publish-tester.yml -R vidiko/vmafx --ref master -f ref="$SHA" -f verify_only=true
+for wf in windows-tester-bundle.yml macos-tester-bundle.yml; do
   gh workflow run "$wf" -R vidiko/vmafx --ref master -f ref="$SHA"
 done
 gh workflow run release-dry-run.yml -R vidiko/vmafx --ref "$TARGET"

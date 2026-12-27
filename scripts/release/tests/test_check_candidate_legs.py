@@ -183,6 +183,19 @@ class DryRun(unittest.TestCase):
         found: list[str] = legs_check.check(forge, REPO, [DRY_RUN], SHA)
         return found
 
+    def test_matching_run_requires_a_valid_id(self) -> None:
+        """A malformed response cannot count as candidate evidence."""
+        filename = DRY_RUN["file"]
+        for invalid in (None, False, 0, "1"):
+            entry = run(1, "workflow_dispatch", SHA)
+            if invalid is None:
+                del entry["id"]
+            else:
+                entry["id"] = invalid
+            forge = Forge({filename: [entry]}, {})
+            with self.assertRaisesRegex(legs_check.LegsError, "invalid run id"):
+                legs_check.workflow_runs(forge, REPO, filename, SHA, ["workflow_dispatch"])
+
     def test_matching_dispatch_counts_once(self) -> None:
         """A run can be present in both the head and dispatch listings."""
         for entry in (DRY_RUN, WINDOWS):

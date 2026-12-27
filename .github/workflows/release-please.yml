@@ -112,10 +112,12 @@ jobs:
 
       - name: Detect a hand-finished release PR frozen for merge
         id: cut
+        shell: bash
         env:
           RELEASE_TARGET: ${{ inputs.target || 'master' }}
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
+          set -euo pipefail
           # release-please force-recreates `release-please--branches--...` on
           # every push to master: the branch always carries exactly one commit,
           # authored fresh by the bot. The documented cut procedure

@@ -141,7 +141,14 @@ def workflow_runs(
                 MAX_RUN_PAGES,
             )
         )
-    unique = {run["id"]: run for run in own if counts_for(run, sha, events)}
+    unique: dict[int, dict[str, Any]] = {}
+    for run in own:
+        if not counts_for(run, sha, events):
+            continue
+        run_id = run.get("id")
+        if type(run_id) is not int or run_id < 1:
+            raise LegsError(f"{filename}: invalid run id")
+        unique[run_id] = run
     runs = list(unique.values())
     runs.sort(key=lambda run: str(run.get("created_at", "")), reverse=True)
     return runs[:MAX_RUNS_READ]

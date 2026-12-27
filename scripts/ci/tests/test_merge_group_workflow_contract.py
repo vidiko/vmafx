@@ -391,6 +391,10 @@ class MergeGroupWorkflowContractTests(unittest.TestCase):
         self.assertIn("/prep-release --target=release-0.1.x", guide)
         self.assertIn('--target-branch="$TARGET"', skill)
         self.assertIn('TARGET=${TARGET:-master}\nSHA=$(git rev-parse "origin/$TARGET")', guide)
+        self.assertIn(
+            'docker-publish-tester.yml -R vidiko/vmafx --ref master -f ref="$SHA" -f verify_only=true',
+            guide,
+        )
         self.assertIn('release-dry-run.yml -R vidiko/vmafx --ref "$TARGET"', guide)
 
     def test_maintenance_tester_paths(self) -> None:
