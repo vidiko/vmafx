@@ -45,8 +45,9 @@ when given, collects every ``core.info`` message. ``api_error_detail`` supplies 
 headers and messages for errors. ``sleeps`` collects timeout arguments in milliseconds.
 ``controls`` takes a ``SimulationControls``: ``advance_sleep`` advances the clock on
 timeouts, ``clock_step_ms`` overrides each subsequent clock read and ``changing_check``
-adds an unrelated check that alternates status on each listing. The defaults keep the
-original driver behavior.
+adds an unrelated check that alternates status on each listing.
+``later_checks_from_min`` holds ``later_checks`` back until that many minutes of
+virtual time have passed. The defaults keep the original driver behavior.
 """
 
 from __future__ import annotations
@@ -154,7 +155,8 @@ const github = {rest: {
   checks: {listForRef: async ({page = 1, per_page: perPage = 30} = {}) => {
     checkApiError('listForRef');
     if (page === 1) listings += 1;
-    const all = [...(listings > 1 && laterChecks.length ? laterChecks : checks)];
+    const laterDue = clock - now >= (input.laterChecksFromMin || 0) * 60000;
+    const all = [...(listings > 1 && laterDue && laterChecks.length ? laterChecks : checks)];
     if (input.changingCheck) {
       all.push(withDefaults({name: input.changingCheck, status: listings % 2 ? 'queued' : 'in_progress',
         check_suite: {id: 1}}));
@@ -427,6 +429,8 @@ class SimulationControls:
     changing_check: str | None = None
     # How long after its creation the run starts, as in a re-run.
     start_delay_ms: int = 0
+    # Minutes of virtual time before ``later_checks`` replace ``checks``.
+    later_checks_from_min: int = 0
 
     def as_input(self) -> dict[str, object]:
         """Return the driver input keys for these controls."""
@@ -435,6 +439,7 @@ class SimulationControls:
             "clockStepMs": self.clock_step_ms,
             "changingCheck": self.changing_check,
             "startDelayMs": self.start_delay_ms,
+            "laterChecksFromMin": self.later_checks_from_min,
         }
 
 

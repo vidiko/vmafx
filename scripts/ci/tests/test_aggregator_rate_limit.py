@@ -112,7 +112,7 @@ class RateLimit(unittest.TestCase):
             CHECK,
             "success",
             env=ENV,
-            controls=SimulationControls(clock_step_ms=14400000),
+            controls=SimulationControls(clock_step_ms=20400000),
             api_errors={"getWorkflowRun": [429]},
             api_error_detail={"getWorkflowRun": {"headers": {"retry-after": "301"}}},
             sleeps=sleeps,
@@ -126,7 +126,7 @@ class RateLimit(unittest.TestCase):
             CHECK,
             "success",
             env=ENV,
-            controls=SimulationControls(clock_step_ms=14400000),
+            controls=SimulationControls(clock_step_ms=20400000),
             api_errors={"getWorkflowRun": [429]},
             api_error_detail={"getWorkflowRun": {"headers": {"retry-after": "300"}}},
             sleeps=sleeps,
@@ -147,7 +147,7 @@ class RateLimit(unittest.TestCase):
         )
         self.assertIn(5400000, sleeps)
         self.assertLess(len(sleeps), 20)
-        self.assertLessEqual(sum(sleeps), 245 * 60 * 1000)
+        self.assertLessEqual(sum(sleeps), 345 * 60 * 1000)
 
     def test_reread_after_later_wait(self) -> None:
         failures = run_required_aggregator(

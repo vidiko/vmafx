@@ -9,6 +9,7 @@ paths:
   - scripts/ci/tests/test_required_release_legs.py
   - scripts/ci/tests/test_aggregator_absent_fails.py
   - scripts/ci/tests/test_aggregator_event_scope.py
+  - scripts/ci/tests/test_aggregator_group_deadline.py
 invariant: `required` list = `# required-aggregator` markers; one reporter per required name; contract suites share one harness.
 area: gates
 ---
@@ -92,3 +93,11 @@ area: gates
   does. Without that, apostrophe in comment silently drops every later name
   from synthetic check list, and test of such name passes or fails for
   wrong reason. `event` argument selects `pull_request` or `push`.
+
+## Merge-group deadline (ADR-1123)
+
+- Order: 340 min sibling deadline < 345 min run budget < 350 min job timeout <
+  360 min queue response time (`check_response_timeout_minutes`) and hosted cap.
+- Change one limit -> change all, keep order; `test_aggregator_group_deadline.py`
+  refuses broken order.
+- One-pass red not usable in merge group: failed required check drops change.

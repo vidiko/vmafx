@@ -43,7 +43,7 @@ jobs:
   aggregator:
     name: Required Checks Aggregator
     runs-on: ubuntu-26.04
-    timeout-minutes: 250
+    timeout-minutes: 350
     steps:
       - name: Block draft PRs from satisfying the required check
         if: github.event_name == 'pull_request' && github.event.pull_request.draft == true
@@ -554,8 +554,8 @@ jobs:
             // HttpError" on 2026-10-30. Wait out an outage for 15 minutes, then
             // fail by name, so the failure reads as a rerun and not as a code fault.
             const apiBackoffSeconds = [30, 60, 120, 240, 240, 210];
-            // 245 minutes leaves five minutes within the 250-minute job timeout.
-            const budgetEndMs = scriptStartMs + 245 * 60 * 1000;
+            // Five minutes less than the job's timeout-minutes.
+            const budgetEndMs = scriptStartMs + 345 * 60 * 1000;
             let rateLimitWaitedSeconds = 0;
             let rateLimitWaitCount = 0;
             function isRateLimitAnswer(error, headers) {
@@ -958,13 +958,14 @@ jobs:
             // a sibling run active this check ends red with no verdict, and
             // aggregator-restart.yml starts it again when the last one completes.
             // With none active it settles (registration, uploads) in few passes.
-            // Merge groups and master pushes poll for up to 240 minutes: an active
-            // run at the deadline fails, a run absent after the grace never came.
+            // Merge groups and master pushes poll for up to 340 minutes, just inside
+            // the queue's 360-minute response time (ADR-1123): an active run at the
+            // deadline fails, a run absent after the grace never came.
             const ownWorkflowPath = '.github/workflows/required-aggregator.yml';
             const maxSettlePasses = 15;
             let settlePasses = 0;
             let judged = false;
-            const deadline = Math.min(Date.now() + 240 * 60 * 1000, budgetEndMs);
+            const deadline = Math.min(Date.now() + 340 * 60 * 1000, budgetEndMs);
             let byName = {};
             let missingEditedWorkflows = [];
             let approvalPendingRuns = new Map();

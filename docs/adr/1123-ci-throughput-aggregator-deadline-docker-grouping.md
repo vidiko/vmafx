@@ -106,3 +106,21 @@ grouping) over raising the ceiling again.
   and grouping policy this extends.
 - Evidence: aggregator job `89636653774` (90 m 14 s, expired with siblings
   `queued`/`in_progress`, no failing check) on PR #1089.
+
+### Status update 2026-12-27
+
+The merge queue needs a longer deadline than the pull request path, and
+grouping cannot give it.
+
+- On 2026-12-26 the merge group of PR 3963 left the queue because the
+  aggregator reached its 240-minute deadline (CI run 52001429173, job
+  160782361772, 20:29:31 to 00:29:39 UTC). Every sibling was green except
+  `Coverage Gate`, which had waited for a runner since 23:38:57 UTC.
+- The one-pass result that pull requests use does not fit a merge group: a
+  failed required check removes the change from the queue at once.
+- The aggregator therefore keeps polling and waits up to 340 minutes for its
+  siblings, inside a 345-minute run budget and a 350-minute job timeout. All
+  three stay below the 360-minute response time of the queue ruleset and the
+  360-minute limit of a hosted job.
+- A sibling that failed, was cancelled, never reported, or is still queued at
+  the deadline stays red.
