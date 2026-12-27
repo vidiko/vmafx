@@ -1304,3 +1304,48 @@ func TestRunScoreTreatsCorruptJSONAsAScoringError(t *testing.T) {
 		t.Errorf("binary version = %q, want 3.0.0", got.BinaryVersion)
 	}
 }
+
+func TestRunPlanDefaultsEmptyPixelFormat(t *testing.T) {
+	t.Parallel()
+	for _, format := range []string{"", "yuv420p10le"} {
+		t.Run(format, func(t *testing.T) {
+			t.Parallel()
+			params := DefaultParams(t.TempDir())
+			params.PixFmt = format
+			want := format
+			if want == "" {
+				want = "yuv420p"
+			}
+			params.EncodeRunner, params.ScoreRunner = scriptedRunner(t, 0, 0, 93.75)
+			decode := decodingRunner(t)
+			calls := 0
+			params.DecodeRunner = func(ctx context.Context, argv []string) (CommandResult, error) {
+				calls++
+				if len(argv) < 3 || argv[len(argv)-3] != "-pix_fmt" || argv[len(argv)-2] != want {
+					t.Fatalf("want -pix_fmt %s before the output, got %q", want, argv)
+				}
+				return decode(ctx, argv)
+			}
+			plan := planWithCells(cell("libx264", 23, true))
+			results, err := RunPlan(t.Context(), plan, "src.mkv", params)
+			if err != nil || len(results) != 1 || calls != 2 {
+				t.Fatalf("results=%d, decodes=%d, err=%v", len(results), calls, err)
+			}
+		})
+	}
+}
+
+func TestScorePlanCellRecordsTempDirFailure(t *testing.T) {
+	// A regular file cannot hold a directory, even when running as root.
+	file := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(name, file)
+	}
+	score := scorePlanCell(t.Context(), "ref", nil, EncodeRequest{}, Params{}, 1280, 720, quietLogger())
+	if score == nil || score.ExitStatus == 0 || !math.IsNaN(score.VMAFScore) || score.StderrTail == "" {
+		t.Fatalf("expected a recorded setup failure, got %+v", score)
+	}
+}
