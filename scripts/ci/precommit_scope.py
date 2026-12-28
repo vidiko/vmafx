@@ -266,7 +266,7 @@ def python_imports(source: Path, root: Path) -> set[str]:
     """Repository modules (as paths) a Python file imports, relative imports included."""
     try:
         tree = ast.parse(source.read_text(encoding="utf-8"))
-    except (OSError, SyntaxError, UnicodeDecodeError):
+    except OSError, SyntaxError, UnicodeDecodeError:
         return set()
     targets: set[tuple[Path, str]] = set()
     for node in ast.walk(tree):
@@ -323,6 +323,11 @@ def hook_inputs(config_text: str, root: Path = ROOT) -> frozenset[str]:
                 shlex.quote(str(part)) for part in [hook.get("entry", ""), *hook.get("args", [])]
             )
             words = entry_tokens(str(hook.get("entry", ""))) + entry_tokens(command)[1:]
+            if hook.get("id") == "actionlint":
+                # Go and actionlint read these implicitly, even on a pin-only PR.
+                inputs.update(
+                    ("go.mod", "go.sum", ".github/actionlint.yaml", ".github/actionlint.yml")
+                )
             if words[:1] == ["make"]:
                 inputs.add("Makefile")
                 inputs.update(make_target_inputs(make_target_words(words), root))
@@ -383,7 +388,7 @@ def changed_files(base_sha: str) -> list[str] | None:
             text=True,
             timeout_seconds=GIT_TIMEOUT_S,
         )
-    except (CommandTimedOut, CommandOutputLimitExceeded, OSError):
+    except CommandTimedOut, CommandOutputLimitExceeded, OSError:
         return None  # unreadable file list: scope() falls back to the whole tree
     if result.returncode != 0:
         return None

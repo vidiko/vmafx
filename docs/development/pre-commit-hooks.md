@@ -517,7 +517,8 @@ device source (the CUDA / HIP decouple header, the Metal kernels) for the host, 
 ## GitHub Actions workflow validation
 
 The `actionlint` hook checks GitHub Actions workflows whenever staged changes
-include YAML files under `.github/workflows/`. Install the Go version in
+include workflow YAML, the actionlint settings, or the root tool pins
+in `go.mod` or `go.sum`. Install the Go version in
 `go.mod`. Go builds [Astral's actionlint fork](https://github.com/astral-sh/actionlint)
 from the tool pin in `go.mod` and checksums in `go.sum`. It validates
 `concurrency.queue` without suppressing syntax errors. The hook installs
