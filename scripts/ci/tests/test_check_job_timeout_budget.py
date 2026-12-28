@@ -49,11 +49,16 @@ def job(limit: str, *step_caps: str) -> str:
     )
 
 
-def checkout_steps(**change: Any) -> list[dict[str, Any]]:
-    """A bounded full-history checkout and its retry; ``change`` edits the retry."""
+def checkout_steps(first_cap: int = 3, retry_cap: int = 3, **change: Any) -> list[dict[str, Any]]:
+    """Build two full-history attempts with independent caps and optional retry edits."""
     base = {"uses": "actions/checkout@abc", "with": {"fetch-depth": 0, "filter": "blob:none"}}
-    first = {"id": "checkout", "continue-on-error": True, "timeout-minutes": 3, **base}
-    again = {"if": "steps.checkout.outcome != 'success'", "timeout-minutes": 3, **base, **change}
+    first = {"id": "checkout", "continue-on-error": True, "timeout-minutes": first_cap, **base}
+    again = {
+        "if": "steps.checkout.outcome != 'success'",
+        "timeout-minutes": retry_cap,
+        **base,
+        **change,
+    }
     return [first, again]
 
 
@@ -100,7 +105,25 @@ class CheckoutRuleTest(unittest.TestCase):
         )
 
     def test_bounded_checkout_with_retry_passes(self) -> None:
-        self.assertEqual(self.findings([*checkout_steps(), {"run": "lint"}]), [])
+        """Each attempt may use any whole minute limit from one through three."""
+        for first, retry in ((3, 3), (1, 2), (2, 1)):
+            with self.subTest(first=first, retry=retry):
+                steps = checkout_steps(first, retry)
+                self.assertEqual(self.findings([*steps, {"run": "lint"}], limit=8), [])
+
+    def test_checkout_limits_are_enforced_per_attempt(self) -> None:
+        """Reject invalid attempts even when their sum fits the eight-minute job."""
+        for first, retry in ((0, 3), (3, 0), (4, 3), (3, 4), (4, 4)):
+            with self.subTest(first=first, retry=retry):
+                self.assertEqual(
+                    self.findings(checkout_steps(first, retry), limit=8),
+                    [
+                        f"w.yml: job lint, step {index}: full-history checkout requires"
+                        " timeout-minutes from 1 to 3 (ADR-3671)"
+                        for index, cap in enumerate((first, retry))
+                        if cap in (0, 4)
+                    ],
+                )
 
     def test_each_missing_part_is_refused(self) -> None:
         first, again = checkout_steps()

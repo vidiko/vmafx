@@ -175,7 +175,8 @@ def workflow_job(text: str, job_id: str) -> str:
 def python_lint_job_problems(job: str) -> list[str]:
     """Return fail-open defects in the required Python Lint job."""
     problems: list[str] = []
-    if job.count("fetch-depth: 0") != job.count("uses: actions/checkout@"):
+    checkouts = job.count("uses: actions/checkout@")
+    if not checkouts or job.count("fetch-depth: 0") != checkouts:
         problems.append("Python Lint checkout must fetch merge-base history")
     if "pip install --require-hashes -r requirements/locks/mypy.txt" not in job:
         problems.append("Python Lint must install the hash-locked mypy toolchain")
@@ -2499,9 +2500,25 @@ class FailClosedCIContract(unittest.TestCase):
         self.assertNotIn("|| true", executable_body(registry))
 
     def test_python_lint_uses_the_fail_closed_merge_base_gate(self) -> None:
+        """The checked-in job fetches history and runs the required mypy gate."""
         workflow = (WORKFLOWS / "lint-and-format.yml").read_text(encoding="utf-8")
         job = workflow_job(workflow, "python-lint")
         self.assertEqual(python_lint_job_problems(job), [])
+
+    def test_python_lint_rejects_removing_both_checkouts(self) -> None:
+        """Removing both attempts leaves zero checkouts and zero full-history inputs."""
+        workflow = (WORKFLOWS / "lint-and-format.yml").read_text(encoding="utf-8")
+        job = workflow_job(workflow, "python-lint")
+        for name in (
+            "Check out the full history",
+            "Check out again after a failed or slow checkout",
+        ):
+            job = job.replace(workflow_step(job, name), "", 1)
+        self.assertNotIn("uses: actions/checkout@", job)
+        self.assertNotIn("fetch-depth: 0", job)
+        self.assertEqual(
+            python_lint_job_problems(job), ["Python Lint checkout must fetch merge-base history"]
+        )
 
     def test_python_lint_contract_detects_fail_open_mutations(self) -> None:
         workflow = (WORKFLOWS / "lint-and-format.yml").read_text(encoding="utf-8")

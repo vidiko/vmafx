@@ -27,10 +27,10 @@ expiry date; past it, the file fails like one without an exception.
 An APT fetch step with its own limit must allow the full retry window plus
 five minutes for the install (ADR-3660).
 
-A job of up to ``SHORT_JOB_MINUTES`` that checks out the full history must give
-that checkout its own limit and repeat it once: on 2026-12-25 one checkout hung
-for the 5 minutes of the Python Lint job and the pull request left the merge
-queue. The same day one lasted the 10 minutes of a Tidy Metal plan
+A job of up to ``SHORT_JOB_MINUTES`` that checks out the full history must allow
+one retry. Each attempt needs a timeout of 1 to 3 minutes. On 2026-12-25 one
+checkout hung for the 5 minutes of the Python Lint job and the pull request left
+the merge queue. The same day one lasted the 10 minutes of a Tidy Metal plan
 (ADR-3671). A workflow file this repository cannot edit is a dated exception in
 ``.config/lint-exceptions.d/checkout-limit.toml``.
 
@@ -75,10 +75,11 @@ APT_FETCH_HELPER = re.compile(
     r"install-cuda-toolkit\.sh|install-intel-oneapi\.sh|scripts/setup/ubuntu\.sh)(?![\w./-])"
 )
 
-# A job with less time than this and a full-history checkout must bound that
+# A job with at most this much time and a full-history checkout must bound that
 # checkout and repeat it once (ADR-3671): a stalled fetch otherwise uses up the
 # whole job, and the cancelled job takes the pull request out of the merge queue.
 SHORT_JOB_MINUTES = 10
+CHECKOUT_MAX_MINUTES = 3
 CHECKOUT_ACTION = "actions/checkout@"
 CHECKOUT_RULE = "checkout-limit"  # its declared exceptions
 
@@ -146,15 +147,22 @@ def checkout_findings(where: str, limit: int, steps: list[Any]) -> list[str]:
     for index, step in enumerate(steps):
         if not is_checkout(step) or not full_history(step):
             continue
+        location = f"{where}, {step.get('name', f'step {index}')}"
+        if "timeout-minutes" in step:
+            cap = minutes(step["timeout-minutes"], location)
+            if not 1 <= cap <= CHECKOUT_MAX_MINUTES:
+                findings.append(
+                    f"{location}: full-history checkout requires timeout-minutes"
+                    f" from 1 to {CHECKOUT_MAX_MINUTES} (ADR-3671)"
+                )
         if index and is_checkout(steps[index - 1]) and repeats_checkout(step, steps[index - 1]):
             continue
         following = steps[index + 1] if index + 1 < len(steps) else None
         bounded = "timeout-minutes" in step and step.get("continue-on-error") is True
         if not (bounded and step.get("id") and repeats_checkout(following, step)):
             findings.append(
-                f"{where}, {step.get('name', f'step {index}')}: full-history checkout in a job"
-                f" of up to {SHORT_JOB_MINUTES} minutes has no own time limit with one retry"
-                " (ADR-3671)"
+                f"{location}: full-history checkout in a job of up to {SHORT_JOB_MINUTES}"
+                " minutes has no own time limit with one retry (ADR-3671)"
             )
     return findings
 
