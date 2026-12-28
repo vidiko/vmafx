@@ -124,13 +124,11 @@ GitHub release is published and on `workflow_dispatch`. Steps 1 to 6 run in
 7. Verifies the signature, then asserts the image's `--version` output matches
    the published tag before the aggregator gate passes.
 
-Manual recovery must run at the existing published tag and pass the same tag
-as input; a branch ref or mismatched tag fails before any image is pushed:
-
-```bash
-tag=vX.Y.Z
-gh workflow run docker-publish-operator-node.yml --ref "$tag" -f tag="$tag"
-```
+For an existing published release, follow the
+[image recovery procedure](../development/release.md#release-recovery-dispatches).
+Recover legacy images from `master` with the published tag as input.
+Do not rerun an old image job or dispatch a legacy tag workflow. It can
+move `latest` before signing and outside the promotion queue.
 
 ## Upgrade
 
