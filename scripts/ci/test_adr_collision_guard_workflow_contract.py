@@ -554,6 +554,15 @@ class AdrCollisionGuardPhaseTwo(unittest.TestCase):
         code, out = self.run_step(self.phase_one, head, {"BASE_SHA": landed})
         self.assertEqual(code, 0, out)
 
+    def test_landed_record_does_not_compete_with_a_sibling_status_edit(self) -> None:
+        landed, head = self.carried_pair()
+        edit = self.branch("status", {CARRIED_ADR: "accepted\n"}, start=landed)
+        self.git("update-ref", "refs/remotes/origin/release-0.1.x", edit)
+        env = {"BASE_SHA": landed, "TARGET_BRANCH": "master"}
+        code, out = self.run_step(self.phase_one, head, env)
+        self.assertEqual(code, 0, out)
+        self.assertIn("no new ADR files", out)
+
     def test_landed_record_does_not_compete_with_an_open_status_edit(self) -> None:
         landed, head = self.carried_pair()
         edit = self.branch("status", {CARRIED_ADR: "accepted\n"}, start=landed)
