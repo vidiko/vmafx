@@ -1110,20 +1110,26 @@ Released sections below are untouched.
 
 ### Cutting a release from fragments
 
-Release-please has `skip-changelog: true`; it never edits `CHANGELOG.md`.
-The cut is two commits on the generated release PR, made after it contains
-the final manifest and version-marker updates.
+Before collecting tester evidence, run `make docs-render` on the target
+branch. If any output changed, land it in a separate render-only pull
+request. This includes the ADR and research indexes and the rebase notes.
+Use the resulting branch tip as the candidate. A later change to that tip
+requires fresh evidence.
+
+Release-please updates the manifest and version markers. It leaves
+`CHANGELOG.md` alone because `skip-changelog` is enabled. Keep the release
+pull request limited to the coordinated version bump and changelog rollover.
 
 1. Label the release PR `autorelease: cut` so release-please leaves the
    branch alone (see
    [Freezing the release PR while you cut it](#freezing-the-release-pr-while-you-cut-it)).
-2. Render the final notes:
+2. Render only the changelog on the release branch. If it changed, commit
+   it before the rollover so the receipt identifies the rendered input.
 
     ```bash
-    make docs-render
-    git add -- CHANGELOG.md docs/adr/README.md docs/adr/titles.md docs/research/titles.md \
-      docs/adr/by-tag docs/rebase-notes.md
-    git commit -s -S -m 'docs(release): render final 0.1.0 notes'  # skip if nothing changed
+    bash scripts/release/concat-changelog-fragments.sh --write
+    git add -- CHANGELOG.md
+    git commit -s -S -m 'docs(release): render final release notes'  # skip if unchanged
     ```
 
 3. Roll the fragments over into the versioned section. Replace the example
@@ -1132,13 +1138,20 @@ the final manifest and version-marker updates.
     ```bash
     scripts/release/rollover-changelog-fragments.sh \
       --version 0.1.0 --date YYYY-MM-DD
-    git add CHANGELOG.md changelog.d release-please-config.json docs/changelog-archive \
-      .config/lint-exceptions.d/changelog-fragment-evidence-link.toml
-    git commit -m 'chore(release): cut 0.1.0 changelog'
+    git add -u -- CHANGELOG.md changelog.d release-please-config.json .config/lint-exceptions.d
+    git add -- changelog.d/releases/0.1.0.json
+    if test -f docs/changelog-archive/0.1.0.md; then
+      git add -- docs/changelog-archive/0.1.0.md
+    fi
+    git commit -s -S -m 'chore(release): cut 0.1.0 changelog'
     ```
 
-4. Push both commits, merge the release PR (this makes the tag public) and
-   publish the draft release.
+4. Push the release branch and queue the cut alone. Keep the receipt's
+   source commit reachable on that branch. If a rebase changes the source
+   commit, regenerate the rollover. The queue checks the original source
+   tree, rendered notes, receipt and tester runs against the candidate.
+   After the merge, run release-please for the same target to create the
+   tag and draft, then follow the publication checks.
 
 The rollover requires:
 

@@ -368,7 +368,12 @@ class QueueCut(unittest.TestCase):
             mock.patch.object(legs_check, "check", return_value=problems) as check,
             mock.patch.dict(os.environ, {"GH_TOKEN": SHA}),
         ):
-            return legs_check.main(["--sha", base, "--cut-head", head]), check
+            return (
+                legs_check.main(
+                    ["--sha", base, "--cut-head", head, "--cut-target", "refs/heads/release-0.1.x"]
+                ),
+                check,
+            )
 
     def test_a_queue_entry_without_a_cut_reads_no_leg(self) -> None:
         code, check = self.main(self.base, self.other, ["red"])
@@ -381,13 +386,43 @@ class QueueCut(unittest.TestCase):
         self.assertEqual(check.call_args.args[-1], self.other)
         self.assertEqual(self.main(self.other, self.cut, [])[0], 0)
 
+    def test_protected_target_limits_versions(self) -> None:
+        for target in ("release-0.1.x", "refs/heads/release-0.1.x"):
+            legs_check.check_release_target(target, "0.1.2", "0.1.3")
+            for version in ("0.1.1", "0.1.2", "0.1.4", "0.2.0", "0.1.3-rc.1", "0.1.03"):
+                with self.subTest(target=target, version=version):
+                    with self.assertRaises(legs_check.LegsError):
+                        legs_check.check_release_target(target, "0.1.2", version)
+        legs_check.check_release_target("master", "0.1.2", "0.2.0")
+        legs_check.check_release_target("refs/heads/master", "1.0.0-rc.4", "1.0.0")
+        for target in ("", "refs/tags/master", "release-0.2.x", "MASTER"):
+            with self.assertRaises(legs_check.LegsError):
+                legs_check.check_release_target(target, "0.1.2", "0.1.3")
+        with self.assertRaises(legs_check.LegsError):
+            legs_check.check_release_target("master", "0.2.0", "0.2.0-rc.1")
+
+    def test_wrong_release_line_is_rejected_before_tester_evidence(self) -> None:
+        with mock.patch.object(
+            legs_check,
+            "check_release_target",
+            side_effect=legs_check.LegsError("wrong release line"),
+        ) as target:
+            code, check = self.main(self.other, self.cut, [])
+        self.assertEqual(code, 2)
+        target.assert_called_once_with("refs/heads/release-0.1.x", "0.1.2", "0.1.3")
+        check.assert_not_called()
+
     def test_rejects_source_or_incomplete_rollover_in_a_single_cut(self) -> None:
         receipt = "changelog.d/releases/0.1.3.json"
-        wrong_digest = json.loads((self.root / receipt).read_text())
+        source = json.loads((self.root / receipt).read_text())
+        wrong_digest = source.copy()
         wrong_digest["rendered_sha256"] = "0" * 64
         for path, replacement in (
             (receipt, '{"version":"0.1.3"}'),
             (receipt, json.dumps(wrong_digest)),
+            (receipt, json.dumps(dict(source, source_commit="0" * 40))),
+            (receipt, json.dumps(dict(source, source_commit=self.base))),
+            (receipt, json.dumps(dict(source, source_commit=self.other))),
             ("CHANGELOG.md", "## [Unreleased]\n\n## [0.1.3] - 2026-12-28\n"),
             ("application.py", "unverified = True"),
             ("version.py", "version = '0.1.3'  # x-release-please-version\nextra = True\n"),
@@ -435,6 +470,8 @@ class QueueCut(unittest.TestCase):
         self.assertEqual(step["if"], "github.event_name == 'merge_group'")
         self.assertNotIn("continue-on-error", step)
         self.assertIn('--sha "$BASE_SHA" --cut-head "$HEAD_SHA"', step["run"])
+        self.assertEqual(step["env"]["CUT_TARGET"], "${{ github.event.merge_group.base_ref }}")
+        self.assertIn('--cut-target "$CUT_TARGET"', step["run"])
         self.assertEqual(step["env"]["BASE_SHA"], "${{ github.event.merge_group.base_sha }}")
         self.assertEqual(step["env"]["HEAD_SHA"], "${{ github.event.merge_group.head_sha }}")
         self.assertEqual(job["permissions"], {"contents": "read", "actions": "read"})
