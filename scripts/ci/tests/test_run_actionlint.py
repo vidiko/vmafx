@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import shlex
+import shutil
 import signal
 import stat
 import sys
@@ -333,7 +334,7 @@ class LockedTool(unittest.TestCase):
         result = mock.Mock(returncode=0, stdout=f"{sys.executable}\n")
         with (
             mock.patch.dict(os.environ, clear=True),
-            mock.patch.object(run_actionlint.shutil, "which", return_value="/usr/bin/go"),
+            mock.patch.object(shutil, "which", return_value="/usr/bin/go"),
             mock.patch.object(run_actionlint, "run_command", return_value=result) as invoke,
         ):
             self.assertEqual(run_actionlint._locked_tool(), sys.executable)
@@ -354,7 +355,7 @@ class LockedTool(unittest.TestCase):
             result = mock.Mock(returncode=code, stdout=output, stderr="lookup failed")
             with (
                 self.subTest(code=code, output=output),
-                mock.patch.object(run_actionlint.shutil, "which", return_value="/usr/bin/go"),
+                mock.patch.object(shutil, "which", return_value="/usr/bin/go"),
                 mock.patch.object(run_actionlint, "run_command", return_value=result),
                 mock.patch.object(run_actionlint, "_find_actionlint") as fallback,
             ):
@@ -362,7 +363,7 @@ class LockedTool(unittest.TestCase):
                 fallback.assert_not_called()
 
     def test_missing_go_reports_missing_tool(self) -> None:
-        with mock.patch.object(run_actionlint.shutil, "which", return_value=None):
+        with mock.patch.object(shutil, "which", return_value=None):
             self.assertEqual(run_actionlint.main(["--locked-tool"]), 127)
 
 
