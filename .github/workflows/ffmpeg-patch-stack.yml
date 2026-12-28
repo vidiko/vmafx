@@ -4,11 +4,11 @@ on:
   push:
     branches: [master]
   pull_request:
-    branches: [master]
+    branches: [master, release-0.1.x]
     types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
     types: [checks_requested]
-    branches: [master]
+    branches: [master, release-0.1.x]
   schedule:
     - cron: "43 5 * * *"
   workflow_dispatch:

@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 run = importlib.import_module("scripts.lib.safe_subprocess").run
 DEFAULT_WORKFLOW = ROOT / ".github" / "workflows" / "rule-enforcement.yml"
-PHASE_ONE_STEP = "Check for ADR number collisions with origin/master"
+PHASE_ONE_STEP = "Check for ADR number collisions on protected branches"
 PHASE_TWO_STEP = "Check for ADR number collisions with open PRs (ADR-0628)"
 GIT = shutil.which("git") or "git"
 BASH = shutil.which("bash") or ""
@@ -172,7 +172,7 @@ class AdrCollisionGuardWorkflowContract(unittest.TestCase):
         name = "Check frozen ADR bodies"
         self.assertEqual(names.count(name), 1)
         self.assertLess(
-            names.index("Check for ADR number collisions with origin/master"), names.index(name)
+            names.index("Check for ADR number collisions on protected branches"), names.index(name)
         )
         step = steps[names.index(name)]
         self.assertNotIn("continue-on-error", step)
@@ -548,6 +548,71 @@ class AdrCollisionGuardPhaseTwo(unittest.TestCase):
             f"ADR number collision inside this PR: prefix 0900 is used by {CARRIED_ADR} {OTHER_ADR}",
             out,
         )
+
+    def test_landed_sibling_may_carry_the_same_adr(self) -> None:
+        landed, head = self.carried_pair()
+        code, out = self.run_step(self.phase_one, head, {"BASE_SHA": landed})
+        self.assertEqual(code, 0, out)
+
+    def test_landed_record_does_not_compete_with_an_open_status_edit(self) -> None:
+        landed, head = self.carried_pair()
+        edit = self.branch("status", {CARRIED_ADR: "accepted\n"}, start=landed)
+        code, out = self.scan(head, {2: edit}, env={"BASE_SHA": landed})
+        self.assertEqual(code, 0, out)
+        self.assertIn("no new ADR files", out)
+
+    def test_landed_record_does_not_hide_another_new_claim(self) -> None:
+        landed, head = self.carried_pair()
+        claim = self.branch("claim", {"docs/adr/0901-here.md": "first\n"}, start=head)
+        other = self.branch("other", {"docs/adr/0901-there.md": "second\n"})
+        code, out = self.scan(claim, {2: other}, env={"BASE_SHA": landed})
+        self.assertEqual(code, 1, out)
+        self.assertIn("0901-there.md", out)
+
+    def test_landed_sibling_with_a_different_entry_still_collides(self) -> None:
+        executable = self.executable_sibling()
+        edited = self.branch("edited", {CARRIED_ADR: "edited\n"})
+        renamed = self.branch("renamed", {OTHER_ADR: "carried\n"})
+        head = self.branch("this", {CARRIED_ADR: "carried\n"})
+        for landed in (executable, edited, renamed):
+            with self.subTest(landed=landed):
+                code, out = self.run_step(self.phase_one, head, {"BASE_SHA": landed})
+                self.assertEqual(code, 1, out)
+                self.assertIn("ADR number collision", out)
+
+    def test_stale_head_does_not_reintroduce_a_deleted_adr(self) -> None:
+        """Only additions since the fork point belong to the pull request."""
+        carried = self.branch("carried", {CARRIED_ADR: "initial\n"})
+        head = self.branch("unrelated", {"README.md": "example\n"}, start=carried)
+        self.git("checkout", "-q", "-b", "advanced", carried)
+        self.git("rm", "-q", CARRIED_ADR)
+        self.git("commit", "-q", "-m", "retire")
+        advanced = self.git("rev-parse", "HEAD").strip()
+        code, out = self.run_step(self.phase_one, head, {"BASE_SHA": advanced})
+        self.assertEqual(code, 0, out)
+        self.assertIn("no new ADR files", out)
+
+    def test_maintenance_backport_must_match_the_master_record(self) -> None:
+        """A byte-identical ADR can follow its change, but a second decision cannot reuse its id."""
+        original = self.branch("source", {CARRIED_ADR: "original\n"})
+        self.git("update-ref", "refs/remotes/origin/master", original)
+        for index, content in enumerate(("original\n", "another decision\n")):
+            head = self.branch(f"carry-{index}", {CARRIED_ADR: content})
+            code, out = self.run_step(self.phase_one, head, {"TARGET_BRANCH": "release-0.1.x"})
+            self.assertEqual(code, index, out)
+            if index:
+                self.assertIn("collision with master", out)
+
+    def test_master_must_check_the_maintenance_record(self) -> None:
+        """A maintenance-only decision reserves its number on master."""
+        original = self.branch("source", {CARRIED_ADR: "original\n"})
+        self.git("update-ref", "refs/remotes/origin/release-0.1.x", original)
+        for index, name in enumerate((CARRIED_ADR, OTHER_ADR)):
+            head = self.branch(f"carry-{index}", {name: "original\n"})
+            code, out = self.run_step(self.phase_one, head, {"TARGET_BRANCH": "master"})
+            self.assertEqual(code, index, out)
+            if index:
+                self.assertIn("collision with release-0.1.x", out)
 
     def test_new_adrs_with_distinct_numbers_pass(self) -> None:
         head = self.branch("this", {CARRIED_ADR: "carried\n", "docs/adr/0901-next.md": "next\n"})

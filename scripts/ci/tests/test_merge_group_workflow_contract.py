@@ -148,8 +148,10 @@ def _validate_merge_group_trigger(wf_name: str, on_map: dict[str, Any]) -> str |
     branches = cfg.get("branches")
     if types != ["checks_requested"]:
         return f"{wf_name}: merge_group.types must be ['checks_requested'], got {types!r}"
-    if branches != ["master"]:
-        return f"{wf_name}: merge_group.branches must be ['master'], got {branches!r}"
+    if branches != ["master", "release-0.1.x"]:
+        return (
+            f"{wf_name}: merge_group.branches must be ['master', 'release-0.1.x'], got {branches!r}"
+        )
     return None
 
 
@@ -382,6 +384,48 @@ def _replace_in_workflow_copy(tmp: str, wf_name: str, old: str, new: str) -> lis
 class MergeGroupWorkflowContractTests(unittest.TestCase):
     """Static and planted-mutation tests for the merge_group workflow trigger contract."""
 
+    def test_maintenance_runbook_preserves_target(self) -> None:
+        """Both preview and evidence commands must keep the selected release line."""
+        guide = (ROOT / "docs/development/release.md").read_text()
+        skill = (ROOT / ".claude/skills/prep-release/SKILL.md").read_text()
+        section = guide.split("## Patch releases from the 0.1 line", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("master-only dispatch guard in `release-please.yml`", section)
+        render = section.index("land a separate render-only pull request")
+        generate = section.index("gh workflow run release-please.yml --ref master")
+        self.assertLess(render, generate)
+        freeze = guide.split("#### Freezing the release PR while you cut it", 1)[1].split(
+            "### Drift-sweep cadence", 1
+        )[0]
+        self.assertIn("after merging or abandoning a maintenance cut", freeze)
+        self.assertIn(
+            "gh workflow run release-please.yml --ref master -f target=release-0.1.x", freeze
+        )
+        self.assertLess(generate, section.index("Use its base SHA for the tester runs"))
+        self.assertIn("/prep-release --target=release-0.1.x", guide)
+        self.assertIn('--target-branch="$TARGET"', skill)
+        self.assertIn('TARGET=${TARGET:-master}\nSHA=$(git rev-parse "origin/$TARGET")', guide)
+        self.assertIn(
+            'docker-publish-tester.yml -R vidiko/vmafx --ref master -f ref="$SHA" -f verify_only=true',
+            guide,
+        )
+        self.assertIn('release-dry-run.yml -R vidiko/vmafx --ref "$TARGET"', guide)
+
+    def test_maintenance_tester_paths(self) -> None:
+        """Pin validation and publication guards in all three tester workflows."""
+        for name in ("windows-tester-bundle", "macos-tester-bundle", "docker-publish-tester"):
+            workflow = (ROOT / ".github/workflows" / f"{name}.yml").read_text()
+            with self.subTest(workflow=name):
+                self.assertIn("git merge-base --is-ancestor", workflow)
+                self.assertIn('bash scripts/release/check-maintenance-candidate.sh "$?"', workflow)
+                if name == "windows-tester-bundle":
+                    self.assertIn('!= "refs/heads/gh-readonly-queue/release-0.1.x/"*', workflow)
+                if name == "docker-publish-tester":
+                    self.assertIn('"$SOURCE_REF" "$source_sha" "$publish"', workflow)
+                    self.assertIn("true) publish=false ;;", workflow)
+                    self.assertIn("false) publish=true ;;", workflow)
+                else:
+                    self.assertIn('"$REF" "$source_sha" "$PUBLISH_INPUT"', workflow)
+
     def test_repository_workflows_satisfy_merge_group_contract(self) -> None:
         """Require merge_group on required-aggregator.yml and every feeding workflow only."""
         self.assertEqual(check_merge_group_workflow_contract(WORKFLOWS_DIR), [])
@@ -450,6 +494,20 @@ class MergeGroupWorkflowContractTests(unittest.TestCase):
             bad = {"types": ["checks_requested"], "branches": ["main"]}
             errors = _mutate_workflow_copy(tmp, "go-ci.yml", bad)
         self.assertTrue(any(err.startswith("go-ci.yml: merge_group.branches") for err in errors))
+
+    def test_missing_maintenance_target_fails_closed(self) -> None:
+        """A master-only gate must not strand the maintenance queue."""
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = {"types": ["checks_requested"], "branches": ["master"]}
+            errors = _mutate_workflow_copy(tmp, "go-ci.yml", bad)
+        self.assertTrue(any(err.startswith("go-ci.yml: merge_group.branches") for err in errors))
+
+    def test_maintenance_pull_requests_run_the_same_checks(self) -> None:
+        """Every workflow filtering PRs to master must also accept the patch line."""
+        for workflow, doc in wr.load_workflows(WORKFLOWS_DIR).items():
+            event = wr.triggers_of(doc).get("pull_request")
+            if isinstance(event, dict) and "master" in event.get("branches", []):
+                self.assertIn("release-0.1.x", event["branches"], workflow)
 
     def test_forbidden_workflows_gaining_merge_group_fail_closed(self) -> None:
         """Fail when release-dry-run.yml, scorecard.yml or rule-enforcement.yml gains merge_group."""

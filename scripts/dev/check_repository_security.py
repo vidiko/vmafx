@@ -178,8 +178,33 @@ def bypass_count(rule_id: int) -> int:
     return count
 
 
+def check_effective_rules(
+    prefix: str, rule_id: int, desired: dict[str, Any], data: dict[str, Any]
+) -> list[str]:
+    """Record the effective policy separately for each release target."""
+    errors: list[str] = []
+    refs = desired["conditions"]["ref_name"]["include"]
+    expected = {"refs/heads/master", "refs/heads/release-0.1.x"}
+    if len(refs) != len(expected) or set(refs) != expected:
+        raise ValueError("unexpected protected branch declaration")
+    for ref in refs:
+        branch = ref.removeprefix("refs/heads/")
+        effective = get_json(f"{prefix}/rules/branches/{branch}?per_page=100")
+        key = "effective_rules" if branch == "master" else "maintenance_effective_rules"
+        data[key] = effective
+        if not isinstance(effective, list) or len(effective) >= PAGE_SIZE:
+            raise ValueError(f"{branch}: effective rule listing is malformed or may be truncated")
+        own_rules = [
+            item
+            for item in effective
+            if isinstance(item, dict) and item.get("ruleset_id") == rule_id
+        ]
+        errors.extend(differences(desired["rules"], own_rules, key))
+    return errors
+
+
 def inspect(policy: dict[str, Any]) -> tuple[list[str], dict[str, Any]]:
-    """Check the one managed ruleset, effective master rules, and reporting flag."""
+    """Check the one managed ruleset, effective rules on both release branches, and reporting flag."""
     repository = policy["repository"]
     if repository != "vidiko/vmafx" or policy["default_branch"] != "master":
         raise ValueError("policy must target vidiko/vmafx master")
@@ -227,14 +252,7 @@ def inspect(policy: dict[str, Any]) -> tuple[list[str], dict[str, Any]]:
             errors.append(f"ruleset.bypass_actors: expected {len(expected)}, found {count}")
         comparable = {key: value for key, value in desired.items() if key != "bypass_actors"}
     errors.extend(differences(comparable, data["ruleset"], "ruleset"))
-    effective = get_json(prefix + "/rules/branches/master?per_page=100")
-    data["effective_rules"] = effective
-    if not isinstance(effective, list) or len(effective) >= PAGE_SIZE:
-        raise ValueError("effective rule listing is malformed or may be truncated")
-    own_rules = [
-        item for item in effective if isinstance(item, dict) and item.get("ruleset_id") == rule_id
-    ]
-    errors.extend(differences(desired["rules"], own_rules, "effective_rules"))
+    errors.extend(check_effective_rules(prefix, rule_id, desired, data))
     return errors, data
 
 

@@ -57,8 +57,9 @@ SERIALISED: dict[tuple[str, str], str] = {
         "one Pages deployment per repository (ADR-1294); cancelling one mid-write is worse"
     ),
     ("release-please.yml", "workflow"): (
-        "a second release-please run would open a duplicate release PR for the same push"
+        "a new run may replace pending work only for the same release target"
     ),
+    ("release-please.yml", "release-please"): "both release lines must share one draft gate",
     ("scorecard.yml", "workflow"): (
         "publishes the Scorecard attestation; the score describes the repository state, "
         "not one commit, so a superseded pending run loses nothing"
@@ -614,6 +615,22 @@ class RepositoryWorkflows(unittest.TestCase):
 
     def test_every_pull_request_workflow_supersedes_older_runs(self) -> None:
         self.assertEqual(unsuperseded_findings(load_all(), UNSUPERSEDED), [])
+
+    def test_release_dispatches_keep_each_target_pending_and_serialize_writes(self) -> None:
+        blocks = concurrency_blocks(load_all()["release-please.yml"])
+        outer = blocks["workflow"]
+        push = master_push("a" * 40)
+        dispatch = {**push, "github.event_name": "workflow_dispatch", "inputs.target": "master"}
+        patch = {**dispatch, "inputs.target": "release-0.1.x"}
+        master = render(outer["group"], push)
+        maintenance = render(outer["group"], patch)
+        self.assertEqual(master, render(outer["group"], dispatch))
+        self.assertNotEqual(master, maintenance)
+        self.assertIs(outer["cancel-in-progress"], False)
+        writer = blocks["release-please"]
+        self.assertEqual(writer["group"], "release-please")
+        self.assertNotIn(writer["group"], (master, maintenance))
+        self.assertIs(writer["cancel-in-progress"], False)
 
     def test_aggregator_is_sha_scoped_on_master(self) -> None:
         block = load_all()["required-aggregator.yml"]["concurrency"]

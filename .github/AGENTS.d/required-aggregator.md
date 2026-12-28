@@ -1,5 +1,9 @@
 ---
 paths:
+  - scripts/dev/tests/test_merge_train_guard.py
+  - scripts/release/tests/test_check_candidate_legs.py
+  - scripts/ci/tests/test_check_dco_landed.py
+  - scripts/ci/test_ffmpeg_patch_workflow_contract.py
   - scripts/ci/tests/test_ci_aggregator_tier.py
   - scripts/ci/tests/test_hiss_replay_contract.py
   - .github/workflows/required-aggregator.yml

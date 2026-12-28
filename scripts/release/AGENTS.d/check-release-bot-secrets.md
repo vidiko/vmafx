@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/release/tests/test-release-please-draft-gate.sh
   - scripts/release/check-release-bot-secrets.sh
   - scripts/release/tests/test-check-release-bot-secrets.sh
   - .github/workflows/release-please.yml

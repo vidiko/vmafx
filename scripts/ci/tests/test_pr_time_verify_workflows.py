@@ -25,6 +25,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -33,6 +34,10 @@ from typing import Any
 import yaml  # type: ignore[import-untyped]
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT))
+
+from scripts.lib.safe_subprocess import run as run_command  # noqa: E402
+
 WORKFLOWS = ROOT / ".github" / "workflows"
 GIT = shutil.which("git") or "/usr/bin/git"
 BASH = shutil.which("bash") or "/bin/bash"
@@ -133,6 +138,23 @@ def _scratch_clone(tmp_path: Path, env: dict[str, str]) -> tuple[Path, str]:
     return work, _git(env, work, "rev-parse", "HEAD")
 
 
+def _maintenance_candidate(
+    tmp_path: Path, work: Path, env_base: dict[str, str], extra_env: dict[str, str]
+) -> str:
+    """Return a fresh or stale patch commit from the synthetic origin."""
+    origin = tmp_path / "origin"
+    _git(env_base, origin, "checkout", "-q", "-b", "release-0.1.x")
+    _git(env_base, origin, "commit", "-q", "--allow-empty", "-m", "backport")
+    candidate = _git(env_base, origin, "rev-parse", "HEAD")
+    if extra_env["CANDIDATE"] == "stale":
+        _git(env_base, origin, "commit", "-q", "--allow-empty", "-m", "next")
+    _git(env_base, work, "fetch", "-q", "origin")
+    helper = Path("scripts/release/check-maintenance-candidate.sh")
+    (work / helper).parent.mkdir(parents=True)
+    shutil.copyfile(ROOT / helper, work / helper)
+    return candidate
+
+
 def run_validate(
     name: str, event: str, ref: str, extra_env: dict[str, str] | None = None
 ) -> tuple[int, dict[str, str], str]:
@@ -150,6 +172,9 @@ def run_validate(
             "GIT_COMMITTER_EMAIL": "t@example.invalid",
         }
         work, sha = _scratch_clone(tmp_path, env_base)
+        if extra_env and extra_env.get("CANDIDATE"):
+            candidate = _maintenance_candidate(tmp_path, work, env_base, extra_env)
+            extra_env = {**extra_env, "REF": candidate, "SOURCE_REF": candidate}
         out = tmp_path / "output"
         out.touch()
         (tmp_path / "summary").touch()
@@ -206,7 +231,7 @@ def assert_routed_in_job(case: unittest.TestCase, name: str, selector: str) -> N
     """ADR-1687: the workflow always starts and the impact planner routes the build."""
     wf = load(name)
     on = triggers(wf)
-    case.assertEqual(on["pull_request"]["branches"], ["master"])
+    case.assertEqual(on["pull_request"]["branches"], ["master", "release-0.1.x"])
     case.assertEqual(on["push"]["branches"], ["master"])
     for event in ("pull_request", "push"):
         case.assertNotIn("paths", on[event])
@@ -215,6 +240,41 @@ def assert_routed_in_job(case: unittest.TestCase, name: str, selector: str) -> N
     )
     case.assertEqual(wf["jobs"]["validate"]["needs"], "impact")
     case.assertIn("needs.impact.outputs.selected == 'true'", wf["jobs"]["validate"]["if"])
+
+
+class MaintenanceTester(unittest.TestCase):
+    """Run the actual validation scripts against a divergent maintenance commit."""
+
+    def test_dispatch_only_verifies_the_tip(self) -> None:
+        """Exercise tip, stale and publication requests through each validation step."""
+        for name in (TesterImage.NAME, WindowsBundle.NAME, MacosBundle.NAME):
+            for case in ("tip", "stale", "publish"):
+                with self.subTest(workflow=name, case=case):
+                    env = {"CANDIDATE": case, "PUBLISH_INPUT": str(case == "publish").lower()}
+                    if name == TesterImage.NAME:
+                        env["VERIFY_ONLY"] = str(case != "publish").lower()
+                    rc, out, err = run_validate(name, "workflow_dispatch", "refs/heads/master", env)
+                    if case == "tip":
+                        self.assertEqual(rc, 0, err)
+                        self.assertTrue(out["source_sha"])
+                        self.assertEqual(out.get("publish", "false"), "false")
+                    else:
+                        self.assertNotEqual(rc, 0)
+                        self.assertIn("ERROR:", err)
+
+    def test_windows_maintenance_queue_does_not_publish(self) -> None:
+        """Only the exact maintenance queue prefix may verify a Windows build."""
+        for branch in ("release-0.1.x", "release-0.1.xx"):
+            ref = f"refs/heads/gh-readonly-queue/{branch}/pr-7"
+            rc, out, err = run_validate(
+                WindowsBundle.NAME, "merge_group", ref, {"SELECTED": "true"}
+            )
+            if branch == "release-0.1.x":
+                self.assertEqual(rc, 0, err)
+                self.assertEqual(out["publish"], "false")
+            else:
+                self.assertNotEqual(rc, 0)
+                self.assertIn("ERROR:", err)
 
 
 class TesterImage(unittest.TestCase):
@@ -238,6 +298,95 @@ class TesterImage(unittest.TestCase):
     def test_build_job_takes_its_matrix_from_validate(self) -> None:
         build = load(self.NAME)["jobs"]["build"]
         self.assertIn("needs.validate.outputs.matrix", build["strategy"]["matrix"])
+
+    def test_explicit_verification_never_publishes_master(self) -> None:
+        """A release line can share a commit with the default branch."""
+        for verify, expected in (("true", "false"), ("false", "true")):
+            env = {"SOURCE_REF": "master", "VERIFY_ONLY": verify}
+            rc, out, err = run_validate(self.NAME, "workflow_dispatch", "refs/heads/master", env)
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(out["publish"], expected)
+
+    def test_verification_rejects_a_publishing_tag(self) -> None:
+        """A verification request cannot also select a published tag."""
+        env = {"PUBLISH_TAG": "v1.0.0", "VERIFY_ONLY": "true"}
+        rc, _, err = run_validate(self.NAME, "workflow_dispatch", "refs/heads/master", env)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("verification requires a ref", err)
+
+    def test_invalid_verification_input_is_not_a_publication_request(self) -> None:
+        """A malformed request must never make a build publish."""
+        env = {"SOURCE_REF": "master", "VERIFY_ONLY": "unknown"}
+        rc, _, err = run_validate(self.NAME, "workflow_dispatch", "refs/heads/master", env)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("verify_only must be true or false", err)
+
+    def test_local_test_images_receive_no_package_credentials(self) -> None:
+        """Only publication steps may pass a token into the build."""
+        jobs = load(self.NAME)["jobs"]
+        for name, spec in jobs.items():
+            if spec.get("permissions", {}).get("packages") == "write":
+                self.assertEqual(spec.get("if"), "needs.validate.outputs.publish == 'true'", name)
+        for job in ("build", "build-gpu"):
+            self.assertEqual(jobs[job]["permissions"], {"contents": "read"})
+            builds = [
+                step
+                for step in jobs[job]["steps"]
+                if step.get("uses", "").startswith("docker/build-push-action@")
+                and step.get("if") != "needs.validate.outputs.publish == 'true'"
+            ]
+            self.assertEqual(len(builds), 1, job)
+            inputs = builds[0]["with"]
+            self.assertEqual(inputs.get("github-token"), "", job)
+            self.assertEqual(inputs["context"], ".", job)
+            for channel in ("secrets", "secret-envs", "secret-files"):
+                self.assertNotIn(channel, inputs, job)
+            self.assertNotIn("token", str(inputs).lower().replace("github-token", ""), job)
+
+    def test_publication_reuses_the_tested_build_inputs(self) -> None:
+        """The checkout-order checker requires explicit steps in each isolated job."""
+        jobs = load(self.NAME)["jobs"]
+        for suffix in ("", "-gpu"):
+            build = jobs["build" + suffix]
+            push = jobs["push-digests" + suffix]
+            self.assertEqual(push["needs"], ["validate", "build" + suffix])
+            self.assertEqual(push["strategy"], build["strategy"])
+            self.assertIn("push-digests" + suffix, jobs["publish" + suffix]["needs"])
+            inputs = []
+            for step in build["steps"]:
+                if step.get("uses", "").startswith("docker/build-push-action@"):
+                    break
+                inputs.append(step)
+            self.assertTrue(inputs)
+            self.assertEqual(push["steps"][: len(inputs)], inputs)
+
+    def test_publication_requires_the_tested_image_id(self) -> None:
+        """A rebuild on a cold runner must agree before the tag jobs can proceed."""
+        jobs = load(self.NAME)["jobs"]
+        for suffix in ("", "-gpu"):
+            build = jobs["build" + suffix]["steps"]
+            push = jobs["push-digests" + suffix]["steps"]
+            self.assertIn("tested-image.id", str(build))
+            step = next(s for s in push if s.get("id") == "confirm-image")
+            self.assertEqual(step["env"]["BUILT"], "$" + "{{ steps.push.outputs.imageid }}")
+            self.assertLess(
+                push.index(step),
+                next(i for i, s in enumerate(push) if s.get("id") == "push-source"),
+            )
+            with tempfile.TemporaryDirectory() as tmp:
+                verified = "sha256:" + "1" * 64
+                path = Path(tmp) / "verified"
+                path.mkdir()
+                (path / "tested-image.id").write_text(verified + "\n")
+                for actual in (verified, "sha256:" + "2" * 64, ""):
+                    result = run_command(
+                        [BASH, "-ec", step["run"]],
+                        env={"RUNNER_TEMP": tmp, "BUILT": actual},
+                        capture_output=True,
+                        allowed_executables={"bash"},
+                        timeout_seconds=10,
+                    )
+                    self.assertEqual(result.returncode == 0, actual == verified, result.stderr)
 
     def test_gpu_images_and_publishing_are_off_on_a_pull_request(self) -> None:
         jobs = load(self.NAME)["jobs"]
@@ -397,7 +546,7 @@ class ReleaseDryRun(unittest.TestCase):
 
     def test_runs_on_pull_requests_and_weekly(self) -> None:
         on = triggers(self.wf)
-        self.assertEqual(on["pull_request"]["branches"], ["master"])
+        self.assertEqual(on["pull_request"]["branches"], ["master", "release-0.1.x"])
         self.assertNotIn("paths", on["pull_request"])  # routed in-job, ADR-1140
         self.assertEqual(len(on["schedule"]), 1)
         self.assertIn("workflow_dispatch", on)

@@ -25,7 +25,7 @@ name: PR label lanes
 
 on:
   pull_request:
-    branches: [master]
+    branches: [master, release-0.1.x]
     types: [opened, synchronize, reopened, labeled, ready_for_review]
 
 permissions:
