@@ -19,6 +19,7 @@
 #include "dict.h"
 #include "feature/feature_extractor.h"
 #include "libvmaf_priv.h"
+#include "vmafx/engine.h"
 #include "picture.h"
 #include "mu_table.h"
 #include "test.h"
@@ -347,12 +348,14 @@ static char *test_cpu_fallback_refuses_device_memory_before_acceptance(void)
     mu_assert("dist", !vmaf_picture_alloc(&dist, VMAF_PIX_FMT_YUV420P, 8, 960, 540));
     ((VmafPicturePrivate *)ref.priv)->buf_type = VMAF_PICTURE_BUFFER_TYPE_SYCL_DEVICE;
     ((VmafPicturePrivate *)dist.priv)->buf_type = VMAF_PICTURE_BUFFER_TYPE_SYCL_DEVICE;
-    const int err = vmaf_read_pictures(vmaf, &ref, &dist, 0);
+    bool accepted = true;
+    const int err = vmaf_engine_read_pair(vmaf, &ref, &dist, 0, &accepted);
     const char *name = NULL;
     enum VmafBackend backend = VMAF_BACKEND_UNKNOWN;
     const int report = vmaf_registered_feature_extractor(vmaf, 0, &name, &backend);
     mu_assert("close", !vmaf_close(vmaf));
     mu_assert("CPU fallback cannot read device data", err == -ENOTSUP);
+    mu_assert("device rejection leaves index zero available", !accepted);
     mu_assert("original twin retained", !report && backend == VMAF_BACKEND_SYCL);
     return NULL;
 }

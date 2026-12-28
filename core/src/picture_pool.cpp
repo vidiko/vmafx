@@ -87,33 +87,21 @@ int pooled_picture_release(VmafPicture *pic, void *cookie)
 
 int pool_preallocate_pictures(VmafPicturePool *p, const VmafPicturePoolConfig &cfg)
 {
-    /* ADR-0778 Fix-E: strip priv/ref only after the full allocation loop
-     * succeeds.  The original code stripped immediately after each
-     * vmaf_picture_alloc, leaving the unwind-path vmaf_picture_unref calls
-     * with pic->ref == nullptr, so they returned -EINVAL and leaked the buffer.
-     * Now: allocate all pictures first, then strip priv/ref in a second
-     * pass; the error unwind uses vmaf_picture_unref on intact pictures
-     * since the strip pass has not run yet. */
+    /* Give each completed slot to the pool. If a later allocation fails,
+     * close the completed prefix through the same retryable release callback
+     * used on normal shutdown. The failing slot never enters the pool. */
+    int err = 0;
     for (unsigned i = 0; i < cfg.pic_cnt; i++) {
-        const int err = cfg.alloc_picture_callback ?
-                            cfg.alloc_picture_callback(&p->pictures[i], cfg.cookie) :
-                            vmaf_picture_alloc(&p->pictures[i], cfg.pix_fmt, cfg.bpc, cfg.w, cfg.h);
+        err = cfg.alloc_picture_callback ?
+                  cfg.alloc_picture_callback(&p->pictures[i], cfg.cookie) :
+                  vmaf_picture_alloc(&p->pictures[i], cfg.pix_fmt, cfg.bpc, cfg.w, cfg.h);
         if (err) {
-            /* Free any pictures we've already fully allocated (priv/ref still
-             * intact on these since the strip pass has not run yet).
-             * ADR-0778 Fix-E: two-pass approach; vmaf_picture_unref is safe
-             * here because priv/ref have not yet been cleared. */
-            for (unsigned j = 0; j < i; j++) {
-                (void)vmaf_picture_unref(&p->pictures[j]);
-            }
-            return err;
+            p->cfg.pic_cnt = i;
+            break;
         }
     }
 
-    /* All pictures allocated successfully — now strip priv and ref so that
-     * pool_fetch can (re-)initialise them on every fetch without leaking the
-     * originals. */
-    for (unsigned i = 0; i < cfg.pic_cnt; i++) {
+    for (unsigned i = 0; i < p->cfg.pic_cnt; i++) {
         /* Clear priv and ref — we'll recreate them on each fetch */
         std::free(p->pictures[i].priv);
         vmaf_ref_close(p->pictures[i].ref);
@@ -123,8 +111,8 @@ int pool_preallocate_pictures(VmafPicturePool *p, const VmafPicturePoolConfig &c
         /* Push index onto free list (all pictures start available) */
         p->free_list[i] = i;
     }
-    p->free_list_top = cfg.pic_cnt; /* Stack is full initially */
-    return 0;
+    p->free_list_top = p->cfg.pic_cnt;
+    return err;
 }
 
 /* Construction stages in acquisition order.  pool_destruct_partial() releases
@@ -213,8 +201,13 @@ int vmaf_picture_pool_init(VmafPicturePool **pool, VmafPicturePoolConfig cfg)
     if (!err)
         return 0;
 
-    if (stage != POOL_STAGE_NONE)
+    if (stage == POOL_STAGE_COND) {
+        const int cleanup = vmaf_picture_pool_close(*pool);
+        if (cleanup)
+            return cleanup;
+    } else if (stage != POOL_STAGE_NONE) {
         pool_destruct_partial(*pool, stage);
+    }
     *pool = nullptr;
     return err;
 }

@@ -241,6 +241,7 @@ typedef struct {
     VmafPicture *first;
     unsigned calls;
     bool repeated;
+    unsigned allocations;
 } CloseProbe;
 
 static int fail_second_release_once(VmafPicture *pic, void *cookie)
@@ -281,8 +282,40 @@ static char *test_close_retries_only_unreleased_slots(void)
     return NULL;
 }
 
+static int fail_third_allocation(VmafPicture *pic, void *cookie)
+{
+    CloseProbe *probe = cookie;
+    if (++probe->allocations == 3)
+        return -ENOMEM;
+    return vmaf_picture_alloc(pic, VMAF_PIX_FMT_YUV420P, 8, 64, 64);
+}
+
+static char *test_partial_pool_preserves_failed_release(void)
+{
+    CloseProbe probe = {0};
+    VmafPicturePoolConfig cfg = {
+        .pic_cnt = 4,
+        .w = 64,
+        .h = 64,
+        .bpc = 8,
+        .pix_fmt = VMAF_PIX_FMT_YUV420P,
+        .alloc_picture_callback = fail_third_allocation,
+        .free_picture_callback = fail_second_release_once,
+        .cookie = &probe,
+    };
+    VmafPicturePool *pool = NULL;
+    const int err = vmaf_picture_pool_init(&pool, cfg);
+    mu_assert("failed rollback retains the partial pool", pool && err == -EIO);
+    VmafPicture pic = {0};
+    mu_assert("partial pool cannot be fetched", vmaf_picture_pool_fetch(pool, &pic) == -EIO);
+    mu_assert("retry failed release", !vmaf_picture_pool_close(pool));
+    mu_assert("one retry and no unallocated slots", !probe.repeated && probe.calls == 3);
+    return NULL;
+}
+
 char *run_tests(void)
 {
+    mu_run_test(test_partial_pool_preserves_failed_release);
     mu_run_test(test_close_retries_only_unreleased_slots);
     mu_run_test(test_pool_fetch_priv_not_null_on_success);
     mu_run_test(test_pool_fetch_unref_refetch);

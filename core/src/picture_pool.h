@@ -59,7 +59,8 @@ typedef struct VmafPicturePool VmafPicturePool;
 /**
  * @brief Allocate and initialise a picture pool.
  *
- * @param[out] pool  Receives the pool on success.
+ * @param[out] pool  Receives the pool on success. On construction rollback failure,
+ *                   the retained pool can only be passed to vmaf_picture_pool_close().
  * @param cfg        Pool configuration (copied by value).
  * @return 0 on success, negative errno on failure.
  */

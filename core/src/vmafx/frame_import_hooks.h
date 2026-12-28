@@ -40,6 +40,7 @@
 #define VMAFX_TEST_FAIL_RING_ROLLBACK (1u << 4)
 /* Leave a pinned host event owned for the next close attempt. */
 #define VMAFX_TEST_FAIL_PINNED_EVENT (1u << 5)
+#define VMAFX_TEST_FAIL_PINNED_ALLOC (1u << 6)
 
 /* Sleep between two looks at an unsignalled host fence (fence.c), and the
  * step of the virtual clock. */

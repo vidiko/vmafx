@@ -1136,7 +1136,8 @@ shown are those of the Netflix pair):
 In XML output, `<params qualityWidth="..." qualityHeight="..." />` records the
 scored frame geometry after any model
 [`conversion_target`](../models/v1.md#model-declared-conversion-target)
-`resolution.display` scaling (`0` when no frames were read), whereas
+`resolution.display` scaling. Before the first frame, these dimensions reflect
+the preallocated geometry, or `0` when no geometry was set. The element
 `<provenance frame_width="..." frame_height="..." pix_fmt="..." bpc="...">`
 records the submitted reference input before conversion; see
 [Score provenance](provenance.md#fields).

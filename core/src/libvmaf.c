@@ -630,6 +630,8 @@ static void set_fex_cuda_state(VmafFeatureExtractorContext *fex_ctx, VmafContext
 static int cuda_pinned_pic_alloc(VmafPicture *pic, void *cookie)
 {
     VmafContext *vmaf = (VmafContext *)cookie;
+    if (vmafx_test_switch(VMAFX_TEST_FAIL_PINNED_ALLOC))
+        return -ENOMEM;
     return vmaf_cuda_picture_alloc_pinned(pic, vmaf->cuda.pinned_pool.pix_fmt,
                                           vmaf->cuda.pinned_pool.bpc, vmaf->cuda.pinned_pool.w,
                                           vmaf->cuda.pinned_pool.h, vmaf->cuda.pinned_pool.state);
@@ -678,7 +680,7 @@ static int cuda_pinned_pool_destroy_events(VmafContext *vmaf)
         if (!events[i])
             continue;
         const CUresult rc = vmafx_test_switch(VMAFX_TEST_FAIL_PINNED_EVENT) ?
-                                CUDA_ERROR_INVALID_VALUE :
+                                CUDA_ERROR_UNKNOWN :
                                 cu_f->cuEventDestroy(events[i]);
         if (rc != CUDA_SUCCESS) {
             err = vmaf_cuda_result_to_errno((int)rc);
@@ -740,6 +742,10 @@ static int prepare_cuda_pinned_pool(VmafContext *vmaf, unsigned pic_cnt, unsigne
     int err = vmaf_picture_pool_init(&vmaf->picture_pool, cfg);
     if (!err)
         return 0;
+    if (vmaf->picture_pool) {
+        vmaf->pool_rollback_failed = true;
+        return err;
+    }
 
     const int cleanup = cuda_pinned_pool_destroy_events(vmaf);
     if (cleanup)
@@ -809,6 +815,10 @@ static int prepare_sycl_pinned_pool(VmafContext *vmaf, unsigned pic_cnt, unsigne
     int err = vmaf_picture_pool_init(&vmaf->picture_pool, cfg);
     if (!err)
         return 0;
+    if (vmaf->picture_pool) {
+        vmaf->pool_rollback_failed = true;
+        return err;
+    }
 
     vmaf_sycl_pinned_pool_destroy_events(vmaf->sycl.pinned_pool.events);
     vmaf->sycl.pinned_pool.events = NULL;
@@ -835,8 +845,11 @@ static int prepare_picture_pool(VmafContext *vmaf, unsigned pic_cnt, unsigned w,
 #endif
 
 #ifdef HAVE_SYCL
-    if (vmaf->sycl.state && !prepare_sycl_pinned_pool(vmaf, pic_cnt, w, h, pix_fmt, bpc))
-        return 0;
+    if (vmaf->sycl.state) {
+        const int pinned = prepare_sycl_pinned_pool(vmaf, pic_cnt, w, h, pix_fmt, bpc);
+        if (!pinned || vmaf->pool_rollback_failed)
+            return pinned;
+    }
 #endif
 
     VmafPicturePoolConfig cfg = {
@@ -867,7 +880,7 @@ static int check_picture_pool(VmafContext *vmaf)
                                    vmaf->pic_params.pix_fmt, vmaf->pic_params.bpc);
     if (err) {
         vmaf_log(VMAF_LOG_LEVEL_ERROR, "problem during prepare_picture_pool\n");
-        return -EINVAL;
+        return err;
     }
 
     return 0;
@@ -4041,7 +4054,7 @@ static int rollback_new_pools(VmafContext *vmaf, PrepSnapshot before)
             vmaf->cuda.ring_buffer = NULL;
     }
 #endif
-    if (!before.had_pool && vmaf->picture_pool) {
+    if (!before.had_pool && vmaf->picture_pool && !vmaf->pool_rollback_failed) {
         const int close_err = vmaf_picture_pool_close(vmaf->picture_pool);
         if (!close_err) {
             vmaf->picture_pool = NULL;

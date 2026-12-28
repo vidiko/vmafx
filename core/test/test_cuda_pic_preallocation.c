@@ -380,24 +380,30 @@ static int submit_small_pair(VmafContext *vmaf)
     return vmaf_read_pictures(vmaf, &ref, &dist, 0);
 }
 
-static char *test_pinned_event_cleanup_retries_on_close(void)
+static char *check_pinned_event_cleanup(unsigned failure)
 {
     VmafContext *vmaf = NULL;
     VmafCudaState *cu_state = NULL;
     mu_assert_msg(init_cuda_threads(&vmaf, &cu_state, 2));
     if (!vmaf)
         return NULL;
-    vmafx_test_set_switches(VMAFX_TEST_FAIL_AFTER_RING | VMAFX_TEST_FAIL_PINNED_EVENT);
+    vmafx_test_set_switches(failure | VMAFX_TEST_FAIL_PINNED_EVENT);
     const int err = submit_small_pair(vmaf);
     const bool retained = vmaf_context_has_pinned_events_for_test(vmaf);
     vmafx_test_set_switches(0);
     const int retry = submit_small_pair(vmaf);
     mu_assert("close releases retained events", !vmaf_close(vmaf));
     mu_assert("release CUDA", !vmaf_cuda_state_free(cu_state));
-    mu_assert("event cleanup error propagated", err == -EINVAL);
+    mu_assert("event cleanup error propagated", err == -EIO);
     mu_assert("events retained for close", retained);
     mu_assert("damaged pool cannot be reused", retry == -EIO);
     return NULL;
+}
+
+static char *test_pinned_event_cleanup_retries_on_close(void)
+{
+    mu_assert_msg(check_pinned_event_cleanup(VMAFX_TEST_FAIL_AFTER_RING));
+    return check_pinned_event_cleanup(VMAFX_TEST_FAIL_PINNED_ALLOC);
 }
 
 static char *test_failed_ring_cleanup_allows_only_close(void)
