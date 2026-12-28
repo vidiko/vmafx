@@ -412,6 +412,8 @@ class QueueCut(unittest.TestCase):
                     with self.assertRaises(legs_check.LegsError):
                         legs_check.check_release_target(target, "0.1.2", version)
         legs_check.check_release_target("master", "0.1.2", "0.2.0")
+        legs_check.check_release_target("master", "0.1.2", "1.0.0-rc.0")
+        legs_check.check_release_target("master", "1.0.0-rc.0", "1.0.0-rc.1")
         legs_check.check_release_target("refs/heads/master", "1.0.0-rc.4", "1.0.0")
         for target in ("", "refs/tags/master", "release-0.2.x", "MASTER"):
             with self.assertRaises(legs_check.LegsError):
@@ -460,6 +462,30 @@ class QueueCut(unittest.TestCase):
                 code, check = self.main(self.other, self.git("rev-parse", "HEAD"), [])
                 self.assertEqual(code, 2)
                 check.assert_not_called()
+
+    def test_receipt_must_keep_the_changelog_mode(self) -> None:
+        receipt = "changelog.d/releases/0.1.3.json"
+        source = json.loads((self.root / receipt).read_text())
+        self.git("reset", "--hard", source["source_commit"])
+        self.git("update-index", "--chmod=+x", "CHANGELOG.md")
+        self.git("commit", "-q", "--amend", "--no-edit")
+        source["source_commit"] = self.git("rev-parse", "HEAD")
+        self.git("reset", "--hard", self.cut)
+        (self.root / receipt).write_text(json.dumps(source))
+        self.git("add", "--", receipt)
+        self.git("commit", "-q", "--amend", "--no-edit")
+        code, check = self.main(self.other, self.git("rev-parse", "HEAD"), [])
+        self.assertEqual(code, 2)
+        check.assert_not_called()
+
+    def test_a_new_candidate_requires_a_fresh_rollover(self) -> None:
+        self.git("reset", "--hard", self.other)
+        fresh = self.commit("README.md", "later change")
+        self.git("merge", "--squash", self.cut)
+        self.git("commit", "-q", "-m", "stale rollover")
+        code, check = self.main(fresh, self.git("rev-parse", "HEAD"), [])
+        self.assertEqual(code, 2)
+        check.assert_not_called()
 
     def test_a_cut_batched_with_other_changes_refuses_stale_evidence(self) -> None:
         code, check = self.main(self.base, self.cut, [])

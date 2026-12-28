@@ -167,7 +167,8 @@ def check_release_target(target: str, old: str, version: str) -> None:
 
     def key(value: str) -> tuple[int, int, int, bool, int]:
         if not isinstance(value, str) or not re.fullmatch(
-            r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-rc\.[1-9][0-9]*)?", value
+            r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-rc\.(?:0|[1-9][0-9]*))?",
+            value,
         ):
             raise LegsError("invalid release version")
         core, _, candidate = value.partition("-rc.")
@@ -195,6 +196,10 @@ def verify_source(root: Path, base: str, head: str, source: str, rendered: bytes
     excluded = [f":(exclude,literal){name}" for name in [*coordinated, "CHANGELOG.md"]]
     git_bytes(root, "diff", "--quiet", base, commit, "--", ".", *excluded)
     git_bytes(root, "diff", "--quiet", commit, head, "--", *coordinated)
+    for revision in (base, commit):
+        entry = git_bytes(root, "ls-tree", revision, "--", "CHANGELOG.md")
+        if not entry.startswith(b"100644 blob "):
+            raise LegsError("release receipt requires a regular non-executable changelog")
     if git_bytes(root, "show", f"{commit}:CHANGELOG.md") != rendered:
         raise LegsError("release receipt does not identify the rendered notes")
     return commit

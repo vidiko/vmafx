@@ -319,7 +319,11 @@ class TesterImage(unittest.TestCase):
     def test_local_test_images_receive_no_package_credentials(self) -> None:
         """Only publication steps may pass a token into the build."""
         jobs = load(self.NAME)["jobs"]
+        for name, spec in jobs.items():
+            if spec.get("permissions", {}).get("packages") == "write":
+                self.assertEqual(spec.get("if"), "needs.validate.outputs.publish == 'true'", name)
         for job in ("build", "build-gpu"):
+            self.assertEqual(jobs[job]["permissions"], {"contents": "read"})
             builds = [
                 step
                 for step in jobs[job]["steps"]
@@ -333,6 +337,23 @@ class TesterImage(unittest.TestCase):
             for channel in ("secrets", "secret-envs", "secret-files"):
                 self.assertNotIn(channel, inputs, job)
             self.assertNotIn("token", str(inputs).lower().replace("github-token", ""), job)
+
+    def test_publication_reuses_the_tested_build_inputs(self) -> None:
+        """The checkout-order checker requires explicit steps in each isolated job."""
+        jobs = load(self.NAME)["jobs"]
+        for suffix in ("", "-gpu"):
+            build = jobs["build" + suffix]
+            push = jobs["push-digests" + suffix]
+            self.assertEqual(push["needs"], ["validate", "build" + suffix])
+            self.assertEqual(push["strategy"], build["strategy"])
+            self.assertIn("push-digests" + suffix, jobs["publish" + suffix]["needs"])
+            inputs = []
+            for step in build["steps"]:
+                if step.get("uses", "").startswith("docker/build-push-action@"):
+                    break
+                inputs.append(step)
+            self.assertTrue(inputs)
+            self.assertEqual(push["steps"][: len(inputs)], inputs)
 
     def test_gpu_images_and_publishing_are_off_on_a_pull_request(self) -> None:
         jobs = load(self.NAME)["jobs"]
