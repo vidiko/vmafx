@@ -353,10 +353,14 @@ static char *test_cpu_fallback_refuses_device_memory_before_acceptance(void)
     const char *name = NULL;
     enum VmafBackend backend = VMAF_BACKEND_UNKNOWN;
     const int report = vmaf_registered_feature_extractor(vmaf, 0, &name, &backend);
-    mu_assert("close", !vmaf_close(vmaf));
     mu_assert("CPU fallback cannot read device data", err == -ENOTSUP);
     mu_assert("device rejection leaves index zero available", !accepted);
     mu_assert("original twin retained", !report && backend == VMAF_BACKEND_SYCL);
+    mu_assert("host ref", !vmaf_picture_alloc(&ref, VMAF_PIX_FMT_YUV420P, 8, 960, 540));
+    mu_assert("host dist", !vmaf_picture_alloc(&dist, VMAF_PIX_FMT_YUV420P, 8, 960, 540));
+    const int retry = vmaf_engine_read_pair(vmaf, &ref, &dist, 0, &accepted);
+    mu_assert("close", !vmaf_close(vmaf));
+    mu_assert("host pair accepted at index zero", !retry && accepted);
     return NULL;
 }
 

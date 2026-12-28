@@ -503,10 +503,11 @@ static int prepare_ring_buffer(VmafContext *vmaf, unsigned w, unsigned h,
     if (w > 32768u || h > 32768u)
         return -EINVAL;
 
-    vmaf->cuda.cookie.pix_fmt = vmaf->pic_params.pix_fmt = pix_fmt;
-    vmaf->cuda.cookie.h = vmaf->pic_params.h = h;
-    vmaf->cuda.cookie.w = vmaf->pic_params.w = w;
-    vmaf->cuda.cookie.bpc = vmaf->pic_params.bpc = bpc;
+    const VmafCudaCookie previous = vmaf->cuda.cookie;
+    vmaf->cuda.cookie.pix_fmt = pix_fmt;
+    vmaf->cuda.cookie.h = h;
+    vmaf->cuda.cookie.w = w;
+    vmaf->cuda.cookie.bpc = bpc;
     vmaf->cuda.cookie.state = &vmaf->cuda.state;
 
     VmafGpuPicturePoolConfig cfg_buf = {
@@ -517,7 +518,18 @@ static int prepare_ring_buffer(VmafContext *vmaf, unsigned w, unsigned h,
         .free_picture_callback = vmaf_cuda_picture_free,
     };
 
-    return vmaf_gpu_picture_pool_init(&vmaf->cuda.ring_buffer, cfg_buf);
+    const int err = vmafx_test_switch(VMAFX_TEST_FAIL_RING_ALLOC) ?
+                        -ENOMEM :
+                        vmaf_gpu_picture_pool_init(&vmaf->cuda.ring_buffer, cfg_buf);
+    if (err) {
+        vmaf->cuda.cookie = previous;
+        return err;
+    }
+    vmaf->pic_params.pix_fmt = pix_fmt;
+    vmaf->pic_params.h = h;
+    vmaf->pic_params.w = w;
+    vmaf->pic_params.bpc = bpc;
+    return 0;
 }
 
 int vmaf_cuda_import_state(VmafContext *vmaf, VmafCudaState *cu_state)
@@ -559,12 +571,6 @@ int vmaf_cuda_preallocate_pictures(VmafContext *vmaf, VmafCudaPictureConfigurati
 
     int err = 0;
 
-    vmaf->cuda.cfg.pic_params.w = cfg.pic_params.w;
-    vmaf->cuda.cfg.pic_params.h = cfg.pic_params.h;
-    vmaf->cuda.cfg.pic_params.bpc = cfg.pic_params.bpc;
-    vmaf->cuda.cfg.pic_params.pix_fmt = cfg.pic_params.pix_fmt;
-    vmaf->cuda.cfg.pic_prealloc_method = cfg.pic_prealloc_method;
-
     switch (cfg.pic_prealloc_method) {
     case VMAF_CUDA_PICTURE_PREALLOCATION_METHOD_NONE:
         break;
@@ -582,6 +588,12 @@ int vmaf_cuda_preallocate_pictures(VmafContext *vmaf, VmafCudaPictureConfigurati
         vmaf_log(VMAF_LOG_LEVEL_ERROR, "unknown cuda picture preallocation method\n");
         return -EINVAL;
     }
+
+    vmaf->cuda.cfg.pic_params.w = cfg.pic_params.w;
+    vmaf->cuda.cfg.pic_params.h = cfg.pic_params.h;
+    vmaf->cuda.cfg.pic_params.bpc = cfg.pic_params.bpc;
+    vmaf->cuda.cfg.pic_params.pix_fmt = cfg.pic_params.pix_fmt;
+    vmaf->cuda.cfg.pic_prealloc_method = cfg.pic_prealloc_method;
 
     return err;
 }
@@ -3622,7 +3634,11 @@ static int translate_picture_host(VmafContext *vmaf, VmafPicture *pic, VmafPictu
     case VMAF_PICTURE_BUFFER_TYPE_SYCL_HOST_PINNED:
         if (!vmaf->cuda.state.ctx)
             return -EINVAL;
-        err |= vmaf_gpu_picture_pool_fetch(vmaf->cuda.ring_buffer, pic_device);
+        err = vmafx_test_switch(VMAFX_TEST_FAIL_RING_FETCH) ?
+                  -EIO :
+                  vmaf_gpu_picture_pool_fetch(vmaf->cuda.ring_buffer, pic_device);
+        if (err)
+            return err;
         /* Upload luma always; upload chroma when the input has it.
          * ciede_cuda (T7-23 / batch 1c part 2) is the first
          * chroma-aware CUDA extractor — older luma-only kernels
@@ -3631,7 +3647,7 @@ static int translate_picture_host(VmafContext *vmaf, VmafPicture *pic, VmafPictu
          * extra at 1080p YUV420) is preferable to a per-extractor
          * "needs_chroma" flag for now. */
         const uint8_t upload_mask = (vmaf->pic_params.pix_fmt == VMAF_PIX_FMT_YUV400P) ? 0x1 : 0x7;
-        err |= vmaf_cuda_picture_upload_async(pic_device, pic, upload_mask);
+        err = vmaf_cuda_picture_upload_async(pic_device, pic, upload_mask);
         if (err) {
             vmaf_log(VMAF_LOG_LEVEL_ERROR, "problem moving host pic into cuda device buffer\n");
             return err;

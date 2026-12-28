@@ -380,6 +380,47 @@ static int submit_small_pair(VmafContext *vmaf)
     return vmaf_read_pictures(vmaf, &ref, &dist, 0);
 }
 
+static char *test_explicit_ring_failure_preserves_auto_allocation(void)
+{
+    VmafContext *vmaf = NULL;
+    VmafCudaState *cu_state = NULL;
+    mu_assert_msg(init_cuda_context(&vmaf, &cu_state));
+    if (!vmaf)
+        return NULL;
+    const VmafCudaPictureConfiguration cfg = {
+        .pic_params = {.w = 640, .h = 360, .bpc = 8, .pix_fmt = VMAF_PIX_FMT_YUV420P},
+        .pic_prealloc_method = VMAF_CUDA_PICTURE_PREALLOCATION_METHOD_DEVICE,
+    };
+    vmafx_test_set_switches(VMAFX_TEST_FAIL_RING_ALLOC);
+    const int err = vmaf_cuda_preallocate_pictures(vmaf, cfg);
+    vmafx_test_set_switches(0);
+    const int submit = submit_small_pair(vmaf);
+    const int replace = vmaf_cuda_preallocate_pictures(vmaf, cfg);
+    mu_assert("close", !vmaf_close(vmaf));
+    mu_assert("release CUDA", !vmaf_cuda_state_free(cu_state));
+    mu_assert("explicit preallocation failed", err == -ENOMEM);
+    mu_assert("failed ring cannot reserve geometry", !submit);
+    mu_assert("retry built an automatic ring", replace == -EBUSY);
+    return NULL;
+}
+
+static char *test_ring_fetch_failure_stops_upload(void)
+{
+    VmafContext *vmaf = NULL;
+    VmafCudaState *cu_state = NULL;
+    mu_assert_msg(init_cuda_context(&vmaf, &cu_state));
+    if (!vmaf)
+        return NULL;
+    mu_assert("register CUDA PSNR", !vmaf_use_feature(vmaf, "psnr_cuda", NULL));
+    vmafx_test_set_switches(VMAFX_TEST_FAIL_RING_FETCH);
+    const int err = submit_small_pair(vmaf);
+    vmafx_test_set_switches(0);
+    mu_assert("close", !vmaf_close(vmaf));
+    mu_assert("release CUDA", !vmaf_cuda_state_free(cu_state));
+    mu_assert("failed fetch stops upload", err == -EIO);
+    return NULL;
+}
+
 static char *check_pinned_event_cleanup(unsigned failure)
 {
     VmafContext *vmaf = NULL;
@@ -494,6 +535,8 @@ static char *run_pool_extent_tests(void)
     mu_run_test(test_cuda_pool_rejects_a_larger_pair);
     mu_run_test(test_rollback_releases_only_a_new_ring);
     mu_run_test(test_failed_ring_cleanup_allows_only_close);
+    mu_run_test(test_explicit_ring_failure_preserves_auto_allocation);
+    mu_run_test(test_ring_fetch_failure_stops_upload);
     mu_run_test(test_pinned_event_cleanup_retries_on_close);
 #ifdef HAVE_ZIMG
     mu_run_test(test_cuda_pool_may_match_conversion_target);
