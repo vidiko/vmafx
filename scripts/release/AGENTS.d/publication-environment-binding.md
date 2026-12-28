@@ -1,5 +1,7 @@
 ---
 paths:
+  - scripts/ci/tests/test_master_concurrency_contract.py
+  - scripts/release/promote-latest.sh
   - scripts/release/tests/test-publication-environment-binding.sh
   - .github/workflows/supply-chain.yml
   - .github/workflows/docker-publish-*.yml
@@ -38,3 +40,7 @@ verification accepts only exact release-tag workflow identity, never
 
 Test coverage:
 `scripts/release/tests/test-publication-environment-binding.sh`.
+
+- Publish immutable tags first. After smoke checks, serialize `latest` per
+  image across release lines. Recheck GitHub release ownership under the
+  lock, copy the signed index by digest and verify alias readback.

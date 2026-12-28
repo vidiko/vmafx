@@ -33,14 +33,21 @@ from __future__ import annotations
 
 import fnmatch
 import re
+import shutil
+import sys
 import unittest
 from pathlib import Path
 from typing import Any
 
 import yaml  # type: ignore[import-untyped]
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+
+from scripts.lib.safe_subprocess import run as run_command
+
 ROOT = Path(__file__).resolve().parents[3]
 WORKFLOWS = ROOT / ".github" / "workflows"
+BASH = shutil.which("bash") or "/bin/bash"
 
 # (workflow file, "workflow" or job id) -> why master runs share one group.
 SERIALISED: dict[tuple[str, str], str] = {
@@ -629,6 +636,91 @@ class RepositoryWorkflows(unittest.TestCase):
         self.assertEqual(writer["group"], "release-please")
         self.assertNotIn(writer["group"], (master, maintenance))
         self.assertIs(writer["cancel-in-progress"], False)
+
+    def test_only_locked_promotion_can_move_release_aliases(self) -> None:
+        workflows = load_all()
+        for name, images in (
+            ("production", {"vmafx": "build-cpu"}),
+            (
+                "operator-node",
+                {
+                    f"vmafx-{n}": f"publish-{n}"
+                    for n in ("server", "controller", "operator", "node")
+                },
+            ),
+        ):
+            filename = f"docker-publish-{name}.yml"
+            jobs = workflows[filename]["jobs"]
+            with self.subTest(workflow=name):
+                self.assertFalse(
+                    "value=latest" in (WORKFLOWS / filename).read_text(encoding="utf-8")
+                )
+                promotion = jobs["promote-latest"]
+                self.assertIn("promote-latest", jobs["all-images"]["needs"])
+                self.assertIn("smoke-test", promotion["needs"])
+                self.assertEqual(
+                    promotion["concurrency"]["group"], "ghcr-latest-${{ matrix.image }}"
+                )
+                self.assertIs(promotion["concurrency"]["cancel-in-progress"], False)
+                rows = promotion["strategy"]["matrix"]["include"]
+                expected = {
+                    key: "${{ needs." + job + ".outputs.digest }}" for key, job in images.items()
+                }
+                self.assertEqual({row["image"]: row["digest"] for row in rows}, expected)
+                step = promotion["steps"][-1]
+                self.assertEqual(step["run"], "bash scripts/release/promote-latest.sh")
+                self.assertEqual(step["env"]["DIGEST"], "${{ matrix.digest }}")
+                self.assertEqual(step["env"]["TAG"], "${{ needs.validate-release.outputs.tag }}")
+        reusable = WORKFLOWS / "release-image.yml"
+        if reusable.exists():
+            self.assertFalse("value=latest" in reusable.read_text(encoding="utf-8"))
+
+    def test_delayed_patch_cannot_overwrite_a_newer_image(self) -> None:
+        digest = "sha256:" + "a" * 64
+        image = "ghcr.io/vidiko/vmafx"
+        stub = """
+gh() {
+  [[ "$*" == "api repos/vidiko/vmafx/releases/latest --jq .tag_name" ]] || return 7
+  [[ "$OWNER" != error ]] || return 8
+  echo "$OWNER"
+}
+docker() {
+  if [[ "$3" == inspect ]]; then printf '{"digest":"%s"}' "$READBACK"; else echo "$*"; fi
+}
+source scripts/release/promote-latest.sh
+"""
+        for owner, readback, code in (
+            ("v0.2.0", digest, 0),
+            ("v0.1.3", digest, 0),
+            ("error", digest, 8),
+            ("v0.1.3", "wrong", 1),
+        ):
+            with self.subTest(owner=owner, readback=readback):
+                result = run_command(
+                    [BASH, "-c", stub],
+                    allowed_executables=(BASH,),
+                    cwd=ROOT,
+                    timeout_seconds=10,
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    env={
+                        "OWNER": owner,
+                        "READBACK": readback,
+                        "IMAGE": image,
+                        "TAG": "v0.1.3",
+                        "DIGEST": digest,
+                        "GITHUB_REPOSITORY": "vidiko/vmafx",
+                    },
+                )
+                self.assertEqual(result.returncode, code, result.stderr)
+                if owner == "v0.1.3":
+                    self.assertIn(
+                        f"buildx imagetools create --prefer-index=false --tag {image}:latest {image}@{digest}",
+                        result.stdout,
+                    )
+                else:
+                    self.assertNotIn("imagetools create", result.stdout)
 
     def test_aggregator_is_sha_scoped_on_master(self) -> None:
         block = load_all()["required-aggregator.yml"]["concurrency"]
