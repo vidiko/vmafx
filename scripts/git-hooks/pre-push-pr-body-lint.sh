@@ -114,10 +114,32 @@ class PullPage(HTMLParser):
         self.body = None
         self.draft = False
         self.open = None
+        self.payload = False
+        self.refs = {}
+
+    def handle_data(self, data):
+        if not self.payload:
+            return
+        try:
+            pull = json.loads(data)["payload"]["pullRequestsLayoutRoute"]["pullRequest"]
+            self.refs = {
+                "baseRefName": pull["baseBranch"],
+                "baseRefOid": pull["baseSha"],
+                "headRefName": pull["headBranch"],
+            }
+        except (ValueError, KeyError, TypeError):
+            return
+
+    def handle_endtag(self, tag):
+        if tag == "script":
+            self.payload = False
+
 
     def handle_starttag(self, tag, attributes):
         values = dict(attributes)
         classes = values.get("class", "").split()
+        if tag == "script" and values.get("data-target") == "react-app.embeddedData":
+            self.payload = True
         if "js-pull-header-details" in classes:
             self.open = values.get("data-pull-is-open") == "true"
         if values.get("data-status") == "draft":
@@ -132,7 +154,9 @@ with open(sys.argv[1], encoding="utf-8") as handle:
     parser.feed(handle.read())
 if parser.open is not True or parser.body is None:
     raise SystemExit(2)
-json.dump({"body": parser.body, "state": "OPEN", "isDraft": parser.draft}, sys.stdout)
+if not parser.refs:
+    print("pre-push-pr-body-lint: public page lacks a base; checking against origin/master.", file=sys.stderr)
+json.dump({"body": parser.body, "state": "OPEN", "isDraft": parser.draft, **parser.refs}, sys.stdout)
 PY
 }
 

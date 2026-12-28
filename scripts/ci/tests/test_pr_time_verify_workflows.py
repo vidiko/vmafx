@@ -25,6 +25,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -33,6 +34,10 @@ from typing import Any
 import yaml  # type: ignore[import-untyped]
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT))
+
+from scripts.lib.safe_subprocess import run as run_command  # noqa: E402
+
 WORKFLOWS = ROOT / ".github" / "workflows"
 GIT = shutil.which("git") or "/usr/bin/git"
 BASH = shutil.which("bash") or "/bin/bash"
@@ -347,6 +352,34 @@ class TesterImage(unittest.TestCase):
                 inputs.append(step)
             self.assertTrue(inputs)
             self.assertEqual(push["steps"][: len(inputs)], inputs)
+
+    def test_publication_requires_the_tested_image_id(self) -> None:
+        """A rebuild on a cold runner must agree before the tag jobs can proceed."""
+        jobs = load(self.NAME)["jobs"]
+        for suffix in ("", "-gpu"):
+            build = jobs["build" + suffix]["steps"]
+            push = jobs["push-digests" + suffix]["steps"]
+            self.assertIn("tested-image.id", str(build))
+            step = next(s for s in push if s.get("id") == "confirm-image")
+            self.assertEqual(step["env"]["BUILT"], "$" + "{{ steps.push.outputs.imageid }}")
+            self.assertLess(
+                push.index(step),
+                next(i for i, s in enumerate(push) if s.get("id") == "push-source"),
+            )
+            with tempfile.TemporaryDirectory() as tmp:
+                verified = "sha256:" + "1" * 64
+                path = Path(tmp) / "verified"
+                path.mkdir()
+                (path / "tested-image.id").write_text(verified + "\n")
+                for actual in (verified, "sha256:" + "2" * 64, ""):
+                    result = run_command(
+                        [BASH, "-ec", step["run"]],
+                        env={"RUNNER_TEMP": tmp, "BUILT": actual},
+                        capture_output=True,
+                        allowed_executables={"bash"},
+                        timeout_seconds=10,
+                    )
+                    self.assertEqual(result.returncode == 0, actual == verified, result.stderr)
 
     def test_gpu_images_and_publishing_are_off_on_a_pull_request(self) -> None:
         jobs = load(self.NAME)["jobs"]
