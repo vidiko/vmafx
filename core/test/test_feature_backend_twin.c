@@ -334,14 +334,8 @@ static char *test_report_follows_context_fallback(void)
     return NULL;
 }
 
-static char *test_cpu_fallback_refuses_device_memory_before_acceptance(void)
+static char *reject_device_pair(VmafContext *vmaf)
 {
-    VmafContext *vmaf = NULL;
-    mu_assert("vmaf_init", !vmaf_init(&vmaf, (VmafConfiguration){0}));
-    VmafFeatureExtractor twin = mock_twin(true);
-    twin.context_fallback_name = "float_ssim";
-    mu_assert("append",
-              !vmaf_context_append_registered_feature_extractor_for_test(vmaf, &twin, true));
     VmafPicture ref;
     VmafPicture dist;
     mu_assert("ref", !vmaf_picture_alloc(&ref, VMAF_PIX_FMT_YUV420P, 8, 960, 540));
@@ -356,6 +350,21 @@ static char *test_cpu_fallback_refuses_device_memory_before_acceptance(void)
     mu_assert("CPU fallback cannot read device data", err == -ENOTSUP);
     mu_assert("device rejection leaves index zero available", !accepted);
     mu_assert("original twin retained", !report && backend == VMAF_BACKEND_SYCL);
+    return NULL;
+}
+
+static char *test_cpu_fallback_refuses_device_memory_before_acceptance(void)
+{
+    VmafContext *vmaf = NULL;
+    mu_assert("vmaf_init", !vmaf_init(&vmaf, (VmafConfiguration){0}));
+    VmafFeatureExtractor twin = mock_twin(true);
+    twin.context_fallback_name = "float_ssim";
+    mu_assert("append",
+              !vmaf_context_append_registered_feature_extractor_for_test(vmaf, &twin, true));
+    mu_assert_msg(reject_device_pair(vmaf));
+    VmafPicture ref;
+    VmafPicture dist;
+    bool accepted = false;
     mu_assert("host ref", !vmaf_picture_alloc(&ref, VMAF_PIX_FMT_YUV420P, 8, 960, 540));
     mu_assert("host dist", !vmaf_picture_alloc(&dist, VMAF_PIX_FMT_YUV420P, 8, 960, 540));
     const int retry = vmaf_engine_read_pair(vmaf, &ref, &dist, 0, &accepted);

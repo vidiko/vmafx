@@ -4085,10 +4085,11 @@ static int rollback_new_pools(VmafContext *vmaf, PrepSnapshot before)
 static void restore_pic_params(VmafContext *vmaf, unsigned prev_w,
                                enum VmafPictureBufferType prev_buf_type)
 {
-    if (!prev_w)
+    if (!prev_w) {
         memset(&vmaf->pic_params, 0, sizeof(vmaf->pic_params));
-    else
+    } else {
         vmaf->pic_params.buf_type = prev_buf_type;
+    }
 }
 
 /* Reject format or depth mismatches that the model's target will not convert. */

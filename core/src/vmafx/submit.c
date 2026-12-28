@@ -258,25 +258,6 @@ static const char *null_submit_subject(const VmafxContext *context, const VmafxF
     return reference ? "distorted" : "reference";
 }
 
-/* Check non-NULL handles and distinct references; drops pictures on refusal. */
-static VmafxStatus check_submit_handles(const VmafxReport *report, const VmafxContext *context,
-                                        const VmafxFrame *reference, const VmafxFrame *distorted,
-                                        VmafPicture *ref, VmafPicture *dist)
-{
-    if (!context || !reference || !distorted) {
-        drop_pictures(ref, dist);
-        return VMAFX_FAIL(report, VMAFX_E_INVALID, 0, VMAFX_SUBJECT_PARAMETER,
-                          null_submit_subject(context, reference), "NULL argument");
-    }
-    if (reference == distorted && vmaf_ref_load(ref->ref) < 2) {
-        /* One reference cannot be consumed twice: release it once. */
-        (void)vmaf_picture_unref(ref);
-        return VMAFX_FAIL(report, VMAFX_E_INVALID, 0, VMAFX_SUBJECT_FRAME, "distorted",
-                          "the same frame as both inputs needs two references (vmafx_frame_ref)");
-    }
-    return VMAFX_OK;
-}
-
 /* Record the baseline geometry and index once the engine accepts the pair. */
 static void record_accepted_pair(VmafxContext *context, const VmafxFrameDesc desc[2],
                                  uint64_t index)
@@ -297,12 +278,24 @@ VmafxStatus vmafx_submit(VmafxContext *context, VmafxFrame *reference, VmafxFram
     /* From here on the call owns one reference of each frame. */
     VmafPicture ref = reference ? vmafx_frame_take_picture(reference) : (VmafPicture){0};
     VmafPicture dist = distorted ? vmafx_frame_take_picture(distorted) : (VmafPicture){0};
-    VmafxStatus status = check_submit_handles(&report, context, reference, distorted, &ref, &dist);
-    if (status != VMAFX_OK) {
-        return status;
+    const bool single = reference && reference == distorted && vmaf_ref_load(ref.ref) < 2;
+    if (!context || !reference || !distorted) {
+        const char *const subject = null_submit_subject(context, reference);
+        if (single) {
+            /* The sole reference is consumed only once, even with no context. */
+            dist = (VmafPicture){0};
+        }
+        drop_pictures(&ref, &dist);
+        return VMAFX_FAIL(&report, VMAFX_E_INVALID, 0, VMAFX_SUBJECT_PARAMETER, subject,
+                          "NULL argument");
+    }
+    if (single) {
+        (void)vmaf_picture_unref(&ref);
+        return VMAFX_FAIL(&report, VMAFX_E_INVALID, 0, VMAFX_SUBJECT_FRAME, "distorted",
+                          "the same frame as both inputs needs two references (vmafx_frame_ref)");
     }
     const VmafxFrameDesc desc[2] = {picture_desc(&ref), picture_desc(&dist)};
-    status = prepare_pair(&report, context, reference, distorted, desc, index);
+    const VmafxStatus status = prepare_pair(&report, context, reference, distorted, desc, index);
     if (status != VMAFX_OK) {
         drop_pictures(&ref, &dist);
         return status;

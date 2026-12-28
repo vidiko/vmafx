@@ -410,59 +410,58 @@ static char *check_flushed_feature_pair(VmafxContext *context, const char *featu
     return NULL;
 }
 
-/* Rejected first pair (mismatched size, no scaling) leaves index 0 retryable. */
-static char *test_submit_retry_after_rejected_first_pair_no_target(void)
+/* Always release the context before its backing slots, including assertion failures. */
+static char *run_retry_case(VmafxContext *context, unsigned expected,
+                            char *(*exercise)(VmafxContext *, RetryBuf *))
 {
-    RetryBuf buf = {0};
-    mu_assert("buffers", retry_buf_open(&buf));
-    VmafxContext *const context = vt_psnr_context();
     mu_assert("context", context != NULL);
-    const VmafxStatus bad = submit_retry_slot(context, &buf, 0, W, H, SMALL_W, SMALL_H, NULL, 0);
-    mu_assert("mismatched first pair refused", bad == VMAFX_E_INVALID);
-    mu_assert("rejected pair released", buf.released == 2u);
-    const VmafxStatus ok0 = submit_retry_slot(context, &buf, 1, W, H, W, H, NULL, 0);
-    const VmafxStatus ok1 = submit_retry_slot(context, &buf, 2, W, H, W, H, NULL, 1);
-    mu_assert("corrected pairs accepted", ok0 == VMAFX_OK && ok1 == VMAFX_OK);
-    char *const msg = check_flushed_feature_pair(context, "psnr_y");
+    RetryBuf buf = {0};
+    char *const msg = retry_buf_open(&buf) ? exercise(context, &buf) : "buffers";
     const VmafxStatus closed = vmafx_context_destroy(context, NULL);
-    const unsigned released = buf.released;
     retry_buf_close(&buf);
     mu_assert_msg(msg);
-    mu_assert("destroy and release", closed == VMAFX_OK && released == 6u);
+    mu_assert("destroy and release", closed == VMAFX_OK && buf.released == expected);
     return NULL;
 }
 
-/* Rejected first pair with a colour-only conversion target pins neither baseline nor zimg. */
-static char *test_submit_retry_after_rejected_first_pair_target(void)
+/* Rejected first pair (mismatched size, no scaling) leaves index 0 retryable. */
+static char *retry_without_target(VmafxContext *context, RetryBuf *buf)
 {
-    RetryBuf buf = {0};
-    mu_assert("buffers", retry_buf_open(&buf));
-    VmafxContext *const context = target_context();
-    mu_assert("context", context != NULL);
-    const VmafxStatus bad = submit_retry_slot(context, &buf, 0, W, H, SMALL_W, SMALL_H, &pq_ncl, 0);
-    mu_assert("mismatched first pair refused", bad == VMAFX_E_INVALID && buf.released == 2u);
+    const VmafxStatus bad = submit_retry_slot(context, buf, 0, W, H, SMALL_W, SMALL_H, NULL, 0);
+    mu_assert("mismatched first pair refused", bad == VMAFX_E_INVALID);
+    mu_assert("rejected pair released", buf->released == 2u);
+    const VmafxStatus ok0 = submit_retry_slot(context, buf, 1, W, H, W, H, NULL, 0);
+    const VmafxStatus ok1 = submit_retry_slot(context, buf, 2, W, H, W, H, NULL, 1);
+    mu_assert("corrected pairs accepted", ok0 == VMAFX_OK && ok1 == VMAFX_OK);
+    return check_flushed_feature_pair(context, "psnr_y");
+}
+
+static char *test_submit_retry_after_rejected_first_pair_no_target(void)
+{
+    return run_retry_case(vt_psnr_context(), 6u, retry_without_target);
+}
+
+/* Rejected first pair with a colour-only conversion target pins neither baseline nor zimg. */
+static char *retry_with_target(VmafxContext *context, RetryBuf *buf)
+{
+    const VmafxStatus bad = submit_retry_slot(context, buf, 0, W, H, SMALL_W, SMALL_H, &pq_ncl, 0);
+    mu_assert("mismatched first pair refused", bad == VMAFX_E_INVALID && buf->released == 2u);
     mu_assert("default colour stays open",
               vmafx_context_set_default_color(context, &pq_ncl, &pq_ncl, NULL) == VMAFX_OK);
-    const VmafxStatus ok0 = submit_retry_slot(context, &buf, 1, W, H, W, H, &pq_ncl, 0);
-    char *msg = NULL;
-    unsigned expected_released = 4u;
-#ifdef HAVE_ZIMG
-    const VmafxStatus ok1 = submit_retry_slot(context, &buf, 2, W, H, W, H, &pq_ncl, 1);
-    expected_released = 6u;
-    if (ok0 == VMAFX_OK && ok1 == VMAFX_OK) {
-        msg = check_flushed_feature_pair(context, "VMAF_integer_feature_vif_scale0_score");
-    }
-#endif
-    const VmafxStatus closed = vmafx_context_destroy(context, NULL);
-    const unsigned released = buf.released;
-    retry_buf_close(&buf);
+    const VmafxStatus ok0 = submit_retry_slot(context, buf, 1, W, H, W, H, &pq_ncl, 0);
     mu_assert("corrected pair at index 0", ok0 == CONVERTED);
 #ifdef HAVE_ZIMG
+    const VmafxStatus ok1 = submit_retry_slot(context, buf, 2, W, H, W, H, &pq_ncl, 1);
     mu_assert("converted pair at index 1", ok1 == VMAFX_OK);
-#endif
-    mu_assert_msg(msg);
-    mu_assert("destroy and release", closed == VMAFX_OK && released == expected_released);
+    return check_flushed_feature_pair(context, "VMAF_integer_feature_vif_scale0_score");
+#else
     return NULL;
+#endif
+}
+
+static char *test_submit_retry_after_rejected_first_pair_target(void)
+{
+    return run_retry_case(target_context(), CONVERTED == VMAFX_OK ? 6u : 4u, retry_with_target);
 }
 
 /* Fill a 10-bit 4:2:0 compat picture with deterministic in-range samples. */
