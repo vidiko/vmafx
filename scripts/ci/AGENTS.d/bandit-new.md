@@ -19,7 +19,7 @@ paths:
   - scripts/ci/tests/test_check_windows_c_syntax_new.py
   - scripts/ci/test_git_fixture_isolation.py
   - scripts/ci/tests/test_semgrep_new_session_leader_kill.py
-invariant: Outgoing blobs versus merge base; selected bandit.yml diff scans all Python; Git-detected renames retain findings.
+invariant: Compare outgoing blobs to the merge base. Config changes scan all Python.
 area: gates
 ---
 <!-- markdownlint-disable MD013 MD060 -->

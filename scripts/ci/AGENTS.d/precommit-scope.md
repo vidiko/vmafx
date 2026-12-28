@@ -9,7 +9,7 @@ paths:
   - scripts/ci/precommit_scope.py
   - scripts/ci/tests/test_precommit_scope.py
   - .github/workflows/lint-and-format.yml
-invariant: PR Pre-Commit = diff only if no hook input changed; input change or unreadable diff -> whole tree.
+invariant: Check all files on hook changes or an unreadable diff.
 area: gates
 ---
 <!-- markdownlint-disable MD013 MD060 -->

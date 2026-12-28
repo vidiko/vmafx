@@ -15,7 +15,7 @@ paths:
   - scripts/git-hooks/test-pre-push-pr-body-lint.py
   - scripts/ci/test_git_fixture_isolation.py
   - scripts/ci/tests/test_deliverables_render_only.py
-invariant: `deliverables-check.sh` only parser; pre-push passes real merge base, standalone lists use shim.
+invariant: Use the deliverables parser with the actual merge base on push.
 area: gates
 ---
 <!-- markdownlint-disable MD013 MD060 -->
