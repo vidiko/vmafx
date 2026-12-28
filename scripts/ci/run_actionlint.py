@@ -29,7 +29,7 @@ ShellCheck flags, a wrong or unverifiable ShellCheck version, or an invalid pin
 exits 2. A missing actionlint or ShellCheck exits 127. Completed actionlint runs
 pass through their output and exit status.
 
-Usage: run_actionlint.py [actionlint arguments...]
+Usage: run_actionlint.py [--locked-tool] [actionlint arguments...]
 """
 
 from __future__ import annotations
@@ -48,6 +48,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from scripts.lib.pinned_shellcheck import ShellCheckError, resolve_shellcheck
+from scripts.lib.safe_subprocess import run as run_command
 from scripts.lib.safe_subprocess import signal_process_group
 
 DEFAULT_TIMEOUT_S = 90.0
@@ -212,17 +213,48 @@ def _find_actionlint() -> str | None:
     return os.environ.get("ACTIONLINT_BIN") or shutil.which("actionlint")
 
 
+def _locked_tool() -> str:
+    """Resolve the module's tool without accepting a PATH actionlint or a Go workspace."""
+    go = shutil.which("go")
+    if not go:
+        raise FileNotFoundError("Go is required to build the locked actionlint")
+    result = run_command(
+        [go, "tool", "-n", "actionlint"],
+        allowed_executables=(go,),
+        cwd=Path(__file__).resolve().parents[2],
+        env={**os.environ, "GOWORK": "off", "GOFLAGS": "-mod=readonly -p=2"},
+        capture_output=True,
+        timeout_seconds=120,
+        text=True,
+    )
+    if result.returncode:
+        raise ValueError(f"go tool -n actionlint failed: {result.stderr}")
+    paths = result.stdout.splitlines()
+    if len(paths) != 1 or not isinstance(paths[0], str):
+        raise ValueError("expected exactly one actionlint path from Go")
+    path = Path(paths[0])
+    if not path.is_absolute() or not path.is_file() or not os.access(path, os.X_OK):
+        raise ValueError(f"Go returned an invalid actionlint executable: {path}")
+    return str(path)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Validate the toolchain and run actionlint within the configured deadline."""
     args = list(sys.argv[1:] if argv is None else argv)
+    locked = args[:1] == ["--locked-tool"]
+    if locked:
+        args.pop(0)
     arg_error = _caller_arg_error(args)
     if arg_error is not None:
         print(f"run_actionlint: {arg_error}", file=sys.stderr)
         return 2
-    binary = _find_actionlint()
-    if not binary:
-        print("run_actionlint: actionlint is not on PATH (set ACTIONLINT_BIN)", file=sys.stderr)
-        return EXIT_MISSING
+    try:
+        binary = _locked_tool() if locked else _find_actionlint()
+        if not binary:
+            raise FileNotFoundError("actionlint is not on PATH (set ACTIONLINT_BIN)")
+    except (OSError, RuntimeError, ValueError) as exc:
+        print(f"run_actionlint: {exc}", file=sys.stderr)
+        return EXIT_MISSING if isinstance(exc, FileNotFoundError) else 2
     try:
         limit = timeout_seconds(dict(os.environ))
     except ValueError as exc:

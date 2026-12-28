@@ -223,9 +223,9 @@ repos:
         # it writes to shellcheck before starting it, which a user holding many
         # pipes makes common. The wrapper runs it under a deadline and fails loudly.
         name: actionlint (pinned shellcheck, bounded run)
-        entry: python scripts/ci/run_actionlint.py
+        entry: python scripts/ci/run_actionlint.py --locked-tool
         language: python
-        additional_dependencies: ['actionlint-py==1.7.12.25', 'shellcheck-py==0.11.0.1']
+        additional_dependencies: ['shellcheck-py==0.11.0.1']
         files: '^\.github/workflows/'
         types: [yaml]
         pass_filenames: false

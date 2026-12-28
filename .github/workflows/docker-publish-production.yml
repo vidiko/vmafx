@@ -1164,7 +1164,7 @@ jobs:
             digest: ${{ needs.build-cpu.outputs.digest }}
     concurrency:
       group: ghcr-latest-${{ matrix.image }}
-      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     environment: release-publish

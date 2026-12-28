@@ -6,7 +6,7 @@ paths:
   - scripts/ci/test_f*.py
   - scripts/docs/tests/test_state_ledger_readers.py
   - scripts/ci/tests/test_python_dependency_locks.py
-  - scripts/ci/tests/test_markdownlint_fragment_scope.py
+  - scripts/ci/tests/test_*?lint*.py
   - scripts/ci/tests/test_check_render_on_master.py
   - .pre-commit-config.yaml
   - .github/workflows/lint-and-format.yml

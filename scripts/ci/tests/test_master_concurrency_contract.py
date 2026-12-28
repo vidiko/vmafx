@@ -663,7 +663,8 @@ class RepositoryWorkflows(unittest.TestCase):
                 self.assertEqual(
                     promotion["concurrency"]["group"], "ghcr-latest-${{ matrix.image }}"
                 )
-                self.assertIs(promotion["concurrency"]["cancel-in-progress"], False)
+                self.assertEqual(promotion["concurrency"]["queue"], "max")
+                self.assertNotIn("cancel-in-progress", promotion["concurrency"])
                 rows = promotion["strategy"]["matrix"]["include"]
                 expected = {
                     key: "${{ needs." + job + ".outputs.digest }}" for key, job in images.items()
@@ -687,17 +688,25 @@ gh() {
   echo "$OWNER"
 }
 docker() {
-  if [[ "$3" == inspect ]]; then printf '{"digest":"%s"}' "$READBACK"; else echo "$*"; fi
+  if [[ "$3" != inspect ]]; then echo "$*"; return; fi
+  case "$4" in
+    "$IMAGE:$TAG") value=$VERSIONED ;;
+    "$IMAGE:latest") value=$READBACK ;;
+    *) return 9 ;;
+  esac
+  printf '{"digest":"%s"}' "$value"
 }
 source scripts/release/promote-latest.sh
 """
-        for owner, readback, code in (
-            ("v0.2.0", digest, 0),
-            ("v0.1.3", digest, 0),
-            ("error", digest, 8),
-            ("v0.1.3", "wrong", 1),
+        for owner, versioned, readback, code in (
+            ("v0.2.0", digest, digest, 0),
+            ("v0.1.3", digest, digest, 0),
+            ("v0.1.3", "sha256:" + "b" * 64, digest, 0),
+            ("v0.1.3", "bad", digest, 4),
+            ("error", digest, digest, 8),
+            ("v0.1.3", digest, "sha256:" + "c" * 64, 1),
         ):
-            with self.subTest(owner=owner, readback=readback):
+            with self.subTest(owner=owner, versioned=versioned, readback=readback):
                 result = run_command(
                     [BASH, "-c", stub],
                     allowed_executables=(BASH,),
@@ -709,6 +718,7 @@ source scripts/release/promote-latest.sh
                     env={
                         "OWNER": owner,
                         "READBACK": readback,
+                        "VERSIONED": versioned,
                         "IMAGE": image,
                         "TAG": "v0.1.3",
                         "DIGEST": digest,
@@ -716,7 +726,7 @@ source scripts/release/promote-latest.sh
                     },
                 )
                 self.assertEqual(result.returncode, code, result.stderr)
-                if owner == "v0.1.3":
+                if owner == "v0.1.3" and versioned == digest:
                     self.assertIn(
                         f"buildx imagetools create --prefer-index=false --tag {image}:latest {image}@{digest}",
                         result.stdout,

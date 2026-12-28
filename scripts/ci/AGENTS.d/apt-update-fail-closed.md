@@ -5,7 +5,7 @@ paths:
   - scripts/ci/tests/test_check_dco_pre_push.py
   - scripts/dev/tests/test_merge_train_guard.py
   - scripts/docs/tests/test_state_ledger_readers.py
-  - scripts/ci/tests/test_markdownlint_fragment_scope.py
+  - scripts/ci/tests/test_*?lint*.py
   - scripts/ci/tests/test-apt-install-cached.sh
   - scripts/ci/*install-*.sh
   - scripts/dev/tidy-lane.sh

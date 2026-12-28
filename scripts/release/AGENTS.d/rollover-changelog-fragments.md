@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_run_actionlint.py
   - scripts/githooks/tests/test_*.py
   - scripts/ci/test_fail_closed_ci.py
   - scripts/ci/test_ffmpeg_patch_workflow_contract.py
