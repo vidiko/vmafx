@@ -25,11 +25,20 @@ or later ([what can pull them](../usage/docker.md#what-can-pull-the-images)).
 docker pull ghcr.io/vidiko/vmafx-operator@sha256:<digest>
 ```
 
-Verify the Sigstore signature:
+Verify the Sigstore signature against the publisher in the trusted release
+revision. The `release-0.1.x` maintenance line and original `v0.1.0` through
+`v0.1.2` releases sign inline with `docker-publish-operator-node.yml`.
+When the tagged publisher calls `release-image.yml`, set `signer` to that
+workflow instead. Keep the repository flag to reject signatures from
+another caller. For images rebuilt on `master`, use the
+[recovery identity](../development/release.md#consumer-verification-recipes).
 
 ```bash
+tag=v0.1.2
+signer=docker-publish-operator-node.yml
 cosign verify \
-  --certificate-identity-regexp="^https://github.com/vidiko/vmafx/.github/workflows/docker-publish-operator-node.yml@" \
+  --certificate-identity="https://github.com/vidiko/vmafx/.github/workflows/${signer}@refs/tags/${tag}" \
+  --certificate-github-workflow-repository=vidiko/vmafx \
   --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
   ghcr.io/vidiko/vmafx-operator@sha256:<digest>
 ```

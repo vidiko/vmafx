@@ -900,8 +900,18 @@ repo or in CI secrets.
 ### Consumer verification recipes
 
 The OIDC identity is the workflow path inside the repo. The release blobs
-and MCP wheel come from `supply-chain.yml`; the container images come from
-`docker-publish-production.yml`.
+and MCP wheel come from `supply-chain.yml`; the CLI, GPU and MCP server images
+come from `docker-publish-production.yml`. For Go service images, inspect
+`docker-publish-operator-node.yml` in the trusted publishing revision.
+The `release-0.1.x` maintenance branch and original `v0.1.0` through
+`v0.1.2` tags sign inline. For a default-branch recovery, check the
+`master` revision used by that run and use `@refs/heads/master` even
+when the rebuilt tag is older.
+
+| Image | Publisher calls the reusable workflow | Inline publisher |
+| --- | --- | --- |
+| `vmafx-operator`, `vmafx-server`, `vmafx-controller`, `vmafx-node:<tag>` | `release-image.yml` | `docker-publish-operator-node.yml` |
+| `vmafx-node:<tag>-sycl` | `docker-publish-operator-node.yml` | `docker-publish-operator-node.yml` |
 
 ```bash
 # The release tag to verify. v1.0.0-rc.1 and v1.0.0-rc.2 use the
@@ -946,11 +956,19 @@ cosign verify ghcr.io/vidiko/vmafx@sha256:DIGEST \
 # Container image, GitHub-native attestation route (added by ADR-0902).
 gh attestation verify oci://ghcr.io/vidiko/vmafx@sha256:DIGEST --repo vidiko/vmafx
 
-# Go server/operator/node images use their own workflow identity.
+# Go service images: use the inline signer for release-0.1.x.
+# Set signer=release-image.yml for a tag that delegates this image.
+# Keep the repository flag to reject signatures from other callers.
+signer=docker-publish-operator-node.yml
 cosign verify ghcr.io/vidiko/vmafx-node@sha256:DIGEST \
   --certificate-identity \
-    "https://github.com/vidiko/vmafx/.github/workflows/docker-publish-operator-node.yml@refs/tags/${tag}" \
+    "https://github.com/vidiko/vmafx/.github/workflows/${signer}@refs/tags/${tag}" \
+  --certificate-github-workflow-repository vidiko/vmafx \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
+gh attestation verify oci://ghcr.io/vidiko/vmafx-node@sha256:DIGEST \
+  --repo vidiko/vmafx \
+  --signer-workflow "vidiko/vmafx/.github/workflows/${signer}" \
+  --source-ref "refs/tags/${tag}"
 ```
 
 `supply-chain.yml` runs the provenance recipe above against the attached bundle
@@ -1033,10 +1051,25 @@ cosign verify ghcr.io/vmafx/vmafx@sha256:DIGEST \
     "https://github.com/VMAFx/vmafx/.github/workflows/docker-publish-production.yml@refs/heads/master" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
-# vmafx-server, vmafx-operator and vmafx-node come from the other workflow.
+# This historical recovery signed the Go images inline.
 cosign verify ghcr.io/vmafx/vmafx-node@sha256:DIGEST \
   --certificate-identity \
     "https://github.com/VMAFx/vmafx/.github/workflows/docker-publish-operator-node.yml@refs/heads/master" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+A recovery from a `master` revision that delegates to `release-image.yml`
+uses that signer for the operator, server, controller and CPU node images,
+even when it rebuilds a maintenance tag. The
+`docker-publish-operator-node.yml` command above fits only an image that the
+former workflow signed. For a newer recovery run, name the new signer and the
+repository that called it:
+
+```bash
+cosign verify ghcr.io/vidiko/vmafx-node@sha256:DIGEST \
+  --certificate-identity \
+    "https://github.com/vidiko/vmafx/.github/workflows/release-image.yml@refs/heads/master" \
+  --certificate-github-workflow-repository vidiko/vmafx \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
