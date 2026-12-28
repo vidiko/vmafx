@@ -549,6 +549,22 @@ class AdrCollisionGuardPhaseTwo(unittest.TestCase):
             out,
         )
 
+    def test_landed_sibling_may_carry_the_same_adr(self) -> None:
+        landed, head = self.carried_pair()
+        code, out = self.run_step(self.phase_one, head, {"BASE_SHA": landed})
+        self.assertEqual(code, 0, out)
+
+    def test_landed_sibling_with_a_different_entry_still_collides(self) -> None:
+        executable = self.executable_sibling()
+        edited = self.branch("edited", {CARRIED_ADR: "edited\n"})
+        renamed = self.branch("renamed", {OTHER_ADR: "carried\n"})
+        head = self.branch("this", {CARRIED_ADR: "carried\n"})
+        for landed in (executable, edited, renamed):
+            with self.subTest(landed=landed):
+                code, out = self.run_step(self.phase_one, head, {"BASE_SHA": landed})
+                self.assertEqual(code, 1, out)
+                self.assertIn("ADR number collision", out)
+
     def test_stale_head_does_not_reintroduce_a_deleted_adr(self) -> None:
         """Only additions since the fork point belong to the pull request."""
         carried = self.branch("carried", {CARRIED_ADR: "initial\n"})
