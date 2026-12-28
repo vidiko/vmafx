@@ -239,15 +239,14 @@ graphically):
    Commit headers (`feat:`, `fix:`, `docs:`, `chore:`, `ci:`, …) to determine
    whether a release is warranted. If so, it opens or updates one release PR
    that bumps the root manifest and every coordinated version marker.
-2. **Finalize the generated release PR.** After all other release changes are
-   merged, run `make docs-render` (the rendered changelog, ADR index and
-   rebase notes are written when pull requests land, so this is normally
-   a no-op) and the fragment rollover with the PR's exact version and UTC
-   date. Commit that result as the release PR's final
-   change. Any later fragment invalidates the cut and must be rolled again.
-3. **Merging the release PR** creates the public `vX.Y.Z` tag and a draft
-   GitHub release (`force-tag-creation` next to `draft` in
-   `release-please-config.json`). No package is published yet.
+2. **Prepare the candidate.** Land any changes from `make docs-render`
+   separately on the target branch. Collect tester evidence on that tip,
+   then [roll over the changelog](#cutting-a-release-from-fragments) on the
+   release PR. A later fragment requires a fresh cut.
+3. **Merge the release PR.** Release-please creates the public `vX.Y.Z`
+   tag and a draft GitHub release on its next run for that branch. For the
+   maintenance line, dispatch that run manually from `master`. No package is
+   published yet.
 4. **An authenticated operator publishes the draft.** Publication emits the
    `release.published` event, which starts the publication workflows. Only a
    person takes this step.

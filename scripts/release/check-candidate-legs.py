@@ -228,7 +228,10 @@ def replay_rollover(root: Path, base: str, head: str, snapshot: Path, version: s
                 dest = snapshot / name
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(source.read(name))
-    rendered = run_rollover(snapshot, version, date)
+    # The receipt records the body hash, not the chosen line limit. Reproduce
+    # the selected layout and compare both the full text and index below.
+    archived = bool(git_bytes(root, "ls-tree", head, "--", archive))
+    rendered = run_rollover(snapshot, version, date, archived)
     expected = json.loads((snapshot / receipt).read_bytes())
     # The release-please head is neither the queue base nor its synthetic merge.
     expected["source_commit"] = verify_source(root, base, head, actual["source_commit"], rendered)
@@ -243,7 +246,7 @@ def replay_rollover(root: Path, base: str, head: str, snapshot: Path, version: s
             raise LegsError(f"unexpected release artifact {name}")
 
 
-def run_rollover(snapshot: Path, version: str, date: str) -> bytes:
+def run_rollover(snapshot: Path, version: str, date: str, archived: bool) -> bytes:
     """Only trusted checkout tools execute. The queue supplies data files only."""
     release = snapshot / "scripts/release"
     release.mkdir(parents=True, exist_ok=True)
@@ -264,6 +267,8 @@ def run_rollover(snapshot: Path, version: str, date: str) -> bytes:
             version,
             "--date",
             date,
+            "--archive-over",
+            "1" if archived else "0",
         ],
     ):
         checked = safe_subprocess.run(
