@@ -903,8 +903,9 @@ The OIDC identity is the workflow path inside the repo. The release blobs
 and MCP wheel come from `supply-chain.yml`; the CLI, GPU and MCP server images
 come from `docker-publish-production.yml`. For Go service images, inspect
 `docker-publish-operator-node.yml` in the trusted publishing revision.
-The `release-0.1.x` maintenance branch and original `v0.1.0` through
-`v0.1.2` tags sign inline. For a default-branch recovery, check the
+The original `v0.1.0` through `v0.1.2` tags sign inline. For later
+maintenance tags, check whether the tagged publisher calls
+`release-image.yml` or signs inline. For a default-branch recovery, check the
 `master` revision used by that run and use `@refs/heads/master` even
 when the rebuilt tag is older.
 
@@ -956,7 +957,7 @@ cosign verify ghcr.io/vidiko/vmafx@sha256:DIGEST \
 # Container image, GitHub-native attestation route (added by ADR-0902).
 gh attestation verify oci://ghcr.io/vidiko/vmafx@sha256:DIGEST --repo vidiko/vmafx
 
-# Go service images: use the inline signer for release-0.1.x.
+# Go service images: check which publisher the tag uses.
 # Set signer=release-image.yml for a tag that delegates this image.
 # Keep the repository flag to reject signatures from other callers.
 signer=docker-publish-operator-node.yml

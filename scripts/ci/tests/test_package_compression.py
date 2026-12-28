@@ -38,6 +38,10 @@ PUBLISHING = (
 )
 COMPOSITE_USE = "./.github/actions/image-licence-artifacts"
 PUSHED_TYPES = ("image", "registry")
+TESTER_EXPORT = (
+    "${{ needs.validate.outputs.publish == 'true' && "
+    "format('type=oci,dest={0}/tester.tar,{1}', runner.temp, env.IMAGE_COMPRESSION) || 'type=docker' }}"
+)
 
 
 def load(path: Path) -> dict[str, Any]:
@@ -72,6 +76,8 @@ def step_problems(step: dict[str, Any], reference: str) -> list[str]:
     name = step.get("name", "<unnamed>")
     problems = [f"{name}: uses the push: shorthand"] if "push" in inputs else []
     outputs = str(inputs.get("outputs", ""))
+    if "type=oci," in outputs and outputs != TESTER_EXPORT:
+        problems.append(f"{name}: tester archive must use IMAGE_COMPRESSION")
     if output_type(outputs) in PUSHED_TYPES and not outputs.endswith("," + reference):
         problems.append(f"{name}: outputs {outputs!r} does not end with {reference}")
     if not outputs and not problems and inputs.get("load") not in (True, "true"):
@@ -85,6 +91,7 @@ def pushes_an_image(step: dict[str, Any]) -> bool:
     return (
         inputs.get("push") in (True, "true")
         or "push=true" in str(inputs.get("outputs", ""))
+        or "type=oci," in str(inputs.get("outputs", ""))
         or step.get("uses") == COMPOSITE_USE
     )
 
@@ -138,6 +145,11 @@ class ImageCompression(unittest.TestCase):
         self.assertEqual(len(step_problems(gzip_level, ENV_REF)), 1)
         self.assertEqual(step_problems(loaded, ENV_REF), [])
         self.assertEqual(step_problems(local, ENV_REF), [])
+        archive = {"with": {"outputs": TESTER_EXPORT}}
+        self.assertTrue(pushes_an_image(archive))
+        self.assertEqual(step_problems(archive, ENV_REF), [])
+        archive["with"]["outputs"] = TESTER_EXPORT.replace("env.IMAGE_COMPRESSION", "env.WRONG")
+        self.assertTrue(step_problems(archive, ENV_REF))
         self.assertTrue(pushes_an_image(shorthand) and pushes_an_image(no_level))
         self.assertTrue(pushes_an_image({"uses": COMPOSITE_USE, "with": {}}))
         self.assertFalse(pushes_an_image(local))
