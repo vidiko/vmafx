@@ -216,7 +216,7 @@ expect_exit "an empty --body file reports empty, not six missing items" 1 \
   "${work}/case9.body" "${work}/case9.diff"
 
 out9="$("${validator}" --body "${work}/case9.body" --diff "${work}/case9.diff" 2>&1 || echo "note: validator exit status $?" >&2)"
-if printf '%s' "${out9}" | grep -q 'description is empty'; then
+if grep -q 'description is empty' <<<"${out9}"; then
   echo "PASS: the empty-body message names the real fault"
   pass_count=$((pass_count + 1))
 else
@@ -224,7 +224,7 @@ else
   printf '%s\n' "${out9}"
   fail_count=$((fail_count + 1))
 fi
-if printf '%s' "${out9}" | grep -q 'missing deliverable'; then
+if grep -q 'missing deliverable' <<<"${out9}"; then
   echo "FAIL: an empty body still reports missing deliverables"
   fail_count=$((fail_count + 1))
 else
@@ -274,11 +274,11 @@ printf '%s\n' "CHANGELOG.md" "docs/adr/README.md" >"${work}/case12.diff"
 canonical_body >"${work}/case12.body"
 exit12=0
 out12="$("${validator}" --body "${work}/case12.body" --diff "${work}/case12.diff" 2>&1)" || exit12=$?
-if printf '%s\n' "${out12}" | grep -q '^::error title=ADR-3295 render-only pull request::cannot check out'; then
+if grep -q '^::error title=ADR-3295 render-only pull request::cannot check out' <<<"${out12}"; then
   echo "FAIL: render-only diff stopped at the checkout (exit=${exit12})"
   printf '%s\n' "${out12}"
   fail_count=$((fail_count + 1))
-elif printf '%s\n' "${out12}" | grep -qE 'make docs-render-check passed|does not pass make docs-render-check'; then
+elif grep -qE 'make docs-render-check passed|does not pass make docs-render-check' <<<"${out12}"; then
   echo "PASS: render-only diff ran make docs-render-check on the head (exit=${exit12})"
   pass_count=$((pass_count + 1))
 else
@@ -324,7 +324,7 @@ for git_dir_mode in unset hook; do
     out13="$(cd "${render_fixture}" &&
       "${validator}" --body "${work}/case12.body" --diff "${work}/case12.diff" 2>&1)" || exit13=$?
   fi
-  if [ "${exit13}" -eq 0 ] && printf '%s\n' "${out13}" | grep -q 'make docs-render-check passed'; then
+  if [ "${exit13}" -eq 0 ] && grep -q 'make docs-render-check passed' <<<"${out13}"; then
     echo "PASS: rendered head accepted with GIT_DIR ${git_dir_mode}"
     pass_count=$((pass_count + 1))
   else
@@ -362,7 +362,7 @@ exit14=0
 # state_case <expected exit> <expected text> <label>
 state_case() {
   local got=0 out
-  out="$(cd "${state_fixture}" && "${validator}" --body "${work}/case12.body" 2>&1)" || got=$?
+  out="$(cd "${state_fixture}" && "${validator}" --body "${work}/case12.body" "${@:4}" 2>&1)" || got=$?
   if [ "${got}" -eq "$1" ] && grep -qF -- "$2" <<<"${out}"; then
     echo "PASS: $3"
     pass_count=$((pass_count + 1))
@@ -379,6 +379,13 @@ if [ "${exit14}" -ne 0 ]; then
   fail_count=$((fail_count + 1))
 else
   state_case 0 'make docs-render-check passed' "ledger render with its consumed fragment accepted"
+  maintenance_base="$(git -C "${state_fixture}" rev-parse HEAD^)"
+  git -C "${state_fixture}" update-ref refs/remotes/origin/master "${fixture_commit}"
+  state_case 0 'make docs-render-check passed' "maintenance render uses the selected base" \
+    --base-commit "${maintenance_base}"
+  state_case 2 'requires a full commit SHA' "malformed base refused" --base-commit master
+  state_case 2 'excludes --diff' "conflicting file list refused" \
+    --base-commit "${maintenance_base}" --diff "${work}/case12.diff"
   (
     cd "${state_fixture}"
     sed -i.bak 's/Fixture row\./Edited by hand./' docs/state.md
@@ -387,7 +394,7 @@ else
     git commit --quiet -m 'fixture: a hand edit on top of the render'
   )
   state_case 1 'docs/state.md is not what the consumed fragments render to' \
-    "hand edit beside a consumed fragment refused"
+    "hand edit beside a consumed fragment refused" --base-commit "${maintenance_base}"
 fi
 
 # ---------- Summary ----------

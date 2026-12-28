@@ -451,11 +451,20 @@ class DependencyPullRequestExemption(ExemptionFixture):
         self.open_pull("fix/next", author=HUMAN, baseRefName="release-0.1.x", baseRefOid=tip)
         self.commit_paths("example.py")
         validator = self.root / "scripts/ci/validate-pr-body.sh"
-        validator.write_text('#!/usr/bin/env bash\ncat "$2" >&2\nexit 1\n')
+        for name in ("validate-pr-body.sh", "pr-body-input.sh"):
+            shutil.copy2(EXEMPTION.with_name(name), validator.with_name(name))
+        gate = validator.with_name("deliverables-check.sh")
+        gate.write_text(
+            "#!/usr/bin/env bash\nset -eu\n"
+            'git diff --name-only "$BASE_SHA" "$HEAD_SHA" >&2\n'
+            'git diff --numstat "$BASE_SHA" "$HEAD_SHA" >&2\nexit 1\n'
+        )
+        gate.chmod(0o700)
 
         result = self.run_hook()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("example.py", result.stderr)
+        self.assertIn("1\t0\texample.py", result.stderr)
         self.assertNotIn("CHANGELOG.md", result.stderr)
         self.write_tool("gh", "exit 1\n")
         self.write_public_page_stub(draft=False, base=tip)

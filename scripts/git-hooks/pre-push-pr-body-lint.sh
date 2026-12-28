@@ -452,7 +452,7 @@ if [ -z "${body}" ]; then
 fi
 
 echo "pre-push-pr-body-lint: validating PR body against ADR-0108 deliverables gate..."
-if ! printf '%s' "${body}" | "${validator}" --diff "${tmp_diff}"; then
+if ! printf '%s' "${body}" | "${validator}" --base-commit "${base}"; then
   cat >&2 <<'EOF'
 
 pre-push-pr-body-lint: BLOCKED — PR body would fail the rule-enforcement.yml

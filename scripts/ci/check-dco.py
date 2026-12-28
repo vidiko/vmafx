@@ -981,7 +981,7 @@ def judge_landed(
     *,
     fetch: ci_tier.Fetcher | None = None,
 ) -> str | None:
-    """Judge a commit on master: refuse bot co-authors, generated trailers, and bad sign-offs."""
+    """Judge a landed commit: refuse bot co-authors, generated trailers, and bad sign-offs."""
     message = landed_exempt_message(commit, root, fetch=fetch)
     reason = commit_attribution_reason(replace(commit, message=message))
     if reason:
@@ -1021,7 +1021,7 @@ def report(failures: list[tuple[Commit, str]], landed: bool = False) -> None:
         if signoff_failed:
             print("  Landed commit check (ADR-3389): squash merge requires an explicit body file")
             print("  (--body-file / -F) containing commit body and sign-off.")
-        print("  Alarm: commit already on master; published history is not rewritten.")
+        print("  Alarm: commit already landed. Published history is not rewritten.")
     else:
         print(f"dco: {len(failures)} commit(s) refused.")
         if signoff_failed:
@@ -1138,7 +1138,7 @@ def check_landed(args: argparse.Namespace, fetch: ci_tier.Fetcher | None = None)
     if failures:
         report(failures, landed=True)
         return 1
-    print(f"dco: PASS - {len(commits)} commit(s) verified on master.")
+    print(f"dco: PASS - {len(commits)} landed commit(s) verified.")
     return 0
 
 
