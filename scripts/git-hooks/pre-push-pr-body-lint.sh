@@ -124,8 +124,8 @@ class PullPage(HTMLParser):
             pull = json.loads(data)["payload"]["pullRequestsLayoutRoute"]["pullRequest"]
             self.refs = {
                 "baseRefName": pull["baseBranch"],
-                "baseRefOid": pull["baseSha"],
-                "headRefName": pull["headBranch"],
+                "baseRefOid": pull.get("baseSha"),
+                "headRefName": pull.get("headBranch"),
             }
         except (ValueError, KeyError, TypeError):
             return
@@ -382,6 +382,7 @@ target=origin/master
 maintenance="$(
   python3 - "${pr_path}" "${branch}" <<'PY'
 import json
+import re
 import sys
 
 with open(sys.argv[1], encoding="utf-8") as handle:
@@ -389,7 +390,8 @@ with open(sys.argv[1], encoding="utf-8") as handle:
 if pull.get("baseRefName") == "release-0.1.x":
     if pull.get("headRefName") != sys.argv[2]:
         raise SystemExit("pre-push-pr-body-lint: maintenance PR head mismatch")
-    print(pull.get("baseRefOid") or "missing")
+    sha = pull.get("baseRefOid")
+    print(sha if isinstance(sha, str) and re.fullmatch(r"[a-f0-9]{40}", sha) else "missing")
 PY
 )"
 if [ -n "${maintenance}" ]; then

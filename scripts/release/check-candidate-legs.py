@@ -123,7 +123,12 @@ def git_bytes(root: Path, *args: str) -> bytes:
 def release_markers(config: bytes) -> set[str]:
     """Only the verified parent's configuration can grant a marker exception."""
     try:
-        entries = json.loads(config)["packages"]["."]["extra-files"]
+        package = json.loads(config)["packages"]["."]
+        if not isinstance(package, dict) or any(
+            package.get(key) is not True for key in ("draft", "force-tag-creation")
+        ):
+            raise LegsError("release package requires draft and force-tag-creation")
+        entries = package["extra-files"]
         if not isinstance(entries, list) or not 1 <= len(entries) <= MAX_MARKER_FILES:
             raise LegsError("expected coordinated release markers")
         paths = {e if isinstance(e, str) else e["path"] for e in entries}

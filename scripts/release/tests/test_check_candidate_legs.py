@@ -290,7 +290,12 @@ class QueueCut(unittest.TestCase):
             "archive_links.py",
         ):
             shutil.copy(ROOT / "scripts/release" / name, scripts)
-        config: dict[str, Any] = {"packages": {".": {"extra-files": ["version.py"]}}}
+        package: dict[str, Any] = {
+            "extra-files": ["version.py"],
+            "draft": True,
+            "force-tag-creation": True,
+        }
+        config: dict[str, Any] = {"packages": {".": package}}
         fragment = self.root / "changelog.d/fixed/issue.md"
         fragment.parent.mkdir(parents=True, exist_ok=True)
         fragment.write_text("- Preserve the score.\n" * (402 if archive else 2 if threshold else 1))
@@ -403,6 +408,23 @@ class QueueCut(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(check.call_args.args[-1], self.other)
         self.assertEqual(self.main(self.other, self.cut, [])[0], 0)
+
+    def test_publication_settings_are_explicit_booleans(self) -> None:
+        for name in ("draft", "force-tag-creation"):
+            for value in (None, False, 1, "true"):
+                with self.subTest(name=name, value=value):
+                    package: dict[str, Any] = {
+                        "extra-files": ["version.py"],
+                        "draft": True,
+                        "force-tag-creation": True,
+                    }
+                    if value is None:
+                        del package[name]
+                    else:
+                        package[name] = value
+                    config = json.dumps({"packages": {".": package}}).encode()
+                    with self.assertRaises(legs_check.LegsError):
+                        legs_check.release_markers(config)
 
     def test_protected_target_limits_versions(self) -> None:
         for target in ("release-0.1.x", "refs/heads/release-0.1.x"):
