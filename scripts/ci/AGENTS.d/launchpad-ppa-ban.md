@@ -13,7 +13,7 @@ paths:
   - core/test/test_meson_secret_env_sanitization.py
   - scripts/ci/test_git_fixture_isolation.py
   - scripts/ci/tests/test_semgrep_new_session_leader_kill.py
-invariant: ADR-3533 ban: tracked YAML/shell, `Dockerfile*`/`Containerfile*`, `*.Dockerfile`/`*.Containerfile`; comments/data count.
+invariant: ADR-3533. No PPAs in YAML, shell or Docker/Containerfiles, even comments or data.
 area: gates
 ---
 # Launchpad source text ban (ADR-3533)

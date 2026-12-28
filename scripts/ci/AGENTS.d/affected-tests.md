@@ -3,6 +3,7 @@ paths:
   - scripts/docs/tests/test_state_ledger_readers.py
   - scripts/ci/tests/test_python_dependency_locks.py
   - scripts/ci/tests/test_markdownlint_fragment_scope.py
+  - scripts/ci/test_fail_closed_ci.py
   - scripts/githooks/tests/test_commit_msg_stage.py
   - scripts/ci/run_affected_suites.py
   - scripts/ci/tests/test_run_affected_suites.py
@@ -11,7 +12,7 @@ paths:
   - scripts/ci/tests/test_check_windows_c_syntax_new.py
   - scripts/ci/test_git_fixture_isolation.py
   - scripts/ci/tests/test_semgrep_new_session_leader_kill.py
-invariant: Focused push tests reuse registry; clean selected HEAD paths, unmapped-file discovery, NOT RUN reasons + CI coverage.
+invariant: Push tests use registry, clean HEAD paths, discovery, NOT RUN reasons and CI.
 area: gates
 ---
 # Affected push tests
