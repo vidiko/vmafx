@@ -1,13 +1,15 @@
 ---
 paths:
+  - scripts/docs/tests/test_state_ledger_readers.py
   - scripts/ci/tests/test_python_dependency_locks.py
+  - scripts/ci/tests/test_markdownlint_fragment_scope.py
   - scripts/ci/test_fail_closed_ci.py
   - scripts/githooks/tests/test_commit_msg_stage.py
   - .pre-commit-config.yaml
   - scripts/ci/tests/test_check_windows_c_syntax_new.py
   - scripts/ci/test_git_fixture_isolation.py
   - scripts/ci/tests/test_semgrep_new_session_leader_kill.py
-invariant: Third-party code enters through Meson wraps or `ffmpeg-patches/`, never a submodule; verify hook revision bumps.
+invariant: Use Meson wraps or ffmpeg-patches, never submodules. Verify hook bumps.
 area: gates
 ---
 <!-- markdownlint-disable MD013 MD060 -->

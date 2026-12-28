@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_pr_body_gates.py
   - scripts/ci/tests/test_edit_supersede_guard.py
   - release-please-config.json
   - .release-please-manifest.json
