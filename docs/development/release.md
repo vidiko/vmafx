@@ -907,8 +907,8 @@ repo or in CI secrets.
   and GitHub-native build provenance. On `master`, the publisher
   `docker-publish-operator-node.yml` calls `release-image.yml` for each
   of them. The reusable workflow builds, signs and attests the
-  image in one place ([why](ci-workflow-notes/release-image.md)). On
-  `release-0.1.x` the publisher signs these images inline. Each is built
+  image in one place ([why](ci-workflow-notes/release-image.md)). Maintenance
+  tags without that call sign inline in the publisher. Each image is built
   per architecture on a native runner and published as one multi-arch index,
   which carries the signature, SBOM and provenance
   ([ADR-1349](../adr/1349-native-arch-node-image-build.md)).
@@ -919,8 +919,9 @@ The OIDC identity is the workflow path inside the repo. The release blobs
 and MCP wheel come from `supply-chain.yml`; the CLI, GPU and MCP server images
 come from `docker-publish-production.yml`. For Go service images, inspect
 `docker-publish-operator-node.yml` in the trusted publishing revision.
-The `release-0.1.x` maintenance branch and original `v0.1.0` through
-`v0.1.2` tags sign inline. For a default-branch recovery, check the
+The original `v0.1.0` through `v0.1.2` tags sign inline. For later
+maintenance tags, check whether the tagged publisher calls
+`release-image.yml` or signs inline. For a default-branch recovery, check the
 `master` revision used by that run and use `@refs/heads/master` even
 when the rebuilt tag is older.
 
@@ -972,7 +973,7 @@ cosign verify ghcr.io/vidiko/vmafx@sha256:DIGEST \
 # Container image, GitHub-native attestation route (added by ADR-0902).
 gh attestation verify oci://ghcr.io/vidiko/vmafx@sha256:DIGEST --repo vidiko/vmafx
 
-# Go service images: use the inline signer for release-0.1.x.
+# Go service images: check the publisher at the tag before selecting the signer.
 # Set signer=release-image.yml for a tag that delegates this image.
 # Keep the repository flag to reject signatures from other callers.
 signer=docker-publish-operator-node.yml

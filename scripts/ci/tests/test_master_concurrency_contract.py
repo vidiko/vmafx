@@ -32,6 +32,7 @@ event action (ADR-3557); only `synchronize` cancels the superseded run.
 from __future__ import annotations
 
 import fnmatch
+import os
 import re
 import shutil
 import sys
@@ -729,6 +730,7 @@ source scripts/release/promote-latest.sh
                     capture_output=True,
                     text=True,
                     env={
+                        "PATH": os.environ["PATH"],
                         "OWNER": owner,
                         "READBACK": readback,
                         "VERSIONED": versioned,

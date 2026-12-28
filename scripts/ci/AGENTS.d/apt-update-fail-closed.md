@@ -88,3 +88,7 @@ Diagnostics:
 <path>:<line>: hosted workflow or action YAML contains a duplicate mapping key (ADR-3537)
 <path>: tracked CI text path is not a regular file; the contract cannot read it
 ```
+
+SYCL dev image uses preinstalled oneAPI. Remove inherited
+`/etc/apt/sources.list.d/oneAPI.list` before certificate bootstrap so live
+Intel indexes cannot block Ubuntu package checks. Keep pinned compiler.

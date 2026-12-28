@@ -20,6 +20,7 @@ verification that now runs earlier:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -360,33 +361,86 @@ class TesterImage(unittest.TestCase):
             self.assertTrue(inputs)
             self.assertEqual(push["steps"][: len(inputs)], inputs)
 
-    def test_publication_requires_the_tested_image_id(self) -> None:
-        """A rebuild on a cold runner must agree before the tag jobs can proceed."""
+    def test_publication_transfers_the_tested_archive(self) -> None:
+        """A successful report must lead to the same image, even on a cold runner."""
         jobs = load(self.NAME)["jobs"]
-        for suffix in ("", "-gpu"):
+        for suffix, leg in (("", "arch"), ("-gpu", "kit")):
             build = jobs["build" + suffix]["steps"]
             push = jobs["push-digests" + suffix]["steps"]
-            self.assertIn("tested-image.id", str(build))
-            step = next(s for s in push if s.get("id") == "confirm-image")
-            self.assertEqual(step["env"]["BUILT"], "$" + "{{ steps.push.outputs.imageid }}")
-            self.assertLess(
-                push.index(step),
-                next(i for i, s in enumerate(push) if s.get("id") == "push-source"),
-            )
-            with tempfile.TemporaryDirectory() as tmp:
-                verified = "sha256:" + "1" * 64
-                path = Path(tmp) / "verified"
-                path.mkdir()
-                (path / "tested-image.id").write_text(verified + "\n")
-                for actual in (verified, "sha256:" + "2" * 64, ""):
-                    result = run_command(
-                        [BASH, "-ec", step["run"]],
-                        env={"RUNNER_TEMP": tmp, "BUILT": actual},
-                        capture_output=True,
-                        allowed_executables={"bash"},
-                        timeout_seconds=10,
-                    )
-                    self.assertEqual(result.returncode == 0, actual == verified, result.stderr)
+            image = next(s for s in build if s.get("uses", "").startswith("docker/build-push"))
+            outputs = image["with"]["outputs"]
+            self.assertIn("type=oci,dest={0}/tester.tar", outputs)
+            self.assertIn("env.IMAGE_COMPRESSION", outputs)
+            self.assertIn("|| 'type=docker'", outputs)
+            load_image = next(s for s in build if "docker load" in s.get("run", ""))
+            report = next(s for s in build if "check-hardware-reports.py" in s.get("run", ""))
+            self.assertLess(build.index(load_image), build.index(report))
+            name = "tester-oci-$" + "{{ matrix." + leg + " }}"
+            uploads = [s for s in build if s.get("with", {}).get("name") == name]
+            downloads = [s for s in push if s.get("with", {}).get("name") == name]
+            self.assertEqual((len(uploads), len(downloads)), (2, 2))
+            for upload in uploads:
+                self.assertLess(build.index(report), build.index(upload))
+                self.assertIn("outputs.publish == 'true'", upload["if"])
+                self.assertIn("tester.tar", upload["with"]["path"])
+                self.assertIn("tester.sha256", upload["with"]["path"])
+            promote = next(s for s in push if s.get("id") == "push")
+            self.assertNotIn("uses", promote)
+            for download in downloads:
+                self.assertLess(push.index(download), push.index(promote))
+            self.assertEqual(promote["run"], "bash scripts/ci/promote-tester-image.sh")
+        self.check_archive_promotion((ROOT / "scripts/ci/promote-tester-image.sh").read_text())
+
+    def check_archive_promotion(self, script: str) -> None:
+        """Run the actual promotion shell without accessing the registry."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "verified"
+            path.mkdir()
+            archive = path / "tester.tar"
+            stub = """
+skopeo() {
+  case "$1" in
+    inspect) test "$2 $3" = "--raw oci-archive:tester.tar" || return 8; cat tester.tar ;;
+    copy)
+      test "$2 $3 $4 $5" = "--preserve-digests --digestfile pushed.digest oci-archive:tester.tar" || return 9
+      test "$6" = "docker://ghcr.io/test/image@$EXPECTED" || return 10
+      echo copied
+      echo "$ACTUAL" > pushed.digest ;;
+    *) return 11 ;;
+  esac
+}
+"""
+
+            expected = "sha256:" + hashlib.sha256(b"tested").hexdigest()
+            (path / "tester.sha256").write_text(expected[7:] + "  tester.tar\n")
+            for data, actual in (
+                (b"tested", expected),
+                (b"tampered", expected),
+                (b"tested", "bad"),
+            ):
+                archive.write_bytes(data)
+                output = path / "output"
+                output.write_text("")
+                result = run_command(
+                    [BASH, "-ec", stub + script],
+                    env={
+                        "PATH": os.environ["PATH"],
+                        "RUNNER_TEMP": tmp,
+                        "GITHUB_OUTPUT": str(output),
+                        "REGISTRY": "ghcr.io",
+                        "IMAGE_NAME": "test/image",
+                        "EXPECTED": expected,
+                        "ACTUAL": actual,
+                    },
+                    capture_output=True,
+                    text=True,
+                    allowed_executables={"bash"},
+                    timeout_seconds=10,
+                )
+                valid = data == b"tested" and actual == expected
+                self.assertEqual(result.returncode == 0, valid, result.stderr)
+                self.assertEqual("copied" in result.stdout, data == b"tested")
+                self.assertEqual(output.read_text().strip(), f"digest={expected}" if valid else "")
 
     def test_gpu_images_and_publishing_are_off_on_a_pull_request(self) -> None:
         jobs = load(self.NAME)["jobs"]
