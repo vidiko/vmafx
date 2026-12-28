@@ -33,6 +33,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -45,6 +46,11 @@ from scripts.lib import safe_subprocess
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_LEGS = ROOT / "scripts" / "release" / "candidate-legs.json"
 RELEASE_MANIFEST = ".release-please-manifest.json"
+RELEASE_CONFIG = "release-please-config.json"
+VERIFY_VERSION = ROOT / "scripts/release/verify-release-version.sh"
+ACTIVE_FRAGMENT = re.compile(
+    r"changelog\.d/(?:(?:added|changed|deprecated|removed|fixed|security)/[^./][^/]*\.md|_pre_fragment_legacy\.md)"
+)
 GIT_TIMEOUT_SECONDS = 60
 API = "https://api.github.com"
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -52,6 +58,7 @@ RUNS_PER_PAGE = 100
 MAX_RUN_PAGES = 5
 MAX_JOB_PAGES = 5
 MAX_RUNS_READ = 40
+MAX_MARKER_FILES = 128
 # A pull request reports its branch head but builds a synthetic merge commit.
 SELF_TITLED_EVENTS = frozenset({"push", "schedule"})
 TESTER_LABELS = {
@@ -94,6 +101,108 @@ def _pages(fetch: Fetcher, url: str, key: str, limit: int) -> list[dict[str, Any
     return found
 
 
+def git_bytes(root: Path, *args: str) -> bytes:
+    """Read committed objects without inheriting the calling hook's repository."""
+    result = safe_subprocess.run(
+        ["git", "-C", str(root), *args],
+        allowed_executables={"git"},
+        capture_output=True,
+        check=False,
+        env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+        timeout_seconds=GIT_TIMEOUT_SECONDS,
+    )
+    if result.returncode:
+        raise LegsError(f"cannot read release input: {result.stderr!r}")
+    return bytes(result.stdout)
+
+
+def release_markers(config: bytes) -> set[str]:
+    """Only the verified parent's configuration can grant a marker exception."""
+    try:
+        entries = json.loads(config)["packages"]["."]["extra-files"]
+        if not isinstance(entries, list) or not 1 <= len(entries) <= MAX_MARKER_FILES:
+            raise LegsError("expected coordinated release markers")
+        paths = {e if isinstance(e, str) else e["path"] for e in entries}
+        if any(
+            not isinstance(p, str)
+            or not re.fullmatch(r"[\w.-]+(?:/[\w.-]+)*", p)
+            or {"..", ".", ".git"}.intersection(p.split("/"))
+            for p in paths
+        ):
+            raise LegsError("invalid release marker path")
+        return paths
+    except (TypeError, KeyError) as exc:
+        raise LegsError("invalid coordinated release markers") from exc
+
+
+def check_cut_paths(root: Path, base: str, head: str, markers: set[str], receipt: str) -> None:
+    raw = git_bytes(root, "diff", "--raw", "--no-renames", "-z", base, head, "--")
+    fields = raw.removesuffix(b"\0").split(b"\0")
+    for info, filename in zip(fields[::2], fields[1::2], strict=True):
+        source, target, _, _, status = info.decode().removeprefix(":").split()
+        name = filename.decode()
+        if status == "D" and ACTIVE_FRAGMENT.fullmatch(name):
+            continue
+        if status == "A" and name == receipt and target == "100644":
+            continue
+        if status == "M" and source == target and target in ("100644", "100755"):
+            if name in markers or name in (RELEASE_MANIFEST, "CHANGELOG.md", RELEASE_CONFIG):
+                continue
+        raise LegsError(f"release cut includes an unverified change to {name}")
+
+
+def check_release_cut(root: Path, base: str, head: str, old: str, version: str) -> None:
+    """Recheck the queued objects before release-please can create a public tag."""
+    if not all(
+        isinstance(v, str) and re.fullmatch(r"\d+\.\d+\.\d+(?:-rc\.\d+)?", v)
+        for v in (old, version)
+    ):
+        raise LegsError("invalid release version")
+    config = git_bytes(root, "show", f"{base}:{RELEASE_CONFIG}")
+    markers = release_markers(config)
+    receipt = f"changelog.d/releases/{version}.json"
+    check_cut_paths(root, base, head, markers, receipt)
+    expected = json.loads(config)
+    expected.pop("bootstrap-sha", None)
+    expected["packages"]["."].pop("release-as", None)
+    if json.loads(git_bytes(root, "show", f"{head}:{RELEASE_CONFIG}")) != expected:
+        raise LegsError("release cut changes the release configuration")
+    fragments = git_bytes(root, "ls-tree", "-r", "--name-only", "-z", head, "--", "changelog.d")
+    if any(ACTIVE_FRAGMENT.fullmatch(name) for name in fragments.decode().split("\0")):
+        raise LegsError("changelog fragments remain in the release cut")
+    # The existing publication verifier checks an untagged snapshot without
+    # requiring a Git tag. Its tag-time checks on a real checkout stay intact.
+    with tempfile.TemporaryDirectory() as snapshot:
+        for name in sorted(markers | {RELEASE_CONFIG, RELEASE_MANIFEST, "CHANGELOG.md", receipt}):
+            blob = git_bytes(root, "show", f"{head}:{name}")
+            if name in markers:
+                before = git_bytes(root, "show", f"{base}:{name}")
+                lines = before.splitlines(keepends=True)
+                wanted = b"".join(
+                    (
+                        line.replace(old.encode(), version.encode(), 1)
+                        if b"x-release-please-version" in line
+                        else line
+                    )
+                    for line in lines
+                )
+                if blob != wanted:
+                    raise LegsError(f"non-version change in {name}")
+            path = Path(snapshot) / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(blob)
+        checked = safe_subprocess.run(
+            ["bash", str(VERIFY_VERSION), f"v{version}"],
+            allowed_executables={"bash"},
+            capture_output=True,
+            check=False,
+            env={"PATH": os.environ["PATH"], "VMAFX_REPO_ROOT": snapshot},
+            timeout_seconds=GIT_TIMEOUT_SECONDS,
+        )
+        if checked.returncode:
+            raise LegsError(f"release cut is incomplete: {checked.stderr!r}")
+
+
 def is_cut(root: Path, base: str, head: str) -> bool:
     """Whether a release is cut between two commits: the release manifest differs."""
     for sha in (base, head):
@@ -128,6 +237,9 @@ def is_cut(root: Path, base: str, head: str) -> bool:
     )
     if parent.returncode or parent.stdout.strip() != base:
         raise LegsError("queue the release cut alone so the candidate is its immediate parent")
+    if not all(isinstance(m, dict) and set(m) == {"."} for m in manifests):
+        raise LegsError("expected one root release version")
+    check_release_cut(root, base, head, manifests[0]["."], manifests[1]["."])
     return True
 
 

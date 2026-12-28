@@ -268,8 +268,20 @@ class QueueCut(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.root)
         self.git("init", "-q")
+        (self.root / "release-please-config.json").write_text(
+            '{"packages":{".":{"extra-files":["version.py"]}}}'
+        )
+        (self.root / "version.py").write_text("version = '0.1.2'  # x-release-please-version\n")
+        (self.root / "CHANGELOG.md").write_text("## [Unreleased]\n")
+        self.git("add", "release-please-config.json", "version.py", "CHANGELOG.md")
         self.base = self.commit(MANIFEST, '{".": "0.1.2"}')
         self.other = self.commit("README.md", "text")
+        (self.root / "version.py").write_text("version = '0.1.3'  # x-release-please-version\n")
+        (self.root / "CHANGELOG.md").write_text("## [0.1.3] - 2026-12-28\n")
+        receipt = self.root / "changelog.d/releases/0.1.3.json"
+        receipt.parent.mkdir(parents=True)
+        receipt.write_text('{"version":"0.1.3"}')
+        self.git("add", "version.py", "CHANGELOG.md", "changelog.d")
         self.cut = self.commit(MANIFEST, '{".": "0.1.3"}')
 
     def git(self, *args: str) -> str:
@@ -311,6 +323,27 @@ class QueueCut(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(check.call_args.args[-1], self.other)
         self.assertEqual(self.main(self.other, self.cut, [])[0], 0)
+
+    def test_rejects_source_or_incomplete_rollover_in_a_single_cut(self) -> None:
+        for path, replacement in (
+            ("application.py", "unverified = True"),
+            ("version.py", "version = '0.1.3'  # x-release-please-version\nextra = True\n"),
+            ("changelog.d/releases/0.1.3.json", None),
+            ("changelog.d/releases/0.1.3.json", '{"version":"0.1.2"}'),
+            ("CHANGELOG.md", "## [Unreleased]\n"),
+            ("release-please-config.json", '{"packages":{".":{"extra-files":[]}}}'),
+        ):
+            with self.subTest(path=path, replacement=replacement):
+                self.git("reset", "--hard", self.cut)
+                if replacement is None:
+                    (self.root / path).unlink()
+                else:
+                    (self.root / path).write_text(replacement)
+                self.git("add", "--", path)
+                self.git("commit", "-q", "--amend", "--no-edit")
+                code, check = self.main(self.other, self.git("rev-parse", "HEAD"), [])
+                self.assertEqual(code, 2)
+                check.assert_not_called()
 
     def test_a_cut_batched_with_other_changes_refuses_stale_evidence(self) -> None:
         code, check = self.main(self.base, self.cut, [])
