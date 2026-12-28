@@ -91,9 +91,9 @@ reference input before any model
 [`conversion_target`](../models/v1.md#model-declared-conversion-target)
 conversion or `resolution.display` scaling (`0` and `unknown` when no frames
 were read). In XML reports, `<params qualityWidth="..." qualityHeight="..." />`
-records the scored frame dimensions after any `conversion_target` scaling, so
-the two pairs differ whenever a model scales its inputs to a display
-resolution.
+records the scored frame dimensions after any `conversion_target` scaling.
+The two pairs differ only when the reference is resized. Scaling just the
+distorted input leaves the reference dimensions unchanged.
 
 `device_runtime` (and the `runtime` field of feature extractors on the device)
 records the driver and runtime version as reported by each backend:
