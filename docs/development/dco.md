@@ -19,8 +19,6 @@ the whole of the paperwork. See [CONTRIBUTING.md](../../CONTRIBUTING.md) and
 ```bash
 git commit -s -m "fix(scope): subject"          # a new commit
 git commit --amend -s --no-edit                 # the last commit
-git rebase --signoff origin/master              # every commit of the branch
-git push --force-with-lease
 ```
 
 `-s` appends `Signed-off-by: Your Name <you@example.org>` from `user.name` and
@@ -128,15 +126,27 @@ stale; a stale ref only widens the range.
 The hook matters because the commit-msg hook sees only commits made in your
 checkout. A commit that arrives another way, such as a review bot's suggestion
 applied on the pull request branch and then pulled, has never been checked; pull
-request #3426 reached CI that way without a sign-off. Fix such a branch with
-`git rebase --signoff origin/master`, which re-commits every commit under your
-name with your sign-off, then push with `--force-with-lease`.
+request #3426 reached CI that way without a sign-off.
 
-Check a range or the pull request body by hand:
+To repair your own linear branch, use the merge base with its actual target.
+The hook prints the command with the verified base commit. For an open pull
+request you can also resolve it directly:
 
 ```bash
-python3 scripts/ci/check-dco.py --base origin/master --head HEAD
-python3 scripts/ci/check-dco.py --base origin/master --head HEAD --pr-body-file path/to/pr-body.md
+target=$(gh pr view --json baseRefName --jq .baseRefName) &&
+  git fetch origin "refs/heads/$target" &&
+  base=$(git merge-base FETCH_HEAD HEAD) &&
+  git rebase --gpg-sign --signoff "$base"
+```
+
+Check the rewritten commits before pushing your own branch with
+`--force-with-lease`. Never rewrite published release history.
+
+Check that range or the pull request body by hand using the same base:
+
+```bash
+python3 scripts/ci/check-dco.py --base "$base" --head HEAD
+python3 scripts/ci/check-dco.py --base "$base" --head HEAD --pr-body-file path/to/pr-body.md
 ```
 
 For the pull request body, pass `--pr-body-file PATH` (alias `--pr-body PATH`).
@@ -317,7 +327,8 @@ it at the push endpoint (pre-commit's `PRE_COMMIT_REMOTE_URL` and
 `PRE_COMMIT_REMOTE_BRANCH`; an absent destination or a failed query withholds
 the skip), and the commit
 must be authored by `vmafx-release-bot[bot]`, have a one-line message matching
-`chore(master): release X.Y.Z` (optionally `-rc.N`), and change only
+`chore(master): release X.Y.Z` or `chore(release-0.1.x): release X.Y.Z`
+(optionally `-rc.N`), and change only
 `.release-please-manifest.json` or `extra-files` paths of
 `release-please-config.json` as read from that commit; a commit that touches
 the config itself, or a config with a malformed `packages` or `extra-files`
@@ -407,16 +418,15 @@ other commit.
 Automation that commits for the project signs off like a person: commit with
 `-s`, and keep every `Signed-off-by:` trailer when a pull request is squashed.
 
-The pull request check reads the pull request's commits, not `master`.
+The pull request check reads the commits the pull adds to its target.
 
-## On master
+## On master and the maintenance branch
 
-On `master`, every squash commit is validated by the workflow
+On `master` and `release-0.1.x`, every squash commit is validated by
 `.github/workflows/landed-commit-messages.yml` using `check-dco.py --landed`
-([ADR-3389](../adr/3389-landed-commit-message-gate.md)). This is not a required
-pull request check: it runs on push to `master` as an alarm after landing. A
-failure indicates an invalid squash body landed on `master`; published history
-is not rewritten.
+([ADR-3389](../adr/3389-landed-commit-message-gate.md)). This alarm runs
+after landing. A failure flags an invalid squash body on the target branch.
+Preserve published history.
 
 The `--landed` mode disables all exemptions (bot logins, `--release-pr`, and
 the cutoff date), except for the conditional release-bot co-author

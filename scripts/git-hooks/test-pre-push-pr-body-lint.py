@@ -144,6 +144,8 @@ class HookFixture(unittest.TestCase):
             "baseBranch": "release-0.1.x",
             "baseSha": base,
             "headBranch": self.git("branch", "--show-current"),
+            "headRepositoryOwnerLogin": "vidiko",
+            "headRepositoryName": "vmafx",
         }
         if base == "master":
             pull["baseBranch"] = "master"
@@ -276,6 +278,7 @@ class ExemptionFixture(HookFixture):
             "author": GITHUB_ACTIONS,
             "body": RELEASE_BODY,
             "headRefName": branch,
+            "headRepository": {"nameWithOwner": "vidiko/vmafx"},
             "isDraft": False,
             "state": "OPEN",
             "baseRefName": "master",
@@ -507,6 +510,26 @@ class DependencyPullRequestExemption(ExemptionFixture):
         result = self.run_hook()
         self.assertIn("CHANGELOG.md", result.stderr)
 
+    def test_same_name_fork_cannot_select_maintenance_or_exempt(self) -> None:
+        tip = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/release-0.1.x", tip)
+        self.open_pull(
+            "fix/next",
+            baseRefName="release-0.1.x",
+            baseRefOid=tip,
+            headRepository={"nameWithOwner": "someone/vmafx"},
+        )
+        checker = self.root / "scripts/ci/check-dco.py"
+        checker.write_text("raise SystemExit(0)\n")
+        self.assertNotEqual(self.run_hook("--dco-only").returncode, 0)
+        self.write_tool("gh", "exit 1\n")
+        self.write_public_page_stub(draft=False, base=tip)
+        self.environment["PRE_COMMIT_REMOTE_URL"] = "git@github.com:someone/vmafx.git"
+        self.assertNotEqual(self.run_hook("--dco-only").returncode, 0)
+        self.assertNotIn(VALIDATOR_MARKER, self.run_hook().stderr)
+        self.environment["PRE_COMMIT_REMOTE_URL"] = "https://github.com/vidiko/vmafx.git"
+        self.assertEqual(self.run_hook("--dco-only").returncode, 0)
+
     def test_inconclusive_search_never_uses_local_target(self) -> None:
         self.git("config", "branch.fix/pr-lookup.gh-merge-base", "release-0.1.x")
         checker = self.root / "scripts/ci/check-dco.py"
@@ -564,7 +587,7 @@ class DependencyPullRequestExemption(ExemptionFixture):
         self.assertEqual(result.returncode, 7, result.stderr)
         self.assertEqual(result.stdout.strip(), f"--merge-base {tip}")
         self.environment["PRE_COMMIT_REMOTE_BRANCH"] = "refs/heads/another"
-        self.assertIn("maintenance destination differs", self.run_hook("--dco-only").stderr)
+        self.assertIn("push destination differs", self.run_hook("--dco-only").stderr)
         del self.environment["PRE_COMMIT_REMOTE_BRANCH"]
         self.serve_pull("fix/next", author=HUMAN, baseRefName="master")
         result = self.run_hook("--dco-only")
