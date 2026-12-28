@@ -488,6 +488,7 @@
         "dockerfile"
       ],
       "matchFileNames": [
+        "Containerfile.vmafx",
         "Dockerfile",
         "Dockerfile.go-server",
         "dev/Containerfile",
@@ -847,6 +848,7 @@
       "description": "Container base images (ADR-1231). Every base is defined once in build-config.env and mirrored into each Dockerfile as an ARG default, so a bump has to touch every copy in ONE PR or scripts/ci/check-base-image-single-source.sh fails the build. Matching both the config line and the ARG form in a single manager is what keeps them in step -- same approach as the FFmpeg manager above.",
       "managerFilePatterns": [
         "/^build-config\\.env$/",
+        "/^Containerfile\\.vmafx$/",
         "/^Dockerfile$/",
         "/^Dockerfile\\.go-server$/",
         "/^dev/Containerfile$/",
