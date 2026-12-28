@@ -50,6 +50,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_LEGS = ROOT / "scripts" / "release" / "candidate-legs.json"
 RELEASE_MANIFEST = ".release-please-manifest.json"
 RELEASE_CONFIG = "release-please-config.json"
+FIRST_MAINTENANCE_PATCH = 3
 VERIFY_VERSION = ROOT / "scripts/release/verify-release-version.sh"
 EVIDENCE = ".config/lint-exceptions.d/changelog-fragment-evidence-link.toml"
 ACTIVE_FRAGMENT = re.compile(
@@ -189,6 +190,8 @@ def check_release_target(target: str, old: str, version: str) -> None:
             raise LegsError("release-0.1.x requires the next stable patch")
     elif branch != "master":
         raise LegsError("unknown release target")
+    elif after[:2] == (0, 1) and after[2] >= FIRST_MAINTENANCE_PATCH:
+        raise LegsError("0.1 patch tags after v0.1.2 are reserved for release-0.1.x")
 
 
 def verify_source(root: Path, base: str, head: str, source: str, rendered: bytes) -> str:

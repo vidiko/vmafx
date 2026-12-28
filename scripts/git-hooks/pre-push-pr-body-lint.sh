@@ -22,7 +22,7 @@
 #     (ADR-1152) classifies it as a strictly dependency-only bot PR, exactly as
 #     CI's deep-dive-checklist does. Only `gh` metadata carries the author
 #     identity both need; the public-page fallback never exempts.
-#   - Otherwise: fetches the PR body via `gh pr view`, computes the diff
+#   - Otherwise: fetches the PR body via `gh pr list`, computes the diff
 #     from the merge base with the protected target, and runs
 #     scripts/ci/validate-pr-body.sh. Non-zero exit blocks the push.
 #   - Fails closed if neither metadata path can determine PR state.
@@ -60,7 +60,7 @@ from safe_subprocess import CommandTimedOut, run
 try:
     with open(os.devnull, "wb") as quiet:
         result = run(
-            ["gh", "pr", "view", sys.argv[2], "--json", "author,baseRefName,baseRefOid,body,headRefName,isDraft,state"],
+            ["gh", "pr", "list", "--head", sys.argv[2], "--state", "open", "--json", "author,baseRefName,baseRefOid,body,headRefName,isDraft,state"],
             allowed_executables={"gh"},
             stdout=sys.stdout.buffer,
             stderr=quiet,
@@ -97,8 +97,6 @@ class PullLinks(HTMLParser):
 parser = PullLinks(sys.argv[2])
 with open(sys.argv[1], encoding="utf-8") as handle:
     parser.feed(handle.read())
-if not parser.numbers:
-    raise SystemExit(3)
 if len(parser.numbers) != 1:
     raise SystemExit(2)
 print(parser.numbers.pop())
@@ -197,27 +195,36 @@ lookup_with_public_web() {
   normalise_pull_page "${page_path}" "${output_path}"
 }
 
-validate_pr_json() {
-  local input_path="$1"
-  python3 - "${input_path}" <<'PY'
+select_open_pr() {
+  python3 - "$1" "$2" "$3" <<'PY'
 import json
 import sys
 
 with open(sys.argv[1], encoding="utf-8") as handle:
     pull = json.load(handle)
-valid = (
+if sys.argv[2] == "gh":
+    if pull == []:
+        raise SystemExit(3)
+    if not isinstance(pull, list) or len(pull) != 1:
+        raise SystemExit(2)
+    pull = pull[0]
+if not (
     isinstance(pull, dict)
     and isinstance(pull.get("body"), str)
-    and isinstance(pull.get("state"), str)
+    and pull.get("state") == "OPEN"
+    and pull.get("headRefName") == sys.argv[3]
+    and isinstance(pull.get("baseRefName"), str)
+    and pull["baseRefName"].strip()
     and isinstance(pull.get("isDraft"), bool)
-)
-raise SystemExit(0 if valid else 1)
+):
+    raise SystemExit(2)
+json.dump(pull, sys.stdout)
 PY
 }
 
 # Print the pull request's head ref, author login and author type as the
 # pull_request event hands them to CI (github.event.pull_request.head.ref,
-# .user.login, .user.type), one per line. `gh pr view --json author` reports a
+# .user.login, .user.type), one per line. `gh pr list --json author` reports a
 # User as {"is_bot": false, "login": "<login>"} and every other actor as
 # {"is_bot": true, "login": "app/<login>"} (cli/cli api/queries_issue.go
 # Author.MarshalJSON), while the event payload names the same App
@@ -269,8 +276,6 @@ release_pr_exempt() {
     'release-pr-exempt: exempt=true '*) ;;
     *) return 1 ;;
   esac
-  # gh resolves a numeric branch name ("1213", "#1213") to that PR number, so
-  # the PR found may not be this branch's PR. Only the branch's own PR counts.
   if [ "${identity[0]:-}" != "${local_branch}" ]; then
     printf 'pre-push-pr-body-lint: PR head ref %s is not the local branch %s; release-PR exemption not applied\n' \
       "'${identity[0]:-}'" "'${local_branch}'" >&2
@@ -292,7 +297,6 @@ dependency_pr_exempt() {
 
   mapfile -t identity < <(pr_identity "${input_path}" 2>/dev/null ||
     echo "pre-push-pr-body-lint: could not read the PR identity" >&2)
-  # gh resolves a numeric branch name to that PR number (see release_pr_exempt).
   if [ -z "${identity[0]:-}" ] || [ "${identity[0]}" != "${local_branch}" ]; then
     printf 'pre-push-pr-body-lint: PR head ref %s is not the local branch %s; dependency-PR exemption not applied\n' \
       "'${identity[0]:-}'" "'${local_branch}'" >&2
@@ -378,34 +382,27 @@ pr_path="${temporary_directory}/pull-request.json"
 search_path="${temporary_directory}/pull-search.html"
 page_path="${temporary_directory}/pull-page.html"
 
-lookup_status=1
-metadata_source=""
-if command -v gh >/dev/null 2>&1 && run_gh_lookup "${branch}" "${pr_path}"; then
-  lookup_status=0
+# Only a successful structured search can establish that no PR exists.
+raw_path="${temporary_directory}/lookup.json"
+if command -v gh >/dev/null 2>&1 && run_gh_lookup "${branch}" "${raw_path}"; then
   metadata_source="gh"
-elif lookup_with_public_web "${branch}" "${pr_path}" "${search_path}" "${page_path}"; then
-  lookup_status=0
+elif lookup_with_public_web "${branch}" "${raw_path}" "${search_path}" "${page_path}"; then
   metadata_source="public-web"
 else
-  lookup_status=$?
-fi
-
-if [ "${lookup_status}" -eq 3 ]; then
-  echo "pre-push-pr-body-lint: no open PR for branch '${branch}' — skipping (will run on next push after PR opens)." >&2
-  finish_without_pr
-fi
-if [ "${lookup_status}" -ne 0 ] || ! validate_pr_json "${pr_path}"; then
   echo "pre-push-pr-body-lint: cannot determine PR state via gh or GitHub's public pages; blocking push." >&2
   exit 1
 fi
-pr_json="$(<"${pr_path}")"
 
-# Skip closed / merged PRs.
-state="$(printf '%s' "${pr_json}" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("state",""))' 2>/dev/null)" || state=""
-if [ "${state}" != "OPEN" ] && [ -n "${state}" ]; then
-  echo "pre-push-pr-body-lint: PR for '${branch}' is ${state} — skipping." >&2
+lookup_status=0
+select_open_pr "$raw_path" "$metadata_source" "$branch" >"$pr_path" || lookup_status=$?
+if [ "${lookup_status}" -eq 3 ]; then
+  echo "pre-push-pr-body-lint: no open PR for branch '${branch}'." >&2
   finish_without_pr
+elif [ "${lookup_status}" -ne 0 ]; then
+  echo "pre-push-pr-body-lint: cannot determine PR state for '$branch': ambiguous or mismatched response." >&2
+  exit 1
 fi
+pr_json="$(<"${pr_path}")"
 
 # Draft PRs: CI's deep-dive-checklist job has the same
 # pull_request.draft == false predicate, so mirror that locally.
@@ -427,8 +424,6 @@ import sys
 
 with open(sys.argv[1], encoding="utf-8") as handle:
     pull = json.load(handle)
-if not isinstance(pull.get("baseRefName"), str) or not pull["baseRefName"].strip():
-    raise SystemExit("pre-push-pr-body-lint: missing pull request base")
 if pull["baseRefName"] == "release-0.1.x":
     if pull.get("headRefName") != sys.argv[2]:
         raise SystemExit("pre-push-pr-body-lint: maintenance PR head mismatch")

@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/githooks/tests/test_install.py
   - scripts/ci/tests/test_check_dco_pre_push.py
   - scripts/ci/tests/test_pr_body_gates.py
   - scripts/docs/tests/test_state_ledger_readers.py

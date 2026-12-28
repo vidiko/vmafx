@@ -38,7 +38,7 @@ RELEASE_BODY = (
     "full release notes here: https://github.com/vidiko/vmafx/blob/"
     f"{RELEASE_REF}--release-notes/release-notes.md"
 )
-# `gh pr view --json author` marshals every non-User actor as
+# `gh pr list --json author` marshals every non-User actor as
 # {"is_bot": true, "login": "app/<login>"} and a User as
 # {"is_bot": false, "login", "id", "name"} (cli/cli api/queries_issue.go).
 GITHUB_ACTIONS = {"is_bot": True, "login": "app/github-actions"}
@@ -140,7 +140,11 @@ class HookFixture(unittest.TestCase):
         self, *, draft: bool = True, body: str = "## Body\n\n- [x] ok", base: str | None = "master"
     ) -> None:
         status = '<span data-status="draft"></span>\n' if draft else ""
-        pull = {"baseBranch": "release-0.1.x", "baseSha": base, "headBranch": "fix/next"}
+        pull = {
+            "baseBranch": "release-0.1.x",
+            "baseSha": base,
+            "headBranch": self.git("branch", "--show-current"),
+        }
         if base == "master":
             pull["baseBranch"] = "master"
         if base is None:
@@ -182,7 +186,16 @@ class PullRequestLookup(HookFixture):
         # The parent can exit while a watchdog still owns its output pipes.
         # Let the existing hook deadline detect that without tight timing.
         self.environment["VMAFX_PR_LOOKUP_TIMEOUT_SECONDS"] = str(HOOK_DEADLINE_SECONDS + 10)
-        self.write_tool("gh", """echo '{"state":"OPEN","isDraft":true,"body":""}'\n""")
+        draft = [
+            {
+                "state": "OPEN",
+                "headRefName": "fix/pr-lookup",
+                "baseRefName": "master",
+                "isDraft": True,
+                "body": "",
+            }
+        ]
+        self.write_tool("gh", f"echo '{json.dumps(draft)}'\n")
         self.write_tool("curl", "exit 22\n")
 
         result = self.run_hook()
@@ -255,7 +268,7 @@ class ExemptionFixture(HookFixture):
     def serve_pull(self, branch: str, **metadata: object) -> None:
         """Serve *branch*'s open PR, overriding the bot release PR's fields.
 
-        The stub returns only the fields the hook asks for, as `gh pr view
+        The stub returns only the fields the hook asks for, as `gh pr list
         --json` does, so a hook that stops requesting a field sees it vanish.
         A field set to ``ABSENT`` is left out of the metadata altogether.
         """
@@ -272,14 +285,14 @@ class ExemptionFixture(HookFixture):
         self.pull.write_text(json.dumps(pull))
         self.write_tool(
             "gh",
-            f'[ "$1 $2 $3 $4" = "pr view {branch} --json" ] || exit 64\n'
-            f'exec python3 - "$5" "{self.pull}" <<\'PY\'\n'
+            f'[ "$1 $2 $3 $4 $5 $6 $7" = "pr list --head {branch} --state open --json" ] || exit 64\n'
+            f'exec python3 - "$8" "{self.pull}" <<\'PY\'\n'
             "import json\n"
             "import sys\n"
             "with open(sys.argv[2], encoding='utf-8') as handle:\n"
             "    pull = json.load(handle)\n"
             "fields = sys.argv[1].split(',')\n"
-            "json.dump({key: pull[key] for key in fields if key in pull}, sys.stdout)\n"
+            "json.dump([{key: pull[key] for key in fields if key in pull}], sys.stdout)\n"
             "PY\n",
         )
 
@@ -386,23 +399,22 @@ class ReleasePullRequestExemption(ExemptionFixture):
                     f"exempt=false (head ref '{RELEASE_REF}' looks like a release branch",
                 )
 
-    def test_numeric_branch_resolving_to_the_release_pr_is_validated(self) -> None:
-        # gh reads a numeric branch name as a PR number, so a local branch
-        # named after the release PR's number finds the release PR itself.
+    def test_numeric_branch_resolving_to_the_release_pr_is_rejected(self) -> None:
         self.git("switch", "-qc", "1213")
         self.serve_pull("1213", headRefName=RELEASE_REF)
 
         result = self.run_hook()
 
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn(VALIDATOR_MARKER, result.stderr)
-        self.assertIn("BLOCKED", result.stderr)
-        self.assertIn("is not the local branch", result.stderr)
+        self.assertNotIn(VALIDATOR_MARKER, result.stderr)
+        self.assertIn("mismatched response", result.stderr)
 
-    def test_bot_pr_missing_head_ref_is_validated(self) -> None:
+    def test_bot_pr_missing_head_ref_is_rejected(self) -> None:
         self.open_pull(RELEASE_REF, headRefName=ABSENT)
 
-        self.assert_validated(self.run_hook(), "exempt=false (ordinary pull request")
+        result = self.run_hook()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("mismatched response", result.stderr)
 
     def test_bot_pr_from_ordinary_branch_is_validated(self) -> None:
         self.open_pull("renovate/anyio-4.x", author={"is_bot": True, "login": "app/renovate"})
@@ -495,9 +507,22 @@ class DependencyPullRequestExemption(ExemptionFixture):
         result = self.run_hook()
         self.assertIn("CHANGELOG.md", result.stderr)
 
-    def test_pre_pr_maintenance_target_needs_explicit_intent(self) -> None:
+    def test_inconclusive_search_never_uses_local_target(self) -> None:
+        self.git("config", "branch.fix/pr-lookup.gh-merge-base", "release-0.1.x")
+        checker = self.root / "scripts/ci/check-dco.py"
+        checker.write_text("raise SystemExit(0)\n")
         self.write_tool("gh", "exit 1\n")
-        self.write_tool("curl", "echo '<html>no pull request</html>'\n")
+        for page in ("", "<html>service unavailable</html>"):
+            self.write_tool("curl", f"echo '{page}'\n")
+            self.assertNotEqual(self.run_hook("--dco-only").returncode, 0)
+        self.write_tool("gh", "echo '[{}, {}]'\n")
+        self.assertNotEqual(self.run_hook("--dco-only").returncode, 0)
+        self.serve_pull("fix/pr-lookup", headRefName="another", isDraft=True)
+        self.assertNotEqual(self.run_hook("--dco-only").returncode, 0)
+
+    def test_pre_pr_maintenance_target_needs_explicit_intent(self) -> None:
+        self.write_tool("gh", "echo '[]'\n")
+        self.write_tool("curl", "exit 22\n")
         checker = self.root / "scripts/ci/check-dco.py"
         checker.write_text("import sys\nprint(*sys.argv[1:])\n")
         self.assertEqual(self.run_hook("--dco-only").stdout.strip(), "--merge-base origin/master")
@@ -578,12 +603,14 @@ class DependencyPullRequestExemption(ExemptionFixture):
 
         self.assert_validated(self.run_hook(), "no changed paths detected")
 
-    def test_numeric_branch_resolving_to_a_dependency_pr_is_validated(self) -> None:
+    def test_numeric_branch_resolving_to_a_dependency_pr_is_rejected(self) -> None:
         self.git("switch", "-qc", "2697")
         self.serve_pull("2697", headRefName=DEPENDENCY_REF, author=RENOVATE, body=DEPENDENCY_BODY)
         self.commit_paths("go.mod", "go.sum")
 
-        self.assert_validated(self.run_hook(), "dependency-PR exemption not applied")
+        result = self.run_hook()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("mismatched response", result.stderr)
 
     def test_missing_classifier_fails_closed(self) -> None:
         (self.root / "scripts/ci/classify-dependency-pr.sh").unlink()

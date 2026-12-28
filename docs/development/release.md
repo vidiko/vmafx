@@ -15,8 +15,11 @@ step.
 
 ## Patch releases from the 0.1 line
 
-Use `release-0.1.x` for fixes that must ship before the next minor. Keep
-features on `master`. Start the line at the verified `v0.1.2` commit. Apply
+Use `release-0.1.x` for fixes that must ship before the next minor. The queue
+reserves 0.1 tags after `v0.1.2` for this branch. Cut `0.2.0` or later on
+`master` so both branches cannot claim the same tag.
+
+Start the line at the verified `v0.1.2` commit. Apply
 the same protection policy in `.github/repository-security-policy.json` and
 backport the pull request and merge queue workflows. Also backport the
 master-only dispatch guard in `release-please.yml` before accepting fixes.

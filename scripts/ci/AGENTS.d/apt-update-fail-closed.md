@@ -1,11 +1,11 @@
 ---
 paths:
+  - scripts/githooks/tests/test_*.py
   - scripts/ci/test_*.py
   - scripts/ci/tests/test_check_dco_pre_push.py
   - scripts/dev/tests/test_merge_train_guard.py
   - scripts/docs/tests/test_state_ledger_readers.py
   - scripts/ci/tests/test_markdownlint_fragment_scope.py
-  - scripts/githooks/tests/test_commit_msg_stage.py
   - scripts/ci/tests/test-apt-install-cached.sh
   - scripts/ci/*install-*.sh
   - scripts/dev/tidy-lane.sh
@@ -24,7 +24,7 @@ paths:
   - scripts/ci/tests/test_*_new*.py
   - scripts/ci/tests/test_*_lock*.py
   - scripts/ci/tests/test_tidy_lane_container.py
-invariant: ADR-3537 enforces fail-closed flags on every tracked apt refresh command (continuation lines joined).
+invariant: ADR-3537 requires fail-closed apt refreshes, including continued lines.
 area: gates
 ---
 # APT index refresh fail-closed contract (ADR-3537)
