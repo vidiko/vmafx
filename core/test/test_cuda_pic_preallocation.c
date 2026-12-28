@@ -25,6 +25,7 @@
 #include "libvmaf/libvmaf_cuda.h"
 #include "libvmaf/libvmaf.h"
 #include "libvmaf/model.h"
+#include "vmafx/frame_import_hooks.h"
 
 /* NOLINTBEGIN(modernize-use-nullptr): C translation unit. The fork builds C as
  * C23, where clang-tidy also proposes the `nullptr` keyword, but MSVC's
@@ -357,6 +358,33 @@ static char *test_cuda_pool_may_match_conversion_target(void)
 }
 #endif
 
+/* A later backend can fail after the first CUDA ring was provisioned. */
+static char *test_rollback_releases_only_a_new_ring(void)
+{
+    VmafContext *vmaf = NULL;
+    VmafCudaState *cu_state = NULL;
+    mu_assert_msg(init_cuda_context(&vmaf, &cu_state));
+    if (!vmaf)
+        return NULL;
+    VmafPicture ref;
+    VmafPicture dist;
+    mu_assert("allocate ref", !vmaf_picture_alloc(&ref, VMAF_PIX_FMT_YUV420P, 8, 320, 180));
+    mu_assert("allocate dist", !vmaf_picture_alloc(&dist, VMAF_PIX_FMT_YUV420P, 8, 320, 180));
+    vmafx_test_set_switches(VMAFX_TEST_FAIL_AFTER_RING);
+    const int err = vmaf_read_pictures(vmaf, &ref, &dist, 0);
+    vmafx_test_set_switches(0);
+    const VmafCudaPictureConfiguration cfg = {
+        .pic_params = {.w = 640, .h = 360, .bpc = 8, .pix_fmt = VMAF_PIX_FMT_YUV420P},
+        .pic_prealloc_method = VMAF_CUDA_PICTURE_PREALLOCATION_METHOD_HOST,
+    };
+    const int allocated = vmaf_cuda_preallocate_pictures(vmaf, cfg);
+    mu_assert("close", !vmaf_close(vmaf));
+    mu_assert("release CUDA", !vmaf_cuda_state_free(cu_state));
+    mu_assert("later preparation failed", err == -EIO);
+    mu_assert("a new geometry can replace the rejected ring", !allocated);
+    return NULL;
+}
+
 /* Without a conversion target a pair larger than the pool is rejected: the
  * upload copies the pool's extent, so it would be cropped. */
 static char *test_cuda_pool_rejects_a_larger_pair(void)
@@ -382,6 +410,8 @@ static char *test_cuda_pool_rejects_a_larger_pair(void)
     mu_assert("problem during vmaf_picture_alloc(dist)", !err);
     err = vmaf_read_pictures(vmaf, &ref, &dist, 0);
     mu_assert("a pair larger than the pool should be rejected", err == -EINVAL);
+    mu_assert("explicit preallocation retained",
+              vmaf_cuda_preallocate_pictures(vmaf, pic_cfg) == -EBUSY);
 
     err = vmaf_close(vmaf);
     mu_assert("problem during vmaf_close", !err);
@@ -393,6 +423,7 @@ static char *test_cuda_pool_rejects_a_larger_pair(void)
 static char *run_pool_extent_tests(void)
 {
     mu_run_test(test_cuda_pool_rejects_a_larger_pair);
+    mu_run_test(test_rollback_releases_only_a_new_ring);
 #ifdef HAVE_ZIMG
     mu_run_test(test_cuda_pool_may_match_conversion_target);
 #endif

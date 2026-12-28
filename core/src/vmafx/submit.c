@@ -219,7 +219,7 @@ static void signal_release_early(VmafxFrame *reference, VmafxFrame *distorted)
 /* Hand both pictures to the engine, which releases them on every path
  * (ADR-1431); returns its errno. */
 static int engine_read(VmafxContext *context, VmafxFrame *reference, VmafxFrame *distorted,
-                       VmafPicture *ref, VmafPicture *dist, uint64_t index)
+                       VmafPicture *ref, VmafPicture *dist, uint64_t index, bool *accepted)
 {
     const bool early = vmafx_test_switch(VMAFX_TEST_EARLY_RELEASE);
     if (early) {
@@ -228,7 +228,7 @@ static int engine_read(VmafxContext *context, VmafxFrame *reference, VmafxFrame 
         (void)vmafx_frame_ref(distorted);
     }
     const VmafLogSink *const previous = vmafx_engine_enter(context);
-    const int err = vmaf_engine_read_pictures(context->engine, ref, dist, (unsigned)index);
+    const int err = vmaf_engine_read_pair(context->engine, ref, dist, (unsigned)index, accepted);
     vmafx_engine_leave(context, previous);
     if (early) {
         signal_release_early(reference, distorted);
@@ -308,8 +308,9 @@ VmafxStatus vmafx_submit(VmafxContext *context, VmafxFrame *reference, VmafxFram
         return status;
     }
     assert(same_format(&desc[0], &desc[1]));
-    const int err = engine_read(context, reference, distorted, &ref, &dist, index);
-    if (!err || vmaf_engine_accepted_index(context->engine, (unsigned)index)) {
+    bool accepted = false;
+    const int err = engine_read(context, reference, distorted, &ref, &dist, index, &accepted);
+    if (accepted) {
         record_accepted_pair(context, desc, index);
     }
     if (err) {

@@ -457,6 +457,9 @@ static char *test_submit_retry_after_rejected_first_pair_target(void)
     const unsigned released = buf.released;
     retry_buf_close(&buf);
     mu_assert("corrected pair at index 0", ok0 == CONVERTED);
+#ifdef HAVE_ZIMG
+    mu_assert("converted pair at index 1", ok1 == VMAFX_OK);
+#endif
     mu_assert_msg(msg);
     mu_assert("destroy and release", closed == VMAFX_OK && released == expected_released);
     return NULL;

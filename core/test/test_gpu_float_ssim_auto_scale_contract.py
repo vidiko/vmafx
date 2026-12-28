@@ -165,9 +165,14 @@ class GpuFloatSsimAutoScaleContractTest(unittest.TestCase):
         read_start = libvmaf.index("static int read_pictures_owned(")
         read_end = libvmaf.index("#ifdef HAVE_SYCL", read_start)
         read_body = libvmaf[read_start:read_end]
-        self.assertIn("resolve_context_fallbacks(vmaf)", read_body)
+        prepare = function_body(libvmaf, "static int read_pictures_validate_and_prep(")
+        self.assertIn("resolve_context_fallbacks(vmaf)", prepare)
         self.assertLess(
-            read_body.index("resolve_context_fallbacks(vmaf)"),
+            prepare.index("resolve_context_fallbacks(vmaf)"),
+            prepare.index("finish_context_fallbacks(vmaf, !err)"),
+        )
+        self.assertLess(
+            read_body.index("read_pictures_validate_and_prep(vmaf"),
             read_body.index("read_pictures_frame_translate(vmaf"),
         )
 

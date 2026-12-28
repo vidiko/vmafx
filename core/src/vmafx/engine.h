@@ -125,8 +125,9 @@ enum VmafBackend vmaf_engine_extractor_backend(const char *extractor);
 /* True once the context was flushed (vmaf_read_pictures(NULL, NULL)). */
 bool vmaf_engine_is_flushed(const VmafContext *vmaf);
 
-/* True once the engine accepted frame `index` as its latest frame. */
-bool vmaf_engine_accepted_index(const VmafContext *vmaf, unsigned index);
+/* Report acceptance by this call, including an extractor error after acceptance. */
+int vmaf_engine_read_pair(VmafContext *vmaf, VmafPicture *ref, VmafPicture *dist, unsigned index,
+                          bool *accepted);
 
 /* The VMAFx context an engine context belongs to (NULL for NULL). */
 struct VmafxContext *vmaf_engine_api_owner(const VmafContext *vmaf);

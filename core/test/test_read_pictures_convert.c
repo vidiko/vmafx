@@ -704,6 +704,27 @@ static char *test_rejected_first_pair_pins_no_conversion(void)
     return NULL;
 }
 
+/* The reference converter succeeds before the distorted matrix is refused. */
+static char *test_second_converter_rejection_allows_retry(void)
+{
+    VmafContext *vmaf = NULL;
+    VmafModel *model = NULL;
+    mu_assert("open target context", !open_color_target_context(&vmaf, &model));
+    VmafColor unsupported = pq_bt2020nc_color;
+    unsupported.matrix = VMAF_COLOR_MATRIX_BT601;
+    mu_assert("set unsupported matrix",
+              !vmaf_set_input_colorimetry(vmaf, &pq_bt2020nc_color, &unsupported));
+    const int err = submit_pair_size(vmaf, W, H, W, H, 0);
+    const bool restored =
+        !vmaf_set_input_colorimetry(vmaf, &pq_bt2020nc_color, &pq_bt2020nc_color) &&
+        !submit_pair_size(vmaf, W / 2, H / 2, W / 2, H / 2, 0);
+    vmaf_model_destroy(model);
+    mu_assert("close", !vmaf_close(vmaf));
+    mu_assert("second converter refused", err == -EINVAL);
+    mu_assert("corrected colour and geometry at index zero", restored);
+    return NULL;
+}
+
 /* Post-conversion validation failure rolls back newly built zimg contexts. */
 static char *test_post_convert_rejection_restores_conversion_state(void)
 {
@@ -853,6 +874,7 @@ static char *run_conversion_tests(void)
     mu_run_test(test_set_input_colorimetry_is_busy_after_conversion);
     mu_run_test(test_rejected_first_pair_pins_no_conversion);
     mu_run_test(test_post_convert_rejection_restores_conversion_state);
+    mu_run_test(test_second_converter_rejection_allows_retry);
 #endif
     mu_run_test(test_no_model_target_never_converts);
 #ifdef HAVE_ZIMG

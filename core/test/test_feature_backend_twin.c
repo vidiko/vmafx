@@ -332,6 +332,30 @@ static char *test_report_follows_context_fallback(void)
     return NULL;
 }
 
+/* A second twin can reject a geometry after the first chose its CPU fallback. */
+static char *test_fallback_rejection_keeps_first_twin(void)
+{
+    VmafContext *vmaf = NULL;
+    mu_assert("init", !vmaf_init(&vmaf, (VmafConfiguration){0}));
+    VmafFeatureExtractor first = mock_twin(true);
+    first.context_fallback_name = "float_ssim";
+    VmafFeatureExtractor second = mock_twin(true);
+    second.name = "unavailable_twin_sycl";
+    mu_assert("first",
+              !vmaf_context_append_registered_feature_extractor_for_test(vmaf, &first, true));
+    mu_assert("second",
+              !vmaf_context_append_registered_feature_extractor_for_test(vmaf, &second, true));
+    const VmafPictureConfiguration cfg = geometry(960, 540);
+    const int err = vmaf_context_resolve_context_fallbacks_for_test(vmaf, &cfg);
+    const char *name = NULL;
+    enum VmafBackend backend = VMAF_BACKEND_UNKNOWN;
+    const int report = vmaf_registered_feature_extractor(vmaf, 0, &name, &backend);
+    mu_assert("close", !vmaf_close(vmaf));
+    mu_assert("second rejects", err == -EINVAL);
+    mu_assert("first twin must survive rejection", !report && backend == VMAF_BACKEND_SYCL);
+    return NULL;
+}
+
 char *run_tests(void)
 {
     static const MuTest tests[] = {
@@ -344,6 +368,7 @@ char *run_tests(void)
         MU_TEST(test_registered_extractor_guards),
         MU_TEST(test_registered_extractors_empty),
         MU_TEST(test_report_follows_context_fallback),
+        MU_TEST(test_fallback_rejection_keeps_first_twin),
     };
     return mu_run_table(tests, MU_TABLE_LEN(tests));
 }

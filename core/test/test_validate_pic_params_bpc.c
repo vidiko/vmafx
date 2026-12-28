@@ -34,6 +34,8 @@
 #include "libvmaf/libvmaf.h"
 #include "libvmaf/picture.h"
 #include "libvmaf_priv.h"
+#include "feature/feature_extractor.h"
+#include "vmafx/engine.h"
 
 #include <errno.h>
 #include <stdint.h>
@@ -242,6 +244,64 @@ static char *test_later_invalid_input_keeps_buf_type(void)
     return msg;
 }
 
+/* The wrapper needs a per-call answer even when a native reader used this index. */
+static char *test_duplicate_native_index_is_not_accepted(void)
+{
+    VmafContext *vmaf = init_context();
+    mu_assert("init", vmaf != NULL);
+    VmafPicture ref;
+    VmafPicture dist;
+    mu_assert("ref", !vmaf_picture_alloc(&ref, VMAF_PIX_FMT_YUV420P, 8, 64, 64));
+    mu_assert("dist", !vmaf_picture_alloc(&dist, VMAF_PIX_FMT_YUV420P, 8, 64, 64));
+    const int first = vmaf_engine_read_pictures(vmaf, &ref, &dist, 0);
+    mu_assert("larger ref", !vmaf_picture_alloc(&ref, VMAF_PIX_FMT_YUV420P, 8, 128, 128));
+    mu_assert("larger dist", !vmaf_picture_alloc(&dist, VMAF_PIX_FMT_YUV420P, 8, 128, 128));
+    bool accepted = true;
+    const int duplicate = vmaf_engine_read_pair(vmaf, &ref, &dist, 0, &accepted);
+    const int next = submit_frame_bpc(vmaf, 8, 8, 1);
+    mu_assert("close", !vmaf_close(vmaf));
+    mu_assert("native submission", first == 0);
+    mu_assert("duplicate rejected", duplicate == -EINVAL);
+    mu_assert("duplicate must not set the wrapper baseline", !accepted && next == 0);
+    return NULL;
+}
+
+static int fail_extract(VmafFeatureExtractor *fex, VmafPicture *ref, VmafPicture *ref_90,
+                        VmafPicture *dist, VmafPicture *dist_90, unsigned index,
+                        VmafFeatureCollector *fc)
+{
+    (void)fex;
+    (void)ref;
+    (void)ref_90;
+    (void)dist;
+    (void)dist_90;
+    (void)index;
+    (void)fc;
+    return -EIO;
+}
+
+static char *test_extractor_error_consumes_index(void)
+{
+    VmafContext *vmaf = init_context();
+    mu_assert("init", vmaf != NULL);
+    static const char *features[] = {"fail_extract", NULL};
+    const VmafFeatureExtractor fex = {
+        .name = "fail_extract", .extract = fail_extract, .provided_features = features};
+    mu_assert("append",
+              !vmaf_context_append_registered_feature_extractor_for_test(vmaf, &fex, false));
+    VmafPicture ref;
+    VmafPicture dist;
+    mu_assert("ref", !vmaf_picture_alloc(&ref, VMAF_PIX_FMT_YUV420P, 8, 64, 64));
+    mu_assert("dist", !vmaf_picture_alloc(&dist, VMAF_PIX_FMT_YUV420P, 8, 64, 64));
+    bool accepted = false;
+    const int first = vmaf_engine_read_pair(vmaf, &ref, &dist, 0, &accepted);
+    const int duplicate = submit_frame_bpc(vmaf, 8, 8, 0);
+    mu_assert("close", !vmaf_close(vmaf));
+    mu_assert("extractor failure after acceptance", first == -EIO && accepted);
+    mu_assert("accepted index is consumed", duplicate == -EINVAL);
+    return NULL;
+}
+
 char *run_tests(void)
 {
     mu_run_test(test_matched_bpc_accepted);
@@ -251,6 +311,8 @@ char *run_tests(void)
     mu_run_test(test_bpc_change_mid_stream_rejected);
     mu_run_test(test_rejected_first_pair_sets_no_baseline);
     mu_run_test(test_later_invalid_input_keeps_buf_type);
+    mu_run_test(test_duplicate_native_index_is_not_accepted);
+    mu_run_test(test_extractor_error_consumes_index);
     return NULL;
 }
 

@@ -34,6 +34,8 @@
 #define VMAFX_TEST_EARLY_RELEASE (1u << 1)
 /* Host-memory imports copy planar planes instead of binding them. */
 #define VMAFX_TEST_FORCE_HOST_COPY (1u << 2)
+/* Simulate a later backend failing after CUDA has prepared its ring. */
+#define VMAFX_TEST_FAIL_AFTER_RING (1u << 3)
 
 /* Sleep between two looks at an unsignalled host fence (fence.c), and the
  * step of the virtual clock. */

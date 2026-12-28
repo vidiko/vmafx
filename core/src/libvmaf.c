@@ -126,6 +126,7 @@ typedef struct VmafContext {
     VmafConfiguration cfg;
     VmafFeatureCollector *feature_collector;
     RegisteredFeatureExtractors registered_feature_extractors;
+    bool have_pending_fallbacks;
     VmafFeatureExtractorContextPool *fex_ctx_pool;
     VmafThreadPool *thread_pool;
     VmafFrameSyncContext *framesync;
@@ -2398,6 +2399,8 @@ static int resolve_context_fallback(VmafContext *vmaf, VmafFeatureExtractorConte
     VmafFeatureExtractorContext *ctx = *ctx_slot;
     if (!ctx->allow_context_fallback || ctx->is_initialized || !ctx->fex->context_check)
         return 0;
+    if (ctx->close_required)
+        return -EBUSY;
 
     const int check_err =
         ctx->fex->context_check(ctx->fex, vmaf->pic_params.pix_fmt, vmaf->pic_params.bpc,
@@ -2419,10 +2422,26 @@ static int resolve_context_fallback(VmafContext *vmaf, VmafFeatureExtractorConte
         return err;
     }
 
+    ctx->pending_fallback = replacement;
+    vmaf->have_pending_fallbacks = true;
+    return 0;
+}
+
+/* Preserve the selected GPU twin until all backend preparation succeeds. */
+static int finish_context_fallback(VmafContext *vmaf, VmafFeatureExtractorContext **ctx_slot,
+                                   bool commit)
+{
+    VmafFeatureExtractorContext *ctx = *ctx_slot;
+    VmafFeatureExtractorContext *replacement = ctx->pending_fallback;
+    if (!replacement)
+        return 0;
+    ctx->pending_fallback = NULL;
+    if (!commit)
+        return vmaf_feature_extractor_context_destroy(replacement);
     vmaf_log(VMAF_LOG_LEVEL_INFO,
              "feature extractor '%s' cannot honour %ux%u; computing '%s' on the CPU\n",
              ctx->fex->name, vmaf->pic_params.w, vmaf->pic_params.h, replacement->fex->name);
-    err = vmaf_feature_extractor_context_destroy(ctx);
+    const int err = vmaf_feature_extractor_context_destroy(ctx);
     if (err) {
         (void)vmaf_feature_extractor_context_destroy(replacement);
         return err;
@@ -2432,6 +2451,19 @@ static int resolve_context_fallback(VmafContext *vmaf, VmafFeatureExtractorConte
     vmaf->rfe_hw_flags_dirty = true;
 #endif
     return 0;
+}
+
+static int finish_context_fallbacks(VmafContext *vmaf, bool commit)
+{
+    if (!vmaf->have_pending_fallbacks)
+        return 0;
+    vmaf->have_pending_fallbacks = false;
+    RegisteredFeatureExtractors *rfe = &vmaf->registered_feature_extractors;
+    int err = 0;
+    for (unsigned i = 0; i < rfe->cnt; i++) {
+        preserve_first_error(&err, finish_context_fallback(vmaf, &rfe->fex_ctx[i], commit));
+    }
+    return err;
 }
 
 static int resolve_context_fallbacks(VmafContext *vmaf)
@@ -3918,6 +3950,36 @@ static int validate_and_stage_pic_params(VmafContext *vmaf, const VmafPicture *r
     return 0;
 }
 
+typedef struct PrepSnapshot {
+    bool had_pool;
+    bool keep_prev;
+#ifdef HAVE_CUDA
+    bool had_ring;
+#endif
+} PrepSnapshot;
+
+/* Preserve explicit preallocations. Never release a geometry while a pool
+ * bound to it is still live, even when teardown itself reports an error. */
+static int rollback_new_pools(VmafContext *vmaf, PrepSnapshot before)
+{
+    vmaf->keep_prev_prev_ref = before.keep_prev;
+    int err = 0;
+#ifdef HAVE_CUDA
+    if (!before.had_ring && vmaf->cuda.ring_buffer) {
+        err = vmaf_gpu_picture_pool_close(vmaf->cuda.ring_buffer);
+        if (!err)
+            vmaf->cuda.ring_buffer = NULL;
+    }
+#endif
+    if (!before.had_pool && vmaf->picture_pool) {
+        const int close_err = vmaf_picture_pool_close(vmaf->picture_pool);
+        if (!close_err)
+            vmaf->picture_pool = NULL;
+        preserve_first_error(&err, close_err);
+    }
+    return err;
+}
+
 /* Restore `vmaf->pic_params` when a post-staging prep step rejects the frame. */
 static void restore_pic_params(VmafContext *vmaf, unsigned prev_w,
                                enum VmafPictureBufferType prev_buf_type)
@@ -3975,18 +4037,31 @@ static int read_pictures_validate_and_prep(VmafContext *vmaf, VmafPicture *ref, 
     if (err)
         return err;
 
+    const PrepSnapshot before = {
+        .had_pool = vmaf->picture_pool != NULL,
+        .keep_prev = vmaf->keep_prev_prev_ref,
+#ifdef HAVE_CUDA
+        .had_ring = vmaf->cuda.ring_buffer != NULL,
+#endif
+    };
     err = resolve_context_fallbacks(vmaf);
     if (!err)
         err = check_picture_pool(vmaf);
 #ifdef HAVE_CUDA
     if (!err)
         err = check_ring_buffer(vmaf);
+    if (!err && !prev_w && vmaf->cuda.ring_buffer && vmafx_test_switch(VMAFX_TEST_FAIL_AFTER_RING))
+        err = -EIO;
 #endif
 #ifdef HAVE_SYCL
     if (!err)
         err = read_pictures_sycl_prep(vmaf, ref, dist, index);
 #endif
+    preserve_first_error(&err, finish_context_fallbacks(vmaf, !err));
     if (err) {
+        const int close_err = rollback_new_pools(vmaf, before);
+        if (close_err)
+            return close_err;
         restore_pic_params(vmaf, prev_w, prev_buf_type);
         return err;
     }
@@ -4439,7 +4514,7 @@ static int read_pictures_frame_cleanup_after_batch(VmafContext *vmaf, ReadPictur
 
 /* Read and score one owned reference/distorted pair, releasing both on every path. */
 static int read_pictures_owned(VmafContext *vmaf, VmafPicture *ref, VmafPicture *dist,
-                               unsigned index)
+                               unsigned index, bool *accepted)
 {
     /* From here on the context owns both pictures whatever the result: every
      * return below releases them (Netflix/vmaf#1420, ADR-1431). */
@@ -4461,6 +4536,7 @@ static int read_pictures_owned(VmafContext *vmaf, VmafPicture *ref, VmafPicture 
         vmaf_conversion_state_restore(&vmaf->convert, had_ref_conv, had_dist_conv);
         return read_pictures_frame_cleanup(vmaf, &fr, err);
     }
+    *accepted = true;
     vmaf->pic_cnt++;
     run_note_frame(vmaf, submitted);
 
@@ -4490,6 +4566,14 @@ static int read_pictures_owned(VmafContext *vmaf, VmafPicture *ref, VmafPicture 
 int vmaf_engine_read_pictures(VmafContext *vmaf, VmafPicture *ref, VmafPicture *dist,
                               unsigned index)
 {
+    bool accepted = false;
+    return vmaf_engine_read_pair(vmaf, ref, dist, index, &accepted);
+}
+
+int vmaf_engine_read_pair(VmafContext *vmaf, VmafPicture *ref, VmafPicture *dist, unsigned index,
+                          bool *accepted)
+{
+    *accepted = false;
     if (!vmaf)
         return -EINVAL;
     if (!ref != !dist)
@@ -4497,7 +4581,7 @@ int vmaf_engine_read_pictures(VmafContext *vmaf, VmafPicture *ref, VmafPicture *
     if (!ref && !dist)
         return vmaf->flushed ? -EINVAL : flush_context(vmaf);
 
-    const int err = read_pictures_owned(vmaf, ref, dist, index);
+    const int err = read_pictures_owned(vmaf, ref, dist, index, accepted);
     /* The context owns both pictures now, whatever the result. A CUDA build
      * releases its host translations, struct copies of the caller's pictures,
      * and would leave the caller's structs pointing at released storage: clear
@@ -5350,12 +5434,6 @@ bool vmaf_engine_is_flushed(const VmafContext *vmaf)
     return vmaf && vmaf->flushed;
 }
 
-/* Return true once the engine accepted `index` as its latest frame. */
-bool vmaf_engine_accepted_index(const VmafContext *vmaf, unsigned index)
-{
-    return vmaf && vmaf->have_last_index && vmaf->last_index == index;
-}
-
 unsigned vmaf_engine_thread_count(const VmafContext *vmaf)
 {
     return vmaf ? vmaf->cfg.n_threads : 0u;
@@ -5663,7 +5741,12 @@ int vmaf_context_resolve_context_fallbacks_for_test(VmafContext *vmaf,
         vmaf->pic_params.bpc = pic_cfg->pic_params.bpc;
         vmaf->pic_params.pix_fmt = pic_cfg->pic_params.pix_fmt;
     }
-    return resolve_context_fallbacks(vmaf);
+    const bool keep_prev = vmaf->keep_prev_prev_ref;
+    int err = resolve_context_fallbacks(vmaf);
+    preserve_first_error(&err, finish_context_fallbacks(vmaf, !err));
+    if (err)
+        vmaf->keep_prev_prev_ref = keep_prev;
+    return err;
 }
 
 /* Return `vmaf->pic_params.buf_type`, or -EINVAL when `vmaf` is NULL. */
