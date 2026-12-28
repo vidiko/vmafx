@@ -162,6 +162,44 @@ def check_cut_paths(
         raise LegsError(f"release cut includes an unverified change to {name}")
 
 
+def check_release_target(target: str, old: str, version: str) -> None:
+    """Keep the patch line on the next 0.1 fix and require progress on master."""
+
+    def key(value: str) -> tuple[int, int, int, bool, int]:
+        if not isinstance(value, str) or not re.fullmatch(
+            r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-rc\.[1-9][0-9]*)?", value
+        ):
+            raise LegsError("invalid release version")
+        core, _, candidate = value.partition("-rc.")
+        major, minor, patch = map(int, core.split("."))
+        return major, minor, patch, not candidate, int(candidate or 0)
+
+    before, after = key(old), key(version)
+    if after <= before:
+        raise LegsError("release version must advance")
+    branch = target.removeprefix("refs/heads/")
+    if branch == "release-0.1.x":
+        if before[:2] != (0, 1) or not before[3] or version != f"0.1.{before[2] + 1}":
+            raise LegsError("release-0.1.x requires the next stable patch")
+    elif branch != "master":
+        raise LegsError("unknown release target")
+
+
+def verify_source(root: Path, base: str, head: str, source: str, rendered: bytes) -> str:
+    """Verify the original pre-rollover tree even if signing changed the PR's commit IDs."""
+    commit = git_bytes(root, "rev-parse", "--verify", f"{source}^{{commit}}").decode().strip()
+    if commit != source or git_bytes(root, "merge-base", base, commit).decode().strip() != base:
+        raise LegsError("release receipt does not descend from the candidate")
+    markers = sorted(release_markers(git_bytes(root, "show", f"{base}:{RELEASE_CONFIG}")))
+    coordinated = [RELEASE_MANIFEST, *markers]
+    excluded = [f":(exclude,literal){name}" for name in [*coordinated, "CHANGELOG.md"]]
+    git_bytes(root, "diff", "--quiet", base, commit, "--", ".", *excluded)
+    git_bytes(root, "diff", "--quiet", commit, head, "--", *coordinated)
+    if git_bytes(root, "show", f"{commit}:CHANGELOG.md") != rendered:
+        raise LegsError("release receipt does not identify the rendered notes")
+    return commit
+
+
 def replay_rollover(root: Path, base: str, head: str, snapshot: Path, version: str) -> None:
     """Compare every generated artifact with a fresh rollover of the parent's notes."""
     receipt = f"changelog.d/releases/{version}.json"
@@ -190,10 +228,10 @@ def replay_rollover(root: Path, base: str, head: str, snapshot: Path, version: s
                 dest = snapshot / name
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(source.read(name))
-    run_rollover(snapshot, version, date)
+    rendered = run_rollover(snapshot, version, date)
     expected = json.loads((snapshot / receipt).read_bytes())
     # The release-please head is neither the queue base nor its synthetic merge.
-    expected["source_commit"] = actual["source_commit"]
+    expected["source_commit"] = verify_source(root, base, head, actual["source_commit"], rendered)
     if actual != expected or type(actual.get("source_count")) is not int:
         raise LegsError("release receipt does not match the parent fragments")
     for name in files | {archive}:
@@ -205,7 +243,7 @@ def replay_rollover(root: Path, base: str, head: str, snapshot: Path, version: s
             raise LegsError(f"unexpected release artifact {name}")
 
 
-def run_rollover(snapshot: Path, version: str, date: str) -> None:
+def run_rollover(snapshot: Path, version: str, date: str) -> bytes:
     """Only trusted checkout tools execute. The queue supplies data files only."""
     release = snapshot / "scripts/release"
     release.mkdir(parents=True, exist_ok=True)
@@ -216,6 +254,7 @@ def run_rollover(snapshot: Path, version: str, date: str) -> None:
         "docs/check_doc_links.py",
     ):
         shutil.copy(VERIFY_VERSION.parent.parent / name, snapshot / "scripts" / name)
+    rendered = b""
     for command in (
         ["bash", str(release / "concat-changelog-fragments.sh"), "--write"],
         [
@@ -237,15 +276,13 @@ def run_rollover(snapshot: Path, version: str, date: str) -> None:
         )
         if checked.returncode:
             raise LegsError(f"cannot reproduce release rollover: {checked.stderr!r}")
+        if command[-1] == "--write":
+            rendered = (snapshot / "CHANGELOG.md").read_bytes()
+    return rendered
 
 
 def check_release_cut(root: Path, base: str, head: str, old: str, version: str) -> None:
     """Recheck the queued objects before release-please can create a public tag."""
-    if not all(
-        isinstance(v, str) and re.fullmatch(r"\d+\.\d+\.\d+(?:-rc\.\d+)?", v)
-        for v in (old, version)
-    ):
-        raise LegsError("invalid release version")
     config = git_bytes(root, "show", f"{base}:{RELEASE_CONFIG}")
     markers = release_markers(config)
     receipt = f"changelog.d/releases/{version}.json"
@@ -287,7 +324,7 @@ def check_release_cut(root: Path, base: str, head: str, old: str, version: str) 
             raise LegsError(f"release cut is incomplete: {checked.stderr!r}")
 
 
-def is_cut(root: Path, base: str, head: str) -> bool:
+def is_cut(root: Path, base: str, head: str, target: str) -> bool:
     """Whether a release is cut between two commits: the release manifest differs."""
     for sha in (base, head):
         if not SHA_RE.match(sha):
@@ -323,6 +360,7 @@ def is_cut(root: Path, base: str, head: str) -> bool:
         raise LegsError("queue the release cut alone so the candidate is its immediate parent")
     if not all(isinstance(m, dict) and set(m) == {"."} for m in manifests):
         raise LegsError("expected one root release version")
+    check_release_target(target, manifests[0]["."], manifests[1]["."])
     check_release_cut(root, base, head, manifests[0]["."], manifests[1]["."])
     return True
 
@@ -418,6 +456,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--cut-head", help="merge queue: check only if a release is cut between --sha and this head"
     )
     parser.add_argument("--repo", default="vidiko/vmafx")
+    parser.add_argument("--cut-target", default="", help="protected merge-group base ref")
     parser.add_argument("--legs", type=Path, default=DEFAULT_LEGS)
     args = parser.parse_args(argv)
     token = os.environ.get("GH_TOKEN", "")
@@ -425,7 +464,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("check-candidate-legs: set GH_TOKEN (GH_TOKEN=$(gh auth token))", file=sys.stderr)
         return 2
     try:
-        if args.cut_head is not None and not is_cut(ROOT, args.sha, args.cut_head):
+        if args.cut_head is not None and not is_cut(ROOT, args.sha, args.cut_head, args.cut_target):
             print(f"check-candidate-legs: no release is cut between {args.sha} and {args.cut_head}")
             return 0
         legs = load_legs(args.legs)
