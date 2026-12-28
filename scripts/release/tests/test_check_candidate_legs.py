@@ -279,7 +279,7 @@ class QueueCut(unittest.TestCase):
             timeout_seconds=60,
         )
 
-    def make_cut(self, archive: bool) -> None:
+    def make_cut(self, archive: bool, threshold: int | None = None) -> None:
         scripts = self.root / "scripts/release"
         scripts.mkdir(parents=True, exist_ok=True)
         (self.root / "scripts/docs").mkdir(exist_ok=True)
@@ -293,7 +293,7 @@ class QueueCut(unittest.TestCase):
         config: dict[str, Any] = {"packages": {".": {"extra-files": ["version.py"]}}}
         fragment = self.root / "changelog.d/fixed/issue.md"
         fragment.parent.mkdir(parents=True, exist_ok=True)
-        fragment.write_text("- Preserve the score.\n" * (402 if archive else 1))
+        fragment.write_text("- Preserve the score.\n" * (402 if archive else 2 if threshold else 1))
         if archive:
             config.update({"_comment_bootstrap_sha": "one-shot", "bootstrap-sha": SHA})
             config["packages"]["."].update(
@@ -317,12 +317,30 @@ class QueueCut(unittest.TestCase):
         self.release_script("concat-changelog-fragments.sh", "--write")
         self.git("add", "version.py", "CHANGELOG.md")
         self.commit(MANIFEST, '{".": "0.1.3"}')
+        options = [] if threshold is None else ["--archive-over", str(threshold)]
         self.release_script(
-            "rollover-changelog-fragments.sh", "--version", "0.1.3", "--date", "2026-12-28"
+            "rollover-changelog-fragments.sh",
+            "--version",
+            "0.1.3",
+            "--date",
+            "2026-12-28",
+            *options,
         )
         self.git("add", "-A")
         self.git("commit", "-q", "--amend", "--no-edit")
         self.cut = self.git("rev-parse", "HEAD")
+
+    def test_large_inline_rollover(self) -> None:
+        self.git("reset", "--hard", self.base)
+        self.make_cut(archive=True, threshold=0)
+        self.assertFalse((self.root / "docs/changelog-archive/0.1.3.md").exists())
+        self.assertEqual(self.main(self.other, self.cut, [])[0], 0)
+
+    def test_short_archived_rollover(self) -> None:
+        self.git("reset", "--hard", self.base)
+        self.make_cut(archive=False, threshold=1)
+        self.assertTrue((self.root / "docs/changelog-archive/0.1.3.md").is_file())
+        self.assertEqual(self.main(self.other, self.cut, [])[0], 0)
 
     def test_archived_rollover_and_cleanup_must_match_parent(self) -> None:
         self.git("reset", "--hard", self.base)
