@@ -378,6 +378,11 @@ fi
 # train's render commit (ADR-2197), so it is no pull request push; pre-commit names the
 # pushed ref in PRE_COMMIT_REMOTE_BRANCH. Branch protection keeps everyone else off master.
 case "${PRE_COMMIT_REMOTE_BRANCH:-}" in
+  refs/tags/*)
+    # Tags have no PR identity. Keep checking the outgoing commit even
+    # when the checkout happens to name a branch with an open PR.
+    finish_without_body
+    ;;
   refs/heads/master | refs/heads/main)
     echo "pre-push-pr-body-lint: push to ${PRE_COMMIT_REMOTE_BRANCH} is not a pull request push — skipping (the merge train checks each PR before landing)." >&2
     finish_without_body
