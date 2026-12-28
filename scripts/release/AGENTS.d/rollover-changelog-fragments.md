@@ -1,5 +1,9 @@
 ---
 paths:
+  - scripts/ci/test_fail_closed_ci.py
+  - scripts/ci/test_ffmpeg_patch_workflow_contract.py
+  - scripts/ci/tests/test_check_dco_pre_push.py
+  - scripts/dev/tests/test_merge_train_guard.py
   - scripts/docs/tests/test_state_ledger_readers.py
   - scripts/ci/tests/test_python_dependency_locks.py
   - scripts/ci/tests/test_markdownlint_fragment_scope.py

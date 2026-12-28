@@ -137,10 +137,12 @@ class HookFixture(unittest.TestCase):
         tool.chmod(0o700)
 
     def write_public_page_stub(
-        self, *, draft: bool = True, body: str = "## Body\n\n- [x] ok", base: str | None = ""
+        self, *, draft: bool = True, body: str = "## Body\n\n- [x] ok", base: str | None = "master"
     ) -> None:
         status = '<span data-status="draft"></span>\n' if draft else ""
         pull = {"baseBranch": "release-0.1.x", "baseSha": base, "headBranch": "fix/next"}
+        if base == "master":
+            pull["baseBranch"] = "master"
         if base is None:
             del pull["baseSha"]
         payload = json.dumps({"payload": {"pullRequestsLayoutRoute": {"pullRequest": pull}}})
@@ -161,13 +163,13 @@ class HookFixture(unittest.TestCase):
             "esac\n",
         )
 
-    def run_hook(self) -> CommandResult:
+    def run_hook(self, *args: str) -> CommandResult:
         # The fixture's lookup timeout is 1 s and a hung gh stub sleeps 30 s:
         # a bound below 30 s still fails a hook that ignores its own timeout,
         # while 20 s leaves room for a loaded host (4 s timed out at load 40).
         return asyncio.run(
             execute(
-                [str(SCRIPT)],
+                [str(SCRIPT), *args],
                 cwd=self.root,
                 environment=self.environment,
                 timeout=HOOK_DEADLINE_SECONDS,
@@ -263,6 +265,7 @@ class ExemptionFixture(HookFixture):
             "headRefName": branch,
             "isDraft": False,
             "state": "OPEN",
+            "baseRefName": "master",
         }
         pull.update(metadata)
         pull = {key: value for key, value in pull.items() if value is not ABSENT}
@@ -485,6 +488,35 @@ class DependencyPullRequestExemption(ExemptionFixture):
         self.serve_pull("fix/next", author=HUMAN, baseRefName="master")
         result = self.run_hook()
         self.assertIn("CHANGELOG.md", result.stderr)
+
+    def test_missing_target_refuses_public_page(self) -> None:
+        self.open_pull("fix/next", author=HUMAN)
+        self.write_tool("gh", "exit 1\n")
+        self.write_public_page_stub(draft=False, base="")
+        result = self.run_hook()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("public page lacks a base", result.stderr)
+        self.assertNotIn(VALIDATOR_MARKER, result.stderr)
+
+    def test_dco_uses_only_the_pull_target_even_for_drafts(self) -> None:
+        self.commit_paths("CHANGELOG.md")
+        tip = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/release-0.1.x", tip)
+        self.open_pull(
+            "fix/next", author=HUMAN, isDraft=True, baseRefName="release-0.1.x", baseRefOid=tip
+        )
+        checker = self.root / "scripts/ci/check-dco.py"
+        checker.write_text("import sys\nprint(*sys.argv[1:])\nraise SystemExit(7)\n")
+        result = self.run_hook("--dco-only")
+        self.assertEqual(result.returncode, 7, result.stderr)
+        self.assertEqual(result.stdout.strip(), f"--merge-base {tip}")
+        self.environment["PRE_COMMIT_REMOTE_BRANCH"] = "refs/heads/another"
+        self.assertIn("maintenance destination differs", self.run_hook("--dco-only").stderr)
+        del self.environment["PRE_COMMIT_REMOTE_BRANCH"]
+        self.serve_pull("fix/next", author=HUMAN, baseRefName="master")
+        result = self.run_hook("--dco-only")
+        self.assertEqual(result.returncode, 7, result.stderr)
+        self.assertEqual(result.stdout.strip(), "--merge-base origin/master")
 
     def test_missing_maintenance_base_refuses_the_push(self) -> None:
         self.open_pull("fix/next", author=HUMAN, baseRefName="release-0.1.x")

@@ -94,7 +94,10 @@ Limits:
 ## Check before you push
 
 The `dco-sign-off` pre-push hook in `.pre-commit-config.yaml` runs the check on
-every push, so a push that would turn the DCO job red stops locally:
+every push, including drafts. It uses the pull request target. For a
+`release-0.1.x` pull request it verifies the remote-tracking ref against the
+reported base commit. Refresh it with `git fetch origin release-0.1.x` if
+they differ. To reproduce the check on master or before opening a PR:
 
 ```bash
 python3 scripts/ci/check-dco.py --merge-base origin/master

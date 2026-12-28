@@ -1,13 +1,10 @@
 ---
 paths:
+  - scripts/ci/tests/test_check_dco_*.py
   - scripts/ci/check-dco.py
   - scripts/ci/dco-cutoff.txt
   - scripts/ci/tests/check_dco_fixture.py
-  - scripts/ci/tests/test_check_dco_commit_msg.py
   - scripts/ci/tests/test_check_dco.py
-  - scripts/ci/tests/test_check_dco_attribution.py
-  - scripts/ci/tests/test_check_dco_landed.py
-  - scripts/ci/tests/test_check_dco_release_bump.py
 invariant: DCO attribution: NUL fields, bounded Unicode-normalized messages/bodies, event-file CI input; sign-off rules retained.
 area: gates
 ---

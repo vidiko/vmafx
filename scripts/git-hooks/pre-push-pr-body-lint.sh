@@ -5,9 +5,9 @@
 # scripts/git-hooks/pre-push-pr-body-lint.sh — standalone PR-body lint entry point.
 #
 # This script is the named, standalone sibling to scripts/git-hooks/pre-push.
-# It contains only the PR-body deliverables validation logic so that it can
-# be referenced directly from .pre-commit-config.yaml as a pre-push stage
-# hook (pre-commit requires a single-purpose entry script per hook id).
+# The DCO and body hooks share the PR target lookup. In --dco-only mode
+# even a draft, bot PR or push without a PR must run the sign-off check.
+# The body exemptions below apply only to the separate body hook.
 #
 # The omnibus scripts/git-hooks/pre-push delegates to this script when the
 # hook is installed via `make hooks-install`. The two are kept in sync by
@@ -161,7 +161,7 @@ with open(sys.argv[1], encoding="utf-8") as handle:
 if parser.open is not True or parser.body is None:
     raise SystemExit(2)
 if not parser.refs:
-    print("pre-push-pr-body-lint: public page lacks a base; checking against origin/master.", file=sys.stderr)
+    raise SystemExit("pre-push-pr-body-lint: public page lacks a base.")
 json.dump({"body": parser.body, "state": "OPEN", "isDraft": parser.draft, **parser.refs}, sys.stdout)
 PY
 }
@@ -304,16 +304,30 @@ dependency_pr_exempt() {
     GITHUB_ACTOR="" PR_BRANCH="" GITHUB_OUTPUT="" bash "${classifier}" >&2
 }
 
+dco_only=false
+if [ "${1:-}" = --dco-only ]; then
+  dco_only=true
+fi
+
+# Without a PR, keep the original master range. Only a verified target
+# can exclude a release-line commit from an outgoing sign-off check.
+finish_without_body() {
+  if [ "$dco_only" = true ]; then
+    python3 scripts/ci/check-dco.py --merge-base "${1:-origin/master}" || exit $?
+  fi
+  exit 0
+}
+
 repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" || repo_root=""
 if [ -z "${repo_root}" ]; then
-  exit 0
+  finish_without_body
 fi
 
 validator="${repo_root}/scripts/ci/validate-pr-body.sh"
-if [ ! -x "${validator}" ]; then
+if [ ! -x "${validator}" ] && [ "$dco_only" = false ]; then
   # Validator missing — skip silently. Older branches that pre-date
   # this hook should not be blocked from pushing.
-  exit 0
+  finish_without_body
 fi
 
 # The merge train fast-forwards master from a PR worktree after it ran this check on
@@ -323,19 +337,19 @@ fi
 case "${PRE_COMMIT_REMOTE_BRANCH:-}" in
   refs/heads/master | refs/heads/main)
     echo "pre-push-pr-body-lint: push to ${PRE_COMMIT_REMOTE_BRANCH} is not a pull request push — skipping (the merge train checks each PR before landing)." >&2
-    exit 0
+    finish_without_body
     ;;
 esac
 
 branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null)" || branch=""
 if [ -z "${branch}" ] || [ "${branch}" = "HEAD" ]; then
   # Detached HEAD — no PR association possible.
-  exit 0
+  finish_without_body
 fi
 
 # Skip master / main — no PR body to validate.
 if [ "${branch}" = "master" ] || [ "${branch}" = "main" ]; then
-  exit 0
+  finish_without_body
 fi
 
 temporary_directory="$(mktemp -d)"
@@ -358,7 +372,7 @@ fi
 
 if [ "${lookup_status}" -eq 3 ]; then
   echo "pre-push-pr-body-lint: no open PR for branch '${branch}' — skipping (will run on next push after PR opens)." >&2
-  exit 0
+  finish_without_body
 fi
 if [ "${lookup_status}" -ne 0 ] || ! validate_pr_json "${pr_path}"; then
   echo "pre-push-pr-body-lint: cannot determine PR state via gh or GitHub's public pages; blocking push." >&2
@@ -370,15 +384,15 @@ pr_json="$(<"${pr_path}")"
 state="$(printf '%s' "${pr_json}" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("state",""))' 2>/dev/null)" || state=""
 if [ "${state}" != "OPEN" ] && [ -n "${state}" ]; then
   echo "pre-push-pr-body-lint: PR for '${branch}' is ${state} — skipping." >&2
-  exit 0
+  finish_without_body
 fi
 
 # Draft PRs: CI's deep-dive-checklist job has the same
 # pull_request.draft == false predicate, so mirror that locally.
 is_draft="$(printf '%s' "${pr_json}" | python3 -c 'import json,sys; print(str(json.load(sys.stdin).get("isDraft",False)).lower())' 2>/dev/null || echo "false")"
-if [ "${is_draft}" = "true" ]; then
+if [ "${is_draft}" = "true" ] && [ "$dco_only" = false ]; then
   echo "pre-push-pr-body-lint: PR for '${branch}' is a draft — skipping (CI also skips drafts)." >&2
-  exit 0
+  finish_without_body
 fi
 
 tmp_diff="${temporary_directory}/changed-files.txt"
@@ -393,7 +407,9 @@ import sys
 
 with open(sys.argv[1], encoding="utf-8") as handle:
     pull = json.load(handle)
-if pull.get("baseRefName") == "release-0.1.x":
+if pull.get("baseRefName") not in ("master", "release-0.1.x"):
+    raise SystemExit("pre-push-pr-body-lint: missing or unsupported pull request base")
+if pull["baseRefName"] == "release-0.1.x":
     if pull.get("headRefName") != sys.argv[2]:
         raise SystemExit("pre-push-pr-body-lint: maintenance PR head mismatch")
     sha = pull.get("baseRefOid")
@@ -401,12 +417,20 @@ if pull.get("baseRefName") == "release-0.1.x":
 PY
 )"
 if [ -n "${maintenance}" ]; then
+  if [ "${PRE_COMMIT_REMOTE_BRANCH:-refs/heads/$branch}" != "refs/heads/$branch" ]; then
+    echo "pre-push-pr-body-lint: maintenance destination differs from the checked branch." >&2
+    exit 1
+  fi
   target=refs/remotes/origin/release-0.1.x
   if ! tip="$(git rev-parse --verify "${target}" 2>/dev/null)" || [ "${tip}" != "${maintenance}" ]; then
     echo "pre-push-pr-body-lint: refresh the maintenance base with git fetch origin release-0.1.x." >&2
     exit 1
   fi
   target="${tip}"
+fi
+
+if [ "$dco_only" = true ]; then
+  finish_without_body "$target"
 fi
 
 if ! base="$(git merge-base "${target}" HEAD)" ||

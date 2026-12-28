@@ -336,21 +336,7 @@ def parse_commits(out: str) -> list[Commit]:
     return [Commit(*fields[i : i + LOG_FIELDS]) for i in range(0, len(fields), LOG_FIELDS)]
 
 
-def protected_history(merge_base: str) -> list[str]:
-    """Pre-push alone excludes commits inherited from the other protected line."""
-    if merge_base != "origin/master":
-        return []
-    ref = "refs/remotes/origin/release-0.1.x"
-    status = run_git_result(["show-ref", "--verify", "--quiet", ref]).returncode
-    if status == 1:
-        return []
-    if status != 0:
-        raise UsageError(f"cannot inspect {ref}: git show-ref exited {status}")
-    tip = run_git(["rev-parse", "--verify", f"{ref}^{{commit}}"]).strip()
-    return [f"^{tip}"]
-
-
-def list_commits(base: str, head: str, *, merge_base: str = "") -> list[Commit]:
+def list_commits(base: str, head: str) -> list[Commit]:
     """Read bounded metadata, then each non-merge commit separately, oldest first."""
     out = run_git(
         [
@@ -360,7 +346,6 @@ def list_commits(base: str, head: str, *, merge_base: str = "") -> list[Commit]:
             f"--max-count={MAX_COMMITS + 1}",
             "--format=%H",
             f"{base}..{head}",
-            *protected_history(merge_base),
         ]
     )
     shas = out.splitlines()
@@ -1210,7 +1195,7 @@ def skip_pushed_release_bumps(commits: list[Commit], pushed: frozenset[str]) -> 
 
 def check_pr(args: argparse.Namespace) -> int:
     """Enforce commit and body attribution on every PR, and commit sign-offs unless exempt."""
-    commits = list_commits(args.base, args.head, merge_base=args.merge_base)
+    commits = list_commits(args.base, args.head)
     pre_push = bool(args.merge_base)
     pushed = pushed_commits(args.base, args.pushed_ref) if pre_push else frozenset()
     root = Path(args.exceptions_root)
