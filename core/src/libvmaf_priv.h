@@ -26,6 +26,7 @@ using VmafContext = struct VmafContext;
 using VmafFeatureExtractor = struct VmafFeatureExtractor;
 using VmafDictionary = struct VmafDictionary;
 using VmafPictureConfiguration = struct VmafPictureConfiguration;
+using VmafPicture = struct VmafPicture;
 
 extern "C" {
 #else
@@ -33,6 +34,7 @@ typedef struct VmafContext VmafContext;
 typedef struct VmafFeatureExtractor VmafFeatureExtractor;
 typedef struct VmafDictionary VmafDictionary;
 typedef struct VmafPictureConfiguration VmafPictureConfiguration;
+typedef struct VmafPicture VmafPicture;
 #endif
 
 /*
@@ -41,6 +43,9 @@ typedef struct VmafPictureConfiguration VmafPictureConfiguration;
  * context layout.
  */
 VmafFeatureCollector *vmaf_feature_collector_get(const VmafContext *vmaf);
+
+/* Detect leaked event storage after discarding a provisional picture pool. */
+bool vmaf_context_has_pinned_events_for_test(const VmafContext *vmaf);
 
 /*
  * Test accessors for inspecting internal context state and exercising
@@ -71,6 +76,8 @@ int vmaf_context_append_registered_feature_extractor_for_test(VmafContext *vmaf,
                                                               bool allow_context_fallback);
 int vmaf_context_resolve_context_fallbacks_for_test(VmafContext *vmaf,
                                                     const VmafPictureConfiguration *pic_cfg);
+int vmaf_context_pic_buf_type_for_test(const VmafContext *vmaf);
+int vmaf_picture_set_buf_type_for_test(VmafPicture *pic, int buf_type);
 
 #ifdef __cplusplus
 }

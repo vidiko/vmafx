@@ -405,7 +405,7 @@ static bool context_fallback_case_matches(unsigned w, unsigned h, const char *sc
     vmaf->pic_params.h = h;
     vmaf->pic_params.bpc = 8;
     vmaf->pic_params.pix_fmt = VMAF_PIX_FMT_YUV420P;
-    err = resolve_context_fallbacks(vmaf);
+    err = vmaf_context_resolve_context_fallbacks_for_test(vmaf, NULL);
 
     ctx = vmaf->registered_feature_extractors.fex_ctx[0];
     const bool used_cpu = !strcmp(ctx->fex->name, "float_ssim");

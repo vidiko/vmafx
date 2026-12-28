@@ -126,6 +126,8 @@ typedef struct VmafContext {
     VmafConfiguration cfg;
     VmafFeatureCollector *feature_collector;
     RegisteredFeatureExtractors registered_feature_extractors;
+    bool have_pending_fallbacks;
+    bool pool_rollback_failed; /* a partially closed pool can only be closed again */
     VmafFeatureExtractorContextPool *fex_ctx_pool;
     VmafThreadPool *thread_pool;
     VmafFrameSyncContext *framesync;
@@ -501,10 +503,11 @@ static int prepare_ring_buffer(VmafContext *vmaf, unsigned w, unsigned h,
     if (w > 32768u || h > 32768u)
         return -EINVAL;
 
-    vmaf->cuda.cookie.pix_fmt = vmaf->pic_params.pix_fmt = pix_fmt;
-    vmaf->cuda.cookie.h = vmaf->pic_params.h = h;
-    vmaf->cuda.cookie.w = vmaf->pic_params.w = w;
-    vmaf->cuda.cookie.bpc = vmaf->pic_params.bpc = bpc;
+    const VmafCudaCookie previous = vmaf->cuda.cookie;
+    vmaf->cuda.cookie.pix_fmt = pix_fmt;
+    vmaf->cuda.cookie.h = h;
+    vmaf->cuda.cookie.w = w;
+    vmaf->cuda.cookie.bpc = bpc;
     vmaf->cuda.cookie.state = &vmaf->cuda.state;
 
     VmafGpuPicturePoolConfig cfg_buf = {
@@ -515,7 +518,18 @@ static int prepare_ring_buffer(VmafContext *vmaf, unsigned w, unsigned h,
         .free_picture_callback = vmaf_cuda_picture_free,
     };
 
-    return vmaf_gpu_picture_pool_init(&vmaf->cuda.ring_buffer, cfg_buf);
+    const int err = vmafx_test_switch(VMAFX_TEST_FAIL_RING_ALLOC) ?
+                        -ENOMEM :
+                        vmaf_gpu_picture_pool_init(&vmaf->cuda.ring_buffer, cfg_buf);
+    if (err) {
+        vmaf->cuda.cookie = previous;
+        return err;
+    }
+    vmaf->pic_params.pix_fmt = pix_fmt;
+    vmaf->pic_params.h = h;
+    vmaf->pic_params.w = w;
+    vmaf->pic_params.bpc = bpc;
+    return 0;
 }
 
 int vmaf_cuda_import_state(VmafContext *vmaf, VmafCudaState *cu_state)
@@ -546,6 +560,8 @@ int vmaf_cuda_preallocate_pictures(VmafContext *vmaf, VmafCudaPictureConfigurati
 {
     if (!vmaf)
         return -EINVAL;
+    if (vmaf->pool_rollback_failed)
+        return -EIO;
     /* Guard against double-call: ring_buffer is non-NULL after the first
      * successful preallocation.  Silently overwriting it would leak the
      * existing pool and corrupt any in-flight CUDA picture references.
@@ -554,12 +570,6 @@ int vmaf_cuda_preallocate_pictures(VmafContext *vmaf, VmafCudaPictureConfigurati
         return -EBUSY;
 
     int err = 0;
-
-    vmaf->cuda.cfg.pic_params.w = cfg.pic_params.w;
-    vmaf->cuda.cfg.pic_params.h = cfg.pic_params.h;
-    vmaf->cuda.cfg.pic_params.bpc = cfg.pic_params.bpc;
-    vmaf->cuda.cfg.pic_params.pix_fmt = cfg.pic_params.pix_fmt;
-    vmaf->cuda.cfg.pic_prealloc_method = cfg.pic_prealloc_method;
 
     switch (cfg.pic_prealloc_method) {
     case VMAF_CUDA_PICTURE_PREALLOCATION_METHOD_NONE:
@@ -579,6 +589,12 @@ int vmaf_cuda_preallocate_pictures(VmafContext *vmaf, VmafCudaPictureConfigurati
         return -EINVAL;
     }
 
+    vmaf->cuda.cfg.pic_params.w = cfg.pic_params.w;
+    vmaf->cuda.cfg.pic_params.h = cfg.pic_params.h;
+    vmaf->cuda.cfg.pic_params.bpc = cfg.pic_params.bpc;
+    vmaf->cuda.cfg.pic_params.pix_fmt = cfg.pic_params.pix_fmt;
+    vmaf->cuda.cfg.pic_prealloc_method = cfg.pic_prealloc_method;
+
     return err;
 }
 
@@ -586,6 +602,8 @@ int vmaf_cuda_fetch_preallocated_picture(VmafContext *vmaf, VmafPicture *pic)
 {
     if (!vmaf)
         return -EINVAL;
+    if (vmaf->pool_rollback_failed)
+        return -EIO;
     if (!pic)
         return -EINVAL;
     if (!vmaf->cuda.ring_buffer)
@@ -624,6 +642,8 @@ static void set_fex_cuda_state(VmafFeatureExtractorContext *fex_ctx, VmafContext
 static int cuda_pinned_pic_alloc(VmafPicture *pic, void *cookie)
 {
     VmafContext *vmaf = (VmafContext *)cookie;
+    if (vmafx_test_switch(VMAFX_TEST_FAIL_PINNED_ALLOC))
+        return -ENOMEM;
     return vmaf_cuda_picture_alloc_pinned(pic, vmaf->cuda.pinned_pool.pix_fmt,
                                           vmaf->cuda.pinned_pool.bpc, vmaf->cuda.pinned_pool.w,
                                           vmaf->cuda.pinned_pool.h, vmaf->cuda.pinned_pool.state);
@@ -632,19 +652,7 @@ static int cuda_pinned_pic_alloc(VmafPicture *pic, void *cookie)
 static int cuda_pinned_pic_free(VmafPicture *pic, void *cookie)
 {
     VmafContext *vmaf = (VmafContext *)cookie;
-    CudaFunctions *cu_f = vmaf->cuda.pinned_pool.state->f;
-    int _cuda_err = 0;
-    int ctx_pushed = 0;
-    CHECK_CUDA_GOTO(cu_f, cuCtxPushCurrent(vmaf->cuda.pinned_pool.state->ctx), fail);
-    ctx_pushed = 1;
-    CHECK_CUDA_GOTO(cu_f, cuMemFreeHost(pic->data[0]), fail);
-    CHECK_CUDA_GOTO(cu_f, cuCtxPopCurrent(NULL), fail_after_pop);
-    return 0;
-fail:
-    if (ctx_pushed)
-        (void)cu_f->cuCtxPopCurrent(NULL);
-fail_after_pop:
-    return _cuda_err;
+    return vmaf_cuda_buffer_host_free_owned(vmaf->cuda.pinned_pool.state, &pic->data[0]);
 }
 
 static int cuda_pinned_pic_sync(VmafPicture *pic, void *cookie)
@@ -670,20 +678,39 @@ static int cuda_pinned_pic_attach(VmafPicture *pic, unsigned idx, void *cookie)
     return 0;
 }
 
-static void cuda_pinned_pool_destroy_events(VmafContext *vmaf)
+static int cuda_pinned_pool_destroy_events(VmafContext *vmaf)
 {
-    if (!vmaf->cuda.pinned_pool.events)
-        return;
+    CUevent *events = vmaf->cuda.pinned_pool.events;
+    if (!events)
+        return 0;
     CudaFunctions *cu_f = vmaf->cuda.state.f;
-    int push_err = cu_f->cuCtxPushCurrent(vmaf->cuda.state.ctx);
+    const CUresult push = cu_f->cuCtxPushCurrent(vmaf->cuda.state.ctx);
+    if (push != CUDA_SUCCESS)
+        return vmaf_cuda_result_to_errno((int)push);
+    int err = 0;
     for (unsigned i = 0; i < vmaf->cuda.pinned_pool.pic_cnt; i++) {
-        if (vmaf->cuda.pinned_pool.events[i])
-            (void)cu_f->cuEventDestroy(vmaf->cuda.pinned_pool.events[i]);
+        if (!events[i])
+            continue;
+        const CUresult rc = vmafx_test_switch(VMAFX_TEST_FAIL_PINNED_EVENT) ?
+                                CUDA_ERROR_UNKNOWN :
+                                cu_f->cuEventDestroy(events[i]);
+        if (rc != CUDA_SUCCESS) {
+            err = vmaf_cuda_result_to_errno((int)rc);
+            break;
+        }
+        events[i] = NULL;
     }
-    if (!push_err)
+    const CUresult pop = cu_f->cuCtxPopCurrent(NULL);
+    if (pop != CUDA_SUCCESS) {
         (void)cu_f->cuCtxPopCurrent(NULL);
-    free((void *)vmaf->cuda.pinned_pool.events);
+        if (!err)
+            err = vmaf_cuda_result_to_errno((int)pop);
+    }
+    if (err)
+        return err;
+    free(events);
     vmaf->cuda.pinned_pool.events = NULL;
+    return 0;
 }
 
 static int prepare_cuda_pinned_pool(VmafContext *vmaf, unsigned pic_cnt, unsigned w, unsigned h,
@@ -727,9 +754,15 @@ static int prepare_cuda_pinned_pool(VmafContext *vmaf, unsigned pic_cnt, unsigne
     int err = vmaf_picture_pool_init(&vmaf->picture_pool, cfg);
     if (!err)
         return 0;
+    if (vmaf->picture_pool) {
+        vmaf->pool_rollback_failed = true;
+        return err;
+    }
 
-    cuda_pinned_pool_destroy_events(vmaf);
-    return err;
+    const int cleanup = cuda_pinned_pool_destroy_events(vmaf);
+    if (cleanup)
+        vmaf->pool_rollback_failed = true;
+    return cleanup ? cleanup : err;
 }
 
 #endif
@@ -794,6 +827,10 @@ static int prepare_sycl_pinned_pool(VmafContext *vmaf, unsigned pic_cnt, unsigne
     int err = vmaf_picture_pool_init(&vmaf->picture_pool, cfg);
     if (!err)
         return 0;
+    if (vmaf->picture_pool) {
+        vmaf->pool_rollback_failed = true;
+        return err;
+    }
 
     vmaf_sycl_pinned_pool_destroy_events(vmaf->sycl.pinned_pool.events);
     vmaf->sycl.pinned_pool.events = NULL;
@@ -812,13 +849,19 @@ static int prepare_picture_pool(VmafContext *vmaf, unsigned pic_cnt, unsigned w,
         return -EINVAL;
 
 #ifdef HAVE_CUDA
-    if (vmaf->cuda.state.ctx && !prepare_cuda_pinned_pool(vmaf, pic_cnt, w, h, pix_fmt, bpc))
-        return 0;
+    if (vmaf->cuda.state.ctx) {
+        const int pinned = prepare_cuda_pinned_pool(vmaf, pic_cnt, w, h, pix_fmt, bpc);
+        if (!pinned || vmaf->pool_rollback_failed)
+            return pinned;
+    }
 #endif
 
 #ifdef HAVE_SYCL
-    if (vmaf->sycl.state && !prepare_sycl_pinned_pool(vmaf, pic_cnt, w, h, pix_fmt, bpc))
-        return 0;
+    if (vmaf->sycl.state) {
+        const int pinned = prepare_sycl_pinned_pool(vmaf, pic_cnt, w, h, pix_fmt, bpc);
+        if (!pinned || vmaf->pool_rollback_failed)
+            return pinned;
+    }
 #endif
 
     VmafPicturePoolConfig cfg = {
@@ -849,7 +892,7 @@ static int check_picture_pool(VmafContext *vmaf)
                                    vmaf->pic_params.pix_fmt, vmaf->pic_params.bpc);
     if (err) {
         vmaf_log(VMAF_LOG_LEVEL_ERROR, "problem during prepare_picture_pool\n");
-        return -EINVAL;
+        return err;
     }
 
     return 0;
@@ -882,6 +925,8 @@ int vmaf_preallocate_pictures(VmafContext *vmaf, VmafPictureConfiguration cfg)
 {
     if (!vmaf)
         return -EINVAL;
+    if (vmaf->pool_rollback_failed)
+        return -EIO;
 
     if (vmaf->keep_prev_prev_ref && cfg.pic_cnt &&
         cfg.pic_cnt < VMAF_PICTURE_POOL_MIN_PREV_PREV_REF) {
@@ -916,6 +961,8 @@ int vmaf_fetch_preallocated_picture(VmafContext *vmaf, VmafPicture *pic)
 {
     if (!vmaf)
         return -EINVAL;
+    if (vmaf->pool_rollback_failed)
+        return -EIO;
     if (!pic)
         return -EINVAL;
     if (!vmaf->picture_pool)
@@ -2118,13 +2165,29 @@ static void preserve_first_error(int *first_err, int err)
         *first_err = err;
 }
 
+static int release_pinned_events(VmafContext *vmaf)
+{
+    (void)vmaf;
+#ifdef HAVE_CUDA
+    const int err = cuda_pinned_pool_destroy_events(vmaf);
+    if (err)
+        return err;
+#endif
+#ifdef HAVE_SYCL
+    if (vmaf->sycl.pinned_pool.events) {
+        vmaf_sycl_pinned_pool_destroy_events(vmaf->sycl.pinned_pool.events);
+        vmaf->sycl.pinned_pool.events = NULL;
+    }
+#endif
+    return 0;
+}
+
 static int vmaf_close_backends(VmafContext *vmaf)
 {
-#if defined(HAVE_CUDA) || defined(HAVE_SYCL)
-    int err = 0;
-#endif
+    int err = release_pinned_events(vmaf);
+    if (err)
+        return err;
 #ifdef HAVE_CUDA
-    cuda_pinned_pool_destroy_events(vmaf);
     if (vmaf->cuda.ring_buffer) {
         err = vmaf_gpu_picture_pool_close(vmaf->cuda.ring_buffer);
         if (err)
@@ -2139,10 +2202,6 @@ static int vmaf_close_backends(VmafContext *vmaf)
         return err;
 #endif
 #ifdef HAVE_SYCL
-    if (vmaf->sycl.pinned_pool.events) {
-        vmaf_sycl_pinned_pool_destroy_events(vmaf->sycl.pinned_pool.events);
-        vmaf->sycl.pinned_pool.events = NULL;
-    }
     if (vmaf->sycl.pool) {
         err = vmaf_sycl_picture_pool_close(vmaf->sycl.pool);
         if (err)
@@ -2398,6 +2457,8 @@ static int resolve_context_fallback(VmafContext *vmaf, VmafFeatureExtractorConte
     VmafFeatureExtractorContext *ctx = *ctx_slot;
     if (!ctx->allow_context_fallback || ctx->is_initialized || !ctx->fex->context_check)
         return 0;
+    if (ctx->close_required)
+        return -EBUSY;
 
     const int check_err =
         ctx->fex->context_check(ctx->fex, vmaf->pic_params.pix_fmt, vmaf->pic_params.bpc,
@@ -2419,10 +2480,26 @@ static int resolve_context_fallback(VmafContext *vmaf, VmafFeatureExtractorConte
         return err;
     }
 
+    ctx->pending_fallback = replacement;
+    vmaf->have_pending_fallbacks = true;
+    return 0;
+}
+
+/* Preserve the selected GPU twin until all backend preparation succeeds. */
+static int finish_context_fallback(VmafContext *vmaf, VmafFeatureExtractorContext **ctx_slot,
+                                   bool commit)
+{
+    VmafFeatureExtractorContext *ctx = *ctx_slot;
+    VmafFeatureExtractorContext *replacement = ctx->pending_fallback;
+    if (!replacement)
+        return 0;
+    ctx->pending_fallback = NULL;
+    if (!commit)
+        return vmaf_feature_extractor_context_destroy(replacement);
     vmaf_log(VMAF_LOG_LEVEL_INFO,
              "feature extractor '%s' cannot honour %ux%u; computing '%s' on the CPU\n",
              ctx->fex->name, vmaf->pic_params.w, vmaf->pic_params.h, replacement->fex->name);
-    err = vmaf_feature_extractor_context_destroy(ctx);
+    const int err = vmaf_feature_extractor_context_destroy(ctx);
     if (err) {
         (void)vmaf_feature_extractor_context_destroy(replacement);
         return err;
@@ -2432,6 +2509,19 @@ static int resolve_context_fallback(VmafContext *vmaf, VmafFeatureExtractorConte
     vmaf->rfe_hw_flags_dirty = true;
 #endif
     return 0;
+}
+
+static int finish_context_fallbacks(VmafContext *vmaf, bool commit)
+{
+    if (!vmaf->have_pending_fallbacks)
+        return 0;
+    vmaf->have_pending_fallbacks = false;
+    RegisteredFeatureExtractors *rfe = &vmaf->registered_feature_extractors;
+    int err = 0;
+    for (unsigned i = 0; i < rfe->cnt; i++) {
+        preserve_first_error(&err, finish_context_fallback(vmaf, &rfe->fex_ctx[i], commit));
+    }
+    return err;
 }
 
 static int resolve_context_fallbacks(VmafContext *vmaf)
@@ -3172,15 +3262,9 @@ static int threaded_read_pictures_batch(VmafContext *vmaf, VmafPicture *ref, Vma
     return upload_err | vmaf_picture_unref(ref) | vmaf_picture_unref(dist);
 }
 
-/* The two pictures of a pair agree in size, format, depth and buffer type. A
- * model's display resolution scales different-sized inputs before this check,
- * so the size test only fails when no scaling is set (Netflix/vmaf
- * cf9a6ec51b). */
-static int validate_pic_pair(const VmafPicture *ref, const VmafPicture *dist)
+/* Both pictures of an unscaled pair must have the same luma dimensions. */
+static int validate_pic_size(const VmafPicture *ref, const VmafPicture *dist)
 {
-    const VmafPicturePrivate *ref_priv = ref->priv;
-    const VmafPicturePrivate *dist_priv = dist->priv;
-
     if ((ref->w[0] != dist->w[0]) || (ref->h[0] != dist->h[0])) {
         vmaf_log(VMAF_LOG_LEVEL_ERROR,
                  "when no scaling is set in the models, the reference "
@@ -3189,33 +3273,14 @@ static int validate_pic_pair(const VmafPicture *ref, const VmafPicture *dist)
                  ref->w[0], ref->h[0], dist->w[0], dist->h[0]);
         return -EINVAL;
     }
-    if ((ref->pix_fmt != dist->pix_fmt) || (ref->bpc != dist->bpc))
-        return -EINVAL;
-    if (ref_priv->buf_type != dist_priv->buf_type)
-        return -EINVAL;
     return 0;
 }
 
-/* `pic_params` is what the extractors and the device pool are built for: the
- * preallocated pool's format, else that of the first valid pair. Both are
- * compared after the model's conversion, so a pool may describe the conversion
- * target. A pair that disagrees with itself sets nothing. */
-static int validate_pic_params(VmafContext *vmaf, const VmafPicture *ref, const VmafPicture *dist)
+/* Every accepted picture must match the stream or preallocated pool size. */
+static int validate_stream_size(const VmafContext *vmaf, const VmafPicture *ref)
 {
-    const VmafPicturePrivate *ref_priv = ref->priv;
-
-    const int pair_err = validate_pic_pair(ref, dist);
-    if (pair_err)
-        return pair_err;
-
-    if (!vmaf->pic_params.w) {
-        vmaf->pic_params.w = ref->w[0];
-        vmaf->pic_params.h = ref->h[0];
-        vmaf->pic_params.pix_fmt = ref->pix_fmt;
-        vmaf->pic_params.bpc = ref->bpc;
-    }
-    vmaf->pic_params.buf_type = ref_priv->buf_type;
-
+    if (!vmaf->pic_params.w)
+        return 0;
     if ((ref->w[0] != vmaf->pic_params.w) || (ref->h[0] != vmaf->pic_params.h)) {
         vmaf_log(VMAF_LOG_LEVEL_ERROR,
                  "the picture size changed from %ux%u to %ux%u; every picture "
@@ -3223,10 +3288,54 @@ static int validate_pic_params(VmafContext *vmaf, const VmafPicture *ref, const 
                  vmaf->pic_params.w, vmaf->pic_params.h, ref->w[0], ref->h[0]);
         return -EINVAL;
     }
+    return 0;
+}
+
+/* The two pictures of a pair agree in size, format, depth and buffer type. A
+ * model's display resolution scales different-sized inputs before this check,
+ * so the size test only fails when no scaling is set (Netflix/vmaf
+ * cf9a6ec51b). */
+static int validate_pic_pair(const VmafPicture *ref, const VmafPicture *dist)
+{
+    const VmafPicturePrivate *ref_priv = ref->priv;
+    const VmafPicturePrivate *dist_priv = dist->priv;
+    const int size_err = validate_pic_size(ref, dist);
+    if (size_err)
+        return size_err;
+    if ((ref->pix_fmt != dist->pix_fmt) || (ref->bpc != dist->bpc))
+        return -EINVAL;
+    if (ref_priv->buf_type != dist_priv->buf_type)
+        return -EINVAL;
+    return 0;
+}
+
+/* Validate `ref` and `dist` against each other and any existing `pic_params`
+ * without mutating `vmaf->pic_params` on invalid input. */
+static int check_pic_params(const VmafContext *vmaf, const VmafPicture *ref,
+                            const VmafPicture *dist)
+{
+    int err = validate_pic_pair(ref, dist);
+    if (err || !vmaf->pic_params.w)
+        return err;
+    err = validate_stream_size(vmaf, ref);
+    if (err)
+        return err;
     if ((ref->pix_fmt != vmaf->pic_params.pix_fmt) || (ref->bpc != vmaf->pic_params.bpc))
         return -EINVAL;
-
     return 0;
+}
+
+/* Commit the validated frame geometry and buffer type to `vmaf->pic_params`. */
+static void commit_pic_params(VmafContext *vmaf, const VmafPicture *ref)
+{
+    const VmafPicturePrivate *ref_priv = ref->priv;
+    if (!vmaf->pic_params.w) {
+        vmaf->pic_params.w = ref->w[0];
+        vmaf->pic_params.h = ref->h[0];
+        vmaf->pic_params.pix_fmt = ref->pix_fmt;
+        vmaf->pic_params.bpc = ref->bpc;
+    }
+    vmaf->pic_params.buf_type = ref_priv->buf_type;
 }
 
 /* The non-temporal, CPU-side half of the threaded flush.  Split out of
@@ -3525,7 +3634,11 @@ static int translate_picture_host(VmafContext *vmaf, VmafPicture *pic, VmafPictu
     case VMAF_PICTURE_BUFFER_TYPE_SYCL_HOST_PINNED:
         if (!vmaf->cuda.state.ctx)
             return -EINVAL;
-        err |= vmaf_gpu_picture_pool_fetch(vmaf->cuda.ring_buffer, pic_device);
+        err = vmafx_test_switch(VMAFX_TEST_FAIL_RING_FETCH) ?
+                  -EIO :
+                  vmaf_gpu_picture_pool_fetch(vmaf->cuda.ring_buffer, pic_device);
+        if (err)
+            return err;
         /* Upload luma always; upload chroma when the input has it.
          * ciede_cuda (T7-23 / batch 1c part 2) is the first
          * chroma-aware CUDA extractor — older luma-only kernels
@@ -3534,7 +3647,7 @@ static int translate_picture_host(VmafContext *vmaf, VmafPicture *pic, VmafPictu
          * extra at 1080p YUV420) is preferable to a per-extractor
          * "needs_chroma" flag for now. */
         const uint8_t upload_mask = (vmaf->pic_params.pix_fmt == VMAF_PIX_FMT_YUV400P) ? 0x1 : 0x7;
-        err |= vmaf_cuda_picture_upload_async(pic_device, pic, upload_mask);
+        err = vmaf_cuda_picture_upload_async(pic_device, pic, upload_mask);
         if (err) {
             vmaf_log(VMAF_LOG_LEVEL_ERROR, "problem moving host pic into cuda device buffer\n");
             return err;
@@ -3873,6 +3986,145 @@ static int read_pictures_dispatch_one(VmafContext *vmaf, VmafFeatureExtractorCon
     return err;
 }
 
+/* Validate sample range on both inputs when `check_sample_range` is enabled. */
+static int check_sample_ranges(const VmafContext *vmaf, const VmafPicture *ref,
+                               const VmafPicture *dist)
+{
+    if (!vmaf->check_sample_range)
+        return 0;
+    const int err = vmaf_picture_check_sample_range(ref, "reference");
+    return err ? err : vmaf_picture_check_sample_range(dist, "distorted");
+}
+
+/* Native CUDA pictures support download. API device imports and foreign
+ * device memory must remain on their selected backend (ADR-1929). */
+static bool can_read_on_cpu(const VmafPicture *pic)
+{
+    const VmafPicturePrivate *priv = pic->priv;
+    if (!priv)
+        return false;
+    switch (priv->buf_type) {
+    case VMAF_PICTURE_BUFFER_TYPE_HOST:
+    case VMAF_PICTURE_BUFFER_TYPE_CUDA_HOST_PINNED:
+    case VMAF_PICTURE_BUFFER_TYPE_SYCL_HOST_PINNED:
+        return true;
+#ifdef HAVE_CUDA
+    case VMAF_PICTURE_BUFFER_TYPE_CUDA_DEVICE:
+        return !priv->cuda.vmafx;
+#endif
+    default:
+        return false;
+    }
+}
+
+/* Validate pair, stream geometry/format and sample range before staging pic_params. */
+static int validate_and_stage_pic_params(VmafContext *vmaf, const VmafPicture *ref,
+                                         const VmafPicture *dist, unsigned *prev_w,
+                                         enum VmafPictureBufferType *prev_buf_type)
+{
+    int err = check_pic_params(vmaf, ref, dist);
+    if (!err)
+        err = check_sample_ranges(vmaf, ref, dist);
+    if (err)
+        return err;
+    *prev_w = vmaf->pic_params.w;
+    *prev_buf_type = vmaf->pic_params.buf_type;
+    commit_pic_params(vmaf, ref);
+    return 0;
+}
+
+typedef struct PrepSnapshot {
+    bool had_pool;
+    bool keep_prev;
+#ifdef HAVE_CUDA
+    bool had_ring;
+#endif
+} PrepSnapshot;
+
+bool vmaf_context_has_pinned_events_for_test(const VmafContext *vmaf)
+{
+#ifdef HAVE_CUDA
+    if (vmaf && vmaf->cuda.pinned_pool.events)
+        return true;
+#endif
+#ifdef HAVE_SYCL
+    if (vmaf && vmaf->sycl.pinned_pool.events)
+        return true;
+#endif
+    (void)vmaf;
+    return false;
+}
+
+/* Preserve explicit preallocations. Never release a geometry while a pool
+ * bound to it is still live, even when teardown itself reports an error. */
+static int rollback_new_pools(VmafContext *vmaf, PrepSnapshot before)
+{
+    vmaf->keep_prev_prev_ref = before.keep_prev;
+    int err = 0;
+#ifdef HAVE_CUDA
+    if (!before.had_ring && vmaf->cuda.ring_buffer) {
+        err = vmafx_test_switch(VMAFX_TEST_FAIL_RING_ROLLBACK) ?
+                  -EBUSY :
+                  vmaf_gpu_picture_pool_close(vmaf->cuda.ring_buffer);
+        if (!err)
+            vmaf->cuda.ring_buffer = NULL;
+    }
+#endif
+    if (!before.had_pool && vmaf->picture_pool && !vmaf->pool_rollback_failed) {
+        const int close_err = vmaf_picture_pool_close(vmaf->picture_pool);
+        if (!close_err) {
+            vmaf->picture_pool = NULL;
+            preserve_first_error(&err, release_pinned_events(vmaf));
+        }
+        preserve_first_error(&err, close_err);
+    }
+    return err;
+}
+
+/* Restore `vmaf->pic_params` when a post-staging prep step rejects the frame. */
+static void restore_pic_params(VmafContext *vmaf, unsigned prev_w,
+                               enum VmafPictureBufferType prev_buf_type)
+{
+    if (!prev_w)
+        memset(&vmaf->pic_params, 0, sizeof(vmaf->pic_params));
+    else
+        vmaf->pic_params.buf_type = prev_buf_type;
+}
+
+/* Reject format or depth mismatches that the model's target will not convert. */
+static int precheck_unconverted_format(const VmafContext *vmaf, const VmafPicture *ref,
+                                       const VmafPicture *dist)
+{
+    const enum VmafPixelFormat want_fmt =
+        vmaf->pic_params.w ? vmaf->pic_params.pix_fmt : ref->pix_fmt;
+    if (!vmaf->convert.target.pix_fmt && (ref->pix_fmt != want_fmt || dist->pix_fmt != want_fmt))
+        return -EINVAL;
+    const unsigned want_bpc = vmaf->pic_params.w ? vmaf->pic_params.bpc : ref->bpc;
+    if (!vmaf->convert.target.bpc && (ref->bpc != want_bpc || dist->bpc != want_bpc))
+        return -EINVAL;
+    return 0;
+}
+
+/* Reject invalid index or unscaled geometry/format mismatches before conversion. */
+static int read_pictures_precheck(const VmafContext *vmaf, const VmafPicture *ref,
+                                  const VmafPicture *dist, unsigned index)
+{
+    if (vmaf->pool_rollback_failed)
+        return -EIO;
+    /* Enforce monotonically-increasing index: motion / motion2 / motion3
+     * use sliding windows keyed by `index % N`, so out-of-order submission
+     * silently corrupts their internal state (Netflix#910, ADR-0152). */
+    if (vmaf->have_last_index && index <= vmaf->last_index)
+        return -EINVAL;
+    if (!vmaf->convert.display_resolution) {
+        const int size_err = validate_pic_size(ref, dist);
+        const int stream_err = size_err ? size_err : validate_stream_size(vmaf, ref);
+        if (stream_err)
+            return stream_err;
+    }
+    return precheck_unconverted_format(vmaf, ref, dist);
+}
+
 /* Upstream dispatch function. `ref` / `dist` are only read on the CPU
  * configuration cppcheck analyses,
  * but the SYCL build hands them to vmaf_sycl_shared_frame_upload(), whose
@@ -3882,36 +4134,44 @@ static int read_pictures_dispatch_one(VmafContext *vmaf, VmafFeatureExtractorCon
 static int read_pictures_validate_and_prep(VmafContext *vmaf, VmafPicture *ref, VmafPicture *dist,
                                            unsigned index)
 {
-    /* Enforce monotonically-increasing index: motion / motion2 / motion3
-     * use sliding windows keyed by `index % N`, so out-of-order submission
-     * silently corrupts their internal state (Netflix#910, ADR-0152).
-     * Duplicate indices are also rejected because the sliding-window
-     * state would be ambiguous. */
-    if (vmaf->have_last_index && index <= vmaf->last_index)
-        return -EINVAL;
+    unsigned prev_w = 0;
+    enum VmafPictureBufferType prev_buf_type = VMAF_PICTURE_BUFFER_TYPE_HOST;
+    int err = validate_and_stage_pic_params(vmaf, ref, dist, &prev_w, &prev_buf_type);
+    if (err)
+        return err;
 
-    int err = validate_pic_params(vmaf, ref, dist);
-    if (err)
-        return err;
-    if (vmaf->check_sample_range) {
-        err = vmaf_picture_check_sample_range(ref, "reference");
-        err = err ? err : vmaf_picture_check_sample_range(dist, "distorted");
-        if (err)
-            return err;
-    }
-    err = check_picture_pool(vmaf);
-    if (err)
-        return err;
+    const PrepSnapshot before = {
+        .had_pool = vmaf->picture_pool != NULL,
+        .keep_prev = vmaf->keep_prev_prev_ref,
 #ifdef HAVE_CUDA
-    err = check_ring_buffer(vmaf);
-    if (err)
-        return err;
+        .had_ring = vmaf->cuda.ring_buffer != NULL,
+#endif
+    };
+    err = resolve_context_fallbacks(vmaf);
+    if (!err && vmaf->have_pending_fallbacks && (!can_read_on_cpu(ref) || !can_read_on_cpu(dist)))
+        err = -ENOTSUP;
+    if (!err)
+        err = check_picture_pool(vmaf);
+#ifdef HAVE_CUDA
+    if (!err)
+        err = check_ring_buffer(vmaf);
+    if (!err && !prev_w && vmaf->cuda.ring_buffer && vmafx_test_switch(VMAFX_TEST_FAIL_AFTER_RING))
+        err = -EIO;
 #endif
 #ifdef HAVE_SYCL
-    err = read_pictures_sycl_prep(vmaf, ref, dist, index);
-    if (err)
-        return err;
+    if (!err)
+        err = read_pictures_sycl_prep(vmaf, ref, dist, index);
 #endif
+    preserve_first_error(&err, finish_context_fallbacks(vmaf, !err));
+    if (err) {
+        const int close_err = rollback_new_pools(vmaf, before);
+        if (close_err) {
+            vmaf->pool_rollback_failed = true;
+            return close_err;
+        }
+        restore_pic_params(vmaf, prev_w, prev_buf_type);
+        return err;
+    }
     vmaf->last_index = index;
     vmaf->have_last_index = true;
     return 0;
@@ -4359,33 +4619,31 @@ static int read_pictures_frame_cleanup_after_batch(VmafContext *vmaf, ReadPictur
     return err;
 }
 
+/* Read and score one owned reference/distorted pair, releasing both on every path. */
 static int read_pictures_owned(VmafContext *vmaf, VmafPicture *ref, VmafPicture *dist,
-                               unsigned index)
+                               unsigned index, bool *accepted)
 {
     /* From here on the context owns both pictures whatever the result: every
-     * return below releases them (Netflix/vmaf#1420, ADR-1431). A picture
-     * left behind on a failure stays out of the picture pool, and the CLI's
-     * vmaf_close() then waits for it forever. */
+     * return below releases them (Netflix/vmaf#1420, ADR-1431). */
     ReadPicturesFrame fr = {.ref = ref, .dist = dist};
     if (vmaf->flushed)
         return read_pictures_frame_cleanup(vmaf, &fr, -EINVAL);
-    /* The provenance record names what the caller submitted: read it before
-     * the conversion replaces the pictures. */
+    int err = read_pictures_precheck(vmaf, ref, dist, index);
+    if (err)
+        return read_pictures_frame_cleanup(vmaf, &fr, err);
+    /* Provenance names what the caller submitted before conversion replaces it. */
     const VmafFrameFormat submitted = {ref->w[0], ref->h[0], ref->bpc, ref->pix_fmt};
-    /* Before validation and before any device upload: the model's
-     * conversion_target (Netflix/vmaf a6c0ba6d5) changes the format the rest
-     * of the call sees. */
-    int err = vmaf_conversion_state_convert(&vmaf->convert, ref, dist);
+    const bool had_ref_conv = vmaf->convert.ref != NULL;
+    const bool had_dist_conv = vmaf->convert.dist != NULL;
+    err = vmaf_conversion_state_convert(&vmaf->convert, ref, dist);
     if (err)
         return read_pictures_frame_cleanup(vmaf, &fr, err);
     err = read_pictures_validate_and_prep(vmaf, ref, dist, index);
-    if (err)
+    if (err) {
+        vmaf_conversion_state_restore(&vmaf->convert, had_ref_conv, had_dist_conv);
         return read_pictures_frame_cleanup(vmaf, &fr, err);
-    err = resolve_context_fallbacks(vmaf);
-    if (err)
-        return read_pictures_frame_cleanup(vmaf, &fr, err);
-    /* Increment only after successful validation so a retry on transient
-     * -ENOMEM does not double-count the frame and corrupt FPS / end-index. */
+    }
+    *accepted = true;
     vmaf->pic_cnt++;
     run_note_frame(vmaf, submitted);
 
@@ -4415,14 +4673,25 @@ static int read_pictures_owned(VmafContext *vmaf, VmafPicture *ref, VmafPicture 
 int vmaf_engine_read_pictures(VmafContext *vmaf, VmafPicture *ref, VmafPicture *dist,
                               unsigned index)
 {
+    bool accepted = false;
+    return vmaf_engine_read_pair(vmaf, ref, dist, index, &accepted);
+}
+
+int vmaf_engine_read_pair(VmafContext *vmaf, VmafPicture *ref, VmafPicture *dist, unsigned index,
+                          bool *accepted)
+{
+    *accepted = false;
     if (!vmaf)
         return -EINVAL;
     if (!ref != !dist)
         return -EINVAL;
-    if (!ref && !dist)
+    if (!ref && !dist) {
+        if (vmaf->pool_rollback_failed)
+            return -EIO;
         return vmaf->flushed ? -EINVAL : flush_context(vmaf);
+    }
 
-    const int err = read_pictures_owned(vmaf, ref, dist, index);
+    const int err = read_pictures_owned(vmaf, ref, dist, index, accepted);
     /* The context owns both pictures now, whatever the result. A CUDA build
      * releases its host translations, struct copies of the caller's pictures,
      * and would leave the caller's structs pointing at released storage: clear
@@ -5582,7 +5851,28 @@ int vmaf_context_resolve_context_fallbacks_for_test(VmafContext *vmaf,
         vmaf->pic_params.bpc = pic_cfg->pic_params.bpc;
         vmaf->pic_params.pix_fmt = pic_cfg->pic_params.pix_fmt;
     }
-    return resolve_context_fallbacks(vmaf);
+    const bool keep_prev = vmaf->keep_prev_prev_ref;
+    int err = resolve_context_fallbacks(vmaf);
+    preserve_first_error(&err, finish_context_fallbacks(vmaf, !err));
+    if (err)
+        vmaf->keep_prev_prev_ref = keep_prev;
+    return err;
+}
+
+/* Return `vmaf->pic_params.buf_type`, or -EINVAL when `vmaf` is NULL. */
+int vmaf_context_pic_buf_type_for_test(const VmafContext *vmaf)
+{
+    return vmaf ? (int)vmaf->pic_params.buf_type : -EINVAL;
+}
+
+/* Override `pic->priv->buf_type` for unit tests of buffer-type validation. */
+int vmaf_picture_set_buf_type_for_test(VmafPicture *pic, int buf_type)
+{
+    if (!pic || !pic->priv)
+        return -EINVAL;
+    VmafPicturePrivate *const priv = pic->priv;
+    priv->buf_type = (enum VmafPictureBufferType)buf_type;
+    return 0;
 }
 
 /* NOLINTEND(modernize-use-nullptr) */

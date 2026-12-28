@@ -19,6 +19,8 @@
 #include "dict.h"
 #include "feature/feature_extractor.h"
 #include "libvmaf_priv.h"
+#include "vmafx/engine.h"
+#include "picture.h"
 #include "mu_table.h"
 #include "test.h"
 
@@ -332,6 +334,60 @@ static char *test_report_follows_context_fallback(void)
     return NULL;
 }
 
+static char *test_cpu_fallback_refuses_device_memory_before_acceptance(void)
+{
+    VmafContext *vmaf = NULL;
+    mu_assert("vmaf_init", !vmaf_init(&vmaf, (VmafConfiguration){0}));
+    VmafFeatureExtractor twin = mock_twin(true);
+    twin.context_fallback_name = "float_ssim";
+    mu_assert("append",
+              !vmaf_context_append_registered_feature_extractor_for_test(vmaf, &twin, true));
+    VmafPicture ref;
+    VmafPicture dist;
+    mu_assert("ref", !vmaf_picture_alloc(&ref, VMAF_PIX_FMT_YUV420P, 8, 960, 540));
+    mu_assert("dist", !vmaf_picture_alloc(&dist, VMAF_PIX_FMT_YUV420P, 8, 960, 540));
+    ((VmafPicturePrivate *)ref.priv)->buf_type = VMAF_PICTURE_BUFFER_TYPE_SYCL_DEVICE;
+    ((VmafPicturePrivate *)dist.priv)->buf_type = VMAF_PICTURE_BUFFER_TYPE_SYCL_DEVICE;
+    bool accepted = true;
+    const int err = vmaf_engine_read_pair(vmaf, &ref, &dist, 0, &accepted);
+    const char *name = NULL;
+    enum VmafBackend backend = VMAF_BACKEND_UNKNOWN;
+    const int report = vmaf_registered_feature_extractor(vmaf, 0, &name, &backend);
+    mu_assert("CPU fallback cannot read device data", err == -ENOTSUP);
+    mu_assert("device rejection leaves index zero available", !accepted);
+    mu_assert("original twin retained", !report && backend == VMAF_BACKEND_SYCL);
+    mu_assert("host ref", !vmaf_picture_alloc(&ref, VMAF_PIX_FMT_YUV420P, 8, 960, 540));
+    mu_assert("host dist", !vmaf_picture_alloc(&dist, VMAF_PIX_FMT_YUV420P, 8, 960, 540));
+    const int retry = vmaf_engine_read_pair(vmaf, &ref, &dist, 0, &accepted);
+    mu_assert("close", !vmaf_close(vmaf));
+    mu_assert("host pair accepted at index zero", !retry && accepted);
+    return NULL;
+}
+
+/* A second twin can reject a geometry after the first chose its CPU fallback. */
+static char *test_fallback_rejection_keeps_first_twin(void)
+{
+    VmafContext *vmaf = NULL;
+    mu_assert("init", !vmaf_init(&vmaf, (VmafConfiguration){0}));
+    VmafFeatureExtractor first = mock_twin(true);
+    first.context_fallback_name = "float_ssim";
+    VmafFeatureExtractor second = mock_twin(true);
+    second.name = "unavailable_twin_sycl";
+    mu_assert("first",
+              !vmaf_context_append_registered_feature_extractor_for_test(vmaf, &first, true));
+    mu_assert("second",
+              !vmaf_context_append_registered_feature_extractor_for_test(vmaf, &second, true));
+    const VmafPictureConfiguration cfg = geometry(960, 540);
+    const int err = vmaf_context_resolve_context_fallbacks_for_test(vmaf, &cfg);
+    const char *name = NULL;
+    enum VmafBackend backend = VMAF_BACKEND_UNKNOWN;
+    const int report = vmaf_registered_feature_extractor(vmaf, 0, &name, &backend);
+    mu_assert("close", !vmaf_close(vmaf));
+    mu_assert("second rejects", err == -EINVAL);
+    mu_assert("first twin must survive rejection", !report && backend == VMAF_BACKEND_SYCL);
+    return NULL;
+}
+
 char *run_tests(void)
 {
     static const MuTest tests[] = {
@@ -344,6 +400,8 @@ char *run_tests(void)
         MU_TEST(test_registered_extractor_guards),
         MU_TEST(test_registered_extractors_empty),
         MU_TEST(test_report_follows_context_fallback),
+        MU_TEST(test_fallback_rejection_keeps_first_twin),
+        MU_TEST(test_cpu_fallback_refuses_device_memory_before_acceptance),
     };
     return mu_run_table(tests, MU_TABLE_LEN(tests));
 }

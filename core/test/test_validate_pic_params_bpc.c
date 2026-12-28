@@ -33,8 +33,14 @@
 
 #include "libvmaf/libvmaf.h"
 #include "libvmaf/picture.h"
+#include "libvmaf_priv.h"
+#include "feature/feature_extractor.h"
+#include "vmafx/engine.h"
+#include "vmafx/internal.h"
+#include "vmafx_test_util.h"
 
 #include <errno.h>
+#include <stdint.h>
 #include <stdlib.h>
 
 static VmafContext *init_context(void)
@@ -172,6 +178,155 @@ static char *test_rejected_first_pair_sets_no_baseline(void)
     return NULL;
 }
 
+enum { HOST_BUF_TYPE = 0, PINNED_BUF_TYPE = 1, DEVICE_BUF_TYPE = 2 };
+
+/* Submit a pair tagged with `buf_type` and optional sample override `sample0`. */
+static int submit_typed_pair(VmafContext *vmaf, unsigned ref_w, unsigned dist_w, unsigned bpc,
+                             int buf_type, uint16_t sample0, unsigned index)
+{
+    VmafPicture ref;
+    VmafPicture dist;
+    int err = vmaf_picture_alloc(&ref, VMAF_PIX_FMT_YUV420P, bpc, ref_w, 64);
+    if (err)
+        return err;
+    err = vmaf_picture_alloc(&dist, VMAF_PIX_FMT_YUV420P, bpc, dist_w, 64);
+    if (err) {
+        (void)vmaf_picture_unref(&ref);
+        return err;
+    }
+    if (sample0 && bpc > 8u)
+        ((uint16_t *)dist.data[0])[0] = sample0;
+    err = vmaf_picture_set_buf_type_for_test(&ref, buf_type);
+    if (!err)
+        err = vmaf_picture_set_buf_type_for_test(&dist, buf_type);
+    if (err) {
+        (void)vmaf_picture_unref(&ref);
+        (void)vmaf_picture_unref(&dist);
+        return err;
+    }
+    return vmaf_read_pictures(vmaf, &ref, &dist, index);
+}
+
+/* Verify rejected later inputs with non-host buf_type leave pic_params.buf_type at HOST. */
+static char *check_rejected_later_buf_types(VmafContext *vmaf)
+{
+    mu_assert("pair size mismatch rejected",
+              submit_typed_pair(vmaf, 64, 32, 10, PINNED_BUF_TYPE, 0, 1) == -EINVAL &&
+                  vmaf_context_pic_buf_type_for_test(vmaf) == HOST_BUF_TYPE);
+    mu_assert("stream size change rejected",
+              submit_typed_pair(vmaf, 32, 32, 10, PINNED_BUF_TYPE, 0, 1) == -EINVAL &&
+                  vmaf_context_pic_buf_type_for_test(vmaf) == HOST_BUF_TYPE);
+    mu_assert("stream bpc change rejected",
+              submit_typed_pair(vmaf, 64, 64, 8, PINNED_BUF_TYPE, 0, 1) == -EINVAL &&
+                  vmaf_context_pic_buf_type_for_test(vmaf) == HOST_BUF_TYPE);
+    mu_assert("out-of-range sample rejected",
+              submit_typed_pair(vmaf, 64, 64, 10, PINNED_BUF_TYPE, 1500u, 1) == -EINVAL &&
+                  vmaf_context_pic_buf_type_for_test(vmaf) == HOST_BUF_TYPE);
+    mu_assert("device sample-range check rejected",
+              submit_typed_pair(vmaf, 64, 64, 10, DEVICE_BUF_TYPE, 0, 1) == -ENOTSUP &&
+                  vmaf_context_pic_buf_type_for_test(vmaf) == HOST_BUF_TYPE);
+    return NULL;
+}
+
+/* Later invalid input must leave pic_params.buf_type unchanged. */
+static char *test_later_invalid_input_keeps_buf_type(void)
+{
+    VmafContext *vmaf = init_context();
+    mu_assert("init failed", vmaf != NULL);
+    mu_assert("enable sample range check", vmaf_set_sample_range_check_enabled(vmaf, 1) == 0);
+    mu_assert("frame 0 accepted", submit_frame_bpc(vmaf, 10, 10, 0) == 0);
+    mu_assert("frame 0 sets host buf_type",
+              vmaf_context_pic_buf_type_for_test(vmaf) == HOST_BUF_TYPE);
+    char *msg = check_rejected_later_buf_types(vmaf);
+    if (!msg && submit_frame_bpc(vmaf, 10, 10, 1) != 0)
+        msg = "valid frame 1 after rejected frames failed";
+    if (!msg && vmaf_context_pic_buf_type_for_test(vmaf) != HOST_BUF_TYPE)
+        msg = "buf_type changed";
+    (void)vmaf_close(vmaf);
+    return msg;
+}
+
+/* The wrapper needs a per-call answer even when a native reader used this index. */
+static char *test_duplicate_native_index_is_not_accepted(void)
+{
+    VmafContext *vmaf = init_context();
+    mu_assert("init", vmaf != NULL);
+    VmafPicture ref;
+    VmafPicture dist;
+    mu_assert("ref", !vmaf_picture_alloc(&ref, VMAF_PIX_FMT_YUV420P, 8, 64, 64));
+    mu_assert("dist", !vmaf_picture_alloc(&dist, VMAF_PIX_FMT_YUV420P, 8, 64, 64));
+    const int first = vmaf_engine_read_pictures(vmaf, &ref, &dist, 0);
+    mu_assert("larger ref", !vmaf_picture_alloc(&ref, VMAF_PIX_FMT_YUV420P, 8, 128, 128));
+    mu_assert("larger dist", !vmaf_picture_alloc(&dist, VMAF_PIX_FMT_YUV420P, 8, 128, 128));
+    bool accepted = true;
+    const int duplicate = vmaf_engine_read_pair(vmaf, &ref, &dist, 0, &accepted);
+    const int next = submit_frame_bpc(vmaf, 8, 8, 1);
+    mu_assert("close", !vmaf_close(vmaf));
+    mu_assert("native submission", first == 0);
+    mu_assert("duplicate rejected", duplicate == -EINVAL);
+    mu_assert("duplicate must not set the wrapper baseline", !accepted && next == 0);
+    return NULL;
+}
+
+static int fail_extract(VmafFeatureExtractor *fex, VmafPicture *ref, VmafPicture *ref_90,
+                        VmafPicture *dist, VmafPicture *dist_90, unsigned index,
+                        VmafFeatureCollector *fc)
+{
+    (void)fex;
+    (void)ref;
+    (void)ref_90;
+    (void)dist;
+    (void)dist_90;
+    (void)index;
+    (void)fc;
+    return -EIO;
+}
+
+static char *test_wrapper_records_pair_before_extractor_error(void)
+{
+    VmafxContext *context = NULL;
+    mu_assert("context", vmafx_context_create(NULL, &context, NULL) == VMAFX_OK);
+    static const char *features[] = {"fail_extract", NULL};
+    const VmafFeatureExtractor fex = {
+        .name = "fail_extract", .extract = fail_extract, .provided_features = features};
+    mu_assert("append", !vmaf_context_append_registered_feature_extractor_for_test(context->engine,
+                                                                                   &fex, false));
+    const VmafxFrameDesc desc = vt_desc(VMAFX_PIXEL_FORMAT_YUV420P, 8, 64, 32);
+    const uint8_t data[64 * 32 * 3 / 2] = {0};
+    VmafxFrame *ref = vt_copy_frame(&desc, data);
+    VmafxFrame *dist = vt_copy_frame(&desc, data);
+    mu_assert("frames", ref && dist);
+    const VmafxStatus result = vmafx_submit(context, ref, dist, 7, NULL);
+    const bool retained = context->have_frame && context->last_index == 7 &&
+                          context->first_desc[0].w == 64 && context->first_desc[1].h == 32;
+    mu_assert("destroy", vmafx_context_destroy(context, NULL) == VMAFX_OK);
+    mu_assert("extractor error", result == VMAFX_E_IO);
+    mu_assert("wrapper keeps accepted geometry and index", retained);
+    return NULL;
+}
+
+static char *test_extractor_error_consumes_index(void)
+{
+    VmafContext *vmaf = init_context();
+    mu_assert("init", vmaf != NULL);
+    static const char *features[] = {"fail_extract", NULL};
+    const VmafFeatureExtractor fex = {
+        .name = "fail_extract", .extract = fail_extract, .provided_features = features};
+    mu_assert("append",
+              !vmaf_context_append_registered_feature_extractor_for_test(vmaf, &fex, false));
+    VmafPicture ref;
+    VmafPicture dist;
+    mu_assert("ref", !vmaf_picture_alloc(&ref, VMAF_PIX_FMT_YUV420P, 8, 64, 64));
+    mu_assert("dist", !vmaf_picture_alloc(&dist, VMAF_PIX_FMT_YUV420P, 8, 64, 64));
+    bool accepted = false;
+    const int first = vmaf_engine_read_pair(vmaf, &ref, &dist, 0, &accepted);
+    const int duplicate = submit_frame_bpc(vmaf, 8, 8, 0);
+    mu_assert("close", !vmaf_close(vmaf));
+    mu_assert("extractor failure after acceptance", first == -EIO && accepted);
+    mu_assert("accepted index is consumed", duplicate == -EINVAL);
+    return NULL;
+}
+
 char *run_tests(void)
 {
     mu_run_test(test_matched_bpc_accepted);
@@ -180,6 +335,10 @@ char *run_tests(void)
     mu_run_test(test_consistent_10bpc_across_frames);
     mu_run_test(test_bpc_change_mid_stream_rejected);
     mu_run_test(test_rejected_first_pair_sets_no_baseline);
+    mu_run_test(test_later_invalid_input_keeps_buf_type);
+    mu_run_test(test_duplicate_native_index_is_not_accepted);
+    mu_run_test(test_extractor_error_consumes_index);
+    mu_run_test(test_wrapper_records_pair_before_extractor_error);
     return NULL;
 }
 

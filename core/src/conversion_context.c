@@ -112,6 +112,31 @@ static int resolve_input_colors(VmafConversionState *state, VmafColor *ref_color
     return 0;
 }
 
+/* Convert `ref` and `dist` into fresh pictures and swap them in atomically. */
+static int convert_pair(VmafConversionState *state, VmafPicture *ref, const VmafColor *ref_color,
+                        const VmafPictureConvertTarget *ref_target, VmafPicture *dist,
+                        const VmafColor *dist_color, const VmafPictureConvertTarget *dist_target)
+{
+    const bool had_ref = state->ref != NULL;
+    const bool had_dist = state->dist != NULL;
+    VmafPicture ref_converted = {0};
+    VmafPicture dist_converted = {0};
+    int err = convert_picture(&state->ref, ref, ref_color, ref_target, &ref_converted);
+    if (err) {
+        vmaf_conversion_state_restore(state, had_ref, had_dist);
+        return err;
+    }
+    err = convert_picture(&state->dist, dist, dist_color, dist_target, &dist_converted);
+    if (err) {
+        if (ref_converted.priv)
+            err = release_picture(&ref_converted, err);
+        vmaf_conversion_state_restore(state, had_ref, had_dist);
+        return err;
+    }
+    return swap_converted(ref, &ref_converted, dist, &dist_converted);
+}
+
+/* Resolve input colours and convert `ref` and `dist` to the registered model target. */
 int vmaf_conversion_state_convert(VmafConversionState *state, VmafPicture *ref, VmafPicture *dist)
 {
     VmafColor ref_color;
@@ -142,19 +167,7 @@ int vmaf_conversion_state_convert(VmafConversionState *state, VmafPicture *ref, 
         }
         return 0;
     }
-
-    VmafPicture ref_converted = {0};
-    VmafPicture dist_converted = {0};
-    err = convert_picture(&state->ref, ref, &ref_color, &target, &ref_converted);
-    if (err)
-        return err;
-    err = convert_picture(&state->dist, dist, &dist_color, &dist_target, &dist_converted);
-    if (err) {
-        if (ref_converted.priv)
-            err = release_picture(&ref_converted, err);
-        return err;
-    }
-    return swap_converted(ref, &ref_converted, dist, &dist_converted);
+    return convert_pair(state, ref, &ref_color, &target, dist, &dist_color, &dist_target);
 }
 
 static int register_mismatch(const VmafModel *model)
@@ -241,14 +254,27 @@ int vmaf_conversion_state_refuse_zero_copy(const VmafConversionState *state,
     return -ENOTSUP;
 }
 
+/* Close and clear any conversion context built during a rejected frame read. */
+void vmaf_conversion_state_restore(VmafConversionState *state, bool had_ref, bool had_dist)
+{
+    if (!state)
+        return;
+    if (!had_ref && state->ref) {
+        if (vmaf_picture_convert_context_close(state->ref))
+            vmaf_log(VMAF_LOG_LEVEL_ERROR, "could not close the reference conversion context\n");
+        state->ref = NULL;
+    }
+    if (!had_dist && state->dist) {
+        if (vmaf_picture_convert_context_close(state->dist))
+            vmaf_log(VMAF_LOG_LEVEL_ERROR, "could not close the distorted conversion context\n");
+        state->dist = NULL;
+    }
+}
+
+/* Release both cached conversion contexts at teardown. */
 void vmaf_conversion_state_close(VmafConversionState *state)
 {
-    if (state->ref && vmaf_picture_convert_context_close(state->ref))
-        vmaf_log(VMAF_LOG_LEVEL_ERROR, "could not close the reference conversion context\n");
-    if (state->dist && vmaf_picture_convert_context_close(state->dist))
-        vmaf_log(VMAF_LOG_LEVEL_ERROR, "could not close the distorted conversion context\n");
-    state->ref = NULL;
-    state->dist = NULL;
+    vmaf_conversion_state_restore(state, false, false);
 }
 
 /* NOLINTEND(modernize-use-nullptr) */
