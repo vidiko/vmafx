@@ -36,6 +36,8 @@
 #define VMAFX_TEST_FORCE_HOST_COPY (1u << 2)
 /* Simulate a later backend failing after CUDA has prepared its ring. */
 #define VMAFX_TEST_FAIL_AFTER_RING (1u << 3)
+/* Retain the ring for a close retry after a failed rollback. */
+#define VMAFX_TEST_FAIL_RING_ROLLBACK (1u << 4)
 
 /* Sleep between two looks at an unsignalled host fence (fence.c), and the
  * step of the virtual clock. */

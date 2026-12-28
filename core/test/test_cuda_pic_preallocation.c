@@ -25,6 +25,7 @@
 #include "libvmaf/libvmaf_cuda.h"
 #include "libvmaf/libvmaf.h"
 #include "libvmaf/model.h"
+#include "libvmaf_priv.h"
 #include "vmafx/frame_import_hooks.h"
 
 /* NOLINTBEGIN(modernize-use-nullptr): C translation unit. The fork builds C as
@@ -33,12 +34,13 @@
  * required Windows build compiles this TU with cl.exe, and this test mirrors
  * the C spelling of the surface it exercises. ADR-1138. */
 
-static char *init_cuda_context(VmafContext **out_vmaf, VmafCudaState **out_cu_state)
+static char *init_cuda_threads(VmafContext **out_vmaf, VmafCudaState **out_cu_state,
+                               unsigned threads)
 {
     *out_vmaf = NULL;
     *out_cu_state = NULL;
 
-    VmafConfiguration vmaf_cfg = {0};
+    VmafConfiguration vmaf_cfg = {.n_threads = threads};
     VmafContext *vmaf = NULL;
     int err = vmaf_init(&vmaf, vmaf_cfg);
     mu_assert("problem during vmaf_init", !err && vmaf);
@@ -57,6 +59,11 @@ static char *init_cuda_context(VmafContext **out_vmaf, VmafCudaState **out_cu_st
     *out_vmaf = vmaf;
     *out_cu_state = cu_state;
     return NULL;
+}
+
+static char *init_cuda_context(VmafContext **out_vmaf, VmafCudaState **out_cu_state)
+{
+    return init_cuda_threads(out_vmaf, out_cu_state, 0);
 }
 
 static char *feed_allocated_frames(VmafContext *vmaf)
@@ -358,21 +365,56 @@ static char *test_cuda_pool_may_match_conversion_target(void)
 }
 #endif
 
-/* A later backend can fail after the first CUDA ring was provisioned. */
-static char *test_rollback_releases_only_a_new_ring(void)
+static int submit_small_pair(VmafContext *vmaf)
+{
+    VmafPicture ref;
+    VmafPicture dist;
+    int err = vmaf_picture_alloc(&ref, VMAF_PIX_FMT_YUV420P, 8, 320, 180);
+    if (err)
+        return err;
+    err = vmaf_picture_alloc(&dist, VMAF_PIX_FMT_YUV420P, 8, 320, 180);
+    if (err) {
+        (void)vmaf_picture_unref(&ref);
+        return err;
+    }
+    return vmaf_read_pictures(vmaf, &ref, &dist, 0);
+}
+
+static char *test_failed_ring_cleanup_allows_only_close(void)
 {
     VmafContext *vmaf = NULL;
     VmafCudaState *cu_state = NULL;
     mu_assert_msg(init_cuda_context(&vmaf, &cu_state));
     if (!vmaf)
         return NULL;
-    VmafPicture ref;
-    VmafPicture dist;
-    mu_assert("allocate ref", !vmaf_picture_alloc(&ref, VMAF_PIX_FMT_YUV420P, 8, 320, 180));
-    mu_assert("allocate dist", !vmaf_picture_alloc(&dist, VMAF_PIX_FMT_YUV420P, 8, 320, 180));
-    vmafx_test_set_switches(VMAFX_TEST_FAIL_AFTER_RING);
-    const int err = vmaf_read_pictures(vmaf, &ref, &dist, 0);
+    vmafx_test_set_switches(VMAFX_TEST_FAIL_AFTER_RING | VMAFX_TEST_FAIL_RING_ROLLBACK);
+    const int err = submit_small_pair(vmaf);
     vmafx_test_set_switches(0);
+    const int retry = submit_small_pair(vmaf);
+    VmafPicture pic = {0};
+    const int fetch = vmaf_cuda_fetch_preallocated_picture(vmaf, &pic);
+    if (!fetch)
+        (void)vmaf_picture_unref(&pic);
+    mu_assert("close retained ring", !vmaf_close(vmaf));
+    mu_assert("release CUDA", !vmaf_cuda_state_free(cu_state));
+    mu_assert("ring cleanup failed", err == -EBUSY);
+    mu_assert("retry cannot reuse a damaged ring", retry == -EIO);
+    mu_assert("cannot fetch from a damaged ring", fetch == -EIO);
+    return NULL;
+}
+
+/* A later backend can fail after the first CUDA ring was provisioned. */
+static char *test_rollback_releases_only_a_new_ring(void)
+{
+    VmafContext *vmaf = NULL;
+    VmafCudaState *cu_state = NULL;
+    mu_assert_msg(init_cuda_threads(&vmaf, &cu_state, 2));
+    if (!vmaf)
+        return NULL;
+    vmafx_test_set_switches(VMAFX_TEST_FAIL_AFTER_RING);
+    const int err = submit_small_pair(vmaf);
+    vmafx_test_set_switches(0);
+    const bool leaked = vmaf_context_has_pinned_events_for_test(vmaf);
     const VmafCudaPictureConfiguration cfg = {
         .pic_params = {.w = 640, .h = 360, .bpc = 8, .pix_fmt = VMAF_PIX_FMT_YUV420P},
         .pic_prealloc_method = VMAF_CUDA_PICTURE_PREALLOCATION_METHOD_HOST,
@@ -381,6 +423,7 @@ static char *test_rollback_releases_only_a_new_ring(void)
     mu_assert("close", !vmaf_close(vmaf));
     mu_assert("release CUDA", !vmaf_cuda_state_free(cu_state));
     mu_assert("later preparation failed", err == -EIO);
+    mu_assert("rollback releases pinned events", !leaked);
     mu_assert("a new geometry can replace the rejected ring", !allocated);
     return NULL;
 }
@@ -424,6 +467,7 @@ static char *run_pool_extent_tests(void)
 {
     mu_run_test(test_cuda_pool_rejects_a_larger_pair);
     mu_run_test(test_rollback_releases_only_a_new_ring);
+    mu_run_test(test_failed_ring_cleanup_allows_only_close);
 #ifdef HAVE_ZIMG
     mu_run_test(test_cuda_pool_may_match_conversion_target);
 #endif

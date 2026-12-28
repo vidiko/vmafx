@@ -127,6 +127,7 @@ typedef struct VmafContext {
     VmafFeatureCollector *feature_collector;
     RegisteredFeatureExtractors registered_feature_extractors;
     bool have_pending_fallbacks;
+    bool pool_rollback_failed; /* a partially closed pool can only be closed again */
     VmafFeatureExtractorContextPool *fex_ctx_pool;
     VmafThreadPool *thread_pool;
     VmafFrameSyncContext *framesync;
@@ -547,6 +548,8 @@ int vmaf_cuda_preallocate_pictures(VmafContext *vmaf, VmafCudaPictureConfigurati
 {
     if (!vmaf)
         return -EINVAL;
+    if (vmaf->pool_rollback_failed)
+        return -EIO;
     /* Guard against double-call: ring_buffer is non-NULL after the first
      * successful preallocation.  Silently overwriting it would leak the
      * existing pool and corrupt any in-flight CUDA picture references.
@@ -587,6 +590,8 @@ int vmaf_cuda_fetch_preallocated_picture(VmafContext *vmaf, VmafPicture *pic)
 {
     if (!vmaf)
         return -EINVAL;
+    if (vmaf->pool_rollback_failed)
+        return -EIO;
     if (!pic)
         return -EINVAL;
     if (!vmaf->cuda.ring_buffer)
@@ -883,6 +888,8 @@ int vmaf_preallocate_pictures(VmafContext *vmaf, VmafPictureConfiguration cfg)
 {
     if (!vmaf)
         return -EINVAL;
+    if (vmaf->pool_rollback_failed)
+        return -EIO;
 
     if (vmaf->keep_prev_prev_ref && cfg.pic_cnt &&
         cfg.pic_cnt < VMAF_PICTURE_POOL_MIN_PREV_PREV_REF) {
@@ -917,6 +924,8 @@ int vmaf_fetch_preallocated_picture(VmafContext *vmaf, VmafPicture *pic)
 {
     if (!vmaf)
         return -EINVAL;
+    if (vmaf->pool_rollback_failed)
+        return -EIO;
     if (!pic)
         return -EINVAL;
     if (!vmaf->picture_pool)
@@ -2119,13 +2128,27 @@ static void preserve_first_error(int *first_err, int err)
         *first_err = err;
 }
 
+static void release_pinned_events(VmafContext *vmaf)
+{
+    (void)vmaf;
+#ifdef HAVE_CUDA
+    cuda_pinned_pool_destroy_events(vmaf);
+#endif
+#ifdef HAVE_SYCL
+    if (vmaf->sycl.pinned_pool.events) {
+        vmaf_sycl_pinned_pool_destroy_events(vmaf->sycl.pinned_pool.events);
+        vmaf->sycl.pinned_pool.events = NULL;
+    }
+#endif
+}
+
 static int vmaf_close_backends(VmafContext *vmaf)
 {
+    release_pinned_events(vmaf);
 #if defined(HAVE_CUDA) || defined(HAVE_SYCL)
     int err = 0;
 #endif
 #ifdef HAVE_CUDA
-    cuda_pinned_pool_destroy_events(vmaf);
     if (vmaf->cuda.ring_buffer) {
         err = vmaf_gpu_picture_pool_close(vmaf->cuda.ring_buffer);
         if (err)
@@ -2140,10 +2163,6 @@ static int vmaf_close_backends(VmafContext *vmaf)
         return err;
 #endif
 #ifdef HAVE_SYCL
-    if (vmaf->sycl.pinned_pool.events) {
-        vmaf_sycl_pinned_pool_destroy_events(vmaf->sycl.pinned_pool.events);
-        vmaf->sycl.pinned_pool.events = NULL;
-    }
     if (vmaf->sycl.pool) {
         err = vmaf_sycl_picture_pool_close(vmaf->sycl.pool);
         if (err)
@@ -3958,6 +3977,20 @@ typedef struct PrepSnapshot {
 #endif
 } PrepSnapshot;
 
+bool vmaf_context_has_pinned_events_for_test(const VmafContext *vmaf)
+{
+#ifdef HAVE_CUDA
+    if (vmaf && vmaf->cuda.pinned_pool.events)
+        return true;
+#endif
+#ifdef HAVE_SYCL
+    if (vmaf && vmaf->sycl.pinned_pool.events)
+        return true;
+#endif
+    (void)vmaf;
+    return false;
+}
+
 /* Preserve explicit preallocations. Never release a geometry while a pool
  * bound to it is still live, even when teardown itself reports an error. */
 static int rollback_new_pools(VmafContext *vmaf, PrepSnapshot before)
@@ -3966,15 +3999,19 @@ static int rollback_new_pools(VmafContext *vmaf, PrepSnapshot before)
     int err = 0;
 #ifdef HAVE_CUDA
     if (!before.had_ring && vmaf->cuda.ring_buffer) {
-        err = vmaf_gpu_picture_pool_close(vmaf->cuda.ring_buffer);
+        err = vmafx_test_switch(VMAFX_TEST_FAIL_RING_ROLLBACK) ?
+                  -EBUSY :
+                  vmaf_gpu_picture_pool_close(vmaf->cuda.ring_buffer);
         if (!err)
             vmaf->cuda.ring_buffer = NULL;
     }
 #endif
     if (!before.had_pool && vmaf->picture_pool) {
         const int close_err = vmaf_picture_pool_close(vmaf->picture_pool);
-        if (!close_err)
+        if (!close_err) {
             vmaf->picture_pool = NULL;
+            release_pinned_events(vmaf);
+        }
         preserve_first_error(&err, close_err);
     }
     return err;
@@ -4008,6 +4045,8 @@ static int precheck_unconverted_format(const VmafContext *vmaf, const VmafPictur
 static int read_pictures_precheck(const VmafContext *vmaf, const VmafPicture *ref,
                                   const VmafPicture *dist, unsigned index)
 {
+    if (vmaf->pool_rollback_failed)
+        return -EIO;
     /* Enforce monotonically-increasing index: motion / motion2 / motion3
      * use sliding windows keyed by `index % N`, so out-of-order submission
      * silently corrupts their internal state (Netflix#910, ADR-0152). */
@@ -4060,8 +4099,10 @@ static int read_pictures_validate_and_prep(VmafContext *vmaf, VmafPicture *ref, 
     preserve_first_error(&err, finish_context_fallbacks(vmaf, !err));
     if (err) {
         const int close_err = rollback_new_pools(vmaf, before);
-        if (close_err)
+        if (close_err) {
+            vmaf->pool_rollback_failed = true;
             return close_err;
+        }
         restore_pic_params(vmaf, prev_w, prev_buf_type);
         return err;
     }
@@ -4578,8 +4619,11 @@ int vmaf_engine_read_pair(VmafContext *vmaf, VmafPicture *ref, VmafPicture *dist
         return -EINVAL;
     if (!ref != !dist)
         return -EINVAL;
-    if (!ref && !dist)
+    if (!ref && !dist) {
+        if (vmaf->pool_rollback_failed)
+            return -EIO;
         return vmaf->flushed ? -EINVAL : flush_context(vmaf);
+    }
 
     const int err = read_pictures_owned(vmaf, ref, dist, index, accepted);
     /* The context owns both pictures now, whatever the result. A CUDA build

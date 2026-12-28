@@ -44,6 +44,9 @@ typedef struct VmafPicture VmafPicture;
  */
 VmafFeatureCollector *vmaf_feature_collector_get(const VmafContext *vmaf);
 
+/* Detect leaked event storage after discarding a provisional picture pool. */
+bool vmaf_context_has_pinned_events_for_test(const VmafContext *vmaf);
+
 /*
  * Test accessors for inspecting internal context state and exercising
  * flush ordering without including libvmaf.c directly.

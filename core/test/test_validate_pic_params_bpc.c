@@ -36,6 +36,8 @@
 #include "libvmaf_priv.h"
 #include "feature/feature_extractor.h"
 #include "vmafx/engine.h"
+#include "vmafx/internal.h"
+#include "vmafx_test_util.h"
 
 #include <errno.h>
 #include <stdint.h>
@@ -280,6 +282,29 @@ static int fail_extract(VmafFeatureExtractor *fex, VmafPicture *ref, VmafPicture
     return -EIO;
 }
 
+static char *test_wrapper_records_pair_before_extractor_error(void)
+{
+    VmafxContext *context = NULL;
+    mu_assert("context", vmafx_context_create(NULL, &context, NULL) == VMAFX_OK);
+    static const char *features[] = {"fail_extract", NULL};
+    const VmafFeatureExtractor fex = {
+        .name = "fail_extract", .extract = fail_extract, .provided_features = features};
+    mu_assert("append", !vmaf_context_append_registered_feature_extractor_for_test(context->engine,
+                                                                                   &fex, false));
+    const VmafxFrameDesc desc = vt_desc(VMAFX_PIXEL_FORMAT_YUV420P, 8, 64, 32);
+    const uint8_t data[64 * 32 * 3 / 2] = {0};
+    VmafxFrame *ref = vt_copy_frame(&desc, data);
+    VmafxFrame *dist = vt_copy_frame(&desc, data);
+    mu_assert("frames", ref && dist);
+    const VmafxStatus result = vmafx_submit(context, ref, dist, 7, NULL);
+    const bool retained = context->have_frame && context->last_index == 7 &&
+                          context->first_desc[0].w == 64 && context->first_desc[1].h == 32;
+    mu_assert("destroy", vmafx_context_destroy(context, NULL) == VMAFX_OK);
+    mu_assert("extractor error", result == VMAFX_E_IO);
+    mu_assert("wrapper keeps accepted geometry and index", retained);
+    return NULL;
+}
+
 static char *test_extractor_error_consumes_index(void)
 {
     VmafContext *vmaf = init_context();
@@ -313,6 +338,7 @@ char *run_tests(void)
     mu_run_test(test_later_invalid_input_keeps_buf_type);
     mu_run_test(test_duplicate_native_index_is_not_accepted);
     mu_run_test(test_extractor_error_consumes_index);
+    mu_run_test(test_wrapper_records_pair_before_extractor_error);
     return NULL;
 }
 
