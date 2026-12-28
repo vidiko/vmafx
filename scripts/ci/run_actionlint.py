@@ -222,7 +222,7 @@ def _locked_tool() -> str:
         [go, "tool", "-n", "actionlint"],
         allowed_executables=(go,),
         cwd=Path(__file__).resolve().parents[2],
-        env={**os.environ, "GOWORK": "off", "GOFLAGS": "-mod=readonly -p=2"},
+        env={**os.environ, "GOWORK": "off", "GOFLAGS": "-mod=readonly", "GOMAXPROCS": "2"},
         capture_output=True,
         timeout_seconds=120,
         text=True,

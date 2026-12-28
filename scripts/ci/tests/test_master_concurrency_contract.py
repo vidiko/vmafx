@@ -639,6 +639,19 @@ class RepositoryWorkflows(unittest.TestCase):
         self.assertNotIn(writer["group"], (master, maintenance))
         self.assertIs(writer["cancel-in-progress"], False)
 
+    def test_recovery_and_release_serialize_the_same_version(self) -> None:
+        workflows = load_all()
+        for name in ("production", "operator-node"):
+            with self.subTest(publisher=name):
+                block = workflows[f"docker-publish-{name}.yml"]["concurrency"]
+                release = {"github.event.release.tag_name": "v0.1.3"}
+                retry = {"github.event.inputs.tag": "v0.1.3", "github.ref": "refs/tags/v0.1.3"}
+                next_tag = {"github.event.inputs.tag": "v0.2.0", "github.ref": "refs/tags/v0.2.0"}
+                key = render(block["group"], release)
+                self.assertEqual(key, render(block["group"], retry))
+                self.assertNotEqual(key, render(block["group"], next_tag))
+                self.assertIs(block["cancel-in-progress"], False)
+
     def test_only_locked_promotion_can_move_release_aliases(self) -> None:
         workflows = load_all()
         for name, images in (
@@ -1091,8 +1104,7 @@ class Contract(unittest.TestCase):
             AGGREGATOR_NEW,
             aggregator_jobs(
                 step_if=(
-                    "github.event_name == 'pull_request' && "
-                    "github.event.pull_request.draft == true"
+                    "github.event_name == 'pull_request' && github.event.pull_request.draft == true"
                 )
             ),
         )

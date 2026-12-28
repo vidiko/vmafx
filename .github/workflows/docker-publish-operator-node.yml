@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: docker-publish-operator-node-${{ github.event.release.tag_name || github.ref }}
+  group: docker-publish-operator-node-${{ github.event.release.tag_name || github.event.inputs.tag }}
   cancel-in-progress: false
 
 env:

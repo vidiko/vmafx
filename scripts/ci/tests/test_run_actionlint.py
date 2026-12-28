@@ -332,6 +332,7 @@ class LockedTool(unittest.TestCase):
     def test_exact_executable_from_module(self) -> None:
         result = mock.Mock(returncode=0, stdout=f"{sys.executable}\n")
         with (
+            mock.patch.dict(os.environ, clear=True),
             mock.patch.object(run_actionlint.shutil, "which", return_value="/usr/bin/go"),
             mock.patch.object(run_actionlint, "run_command", return_value=result) as invoke,
         ):
@@ -340,6 +341,7 @@ class LockedTool(unittest.TestCase):
         self.assertEqual(invoke.call_args.kwargs["cwd"], ROOT)
         env = invoke.call_args.kwargs["env"]
         self.assertEqual(env["GOWORK"], "off")
+        self.assertEqual(env["GOMAXPROCS"], "2")
         self.assertIn("-mod=readonly", env["GOFLAGS"])
 
     def test_failed_or_ambiguous_lookup_never_uses_path(self) -> None:

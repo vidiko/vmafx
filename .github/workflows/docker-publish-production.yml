@@ -41,7 +41,7 @@ permissions:
 # cancel-in-progress: false — a partial publish (some images built, some not)
 # is worse than a queued duplicate run completing after the first finishes.
 concurrency:
-  group: docker-publish-production-${{ github.event.release.tag_name || github.ref }}
+  group: docker-publish-production-${{ github.event.release.tag_name || github.event.inputs.tag }}
   cancel-in-progress: false
 
 env:
