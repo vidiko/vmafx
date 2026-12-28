@@ -598,7 +598,10 @@ def fingerprint_content(relative: str, content: bytes) -> bytes:
     return "".join(kept).encode("utf-8")
 
 
-def entry_digest(root: Path, entry: dict[str, Any]) -> str:
+def entry_digest(
+    root: Path, entry: dict[str, Any], *, read_input: Callable[[str], bytes] | None = None
+) -> str:
+    """Fingerprint manifest inputs from the worktree or a supplied snapshot reader."""
     problems = validate_manifest_entry(entry)
     if problems:
         raise ContractError(f"invalid manifest entry: {'; '.join(problems)}")
@@ -608,9 +611,9 @@ def entry_digest(root: Path, entry: dict[str, Any]) -> str:
     digest.update(json.dumps(compile_args, separators=(",", ":")).encode())
     digest.update(b"\0")
     for relative in inputs:
-        path = root / relative
         try:
-            content = fingerprint_content(relative, path.read_bytes())
+            raw = (root / relative).read_bytes() if read_input is None else read_input(relative)
+            content = fingerprint_content(relative, raw)
         except OSError as error:
             raise ContractError(f"{relative}: {error}") from error
         digest.update(relative.encode())

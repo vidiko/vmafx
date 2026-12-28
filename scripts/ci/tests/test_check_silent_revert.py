@@ -31,6 +31,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
+from scripts.ci import check_python_dependency_locks as locks
 from scripts.lib.safe_subprocess import TextCommandResult
 from scripts.lib.safe_subprocess import run as run_command
 
@@ -124,7 +125,11 @@ class SilentRevertGateTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.repo = Path(self.tmp.name) / "repo"
+        self.init_repo("repo")
+
+    def init_repo(self, name: str) -> None:
+        """Give each merge scenario an independent history."""
+        self.repo = Path(self.tmp.name) / name
         self.repo.mkdir()
         git(self.repo, "init", "-q", "-b", "master")
 
@@ -193,6 +198,131 @@ class SilentRevertGateTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("dropped", result.stdout)
         self.assertIn("int64_t accumulator", result.stdout)
+
+    def lock_merge(self, *, old_header: str = "{}") -> tuple[str, str, str]:
+        """Merge two independent input updates whose locks conflict on the digest."""
+        self.lock = "requirements/locks/example.txt"
+        self.source = "requirements/locks/example.in"
+        self.entry = {
+            "output": self.lock,
+            "inputs": [self.source, "docs/requirements.txt"],
+            "compile_args": [self.source, "--generate-hashes"],
+        }
+        self.manifest = json.dumps({"uv_version": "1.2.3", "locks": [self.entry]})
+        self.write(locks.MANIFEST_PATH.as_posix(), self.manifest)
+        self.write(".gitattributes", "*.in -text\n*.txt text eol=lf\ndocs/requirements.txt -text\n")
+        self.write(self.source, "example==1\n")
+        docs = self.repo / "docs/requirements.txt"
+        docs.parent.mkdir()
+        docs.write_bytes(b"formatter==1\r\n")
+        self.write(self.lock, self.lock_text())
+        self.commit("seed both inputs")
+        git(self.repo, "checkout", "-q", "-b", "feature")
+        self.write(self.source, "example==2\n")
+        self.write(self.lock, self.lock_text())
+        self.commit("update example and regenerate")
+
+        git(self.repo, "checkout", "-q", "master")
+        docs.write_bytes(b"formatter==2\r\n")
+        old = self.lock_text()
+        header = old.splitlines()[2]
+        stamped = old_header.format(header)
+        self.write(self.lock, old.replace(header, stamped))
+        base = self.commit("update formatter and regenerate")
+        git(self.repo, "checkout", "-q", "feature")
+        merge = git(self.repo, "merge", "--no-commit", "--no-ff", base, check=False)
+        self.assertEqual(merge.returncode, 1, merge.stdout + merge.stderr)
+        self.assertIn(self.lock, merge.stdout + merge.stderr)
+        return base, stamped.splitlines()[0].rstrip(), self.lock_text()
+
+    def lock_text(self) -> str:
+        """Stamp the fixture with the generator's digest of the current inputs."""
+        return (
+            f"{locks.LOCK_HEADER}\n# vmafx-uv-version: 1.2.3\n"
+            f"# vmafx-input-sha256: {locks.entry_digest(self.repo, self.entry)}\n"
+            f"# vmafx-inputs: {self.source}, docs/requirements.txt\n"
+            "protected-package==1\n"
+        )
+
+    def test_independent_lock_regeneration_is_clean(self) -> None:
+        """Neither parent can name the combined digest. Ignore the checkout's bytes."""
+        base, _, combined = self.lock_merge()
+        self.write(self.lock, combined)
+        head = self.commit("regenerate for both updates")
+        self.write(self.source, "uncommitted==9\n")
+        result = run_gate(self.repo, base, head)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("clean", result.stdout)
+
+    def test_regeneration_preserves_other_lock_evidence(self) -> None:
+        """A valid digest cannot excuse the loss of a package line."""
+        base, old, combined = self.lock_merge()
+        self.write(self.lock, combined.replace("protected-package==1\n", ""))
+        result = run_gate(self.repo, base, self.commit("drop a package during regeneration"))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("dropped", result.stdout)
+        self.assertIn("protected-package==1", result.stdout)
+        self.assertNotIn(old, result.stdout)
+
+    def assert_lock_dropped(self, base: str, old: str) -> None:
+        """Check the old line itself, even if a separate detector also fires."""
+        result = run_gate(self.repo, base, self.commit("resolve lock conflict"))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(f"Silent revert (dropped)::{self.lock}:", result.stdout)
+        self.assertIn(old, result.stdout)
+
+    def test_bad_lock_headers_stay_dropped(self) -> None:
+        """Require one exact digest in each header, even when the diff trims spaces."""
+        forged = "# vmafx-input-sha256: " + "0" * 64
+        for case, before, after in (
+            ("forged-base", forged, "{}"),
+            ("duplicate-base", "{0}\n{0}", "{}"),
+            ("padded-base", "{} ", "{}"),
+            ("forged-merge", "{}", forged),
+            ("duplicate-merge", "{}", "{0}\n{0}"),
+            ("padded-merge", "{}", "{} "),
+            ("missing-header", "{}", ""),
+            ("body-only", "{}", "other-package==1\n{}"),
+        ):
+            with self.subTest(case=case):
+                self.init_repo(case)
+                base, old, combined = self.lock_merge(old_header=before)
+                new = combined.splitlines()[2]
+                self.write(self.lock, combined.replace(new, after.format(new)))
+                self.assert_lock_dropped(base, old)
+
+    def test_unproven_lock_inputs_stay_dropped(self) -> None:
+        """A valid-looking replacement still needs stable ownership and intended edits."""
+        manifest = locks.MANIFEST_PATH.as_posix()
+        for case in (
+            "invalid-manifest",
+            "changed-entry",
+            "unregistered",
+            "missing-input",
+            "unintended-input",
+            "unrelated-input",
+        ):
+            with self.subTest(case=case):
+                self.init_repo(case)
+                base, old, combined = self.lock_merge()
+                self.write(self.lock, combined)
+                if case == "invalid-manifest":
+                    self.write(manifest, '{"locks": [],' + self.manifest[1:])
+                elif case == "changed-entry":
+                    changed = self.manifest.replace('"output":', '"extra": true, "output":')
+                    self.write(manifest, changed)
+                elif case == "unregistered":
+                    self.write(manifest, self.manifest.replace(self.lock, "another-lock.txt"))
+                elif case == "missing-input":
+                    (self.repo / self.source).unlink()
+                elif case == "unintended-input":
+                    self.write(self.source, "example==3\n")
+                    self.write(self.lock, self.lock_text())
+                elif case == "unrelated-input":
+                    self.write(self.source, "example==1\n")
+                    self.write("docs/requirements.txt", "formatter==3\n")
+                    self.write(self.lock, self.lock_text())
+                self.assert_lock_dropped(base, old)
 
     # ---------- negative: ordinary work must not be flagged ----------
 

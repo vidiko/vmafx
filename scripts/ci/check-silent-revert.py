@@ -32,7 +32,8 @@ alone, so a file the branch does not touch can never be reported:
 ``dropped``
     The merge loses lines the target had — gone from the merged file — that no
     non-merge commit on the branch ever removed.  Fires when a merge commit
-    *inside* the branch resolved a conflict against the target.
+    *inside* the branch resolved a conflict against the target. A verified Python
+    lock digest follows the intent of the inputs from which it was regenerated.
 
 ``resurrected``
     The mirror image: the merge introduces lines the target does not have and
@@ -66,8 +67,17 @@ import re
 import shutil
 import subprocess
 import sys
+from decimal import Decimal
+from itertools import takewhile
 from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from scripts.ci import check_python_dependency_locks as locks
+from scripts.lib.new_scanner_findings import LS_TREE_RECORD_RE
+from scripts.lib.safe_subprocess import CommandOutputLimitExceeded
+from scripts.lib.safe_subprocess import run as run_command
 
 # Resolved once: an absolute path keeps the invocation independent of whatever
 # PATH the caller (a CI step, a Makefile recipe, a hook) happens to export.
@@ -172,6 +182,25 @@ class Repo:
             return set()
         return {line.rstrip() for line in proc.stdout.split("\n")}
 
+    def regular_blob(self, tree: str, path: str) -> bytes:
+        """Read exact bytes without newline conversion, checkout filters or symlinks."""
+        record = self.out("--literal-pathspecs", "ls-tree", "-z", tree, "--", path)
+        match = LS_TREE_RECORD_RE.fullmatch(record.removesuffix("\0"))
+        if not match or match[1] not in {"100644 blob", "100755 blob"} or match[3] != path:
+            raise GitError(f"missing regular blob {tree}:{path}")
+        proc = run_command(
+            [GIT, "cat-file", "blob", match[2]],
+            allowed_executables=(GIT,),
+            cwd=self.root,
+            capture_output=True,
+            text=False,
+            timeout_seconds=GIT_TIMEOUT_S,
+            max_output_bytes=locks.MAX_LOCK_BYTES,
+        )
+        if proc.returncode:
+            raise GitError(f"cannot read {tree}:{path}")
+        return proc.stdout
+
 
 def is_generated(path: str) -> bool:
     return path.startswith(GENERATED_PREFIXES)
@@ -252,6 +281,73 @@ def branch_intent(repo: Repo, merge_base: str, head: str) -> tuple[FileLines, Fi
         for path, lines in commit_removed.items():
             removed[path] += lines
     return dict(added), dict(removed)
+
+
+def _lock_entry(repo: Repo, tree: str, path: str) -> dict[str, Any]:
+    """Resolve only the exact output in a validated, duplicate-free manifest."""
+    raw = repo.regular_blob(tree, locks.MANIFEST_PATH.as_posix())
+    manifest = locks.parse_manifest(raw.decode("utf-8"), parse_float=Decimal)
+    entries: list[dict[str, Any]] = manifest["locks"]
+    for entry in entries:
+        if entry["output"] == path:
+            return entry
+    raise locks.ContractError(f"{path} is not a manifest output")
+
+
+def _lock_snapshot(repo: Repo, tree: str, entry: dict[str, Any]) -> tuple[str, dict[str, bytes]]:
+    """Prove the single literal digest header against this tree's own input bytes."""
+    inputs = {name: repo.regular_blob(tree, name) for name in entry["inputs"]}
+    digest = locks.entry_digest(repo.root, entry, read_input=inputs.__getitem__)
+    header = f"# vmafx-input-sha256: {digest}"
+    text = repo.regular_blob(tree, entry["output"]).decode("utf-8")
+    comments = takewhile(lambda line: line.startswith("#"), text.split("\n"))
+    if (
+        header not in comments
+        or text.lower().count("vmafx-input-sha256") != 1
+        or locks.read_lock_metadata(text).get("input-sha256") != digest
+    ):
+        raise locks.ContractError("missing, ambiguous or stale lock digest")
+    return header, inputs
+
+
+def _derived_lock_removal(
+    repo: Repo,
+    base: str,
+    merged: str,
+    path: str,
+    effect: tuple[FileLines, FileLines],
+    intent: tuple[FileLines, FileLines],
+) -> str | None:
+    """Credit only a regenerated header whose changed inputs the branch actually edited."""
+    try:
+        before, after = (_lock_entry(repo, tree, path) for tree in (base, merged))
+        # Decimal preserves precision. Serialization also distinguishes true from 1.
+        if before != after or json.dumps(before, sort_keys=True, default=str) != json.dumps(
+            after, sort_keys=True, default=str
+        ):
+            return None
+        old, original = _lock_snapshot(repo, base, before)
+        new, combined = _lock_snapshot(repo, merged, after)
+    except (
+        locks.ContractError,
+        GitError,
+        CommandOutputLimitExceeded,
+        OSError,
+        ValueError,
+        RecursionError,
+    ):
+        return None
+    changed = {name for name in original if original[name] != combined[name]}
+    if not changed or old == new or new not in effect[0].get(path, ()):
+        return None
+    for name in changed:
+        # A touched path alone could hide a different edit made only during resolution.
+        if not any(name in changes for changes in effect) or any(
+            changes.get(name, Lines()) - planned.get(name, Lines())
+            for changes, planned in zip(effect, intent, strict=True)
+        ):
+            return None
+    return old
 
 
 def history_blobs(repo: Repo, ref: str, path: str, window: int) -> dict[str, str]:
@@ -600,6 +696,18 @@ def analyse(repo: Repo, base: str, head: str, window: int) -> list[Finding]:
     merged = merge_result_tree(repo, base, head)
     eff_added, eff_removed = diff_pair(repo, base, merged)
     int_added, int_removed = branch_intent(repo, merge_base.stdout.strip(), head)
+    dropped_intent = int_removed.copy()
+    for path, lines in eff_removed.items():
+        if not locks._is_lock_path(Path(path)):
+            continue
+        extra = lines - int_removed.get(path, Lines())
+        if not any(line.startswith("# vmafx-input-sha256: ") for line in extra):
+            continue
+        header = _derived_lock_removal(
+            repo, base, merged, path, (eff_added, eff_removed), (int_added, int_removed)
+        )
+        if header is not None and header in extra:
+            dropped_intent[path] = int_removed.get(path, Lines()) + Lines([header])
     paths = sorted(set(eff_added) | set(eff_removed))
     return [
         *detect_rewind(repo, base, merged, eff_removed, paths, window),
@@ -608,7 +716,7 @@ def analyse(repo: Repo, base: str, head: str, window: int) -> list[Finding]:
             repo,
             merged,
             eff_removed,
-            int_removed,
+            dropped_intent,
             "dropped",
             "gone from the merge that the branch never removed",
         ),
