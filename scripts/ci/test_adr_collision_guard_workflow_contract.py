@@ -554,6 +554,21 @@ class AdrCollisionGuardPhaseTwo(unittest.TestCase):
         code, out = self.run_step(self.phase_one, head, {"BASE_SHA": landed})
         self.assertEqual(code, 0, out)
 
+    def test_landed_record_does_not_compete_with_an_open_status_edit(self) -> None:
+        landed, head = self.carried_pair()
+        edit = self.branch("status", {CARRIED_ADR: "accepted\n"}, start=landed)
+        code, out = self.scan(head, {2: edit}, env={"BASE_SHA": landed})
+        self.assertEqual(code, 0, out)
+        self.assertIn("no new ADR files", out)
+
+    def test_landed_record_does_not_hide_another_new_claim(self) -> None:
+        landed, head = self.carried_pair()
+        claim = self.branch("claim", {"docs/adr/0901-here.md": "first\n"}, start=head)
+        other = self.branch("other", {"docs/adr/0901-there.md": "second\n"})
+        code, out = self.scan(claim, {2: other}, env={"BASE_SHA": landed})
+        self.assertEqual(code, 1, out)
+        self.assertIn("0901-there.md", out)
+
     def test_landed_sibling_with_a_different_entry_still_collides(self) -> None:
         executable = self.executable_sibling()
         edited = self.branch("edited", {CARRIED_ADR: "edited\n"})

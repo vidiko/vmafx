@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/release/tests/test_distribution.py
   - scripts/ci/test_fail_closed_ci.py
   - scripts/ci/tests/test_check_dco_landed.py
   - scripts/ci/tests/test_check_dco_release_bump.py

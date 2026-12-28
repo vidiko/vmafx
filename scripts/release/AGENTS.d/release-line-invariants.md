@@ -1,5 +1,7 @@
 ---
 paths:
+  - scripts/ci/tests/test_master_concurrency_contract.py
+  - scripts/release/tests/test_check_candidate_legs.py
   - scripts/ci/test_adr_collision_guard_workflow_contract.py
   - scripts/ci/test_e2e_runtime_contract.py
   - scripts/ci/tests/test_check_dco_landed.py

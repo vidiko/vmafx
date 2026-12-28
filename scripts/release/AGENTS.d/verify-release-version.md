@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/release/tests/test_check_candidate_legs.py
   - scripts/ci/tests/test_check_dco_release_bump.py
   - scripts/release/verify-release-version.sh
   - scripts/release/tests/test-verify-release-version.sh

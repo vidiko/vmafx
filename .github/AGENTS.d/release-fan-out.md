@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/release/tests/test_check_candidate_legs.py
   - scripts/ci/tests/test_check_dco_release_bump.py
   - scripts/release/tests/test-release-please-draft-gate.sh
   - .github/workflows/release-please.yml

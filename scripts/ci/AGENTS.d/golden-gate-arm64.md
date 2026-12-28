@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/dev/tests/test_merge_train_guard.py
   - scripts/ci/test_fail_closed_ci.py
   - scripts/ci/test_git_fixture_isolation.py
   - scripts/ci/setup-golden-build.sh

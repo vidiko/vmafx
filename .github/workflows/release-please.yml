@@ -25,15 +25,19 @@ on:
 permissions:
   contents: read
 
-# Prevent duplicate release PRs for the same push. cancel-in-progress: false
-# preserves the in-flight run that may already have created or updated the
-# release PR; the queue drains naturally.
+# Keep one active workflow per target. A later master push can replace
+# pending master work without displacing a maintenance dispatch.
 concurrency:
-  group: release-please
+  group: release-target-${{ github.ref }}-${{ inputs.target || 'master' }}
   cancel-in-progress: false
 
 jobs:
   release-please:
+    # Only two targets reach this shared writer, so there is at most
+    # one waiter while the other checks the draft gate and publishes.
+    concurrency:
+      group: release-please
+      cancel-in-progress: false
     # Only master owns the release App. A maintenance run reads the target
     # manifest through release-please, without executing that branch's code.
     if: >-

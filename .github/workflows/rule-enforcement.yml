@@ -843,6 +843,14 @@ jobs:
           added_files=()
           while IFS= read -r -d '' f; do
             if [[ "${f}" =~ ${adr_re} ]]; then
+              # Three-dot listings include identical records that landed
+              # since this branch forked. They no longer claim a number.
+              if git diff --quiet --no-ext-diff --no-textconv "$BASE_SHA" "$HEAD_SHA" -- ":(literal)$f"; then
+                continue
+              else
+                status=$?
+                if [[ $status != 1 ]]; then exit "$status"; fi
+              fi
               added_files+=("${f}")
             fi
           done < "${listing}"
