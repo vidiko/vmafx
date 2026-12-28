@@ -78,23 +78,24 @@ of [ADR-1341](../adr/1341-rc-correctness-benchmark-retrain-sequence.md),
 [ADR-2342](../adr/2342-rc-map-amendment-2026-10.md) with plain `0.x` minor
 releases. The work those records assigned to each candidate keeps its order and
 its rules; only the version that ships it changed. Each version is a forge
-milestone, and the user-facing version of this map is
+milestone with at most 30 open issues; most findings, tests, CI checks and refactoring
+go to the Code health milestone. The user-facing version of this map is
 [the roadmap](../roadmap.md).
 
 | Version | Content | Former label |
 | --- | --- | --- |
-| `0.1.0` | First release: the new VMAFx C API with its generated surfaces and the `libvmaf` compatibility library, device-frame import with fences, the VMAFx-named FFmpeg filters, provenance on every score, host input formats, the outside-hardware tester path, packaging and documentation | RC4 (#1723) |
-| `0.2.0` | Foundations, capability tables and benchmarks: deduplication and `libgpudispatch`, the GPU and CPU capability tables with their drift checks and format envelopes, benchmarks, profiling and tuning, training readiness, observability, the remaining twin-exactness rows | RC5-A, RC5-B, RC6, RC7, RC8, RC3 carry-over |
-| `0.3.0` | Rust core P1a | new |
-| `0.4.0` | Encoder feedback, embedding and platforms | 1.2 |
-| `0.5.0` | Rust core P1b | new |
-| `0.6.0` | Rust core P2 | new |
-| `0.7.0` | New metrics with exact twins | 1.3, RC5-C |
-| `0.8.0` | Metric A/B comparison, the best current mix and more training data | 1.4 |
-| `0.9.0` | The next model generation, the one-shot real retrain | 1.5, RC9 (#1246) |
-| `0.10.0` | Integrations, live quality and the cloud-native platform: the OBS Studio plugin (#2239), #2148, #2147, #2144, #2146, #2159, no-reference mode in the plugins (#2413), the live P.1204 monitor (#2417), AI-generated video scoring (#2418), WebRTC, streaming outputs, libVLC and cookbook recipes; the cloud-native platform (#2431) and the work of RC5-D | 1.1, RC5-D |
+| `0.1.0` | First release: the new VMAFx C API with its generated surfaces and the `libvmaf` compatibility library, device-frame import with fences, OpenGL textures included, window scores, the VMAFx-named FFmpeg filters and the first native GStreamer element, provenance on every score, host input formats, the outside-hardware tester path, packaging and documentation | RC4 (#1723) |
+| `0.2.0` | Foundations and capability tables: reference conformance, deduplication and `libgpudispatch`, the GPU and CPU capability tables with their drift checks and format envelopes, the remaining twin-exactness rows | RC5-A, RC5-B, RC6, RC7, RC3 carry-over |
+| `0.3.0` | VMAFx API, packages and Rust core P1a; benchmarks, profiling and tuning (#1245) | RC4 rest, RC8 |
+| `0.4.0` | Encoder feedback, embedding and platforms; the rest of the GStreamer element (#2236) and of the OBS-ready API (#2238) | 1.2 |
+| `0.5.0` | The `vmafx` tool, documentation and Rust core P1b | new |
+| `0.6.0` | Cloud-native platform (#2431), server mode and observability, Rust core P2 | 1.1, RC5-D |
+| `0.7.0` | New metrics with exact twins, HDR checks included; device-targeted scoring (#2276), feed alignment, interlaced video, region masks and container input | 1.3, RC5-C |
+| `0.8.0` | Metric comparison, tuning profiles and more training data | 1.4 |
+| `0.9.0` | The next model generation, the one-shot real retrain, no-reference models and their plugin mode (#2413), AI-generated video scoring (#2418) | 1.5, RC9 (#1246) |
+| `0.10.0` | Integrations and live quality: the OBS Studio plugin (#2239), #2148, #2147, #2144, #2159, the live P.1204 monitor (#2417), WebRTC, streaming outputs and the libVLC sample | 1.1 |
 | `0.11.0` | Breaking changes only: the `libvmaf.h` compatibility library removed (ADR-1852 D7), the rest of #1254 | 2.0 |
-| `1.0.0` | First stable release: Rust core P3 and a frozen public interface; candidates from `v1.0.0-rc.4` | new |
+| `1.0.0` | First stable release: Rust core P3, a frozen public interface, and the integrator pack (#2146); candidates from `v1.0.0-rc.4` | new |
 
 The candidates `v1.0.0-rc.1` (release-blocking correctness and the tester
 report path), `v1.0.0-rc.2` (stabilisation) and `v1.0.0-rc.3` (twin
@@ -105,9 +106,8 @@ proved stays recorded in their release notes and in the records above.
 
 | Version | Content | Former label |
 | --- | --- | --- |
-| `1.1.0` | Rust core P4 and P5 | 1.2 |
-| `1.2.0` | The host C and C++ code removed | 3.0 |
-| `1.3.0` | Open subjective studies | 1.3 |
+| `1.1.0` | Delivery encoder coverage (#3122), Rust core P4 and P5 | 1.2 |
+| `1.2.0` | Mezzanine and lossless encoder coverage (#3148), open subjective studies (#2669), the host C and C++ code removed | 1.3, 3.0 |
 
 ### CPU capability evidence in detail
 
@@ -123,10 +123,11 @@ The CPU capability table of `0.2.0` (formerly RC7) is held to this evidence:
 
 Tags are immutable, candidates included. If a release finds a correctness
 defect, land the fix and rerun the affected evidence before the next release.
-Benchmark and tuning claims start with `0.2.0`, and real training starts only
-in `0.9.0`, after the `0.2.0` training-readiness evidence is accepted. Speed
-given up for exactness is recorded as a tuning row and recovered in `0.2.0`
-(GPU) or in the Rust SIMD phases (CPU), never traded back for a tolerance.
+Benchmark and tuning claims start with `0.3.0`, and real training starts only
+in `0.9.0`, after the training-readiness evidence (`0.2.0`, `0.7.0` and
+`0.8.0`) is accepted. Speed given up for exactness is recorded as a tuning row
+and recovered in `0.3.0` (GPU) or in the Rust SIMD phases (CPU), never traded
+back for a tolerance.
 Candidates exist only for `1.0.0`; the final `v1.0.0` follows accepted
 evidence of its last candidate.
 
@@ -207,11 +208,11 @@ graphically):
    whether a release is warranted. If so, it opens or updates one release PR
    that bumps the root manifest and every coordinated version marker.
 2. **Finalize the generated release PR.** After all other release changes are
-   merged, run `make docs-render` (the rendered changelog, ADR index and
-   rebase notes are written when pull requests land, so this is normally
-   a no-op) and the fragment rollover with the PR's exact version and UTC
-   date. Commit that result as the release PR's final
-   change. Any later fragment invalidates the cut and must be rolled again.
+   merged, run `make docs-render` (the rendered changelog, ADR index,
+   rebase notes and state ledger are written when pull requests land, so this
+   is normally a no-op) and the fragment rollover with the PR's exact version
+   and UTC date. Commit that result as the release PR's final change. Any later
+   fragment invalidates the cut and must be rolled again.
 3. **Merging the release PR** creates the public `vX.Y.Z` tag and a draft
    GitHub release (`force-tag-creation` next to `draft` in
    `release-please-config.json`). No package is published yet.
@@ -352,8 +353,12 @@ Each of those four jobs therefore runs `scripts/ci/release-pr-exempt.sh` first
 and skips its work step when the predicate says the PR is machine-generated.
 The predicate requires **both** a `release-please--` head ref **and** a bot
 author, so pushing a branch named `release-please--anything` does not disarm a
-required gate. The jobs still report — they report green, not absent, which
-keeps them distinguishable from a path-filter skip.
+required gate. A release PR of the maintainer account is exempt only when its
+diff holds nothing but release files. If it changes the bug ledger or its
+fragments, `docs/state.md` and `CHANGELOG.md` must both be in the diff, because
+the merge queue then replays the ledger and refuses a lost entry. The jobs
+still report — they report green, not absent, which keeps them distinguishable
+from a path-filter skip.
 
 The remaining two stay armed on release PRs on purpose:
 
@@ -709,16 +714,24 @@ them next to any other file. The outputs are written by one command,
 `make docs-render-check` fails when a render is stale. The master push (the
 `Docs` job) runs `scripts/ci/check_render_on_master.py`
 ([ADR-3295](../adr/3295-render-only-pull-request.md)):
-a current render passes; otherwise the last commit that touched a rendered
-file must pass `make docs-render-check` on its own tree (a hand edit or a
-stale render is red at any age), and the render owed since the first landing
-after it warns for up to 24 hours and turns master red after
-that.
+a current render passes; otherwise the last render commit must pass
+`make docs-render-check` on its own tree (a hand edit or a stale render is red
+at any age). That is the newest commit that touched a rendered file or that
+consumed state fragments and wrote nothing but the ledger. Then the render owed
+since the first landing after it warns for up to 24 hours and turns master red
+after that.
 
 The same `Docs` job runs `python3 scripts/ci/check_render_on_master.py
 --group-base <base-sha>` on the merge-group head with the event's base SHA.
-It checks the last first-parent commit in `<base-sha>..HEAD` that touches a
-rendered path. That commit's own tree must pass `make docs-render-check`.
+It checks the last render commit among the first-parent commits in
+`<base-sha>..HEAD`, chosen as above. That commit's own tree must pass
+`make docs-render-check`.
+Every commit in the group that renders the state ledger must also equal what its
+parent's `docs/state.d/` fragments render to
+([ADR-3668](../adr/3668-state-ledger-fragments.md)). That covers a commit that
+consumes fragments, one that writes the ledger with a rendered file, and one that
+puts back the row of a withdrawn fragment, in any wording it had on master. Other
+direct edits of the ledger pass.
 Groups without a render commit pass at any age. A failure identifies the
 render commit to regenerate after the preceding changes land
 ([ADR-3627](../adr/3627-render-check-in-the-merge-group.md)).
