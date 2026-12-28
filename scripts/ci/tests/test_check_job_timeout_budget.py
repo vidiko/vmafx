@@ -208,7 +208,30 @@ class CheckoutRuleTest(unittest.TestCase):
                     limit = body["timeout-minutes"]
                     self.assertEqual(run_job(steps, [99, 1, 1], 0, limit), "success")
                     self.assertEqual(run_job(steps, [99, 1, 1], 1, limit), "failure")
-        self.assertEqual(jobs, 30)
+        self.assertEqual(jobs, 33)
+
+    def test_quality_jobs_keep_history_without_waiting_out_the_job(self) -> None:
+        """A stalled full fetch must not consume the tooling or Python package budget."""
+        path = budget.WORKFLOW_DIR / "tests-and-quality-gates.yml"
+        jobs = budget.yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+        for name in ("tooling-tests", "python-package-tests", "vmaf-tune-tests"):
+            with self.subTest(job=name):
+                job_body = jobs[name]
+                steps = job_body["steps"]
+                pair = [step for step in steps if budget.is_checkout(step)]
+                self.assertEqual(len(pair), 2)
+                self.assertEqual(steps[:2], pair)
+                self.assertEqual(pair[0]["with"]["fetch-depth"], 0)
+                self.assertEqual(pair[0]["with"]["filter"], "blob:none")
+                self.assertIs(pair[0]["with"]["persist-credentials"], False)
+                self.assertTrue(budget.repeats_checkout(pair[1], pair[0]))
+                for attempt in pair:
+                    self.assertIn(
+                        attempt["timeout-minutes"], range(1, budget.CHECKOUT_MAX_MINUTES + 1)
+                    )
+                limit = job_body["timeout-minutes"]
+                self.assertEqual(run_job(steps, [64, 1], 0, limit), "success")
+                self.assertEqual(run_job(steps, [64, 64], 0, limit), "failure")
 
     def test_the_landed_commit_check_gets_every_old_file(self) -> None:
         """``check-dco.py --landed`` reads an old manifest and forbids a later fetch of it."""

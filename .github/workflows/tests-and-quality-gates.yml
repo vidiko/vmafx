@@ -562,14 +562,27 @@ jobs:
     # required-aggregator
     name: Tooling Tests
     runs-on: ubuntu-26.04
-    # docs/development/ci.md (ADR-3367) adds the step caps (44 min, ADR-3660) to 1.25 x the
-    # longest healthy run of the uncapped steps (34.3 min in run 45516254253).
-    # 44 + 1.25 x 34.3 = 86.9 min, rounded up to 87. Pytest still limits each test to 300 s.
+    # Keep the 87-minute job deadline. Of that budget, 44 minutes cover setup
+    # and at most six cover checkout. A single fetch took 3,809 s in job 161959417904.
+    # Preserve the history used by ADR citation checks and the silent-revert tests.
     timeout-minutes: 87
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Check out the full history
+        id: checkout
+        continue-on-error: true  # one retry follows (ADR-3671)
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - name: Check out again after a failed or slow checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
@@ -647,9 +660,22 @@ jobs:
           - name: vmaf-roi-score
             tests: tools/vmaf-roi-score/tests
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Check out the full history
+        id: checkout
+        continue-on-error: true  # one retry follows (ADR-3671)
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - name: Check out again after a failed or slow checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
       - name: Plan CI impact (ADR-1140)
         id: impact
@@ -703,11 +729,25 @@ jobs:
     # required-aggregator
     name: Python Package Tests (vmaf-tune)
     runs-on: ubuntu-26.04
+    # Two 2-minute fetches and 44 minutes of setup caps fit the existing deadline.
     timeout-minutes: 49
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Check out the full history
+        id: checkout
+        continue-on-error: true  # one retry follows (ADR-3671)
+        timeout-minutes: 2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - name: Check out again after a failed or slow checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
       - name: Plan CI impact (ADR-1140)
         id: impact
