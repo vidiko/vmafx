@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 run = importlib.import_module("scripts.lib.safe_subprocess").run
 DEFAULT_WORKFLOW = ROOT / ".github" / "workflows" / "rule-enforcement.yml"
-PHASE_ONE_STEP = "Check for ADR number collisions with origin/master"
+PHASE_ONE_STEP = "Check for ADR number collisions on protected branches"
 PHASE_TWO_STEP = "Check for ADR number collisions with open PRs (ADR-0628)"
 GIT = shutil.which("git") or "git"
 BASH = shutil.which("bash") or ""
@@ -172,7 +172,7 @@ class AdrCollisionGuardWorkflowContract(unittest.TestCase):
         name = "Check frozen ADR bodies"
         self.assertEqual(names.count(name), 1)
         self.assertLess(
-            names.index("Check for ADR number collisions with origin/master"), names.index(name)
+            names.index("Check for ADR number collisions on protected branches"), names.index(name)
         )
         step = steps[names.index(name)]
         self.assertNotIn("continue-on-error", step)
@@ -571,6 +571,17 @@ class AdrCollisionGuardPhaseTwo(unittest.TestCase):
             self.assertEqual(code, index, out)
             if index:
                 self.assertIn("collision with master", out)
+
+    def test_master_must_check_the_maintenance_record(self) -> None:
+        """A maintenance-only decision reserves its number on master."""
+        original = self.branch("source", {CARRIED_ADR: "original\n"})
+        self.git("update-ref", "refs/remotes/origin/release-0.1.x", original)
+        for index, name in enumerate((CARRIED_ADR, OTHER_ADR)):
+            head = self.branch(f"carry-{index}", {name: "original\n"})
+            code, out = self.run_step(self.phase_one, head, {"TARGET_BRANCH": "master"})
+            self.assertEqual(code, index, out)
+            if index:
+                self.assertIn("collision with release-0.1.x", out)
 
     def test_new_adrs_with_distinct_numbers_pass(self) -> None:
         head = self.branch("this", {CARRIED_ADR: "carried\n", "docs/adr/0901-next.md": "next\n"})

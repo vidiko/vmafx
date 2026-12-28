@@ -1152,7 +1152,9 @@ the final manifest and version-marker updates.
 
     ```bash
     make docs-render
-    git commit -am 'docs(release): render final 0.1.0 notes'  # skip if nothing changed
+    git add -- CHANGELOG.md docs/adr/README.md docs/adr/titles.md docs/research/titles.md \
+      docs/adr/by-tag docs/rebase-notes.md
+    git commit -s -S -m 'docs(release): render final 0.1.0 notes'  # skip if nothing changed
     ```
 
 3. Roll the fragments over into the versioned section. Replace the example
@@ -1215,7 +1217,8 @@ release pull request. A draft blocks both lines.
 ```bash
 TARGET=${TARGET:-master}
 SHA=$(git rev-parse "origin/$TARGET")
-for wf in windows-tester-bundle.yml macos-tester-bundle.yml docker-publish-tester.yml; do
+gh workflow run docker-publish-tester.yml -R vidiko/vmafx --ref master -f ref="$SHA" -f verify_only=true
+for wf in windows-tester-bundle.yml macos-tester-bundle.yml; do
   gh workflow run "$wf" -R vidiko/vmafx --ref master -f ref="$SHA"
 done
 gh workflow run release-dry-run.yml -R vidiko/vmafx --ref "$TARGET"
@@ -1223,6 +1226,14 @@ gh workflow run release-dry-run.yml -R vidiko/vmafx --ref "$TARGET"
 
 The dry run takes no `ref` input. It builds the target branch head at the
 dispatch, and only counts when that is `$SHA`.
+
+Use the full commit ID as the only source value for a tester dispatch.
+A revision expression can select an ancestor. Pull request jobs can build
+a synthetic merge, so they cannot certify the candidate.
+
+Queue the release cut alone. The queue checks that the tested candidate is
+the first parent of the cut. If another change lands first, run the tester
+jobs on the new base and check their results before requeuing the cut.
 
 Then check them (the same script the cut pull request runs, see below):
 

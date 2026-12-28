@@ -24,9 +24,11 @@
 #     change there within a day of its merge. A failed run is a failed `schedule`
 #     run of this workflow on master: GitHub mails the user who last changed the
 #     cron line, and `praetorctl audit` lists the workflow as failing on master.
-#   - workflow_dispatch on master with exactly one of `ref` (a master commit SHA, or
-#     `master`) or `tag` (an existing published tag): the same, then publish; the
-#     source is that commit with this ref's build recipe (ADR-1347)
+#   - workflow_dispatch on master with exactly one ref or published tag.
+#     A tag always publishes and cannot accompany verify_only. A ref on
+#     master publishes unless verify_only is set. A divergent maintenance
+#     tip requires verify_only and its full SHA. All use the build recipe
+#     from the dispatch ref (ADR-1347).
 #
 # Produces (only on dispatch):
 #   ghcr.io/vidiko/vmafx:<git describe of the source commit>-tester
@@ -74,6 +76,10 @@ on:
     - cron: "29 0 * * *"
   workflow_dispatch:
     inputs:
+      verify_only:
+        description: "Build and test a ref without publishing, even if it is on master"
+        type: boolean
+        default: false
       ref:
         description: "master or its commit SHA, or the full release-0.1.x tip SHA for verification only (give this or tag)"
         required: false
@@ -96,6 +102,7 @@ env:
   IMAGE_NAME: ${{ github.repository_owner }}/vmafx
   PUBLISH_TAG: ${{ github.event.inputs.tag }}
   SOURCE_REF: ${{ github.event.inputs.ref }}
+  VERIFY_ONLY: ${{ github.event.inputs.verify_only }}
   # Layer compression of every image this workflow pushes (ADR-1594): zstd at
   # BuildKit's strongest level (22 maps to klauspost's best, about zstd 11).
   # force-compression converts every layer that is not zstd yet, base-image and
@@ -170,6 +177,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
+          if [[ "${VERIFY_ONLY:-}" == true && ( -n "$PUBLISH_TAG" || -z "$SOURCE_REF" ) ]]; then
+            echo "ERROR: verification requires a ref and no tag" >&2
+            exit 1
+          fi
           git fetch --tags --force origin
           if [[ -z "$PUBLISH_TAG" && -z "$SOURCE_REF" ]]; then
             # A push to master or a pull request (its merge commit): build and
@@ -210,12 +221,13 @@ jobs:
             ref="$SOURCE_REF"
             [[ "$ref" == "$DEFAULT_BRANCH" ]] && ref="origin/$DEFAULT_BRANCH"
             source_sha="$(git rev-parse --verify "$ref^{commit}")"
-            if git merge-base --is-ancestor "$source_sha" "origin/$DEFAULT_BRANCH"; then
-              publish=true
-            else
-              bash scripts/release/check-maintenance-candidate.sh "$?" "$SOURCE_REF" "$source_sha" false
-              publish=false
-            fi
+            case "${VERIFY_ONLY:-false}" in
+              true) publish=false ;;
+              false) publish=true ;;
+              *) echo "ERROR: verify_only must be true or false" >&2; exit 1 ;;
+            esac
+            git merge-base --is-ancestor "$source_sha" "origin/$DEFAULT_BRANCH" ||
+              bash scripts/release/check-maintenance-candidate.sh "$?" "$SOURCE_REF" "$source_sha" "$publish"
           fi
           # Only v*.*.* tags name a version (see macos-tester-bundle.yml); a
           # tagged commit yields the bare tag, so its image is `<tag>-tester`.

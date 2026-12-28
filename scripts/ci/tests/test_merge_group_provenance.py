@@ -36,6 +36,8 @@ def test_queue_prefix() -> None:
         ([(1, "a", True), (2, "ours", False)], False),
         ([(1, "ours", False), (2, "b", True)], True),
         ([(1, "ours", False)], True),
+        ([(2, "ours", False)], False),
+        ([(1, "a", False), (3, "ours", False)], False),
         ([(1, "a", False)], False),
         ([], False),
     ]:
@@ -98,6 +100,8 @@ def test_errors_fail_closed() -> None:
 
 
 def test_network_error_and_output(capsys: pytest.CaptureFixture[str]) -> None:
+    """Fail closed when the queue lookup is unavailable."""
+
     def fail(*args: object) -> NoReturn:
         raise OSError("offline")
 
@@ -121,11 +125,13 @@ def test_network_error_and_output(capsys: pytest.CaptureFixture[str]) -> None:
 
 
 def test_query_uses_the_protected_queue_only() -> None:
+    """Only protected branch names may reach the queue query."""
     for branch in ("master", "release-0.1.x", "release-0.1.xx", "other"):
         check_queue_target(branch)
 
 
 def check_queue_target(branch: str) -> None:
+    """Record every target requested from the fake queue."""
     seen: list[str] = []
 
     def queue(owner: str, name: str, token: str, target: str) -> dict[str, Any]:

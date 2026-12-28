@@ -52,6 +52,7 @@ def run(run_id: int, event: str, head: str, title: str = "t", created: str = "20
         "event": event,
         "status": "completed",
         "head_sha": head,
+        "head_branch": "master",
         "display_title": title,
         "created_at": created,
     }
@@ -112,6 +113,42 @@ class Green(unittest.TestCase):
 
 
 class Red(unittest.TestCase):
+    def test_dispatch_title_must_match_its_workflow(self) -> None:
+        labels = {
+            "windows-tester-bundle.yml": "Windows tester zips",
+            "macos-tester-bundle.yml": "macOS tester bundle",
+            "docker-publish-tester.yml": "Tester image",
+        }
+        for filename, expected in labels.items():
+            for label in (*labels.values(), "Unrelated build", expected.lower()):
+                with self.subTest(workflow=filename, label=label):
+                    entry = run(2, "workflow_dispatch", OTHER, f"{label}, source {SHA}")
+                    forge = Forge({filename: [entry]}, {})
+                    selected = legs_check.workflow_runs(forge, REPO, filename, SHA)
+                    self.assertEqual(len(selected), int(label == expected))
+
+    def test_tester_dispatch_needs_the_protected_workflow_branch(self) -> None:
+        title = f"Windows tester zips, source {SHA}"
+        for branch in (None, "", "feature/example", "release-0.1.x", "refs/heads/master"):
+            with self.subTest(branch=branch):
+                entry = run(2, "workflow_dispatch", OTHER, title)
+                if branch is None:
+                    del entry["head_branch"]
+                else:
+                    entry["head_branch"] = branch
+                forge = Forge({"windows-tester-bundle.yml": [entry]}, {2: all_green(WINDOWS)})
+                self.assertEqual(len(only_windows(forge)), 1)
+
+    def test_synthetic_merge_cannot_supply_a_failed_candidate_leg(self) -> None:
+        jobs = all_green(WINDOWS)
+        name = WINDOWS["jobs"][0]
+        jobs[name] = "failure"
+        runs = [run(1, "push", SHA), run(2, "pull_request", SHA)]
+        forge = Forge({"windows-tester-bundle.yml": runs}, {1: jobs, 2: all_green(WINDOWS)})
+        problems = only_windows(forge)
+        self.assertEqual(len(problems), 1)
+        self.assertIn(name, problems[0])
+
     def test_a_failed_sycl_leg_is_named(self) -> None:
         jobs = all_green(WINDOWS)
         sycl = "Build and test the zip (Windows x64-sycl)"
@@ -137,7 +174,14 @@ class Red(unittest.TestCase):
         self.assertEqual(len(only_windows(forge)), 1)
 
     def test_a_dispatch_for_another_source_proves_nothing(self) -> None:
-        for title in ("Publish Windows Tester Bundle", f"Windows tester zips, source {OTHER}"):
+        for title in (
+            "Publish Windows Tester Bundle",
+            f"Windows tester zips, source {OTHER}",
+            SHA,
+            f"Windows tester zips, source {SHA}~11",
+            f"Windows tester zips, source refs/heads/{SHA}",
+            f"Windows tester zips, source {SHA}, source {SHA}",
+        ):
             with self.subTest(title=title):
                 forge = Forge(
                     {"windows-tester-bundle.yml": [run(2, "workflow_dispatch", SHA, title)]},
@@ -183,11 +227,25 @@ class DryRun(unittest.TestCase):
         found: list[str] = legs_check.check(forge, REPO, [DRY_RUN], SHA)
         return found
 
+    def test_matching_run_requires_a_valid_id(self) -> None:
+        """A malformed response cannot count as candidate evidence."""
+        filename = DRY_RUN["file"]
+        for invalid in (None, False, True, 0, -1, "1"):
+            entry = run(1, "workflow_dispatch", SHA)
+            if invalid is None:
+                del entry["id"]
+            else:
+                entry["id"] = invalid
+            forge = Forge({filename: [entry]}, {})
+            with self.assertRaisesRegex(legs_check.LegsError, "invalid run id"):
+                legs_check.workflow_runs(forge, REPO, filename, SHA, ["workflow_dispatch"])
+
     def test_matching_dispatch_counts_once(self) -> None:
         """A run can be present in both the head and dispatch listings."""
         for entry in (DRY_RUN, WINDOWS):
             filename = entry["file"]
-            forge = Forge({filename: [run(1, "workflow_dispatch", SHA, SHA)]}, {})
+            title = "Release Dry Run" if entry == DRY_RUN else f"Windows tester zips, source {SHA}"
+            forge = Forge({filename: [run(1, "workflow_dispatch", SHA, title)]}, {})
             selected = legs_check.workflow_runs(forge, REPO, filename, SHA, entry.get("events", ()))
             self.assertEqual([row["id"] for row in selected], [1])
 
@@ -254,6 +312,15 @@ class QueueCut(unittest.TestCase):
         self.assertEqual(check.call_args.args[-1], self.other)
         self.assertEqual(self.main(self.other, self.cut, [])[0], 0)
 
+    def test_a_cut_batched_with_other_changes_refuses_stale_evidence(self) -> None:
+        code, check = self.main(self.base, self.cut, [])
+        self.assertEqual(code, 2)
+        check.assert_not_called()
+        after = self.commit("README.md", "later change")
+        code, check = self.main(self.other, after, [])
+        self.assertEqual(code, 2)
+        check.assert_not_called()
+
     def test_the_repository_of_a_calling_git_hook_is_not_read(self) -> None:
         with mock.patch.dict(os.environ, {"GIT_DIR": str(self.root / "elsewhere")}):
             self.assertEqual(self.main(self.other, self.cut, ["red"])[0], 1)
@@ -314,7 +381,11 @@ class Declaration(unittest.TestCase):
                 continue
             text = (ROOT / ".github/workflows" / entry["file"]).read_text()
             with self.subTest(workflow=entry["file"]):
-                self.assertRegex(text, r"(?m)^run-name: .*github\.event\.inputs\.ref")
+                label = legs_check.TESTER_LABELS[entry["file"]]
+                self.assertIn(f"format('{label}, source {{0}}', github.event.inputs.ref", text)
+                self.assertRegex(
+                    text, r"(?m)^run-name: .*, source \{0\}.*github\.event\.inputs\.ref"
+                )
 
 
 if __name__ == "__main__":

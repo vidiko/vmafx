@@ -66,6 +66,8 @@ def decide(response: Any, sha: str) -> tuple[bool, str]:
             return False, "entry not found; more pages available" if more else "entry not found"
         if len({position for position, _, _ in positions}) != len(positions):
             raise ValueError("duplicate position")
+        if sum(position <= matches[0] for position, _, _ in positions) != matches[0]:
+            raise ValueError("incomplete queue prefix")
         if any(cross for position, _, cross in positions if position <= matches[0]):
             result = False, "cross-repository entry in queue prefix"
         else:

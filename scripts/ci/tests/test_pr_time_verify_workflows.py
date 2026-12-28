@@ -244,10 +244,10 @@ class MaintenanceTester(unittest.TestCase):
         """Exercise tip, stale and publication requests through each validation step."""
         for name in (TesterImage.NAME, WindowsBundle.NAME, MacosBundle.NAME):
             for case in ("tip", "stale", "publish"):
-                if case == "publish" and name == TesterImage.NAME:
-                    continue
                 with self.subTest(workflow=name, case=case):
                     env = {"CANDIDATE": case, "PUBLISH_INPUT": str(case == "publish").lower()}
+                    if name == TesterImage.NAME:
+                        env["VERIFY_ONLY"] = str(case != "publish").lower()
                     rc, out, err = run_validate(name, "workflow_dispatch", "refs/heads/master", env)
                     if case == "tip":
                         self.assertEqual(rc, 0, err)
@@ -293,6 +293,28 @@ class TesterImage(unittest.TestCase):
     def test_build_job_takes_its_matrix_from_validate(self) -> None:
         build = load(self.NAME)["jobs"]["build"]
         self.assertIn("needs.validate.outputs.matrix", build["strategy"]["matrix"])
+
+    def test_explicit_verification_never_publishes_master(self) -> None:
+        """A release line can share a commit with the default branch."""
+        for verify, expected in (("true", "false"), ("false", "true")):
+            env = {"SOURCE_REF": "master", "VERIFY_ONLY": verify}
+            rc, out, err = run_validate(self.NAME, "workflow_dispatch", "refs/heads/master", env)
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(out["publish"], expected)
+
+    def test_verification_rejects_a_publishing_tag(self) -> None:
+        """A verification request cannot also select a published tag."""
+        env = {"PUBLISH_TAG": "v1.0.0", "VERIFY_ONLY": "true"}
+        rc, _, err = run_validate(self.NAME, "workflow_dispatch", "refs/heads/master", env)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("verification requires a ref", err)
+
+    def test_invalid_verification_input_is_not_a_publication_request(self) -> None:
+        """A malformed request must never make a build publish."""
+        env = {"SOURCE_REF": "master", "VERIFY_ONLY": "unknown"}
+        rc, _, err = run_validate(self.NAME, "workflow_dispatch", "refs/heads/master", env)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("verify_only must be true or false", err)
 
     def test_local_test_images_receive_no_package_credentials(self) -> None:
         """Only publication steps may pass a token into the build."""

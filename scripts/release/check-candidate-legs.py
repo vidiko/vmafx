@@ -11,9 +11,9 @@ check noticing (the x64 SYCL zip failed on master from 2026-10-05 until the rc.3
 publish run of 2026-10-07). The cut therefore asks the forge, per workflow of
 ``scripts/release/candidate-legs.json``, for runs of that exact commit and requires each
 listed job to have concluded ``success`` in one of them. A run counts for the candidate
-when it is a push or a schedule run on the candidate commit, or a dispatch whose run title
-carries the candidate's full SHA (``run-name`` of the tester workflows: a dispatch titled
-for ``master`` or a tag proves nothing about a commit). ``skipped`` is not green.
+when it is a push or a schedule run on the candidate commit, or a dispatch from protected
+``master`` whose title names only the candidate's full SHA. A dispatch titled for ``master`` or a
+tag proves nothing about a commit. ``skipped`` is not green.
 
 An entry with ``events`` names a workflow that always builds the commit it runs on, such
 as ``release-dry-run.yml``: only a run of one of those events on the candidate counts.
@@ -52,7 +52,13 @@ RUNS_PER_PAGE = 100
 MAX_RUN_PAGES = 5
 MAX_JOB_PAGES = 5
 MAX_RUNS_READ = 40
-SELF_TITLED_EVENTS = frozenset({"push", "schedule", "pull_request"})
+# A pull request reports its branch head but builds a synthetic merge commit.
+SELF_TITLED_EVENTS = frozenset({"push", "schedule"})
+TESTER_LABELS = {
+    "windows-tester-bundle.yml": "Windows tester zips",
+    "macos-tester-bundle.yml": "macOS tester bundle",
+    "docker-publish-tester.yml": "Tester image",
+}
 
 Fetcher = Callable[[str], object]
 
@@ -109,17 +115,35 @@ def is_cut(root: Path, base: str, head: str) -> bool:
         if shown.returncode != 0:
             raise LegsError(f"cannot read {RELEASE_MANIFEST} at {sha}: {shown.stderr.strip()}")
         manifests.append(json.loads(shown.stdout))
-    return bool(manifests[0] != manifests[1])
+    if manifests[0] == manifests[1]:
+        return False
+    parent = safe_subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "--verify", f"{head}^1"],
+        allowed_executables={"git"},
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+        timeout_seconds=GIT_TIMEOUT_SECONDS,
+    )
+    if parent.returncode or parent.stdout.strip() != base:
+        raise LegsError("queue the release cut alone so the candidate is its immediate parent")
+    return True
 
 
-def counts_for(run: Mapping[str, Any], sha: str, events: Sequence[str] = ()) -> bool:
+def counts_for(run: Mapping[str, Any], sha: str, filename: str, events: Sequence[str] = ()) -> bool:
     """Whether a run is evidence about the commit ``sha``."""
     if run.get("status") != "completed":
         return False
     if events:
         return run.get("event") in events and run.get("head_sha") == sha
     if run.get("event") == "workflow_dispatch":
-        return sha in str(run.get("display_title", ""))
+        label = TESTER_LABELS.get(filename)
+        return (
+            label is not None
+            and run.get("head_branch") == "master"
+            and run.get("display_title") == f"{label}, source {sha}"
+        )
     return run.get("event") in SELF_TITLED_EVENTS and run.get("head_sha") == sha
 
 
@@ -141,7 +165,14 @@ def workflow_runs(
                 MAX_RUN_PAGES,
             )
         )
-    unique = {run["id"]: run for run in own if counts_for(run, sha, events)}
+    unique: dict[int, dict[str, Any]] = {}
+    for run in own:
+        if not counts_for(run, sha, filename, events):
+            continue
+        run_id = run.get("id")
+        if type(run_id) is not int or run_id < 1:
+            raise LegsError(f"{filename}: invalid run id")
+        unique[run_id] = run
     runs = list(unique.values())
     runs.sort(key=lambda run: str(run.get("created_at", "")), reverse=True)
     return runs[:MAX_RUNS_READ]

@@ -2210,17 +2210,30 @@ def check_candidate_exit(tmp_path: Path, kind: str) -> None:
     fake_id = "$Id -eq 2147483647"
     if kind == "mixed":
         plant += "        Add-UnidentifiedReason -Unidentified $unidentified -Id $PID -Reason 'still live'\n"
+    final_scan: list[tuple[str, str]] = []
     if kind in ("limit", "overflow"):
         count = 64 if kind == "limit" else 65
         fake_id = "$Id -ge 2147483500"
-        plant += f"""
-        foreach ($number in 2..{count}) {{
+        # The last ancestry scan can also find a process that vanished while reading
+        # /proc. Plant one such record, then fill the remaining slots after the scan.
+        final = (
+            "    if ($CleanExit -and $stop.Errors.Count -eq 0 -and $Unidentified.Count -gt 0 -and"
+        )
+        plant += """
+        Add-UnidentifiedReason -Unidentified $unidentified -Id 2147483501 -Reason 'vanished'
+"""
+        fill = f"""
+        for ($number = 2; $number -le {count} -and $unidentified.Count -lt {count}; $number++) {{
             Add-UnidentifiedReason -Unidentified $unidentified -Id (2147483647 - $number) -Reason 'gone'
         }}
+        if ($unidentified.Count -ne {count}) {{ throw 'wrong candidate count' }}
 """
+        final_scan.append((final, fill + final))
     # Keep the real lookup and its absent-PID handling for the installer and tracked children.
     injected = f"    if ({fake_id}) {{ {lookup} }}\n"
-    script = mutant(tmp_path, anchor, plant + anchor, (lookup_anchor, lookup_anchor + injected))
+    script = mutant(
+        tmp_path, anchor, plant + anchor, (lookup_anchor, lookup_anchor + injected), *final_scan
+    )
     work = tmp_path / "work"
     work.mkdir()
     run = run_script(work, ("ok", "ok"), "-StopSeconds", "4", script=script)

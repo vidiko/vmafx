@@ -60,6 +60,12 @@ if "  push:\n    branches: [master]\n" not in source or guard not in source:
     fail("only master can start release-please")
 if "        options:\n          - master\n          - release-0.1.x\n\n" not in source:
     fail("release dispatch must offer only the protected targets")
+if steps[0][0] != "      - name: Validate release refs" or "        id: app-token" not in steps[1]:
+    fail("validate the exact release refs before minting the token")
+if "          RELEASE_TARGET: ${{ inputs.target }}" not in steps[0]:
+    fail("the validation step needs the raw dispatch target")
+start = steps[0].index("        run: |") + 1
+Path(sys.argv[2]).with_name("refs.sh").write_text("\n".join(steps[0][start:]))
 cut = "\n".join(next(step for step in steps if "        id: cut" in step))
 if "RELEASE_TARGET: ${{ inputs.target || 'master' }}" not in cut:
     fail("cut guard must use the selected target")
@@ -107,6 +113,19 @@ for invocation in invocations:
 print("PASS: both release-please invocations use the selected branch and retain the draft gate")
 PY
 pass=$((pass + 2))
+
+# Actions expression comparisons ignore case. Run the exact pre-token check.
+check_refs() {
+  GITHUB_EVENT_NAME="$1" GITHUB_REF="refs/heads/$2" RELEASE_TARGET="$3" bash -eu "$scratch/refs.sh"
+}
+check_refs push master ""
+check_refs workflow_dispatch master master
+check_refs workflow_dispatch master release-0.1.x
+for bad in Master MASTER Release-0.1.x release-0.1.X feature/example ""; do
+  if check_refs workflow_dispatch "$bad" master || check_refs workflow_dispatch master "$bad"; then
+    bad "release validation accepted unexpected ref or target '$bad'"
+  fi
+done
 
 # Exercise the maintenance guard without touching live refs or publication.
 candidate="$REPO_ROOT/scripts/release/check-maintenance-candidate.sh"
