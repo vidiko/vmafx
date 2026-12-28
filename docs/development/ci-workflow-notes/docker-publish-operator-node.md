@@ -22,7 +22,7 @@ service images when a release-please draft is published.
 
 Triggers:
   - publication of a release-please draft (`release.published`)
-  - workflow_dispatch at an existing published tag for recovery
+  - workflow_dispatch for a published tag (use master to recover legacy images)
 
 Produces:
   ghcr.io/vidiko/vmafx-operator:<tag>   (amd64 + arm64)
