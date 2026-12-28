@@ -52,7 +52,8 @@ RUNS_PER_PAGE = 100
 MAX_RUN_PAGES = 5
 MAX_JOB_PAGES = 5
 MAX_RUNS_READ = 40
-SELF_TITLED_EVENTS = frozenset({"push", "schedule", "pull_request"})
+# A pull request reports its branch head but builds a synthetic merge commit.
+SELF_TITLED_EVENTS = frozenset({"push", "schedule"})
 
 Fetcher = Callable[[str], object]
 
@@ -109,7 +110,20 @@ def is_cut(root: Path, base: str, head: str) -> bool:
         if shown.returncode != 0:
             raise LegsError(f"cannot read {RELEASE_MANIFEST} at {sha}: {shown.stderr.strip()}")
         manifests.append(json.loads(shown.stdout))
-    return bool(manifests[0] != manifests[1])
+    if manifests[0] == manifests[1]:
+        return False
+    parent = safe_subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "--verify", f"{head}^1"],
+        allowed_executables={"git"},
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+        timeout_seconds=GIT_TIMEOUT_SECONDS,
+    )
+    if parent.returncode or parent.stdout.strip() != base:
+        raise LegsError("queue the release cut alone so the candidate is its immediate parent")
+    return True
 
 
 def counts_for(run: Mapping[str, Any], sha: str, events: Sequence[str] = ()) -> bool:

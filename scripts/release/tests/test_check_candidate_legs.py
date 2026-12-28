@@ -112,6 +112,16 @@ class Green(unittest.TestCase):
 
 
 class Red(unittest.TestCase):
+    def test_synthetic_merge_cannot_supply_a_failed_candidate_leg(self) -> None:
+        jobs = all_green(WINDOWS)
+        name = WINDOWS["jobs"][0]
+        jobs[name] = "failure"
+        runs = [run(1, "push", SHA), run(2, "pull_request", SHA)]
+        forge = Forge({"windows-tester-bundle.yml": runs}, {1: jobs, 2: all_green(WINDOWS)})
+        problems = only_windows(forge)
+        self.assertEqual(len(problems), 1)
+        self.assertIn(name, problems[0])
+
     def test_a_failed_sycl_leg_is_named(self) -> None:
         jobs = all_green(WINDOWS)
         sycl = "Build and test the zip (Windows x64-sycl)"
@@ -274,6 +284,15 @@ class QueueCut(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(check.call_args.args[-1], self.other)
         self.assertEqual(self.main(self.other, self.cut, [])[0], 0)
+
+    def test_a_cut_batched_with_other_changes_refuses_stale_evidence(self) -> None:
+        code, check = self.main(self.base, self.cut, [])
+        self.assertEqual(code, 2)
+        check.assert_not_called()
+        after = self.commit("README.md", "later change")
+        code, check = self.main(self.other, after, [])
+        self.assertEqual(code, 2)
+        check.assert_not_called()
 
     def test_the_repository_of_a_calling_git_hook_is_not_read(self) -> None:
         with mock.patch.dict(os.environ, {"GIT_DIR": str(self.root / "elsewhere")}):
