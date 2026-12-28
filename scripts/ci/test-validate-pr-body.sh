@@ -384,6 +384,8 @@ else
   state_case 0 'make docs-render-check passed' "maintenance render uses the selected base" \
     --base-commit "${maintenance_base}"
   state_case 2 'requires a full commit SHA' "malformed base refused" --base-commit master
+  state_case 2 "requires a full commit SHA" "malformed outgoing commit refused" --head-commit master
+  state_case 2 "requires --base-commit" "unpaired outgoing commit refused" --head-commit "${maintenance_base}"
   state_case 2 'excludes --diff' "conflicting file list refused" \
     --base-commit "${maintenance_base}" --diff "${work}/case12.diff"
   (

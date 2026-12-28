@@ -309,8 +309,28 @@ if [ "${1:-}" = --dco-only ]; then
   dco_only=true
 fi
 
-# Without a PR, keep the original master range. Only a verified target
-# can exclude a release-line commit from an outgoing sign-off check.
+verify_destination() {
+  if [ "${PRE_COMMIT_REMOTE_BRANCH:-refs/heads/$branch}" != "refs/heads/$branch" ]; then
+    echo "pre-push-pr-body-lint: maintenance destination differs from the checked branch." >&2
+    exit 1
+  fi
+}
+
+# Before opening a PR, respect the explicit target used by GitHub CLI.
+# The DCO checker verifies this ref against the live branch on origin.
+finish_without_pr() {
+  local requested
+  if [ "$dco_only" = true ]; then
+    requested="$(git config --get "branch.$branch.gh-merge-base")" || [ "$?" -eq 1 ] || exit 1
+    if [ "$requested" = release-0.1.x ]; then
+      verify_destination
+      finish_without_body refs/remotes/origin/release-0.1.x
+    fi
+  fi
+  finish_without_body
+}
+
+# Other branches keep the original conservative master range.
 finish_without_body() {
   if [ "$dco_only" = true ]; then
     python3 scripts/ci/check-dco.py --merge-base "${1:-origin/master}" || exit $?
@@ -372,7 +392,7 @@ fi
 
 if [ "${lookup_status}" -eq 3 ]; then
   echo "pre-push-pr-body-lint: no open PR for branch '${branch}' — skipping (will run on next push after PR opens)." >&2
-  finish_without_body
+  finish_without_pr
 fi
 if [ "${lookup_status}" -ne 0 ] || ! validate_pr_json "${pr_path}"; then
   echo "pre-push-pr-body-lint: cannot determine PR state via gh or GitHub's public pages; blocking push." >&2
@@ -384,7 +404,7 @@ pr_json="$(<"${pr_path}")"
 state="$(printf '%s' "${pr_json}" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("state",""))' 2>/dev/null)" || state=""
 if [ "${state}" != "OPEN" ] && [ -n "${state}" ]; then
   echo "pre-push-pr-body-lint: PR for '${branch}' is ${state} — skipping." >&2
-  finish_without_body
+  finish_without_pr
 fi
 
 # Draft PRs: CI's deep-dive-checklist job has the same
@@ -407,8 +427,8 @@ import sys
 
 with open(sys.argv[1], encoding="utf-8") as handle:
     pull = json.load(handle)
-if pull.get("baseRefName") not in ("master", "release-0.1.x"):
-    raise SystemExit("pre-push-pr-body-lint: missing or unsupported pull request base")
+if not isinstance(pull.get("baseRefName"), str) or not pull["baseRefName"].strip():
+    raise SystemExit("pre-push-pr-body-lint: missing pull request base")
 if pull["baseRefName"] == "release-0.1.x":
     if pull.get("headRefName") != sys.argv[2]:
         raise SystemExit("pre-push-pr-body-lint: maintenance PR head mismatch")
@@ -417,10 +437,7 @@ if pull["baseRefName"] == "release-0.1.x":
 PY
 )"
 if [ -n "${maintenance}" ]; then
-  if [ "${PRE_COMMIT_REMOTE_BRANCH:-refs/heads/$branch}" != "refs/heads/$branch" ]; then
-    echo "pre-push-pr-body-lint: maintenance destination differs from the checked branch." >&2
-    exit 1
-  fi
+  verify_destination
   target=refs/remotes/origin/release-0.1.x
   if ! tip="$(git rev-parse --verify "${target}" 2>/dev/null)" || [ "${tip}" != "${maintenance}" ]; then
     echo "pre-push-pr-body-lint: refresh the maintenance base with git fetch origin release-0.1.x." >&2
@@ -433,8 +450,9 @@ if [ "$dco_only" = true ]; then
   finish_without_body "$target"
 fi
 
-if ! base="$(git merge-base "${target}" HEAD)" ||
-  ! git diff --name-only "${base}..HEAD" >"${tmp_diff}"; then
+if ! outgoing="$(git rev-parse --verify --end-of-options "${PRE_COMMIT_TO_REF:-HEAD}^{commit}")" ||
+  ! base="$(git merge-base "${target}" "${outgoing}")" ||
+  ! git diff --name-only "${base}..${outgoing}" >"${tmp_diff}"; then
   echo "pre-push-pr-body-lint: cannot read the pull request diff against ${target}." >&2
   exit 1
 fi
@@ -476,7 +494,7 @@ if [ -z "${body}" ]; then
 fi
 
 echo "pre-push-pr-body-lint: validating PR body against ADR-0108 deliverables gate..."
-if ! printf '%s' "${body}" | "${validator}" --base-commit "${base}"; then
+if ! printf '%s' "${body}" | "${validator}" --base-commit "${base}" --head-commit "${outgoing}"; then
   cat >&2 <<'EOF'
 
 pre-push-pr-body-lint: BLOCKED — PR body would fail the rule-enforcement.yml

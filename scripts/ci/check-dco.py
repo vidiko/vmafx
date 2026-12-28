@@ -993,7 +993,7 @@ def is_signoff_reason(reason: str) -> bool:
     return reason.startswith(("no 'Signed-off-by:", "sign-off ("))
 
 
-def report(failures: list[tuple[Commit, str]], landed: bool = False) -> None:
+def report(failures: list[tuple[Commit, str]], landed: bool = False, *, base: str = "") -> None:
     """Print commit failures and repair advice appropriate to sign-off or attribution errors."""
     for commit, reason in failures:
         title = "DCO sign-off" if is_signoff_reason(reason) else "DCO attribution"
@@ -1011,7 +1011,10 @@ def report(failures: list[tuple[Commit, str]], landed: bool = False) -> None:
         print(f"dco: {len(failures)} commit(s) refused.")
         if signoff_failed:
             print("  Add the sign-off to each affected commit, then push again:")
-            print("    git rebase --signoff $(git merge-base origin/master HEAD)")
+            if re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", base):
+                print(f"    git rebase --signoff $(git merge-base {base} HEAD)")
+            else:
+                print("    Use git rebase --signoff from the merge base of your pull request.")
             print("  New commits: git commit -s   (keep the trailers when squashing)")
     if attribution_failed and landed:
         print("  The squash body or author identity carried model/tool attribution;")
@@ -1233,7 +1236,7 @@ def check_pr(args: argparse.Namespace) -> int:
     body_findings = pr_body_attribution(read_pr_body(args))
     failures = [(c, reason) for c in commits if (reason := judge_commit(c)) is not None]
     if failures:
-        report(failures)
+        report(failures, base=args.base)
     report_body_findings(body_findings)
     if failures or body_findings:
         return 1
@@ -1310,6 +1313,17 @@ def resolve_push_range(args: argparse.Namespace) -> None:
     args.head = args.head.strip()
     base = run_git(["rev-parse", "--verify", "--end-of-options", f"{args.merge_base}^{{commit}}"])
     args.base = base.strip()
+    if args.merge_base == "refs/remotes/origin/release-0.1.x":
+        live = destination_tip(
+            {
+                "PRE_COMMIT_REMOTE_URL": "origin",
+                "PRE_COMMIT_REMOTE_BRANCH": "refs/heads/release-0.1.x",
+            }
+        )
+        if live != args.base:
+            raise UsageError(
+                "cannot verify the maintenance base; run git fetch origin release-0.1.x"
+            )
     pushed_ref = args.pushed_ref or os.environ.get("PRE_COMMIT_FROM_REF", "")
     args.pushed_ref = resolve_pushed_ref(pushed_ref)
     args.destination_tip = destination_tip(os.environ)

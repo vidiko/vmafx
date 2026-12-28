@@ -471,6 +471,12 @@ class DependencyPullRequestExemption(ExemptionFixture):
         self.assertNotIn("CHANGELOG.md", result.stderr)
         self.write_tool("gh", "exit 1\n")
         self.write_public_page_stub(draft=False, base=tip)
+        self.environment["PRE_COMMIT_TO_REF"] = self.git("rev-parse", "HEAD")
+        self.commit_paths("local-only.py")
+        outgoing = self.run_hook()
+        self.assertIn("example.py", outgoing.stderr)
+        self.assertNotIn("local-only.py", outgoing.stderr)
+        del self.environment["PRE_COMMIT_TO_REF"]
         result = self.run_hook()
         self.assertIn("example.py", result.stderr)
         self.assertNotIn("CHANGELOG.md", result.stderr)
@@ -488,6 +494,28 @@ class DependencyPullRequestExemption(ExemptionFixture):
         self.serve_pull("fix/next", author=HUMAN, baseRefName="master")
         result = self.run_hook()
         self.assertIn("CHANGELOG.md", result.stderr)
+
+    def test_pre_pr_maintenance_target_needs_explicit_intent(self) -> None:
+        self.write_tool("gh", "exit 1\n")
+        self.write_tool("curl", "echo '<html>no pull request</html>'\n")
+        checker = self.root / "scripts/ci/check-dco.py"
+        checker.write_text("import sys\nprint(*sys.argv[1:])\n")
+        self.assertEqual(self.run_hook("--dco-only").stdout.strip(), "--merge-base origin/master")
+        self.git("config", "branch.fix/pr-lookup.gh-merge-base", "release-0.1.x")
+        result = self.run_hook("--dco-only")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "--merge-base refs/remotes/origin/release-0.1.x")
+        self.environment["PRE_COMMIT_REMOTE_BRANCH"] = "refs/heads/another"
+        self.assertNotEqual(self.run_hook("--dco-only").returncode, 0)
+
+    def test_stacked_pull_keeps_conservative_signoff_check(self) -> None:
+        self.open_pull("fix/next", author=HUMAN, baseRefName="feature/parent", isDraft=True)
+        self.git("config", "branch.fix/next.gh-merge-base", "release-0.1.x")
+        checker = self.root / "scripts/ci/check-dco.py"
+        checker.write_text("import sys\nprint(*sys.argv[1:])\nraise SystemExit(7)\n")
+        result = self.run_hook("--dco-only")
+        self.assertEqual(result.returncode, 7, result.stderr)
+        self.assertEqual(result.stdout.strip(), "--merge-base origin/master")
 
     def test_missing_target_refuses_public_page(self) -> None:
         self.open_pull("fix/next", author=HUMAN)
