@@ -1208,6 +1208,12 @@ gh workflow run release-dry-run.yml -R vidiko/vmafx --ref "$TARGET"
 The dry run takes no `ref` input. It builds the target branch head at the
 dispatch, and only counts when that is `$SHA`.
 
+Queue the release cut alone. If the target branch advances, discard the
+stale cut. Run the tester jobs on the new candidate and verify the results.
+Regenerate the release source and roll over the fragments from that candidate
+before requeuing. The receipt must name a source commit that descends from
+the tested candidate.
+
 Then check them (the same script the cut pull request runs, see below):
 
 ```bash
@@ -1400,7 +1406,7 @@ While the label is present, `release-please.yml` skips its PR-update
 invocation and the branch is left alone; it still creates the draft
 release once the PR merges. The procedure is:
 
-1. Hold merges to `master` (or accept that you may have to redo the cut).
+1. Hold merges to the target branch or repeat the cut if it advances.
 2. Label the release PR `autorelease: cut`.
 3. Push the two rollover commits.
 4. Merge the release PR, which makes the tag public, then publish the draft
@@ -1449,7 +1455,7 @@ from the development checkout:
   tags do not necessarily exist in `vidiko/vmafx` and can make a local
   preview select the wrong previous release.
 - The preview clone must expose only the fork's advertised tags and the
-  candidate `master` tree.
+  candidate tree from the target branch.
 - Supply credentials through a protected file descriptor or token-file path
   so the CLI never echoes a literal token in its argument list.
 
