@@ -29,11 +29,14 @@ Exit 0 every leg green or no cut in the range, 1 a leg is not, 2 a usage, Git or
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
+import zipfile
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -48,6 +51,7 @@ DEFAULT_LEGS = ROOT / "scripts" / "release" / "candidate-legs.json"
 RELEASE_MANIFEST = ".release-please-manifest.json"
 RELEASE_CONFIG = "release-please-config.json"
 VERIFY_VERSION = ROOT / "scripts/release/verify-release-version.sh"
+EVIDENCE = ".config/lint-exceptions.d/changelog-fragment-evidence-link.toml"
 ACTIVE_FRAGMENT = re.compile(
     r"changelog\.d/(?:(?:added|changed|deprecated|removed|fixed|security)/[^./][^/]*\.md|_pre_fragment_legacy\.md)"
 )
@@ -135,7 +139,9 @@ def release_markers(config: bytes) -> set[str]:
         raise LegsError("invalid coordinated release markers") from exc
 
 
-def check_cut_paths(root: Path, base: str, head: str, markers: set[str], receipt: str) -> None:
+def check_cut_paths(
+    root: Path, base: str, head: str, markers: set[str], receipt: str, archive: str
+) -> None:
     raw = git_bytes(root, "diff", "--raw", "--no-renames", "-z", base, head, "--")
     fields = raw.removesuffix(b"\0").split(b"\0")
     for info, filename in zip(fields[::2], fields[1::2], strict=True):
@@ -143,12 +149,94 @@ def check_cut_paths(root: Path, base: str, head: str, markers: set[str], receipt
         name = filename.decode()
         if status == "D" and ACTIVE_FRAGMENT.fullmatch(name):
             continue
-        if status == "A" and name == receipt and target == "100644":
+        if status == "A" and name in (receipt, archive) and target == "100644":
             continue
         if status == "M" and source == target and target in ("100644", "100755"):
-            if name in markers or name in (RELEASE_MANIFEST, "CHANGELOG.md", RELEASE_CONFIG):
+            if name in markers or name in (
+                RELEASE_MANIFEST,
+                "CHANGELOG.md",
+                RELEASE_CONFIG,
+                EVIDENCE,
+            ):
                 continue
         raise LegsError(f"release cut includes an unverified change to {name}")
+
+
+def replay_rollover(root: Path, base: str, head: str, snapshot: Path, version: str) -> None:
+    """Compare every generated artifact with a fresh rollover of the parent's notes."""
+    receipt = f"changelog.d/releases/{version}.json"
+    archive = f"docs/changelog-archive/{version}.md"
+    actual = json.loads(git_bytes(root, "show", f"{head}:{receipt}"))
+    if (
+        not isinstance(actual, dict)
+        or not isinstance(actual.get("source_commit"), str)
+        or not SHA_RE.fullmatch(actual["source_commit"])
+    ):
+        raise LegsError("release receipt lacks the original release-please commit")
+    date = actual.get("date")
+    if not isinstance(date, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
+        raise LegsError("invalid release receipt date")
+    files = {"CHANGELOG.md", RELEASE_CONFIG}
+    if git_bytes(root, "ls-tree", base, "--", EVIDENCE):
+        files.add(EVIDENCE)
+    for name in files:
+        dest = snapshot / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(git_bytes(root, "show", f"{base}:{name}"))
+    fragments = git_bytes(root, "archive", "--format=zip", base, "--", "changelog.d")
+    with zipfile.ZipFile(io.BytesIO(fragments)) as source:
+        for name in source.namelist():
+            if ACTIVE_FRAGMENT.fullmatch(name):
+                dest = snapshot / name
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(source.read(name))
+    run_rollover(snapshot, version, date)
+    expected = json.loads((snapshot / receipt).read_bytes())
+    # The release-please head is neither the queue base nor its synthetic merge.
+    expected["source_commit"] = actual["source_commit"]
+    if actual != expected or type(actual.get("source_count")) is not int:
+        raise LegsError("release receipt does not match the parent fragments")
+    for name in files | {archive}:
+        output = snapshot / name
+        if output.is_file():
+            if output.read_bytes() != git_bytes(root, "show", f"{head}:{name}"):
+                raise LegsError(f"release rollover mismatch in {name}")
+        elif git_bytes(root, "ls-tree", head, "--", name):
+            raise LegsError(f"unexpected release artifact {name}")
+
+
+def run_rollover(snapshot: Path, version: str, date: str) -> None:
+    """Only trusted checkout tools execute. The queue supplies data files only."""
+    release = snapshot / "scripts/release"
+    release.mkdir(parents=True, exist_ok=True)
+    (snapshot / "scripts/docs").mkdir(exist_ok=True)
+    for name in (
+        "release/concat-changelog-fragments.sh",
+        "release/archive_links.py",
+        "docs/check_doc_links.py",
+    ):
+        shutil.copy(VERIFY_VERSION.parent.parent / name, snapshot / "scripts" / name)
+    for command in (
+        ["bash", str(release / "concat-changelog-fragments.sh"), "--write"],
+        [
+            "bash",
+            str(VERIFY_VERSION.with_name("rollover-changelog-fragments.sh")),
+            "--version",
+            version,
+            "--date",
+            date,
+        ],
+    ):
+        checked = safe_subprocess.run(
+            command,
+            allowed_executables={"bash"},
+            capture_output=True,
+            check=False,
+            env={"PATH": os.environ["PATH"], "VMAFX_REPO_ROOT": str(snapshot)},
+            timeout_seconds=GIT_TIMEOUT_SECONDS,
+        )
+        if checked.returncode:
+            raise LegsError(f"cannot reproduce release rollover: {checked.stderr!r}")
 
 
 def check_release_cut(root: Path, base: str, head: str, old: str, version: str) -> None:
@@ -161,19 +249,14 @@ def check_release_cut(root: Path, base: str, head: str, old: str, version: str) 
     config = git_bytes(root, "show", f"{base}:{RELEASE_CONFIG}")
     markers = release_markers(config)
     receipt = f"changelog.d/releases/{version}.json"
-    check_cut_paths(root, base, head, markers, receipt)
-    expected = json.loads(config)
-    expected.pop("bootstrap-sha", None)
-    expected["packages"]["."].pop("release-as", None)
-    if json.loads(git_bytes(root, "show", f"{head}:{RELEASE_CONFIG}")) != expected:
-        raise LegsError("release cut changes the release configuration")
+    check_cut_paths(root, base, head, markers, receipt, f"docs/changelog-archive/{version}.md")
     fragments = git_bytes(root, "ls-tree", "-r", "--name-only", "-z", head, "--", "changelog.d")
     if any(ACTIVE_FRAGMENT.fullmatch(name) for name in fragments.decode().split("\0")):
         raise LegsError("changelog fragments remain in the release cut")
     # The existing publication verifier checks an untagged snapshot without
     # requiring a Git tag. Its tag-time checks on a real checkout stay intact.
     with tempfile.TemporaryDirectory() as snapshot:
-        for name in sorted(markers | {RELEASE_CONFIG, RELEASE_MANIFEST, "CHANGELOG.md", receipt}):
+        for name in sorted(markers | {RELEASE_MANIFEST}):
             blob = git_bytes(root, "show", f"{head}:{name}")
             if name in markers:
                 before = git_bytes(root, "show", f"{base}:{name}")
@@ -191,6 +274,7 @@ def check_release_cut(root: Path, base: str, head: str, old: str, version: str) 
             path = Path(snapshot) / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(blob)
+        replay_rollover(root, base, head, Path(snapshot), version)
         checked = safe_subprocess.run(
             ["bash", str(VERIFY_VERSION), f"v{version}"],
             allowed_executables={"bash"},

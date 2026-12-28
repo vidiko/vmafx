@@ -230,7 +230,7 @@ class DryRun(unittest.TestCase):
     def test_matching_run_requires_a_valid_id(self) -> None:
         """A malformed response cannot count as candidate evidence."""
         filename = DRY_RUN["file"]
-        for invalid in (None, False, 0, "1"):
+        for invalid in (None, False, True, 0, -1, "1"):
             entry = run(1, "workflow_dispatch", SHA)
             if invalid is None:
                 del entry["id"]
@@ -268,21 +268,78 @@ class QueueCut(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.root)
         self.git("init", "-q")
-        (self.root / "release-please-config.json").write_text(
-            '{"packages":{".":{"extra-files":["version.py"]}}}'
+        self.make_cut(archive=False)
+
+    def release_script(self, name: str, *args: str) -> None:
+        safe_subprocess.run(
+            ["bash", str(self.root / "scripts/release" / name), *args],
+            allowed_executables={"bash"},
+            env={"PATH": os.environ["PATH"], "PYTHONDONTWRITEBYTECODE": "1"},
+            check=True,
+            timeout_seconds=60,
         )
+
+    def make_cut(self, archive: bool) -> None:
+        scripts = self.root / "scripts/release"
+        scripts.mkdir(parents=True, exist_ok=True)
+        (self.root / "scripts/docs").mkdir(exist_ok=True)
+        shutil.copy(ROOT / "scripts/docs/check_doc_links.py", self.root / "scripts/docs")
+        for name in (
+            "concat-changelog-fragments.sh",
+            "rollover-changelog-fragments.sh",
+            "archive_links.py",
+        ):
+            shutil.copy(ROOT / "scripts/release" / name, scripts)
+        config: dict[str, Any] = {"packages": {".": {"extra-files": ["version.py"]}}}
+        fragment = self.root / "changelog.d/fixed/issue.md"
+        fragment.parent.mkdir(parents=True, exist_ok=True)
+        fragment.write_text("- Preserve the score.\n" * (402 if archive else 1))
+        if archive:
+            config.update({"_comment_bootstrap_sha": "one-shot", "bootstrap-sha": SHA})
+            config["packages"]["."].update(
+                {"release-as": "0.1.3", "_comment_release_as": "one-shot"}
+            )
+            exceptions = (
+                self.root / ".config/lint-exceptions.d/changelog-fragment-evidence-link.toml"
+            )
+            exceptions.parent.mkdir(parents=True)
+            exceptions.write_text(
+                '# Old exceptions\n\n[[exception]]\npath = "changelog.d/fixed/issue.md"\n'
+            )
+        (self.root / "release-please-config.json").write_text(json.dumps(config))
         (self.root / "version.py").write_text("version = '0.1.2'  # x-release-please-version\n")
-        (self.root / "CHANGELOG.md").write_text("## [Unreleased]\n")
-        self.git("add", "release-please-config.json", "version.py", "CHANGELOG.md")
+        (self.root / "CHANGELOG.md").write_text("# Log\n\n## [Unreleased]\n")
+        self.git("add", ".")
         self.base = self.commit(MANIFEST, '{".": "0.1.2"}')
         self.other = self.commit("README.md", "text")
         (self.root / "version.py").write_text("version = '0.1.3'  # x-release-please-version\n")
-        (self.root / "CHANGELOG.md").write_text("## [0.1.3] - 2026-12-28\n")
-        receipt = self.root / "changelog.d/releases/0.1.3.json"
-        receipt.parent.mkdir(parents=True)
-        receipt.write_text('{"version":"0.1.3"}')
-        self.git("add", "version.py", "CHANGELOG.md", "changelog.d")
-        self.cut = self.commit(MANIFEST, '{".": "0.1.3"}')
+        # Release preparation renders fragments, even when the parent view is stale.
+        self.release_script("concat-changelog-fragments.sh", "--write")
+        self.git("add", "version.py", "CHANGELOG.md")
+        self.commit(MANIFEST, '{".": "0.1.3"}')
+        self.release_script(
+            "rollover-changelog-fragments.sh", "--version", "0.1.3", "--date", "2026-12-28"
+        )
+        self.git("add", "-A")
+        self.git("commit", "-q", "--amend", "--no-edit")
+        self.cut = self.git("rev-parse", "HEAD")
+
+    def test_archived_rollover_and_cleanup_must_match_parent(self) -> None:
+        self.git("reset", "--hard", self.base)
+        self.make_cut(archive=True)
+        self.assertEqual(self.main(self.other, self.cut, [])[0], 0)
+        for path in (
+            "docs/changelog-archive/0.1.3.md",
+            ".config/lint-exceptions.d/changelog-fragment-evidence-link.toml",
+        ):
+            with self.subTest(path=path):
+                self.git("reset", "--hard", self.cut)
+                (self.root / path).write_text("unrelated change")
+                self.git("add", path)
+                self.git("commit", "-q", "--amend", "--no-edit")
+                code, check = self.main(self.other, self.git("rev-parse", "HEAD"), [])
+                self.assertEqual(code, 2)
+                check.assert_not_called()
 
     def git(self, *args: str) -> str:
         identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
@@ -325,7 +382,13 @@ class QueueCut(unittest.TestCase):
         self.assertEqual(self.main(self.other, self.cut, [])[0], 0)
 
     def test_rejects_source_or_incomplete_rollover_in_a_single_cut(self) -> None:
+        receipt = "changelog.d/releases/0.1.3.json"
+        wrong_digest = json.loads((self.root / receipt).read_text())
+        wrong_digest["rendered_sha256"] = "0" * 64
         for path, replacement in (
+            (receipt, '{"version":"0.1.3"}'),
+            (receipt, json.dumps(wrong_digest)),
+            ("CHANGELOG.md", "## [Unreleased]\n\n## [0.1.3] - 2026-12-28\n"),
             ("application.py", "unverified = True"),
             ("version.py", "version = '0.1.3'  # x-release-please-version\nextra = True\n"),
             ("changelog.d/releases/0.1.3.json", None),
