@@ -23,6 +23,11 @@ Start the line at the verified `v0.1.2` commit. Apply
 the same protection policy in `.github/repository-security-policy.json` and
 backport the pull request and merge queue workflows. Also backport the
 master-only dispatch guard in `release-please.yml` before accepting fixes.
+Before cutting a maintenance tag, backport both image workflows
+(`docker-publish-production.yml` and `docker-publish-operator-node.yml`)
+and `scripts/release/promote-latest.sh`. GitHub runs the publishers from
+the tag. Check that the release and recovery paths lock the same version
+and both release lines use the same per-image promotion queue.
 Include the queue checker (`scripts/release/check-candidate-legs.py`)
 and its `candidate-legs.json` inventory with the Standards workflow. Verify
 the queue can run `--cut-head` and both branches require the same aggregator
@@ -687,10 +692,11 @@ repoints `latest` when it is recovering the newest release and leaves it alone
 otherwise. (Before ADR-1151 the guard was `github.event_name == 'release'`, so
 a recovery run left `latest` pointing at the broken original digest.)
 
-After smoke checks, each publisher takes a separate lock for its image and
-reads the latest release again. It copies the signed index by digest and
-checks the registry response. If another release has taken over, the
-versioned image stays available and the moving tag stays with its new owner.
+Publication and recovery for the same tag run one at a time. After smoke
+checks, each publisher takes a separate lock for its image. It checks that
+the release still owns `latest` and the version tag still names the signed
+digest. Only then does it copy the index by digest and check the registry
+response. A superseded retry leaves the moving tag alone.
 
 ## ADR index regeneration policy
 
