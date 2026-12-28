@@ -54,6 +54,11 @@ MAX_JOB_PAGES = 5
 MAX_RUNS_READ = 40
 # A pull request reports its branch head but builds a synthetic merge commit.
 SELF_TITLED_EVENTS = frozenset({"push", "schedule"})
+TESTER_LABELS = {
+    "windows-tester-bundle.yml": "Windows tester zips",
+    "macos-tester-bundle.yml": "macOS tester bundle",
+    "docker-publish-tester.yml": "Tester image",
+}
 
 Fetcher = Callable[[str], object]
 
@@ -126,18 +131,19 @@ def is_cut(root: Path, base: str, head: str) -> bool:
     return True
 
 
-def counts_for(run: Mapping[str, Any], sha: str, events: Sequence[str] = ()) -> bool:
+def counts_for(run: Mapping[str, Any], sha: str, filename: str, events: Sequence[str] = ()) -> bool:
     """Whether a run is evidence about the commit ``sha``."""
     if run.get("status") != "completed":
         return False
     if events:
         return run.get("event") in events and run.get("head_sha") == sha
     if run.get("event") == "workflow_dispatch":
-        title = run.get("display_title")
-        if run.get("head_branch") != "master" or not isinstance(title, str):
-            return False
-        label, _, source = title.partition(", source ")
-        return bool(label) and source == sha
+        label = TESTER_LABELS.get(filename)
+        return (
+            label is not None
+            and run.get("head_branch") == "master"
+            and run.get("display_title") == f"{label}, source {sha}"
+        )
     return run.get("event") in SELF_TITLED_EVENTS and run.get("head_sha") == sha
 
 
@@ -161,7 +167,7 @@ def workflow_runs(
         )
     unique: dict[int, dict[str, Any]] = {}
     for run in own:
-        if not counts_for(run, sha, events):
+        if not counts_for(run, sha, filename, events):
             continue
         run_id = run.get("id")
         if type(run_id) is not int or run_id < 1:

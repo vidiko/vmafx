@@ -113,6 +113,20 @@ class Green(unittest.TestCase):
 
 
 class Red(unittest.TestCase):
+    def test_dispatch_title_must_match_its_workflow(self) -> None:
+        labels = {
+            "windows-tester-bundle.yml": "Windows tester zips",
+            "macos-tester-bundle.yml": "macOS tester bundle",
+            "docker-publish-tester.yml": "Tester image",
+        }
+        for filename, expected in labels.items():
+            for label in (*labels.values(), "Unrelated build", expected.lower()):
+                with self.subTest(workflow=filename, label=label):
+                    entry = run(2, "workflow_dispatch", OTHER, f"{label}, source {SHA}")
+                    forge = Forge({filename: [entry]}, {})
+                    selected = legs_check.workflow_runs(forge, REPO, filename, SHA)
+                    self.assertEqual(len(selected), int(label == expected))
+
     def test_tester_dispatch_needs_the_protected_workflow_branch(self) -> None:
         title = f"Windows tester zips, source {SHA}"
         for branch in (None, "", "feature/example", "release-0.1.x", "refs/heads/master"):
@@ -367,6 +381,8 @@ class Declaration(unittest.TestCase):
                 continue
             text = (ROOT / ".github/workflows" / entry["file"]).read_text()
             with self.subTest(workflow=entry["file"]):
+                label = legs_check.TESTER_LABELS[entry["file"]]
+                self.assertIn(f"format('{label}, source {{0}}', github.event.inputs.ref", text)
                 self.assertRegex(
                     text, r"(?m)^run-name: .*, source \{0\}.*github\.event\.inputs\.ref"
                 )

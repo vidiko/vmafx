@@ -48,6 +48,18 @@ jobs:
     permissions:
       contents: read
     steps:
+      # Job expressions compare strings without regard to case. Check the
+      # exact protected branch names before exposing the App key to a step.
+      - name: Validate release refs
+        shell: bash
+        env:
+          RELEASE_TARGET: ${{ inputs.target }}
+        run: |
+          case "$GITHUB_EVENT_NAME:$GITHUB_REF:$RELEASE_TARGET" in
+            push:refs/heads/master:|workflow_dispatch:refs/heads/master:master|workflow_dispatch:refs/heads/master:release-0.1.x) ;;
+            *) echo "Unexpected release ref or target" >&2; exit 1 ;;
+          esac
+
       # ADR-1151 finding 1. release-please used to authenticate with
       # `secrets.GITHUB_TOKEN`; GitHub suppresses follow-on workflow events
       # for anything that token creates, so the release PR received zero
