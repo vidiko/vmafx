@@ -23,7 +23,7 @@
 #     CI's deep-dive-checklist does. Only `gh` metadata carries the author
 #     identity both need; the public-page fallback never exempts.
 #   - Otherwise: fetches the PR body via `gh pr view`, computes the diff
-#     via `git diff --name-only origin/master..HEAD`, and runs
+#     from the merge base with the protected target, and runs
 #     scripts/ci/validate-pr-body.sh. Non-zero exit blocks the push.
 #   - Fails closed if neither metadata path can determine PR state.
 #
@@ -50,7 +50,7 @@ run_gh_lookup() {
   local status=0
   local watchdog_pid
 
-  gh pr view "${branch_name}" --json author,body,headRefName,isDraft,state \
+  gh pr view "${branch_name}" --json author,baseRefName,baseRefOid,body,headRefName,isDraft,state \
     >"${output_path}" 2>/dev/null &
   command_pid=$!
   (
@@ -352,15 +352,35 @@ if [ "${is_draft}" = "true" ]; then
 fi
 
 tmp_diff="${temporary_directory}/changed-files.txt"
-if git rev-parse --verify origin/master >/dev/null 2>&1; then
-  base="$(git merge-base origin/master HEAD 2>/dev/null)" || base=""
-  if [ -n "${base}" ]; then
-    git diff --name-only "${base}..HEAD" >"${tmp_diff}" 2>/dev/null || : >"${tmp_diff}"
-  else
-    : >"${tmp_diff}"
+# A maintenance render already on the target is not part of the next fix.
+# Use a fixed remote ref and verify it against GitHub before any exemption.
+target=origin/master
+maintenance="$(
+  python3 - "${pr_path}" "${branch}" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as handle:
+    pull = json.load(handle)
+if pull.get("baseRefName") == "release-0.1.x":
+    if pull.get("headRefName") != sys.argv[2]:
+        raise SystemExit("pre-push-pr-body-lint: maintenance PR head mismatch")
+    print(pull.get("baseRefOid") or "missing")
+PY
+)"
+if [ -n "${maintenance}" ]; then
+  target=refs/remotes/origin/release-0.1.x
+  if ! tip="$(git rev-parse --verify "${target}" 2>/dev/null)" || [ "${tip}" != "${maintenance}" ]; then
+    echo "pre-push-pr-body-lint: refresh the maintenance base with git fetch origin release-0.1.x." >&2
+    exit 1
   fi
-else
-  : >"${tmp_diff}"
+  target="${tip}"
+fi
+
+if ! base="$(git merge-base "${target}" HEAD)" ||
+  ! git diff --name-only "${base}..HEAD" >"${tmp_diff}"; then
+  echo "pre-push-pr-body-lint: cannot read the pull request diff against ${target}." >&2
+  exit 1
 fi
 
 # Release PR: CI's deep-dive-checklist consults scripts/ci/release-pr-exempt.sh
@@ -396,11 +416,6 @@ fi
 body="$(printf '%s' "${pr_json}" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("body",""))' 2>/dev/null)" || body=""
 if [ -z "${body}" ]; then
   echo "pre-push-pr-body-lint: PR body is empty — letting push through; CI will catch it." >&2
-  exit 0
-fi
-
-if ! git rev-parse --verify origin/master >/dev/null 2>&1; then
-  echo "pre-push-pr-body-lint: origin/master missing locally — run 'git fetch origin master'. Skipping." >&2
   exit 0
 fi
 

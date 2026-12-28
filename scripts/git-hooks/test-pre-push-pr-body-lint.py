@@ -114,7 +114,7 @@ class HookFixture(unittest.TestCase):
         self.git("update-ref", "refs/remotes/origin/master", "HEAD")
         self.git("switch", "-qc", "fix/pr-lookup")
 
-    def git(self, *arguments: str) -> None:
+    def git(self, *arguments: str) -> str:
         result = asyncio.run(
             execute(
                 [str(GIT), *arguments],
@@ -127,6 +127,7 @@ class HookFixture(unittest.TestCase):
             0,
             f"git {' '.join(arguments)} failed:\n{result.stderr}",
         )
+        return result.stdout.strip()
 
     def write_tool(self, name: str, body: str) -> None:
         tool = self.bin / name
@@ -422,6 +423,34 @@ class DependencyPullRequestExemption(ExemptionFixture):
         self.assertNotIn(VALIDATOR_MARKER, result.stderr)
         self.assertIn("EXEMPT — PR is strictly dependency-only", result.stderr)
         self.assertIn("dependency-only bot PR — skipping", result.stderr)
+
+    def test_maintenance_render_is_not_part_of_the_next_fix(self) -> None:
+        self.commit_paths("CHANGELOG.md")
+        self.git("update-ref", "refs/remotes/origin/release-0.1.x", "HEAD")
+        tip = self.git("rev-parse", "HEAD")
+        self.open_pull("fix/next", author=HUMAN, baseRefName="release-0.1.x", baseRefOid=tip)
+        self.commit_paths("example.py")
+        validator = self.root / "scripts/ci/validate-pr-body.sh"
+        validator.write_text('#!/usr/bin/env bash\ncat "$2" >&2\nexit 1\n')
+
+        result = self.run_hook()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("example.py", result.stderr)
+        self.assertNotIn("CHANGELOG.md", result.stderr)
+        self.git("update-ref", "refs/remotes/origin/release-0.1.x", "HEAD")
+        result = self.run_hook()
+        self.assertIn("git fetch origin release-0.1.x", result.stderr)
+        self.assertNotEqual(result.returncode, 0)
+        self.serve_pull("fix/next", author=HUMAN, baseRefName="master")
+        result = self.run_hook()
+        self.assertIn("CHANGELOG.md", result.stderr)
+
+    def test_missing_maintenance_base_refuses_the_push(self) -> None:
+        self.open_pull("fix/next", author=HUMAN, baseRefName="release-0.1.x")
+        result = self.run_hook()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("git fetch origin release-0.1.x", result.stderr)
+        self.assertNotIn(VALIDATOR_MARKER, result.stderr)
 
     def test_bot_dependency_only_pr_is_exempt(self) -> None:
         # The Renovate PR the merge train could not push (#2697): go.mod and

@@ -388,6 +388,12 @@ class MergeGroupWorkflowContractTests(unittest.TestCase):
         """Both preview and evidence commands must keep the selected release line."""
         guide = (ROOT / "docs/development/release.md").read_text()
         skill = (ROOT / ".claude/skills/prep-release/SKILL.md").read_text()
+        section = guide.split("## Patch releases from the 0.1 line", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("master-only dispatch guard in `release-please.yml`", section)
+        render = section.index("land a separate render-only pull request")
+        generate = section.index("gh workflow run release-please.yml --ref master")
+        self.assertLess(render, generate)
+        self.assertLess(generate, section.index("Use its base SHA for the tester runs"))
         self.assertIn("/prep-release --target=release-0.1.x", guide)
         self.assertIn('--target-branch="$TARGET"', skill)
         self.assertIn('TARGET=${TARGET:-master}\nSHA=$(git rev-parse "origin/$TARGET")', guide)

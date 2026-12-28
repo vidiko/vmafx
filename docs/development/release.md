@@ -18,16 +18,20 @@ step.
 Use `release-0.1.x` for fixes that must ship before the next minor. Keep
 features on `master`. Start the line at the verified `v0.1.2` commit. Apply
 the same protection policy in `.github/repository-security-policy.json` and
-backport the pull request and merge queue workflow changes before accepting
-fixes. Include the queue checker (`scripts/release/check-candidate-legs.py`)
+backport the pull request and merge queue workflows. Also backport the
+master-only dispatch guard in `release-please.yml` before accepting fixes.
+Include the queue checker (`scripts/release/check-candidate-legs.py`)
 and its `candidate-legs.json` inventory with the Standards workflow. Verify
 the queue can run `--cut-head` and both branches require the same aggregator
 and merge queue. Check that the release package in `release-please-config.json`
 sets both `draft` and `force-tag-creation` to true.
 
 Open a pull request against the maintenance branch with the original
-signed-off fixes, tests and changelog fragments. After it merges, run the
-workflow from `master` so it uses the reviewed release automation.
+signed-off fixes, tests and changelog fragments. After it merges, run
+`make docs-render` on the maintenance branch. If outputs change,
+land a separate render-only pull request on `release-0.1.x` first.
+Then generate the release pull request from `master` with the reviewed
+automation.
 
 ```bash
 gh workflow run release-please.yml --ref master -f target=release-0.1.x
