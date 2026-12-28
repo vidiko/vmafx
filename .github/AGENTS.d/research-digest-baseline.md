@@ -2,6 +2,7 @@
 paths:
   - scripts/ci/tests/test_check_dco_landed.py
   - scripts/ci/test_adr_collision_guard_workflow_contract.py
+  - scripts/ci/tests/test_pr_body_gates.py
   - .github/workflows/rule-enforcement.yml
   - scripts/ci/check-research-digest-ids.py
 invariant: Rules workflow passes PR exact base.sha to check-research-digest-ids; full-history checkout; no bootstrap-from-ref.

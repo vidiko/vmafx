@@ -3,6 +3,7 @@ paths:
   - scripts/ci/tests/test_check_dco_landed.py
   - scripts/ci/test_adr_collision_guard_workflow_contract.py
   - scripts/release/tests/test-release-please-draft-gate.sh
+  - scripts/ci/tests/test_pr_body_gates.py
   - release-please-config.json
   - .release-please-manifest.json
   - scripts/release/rollover-changelog-fragments.sh

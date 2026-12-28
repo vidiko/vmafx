@@ -1213,6 +1213,7 @@ landed fix yet._
 
 | ID and symptom | Resolution | Source | Branch or PR | Date | Status |
 | --- | --- | --- | --- | --- | --- |
+| **T-VMAFTUNE-SCORE-SETUP-2026-12-27** — An omitted pixel format reached FFmpeg as an empty argument. Failure to create a score directory left no score error. | Default to `yuv420p` and record the directory error. `TestRunPlanDefaultsEmptyPixelFormat` and `TestScorePlanCellRecordsTempDirFailure` reproduce both cases. | `pkg/tune/executor/executor_test.go` | `fix/tune-score-setup-dec27` | 2026-12-27 | closed |
 | **T-SLSA-RELEASE-PROVENANCE-LEVEL-2-2026-10-07** — `praetorctl audit` measured the release provenance at SLSA Build Level 2 against the declared Level 3: in `docker-publish-operator-node.yml` a publish job signed digests that separate build jobs had uploaded | **FIXED on `fix/release-image-slsa3`.** The operator, server, controller and CPU node images are built, signed and attested by `.github/workflows/release-image.yml`, a workflow that can only be called; its build job attests the digest of its own push and uses no shared cache. The HISS-11 exception is deleted and the audit passes without it. New tags of these images carry the `release-image.yml` signing identity ([recipe](development/release.md#consumer-verification-recipes)); the first release that uses it is the live proof of the signatures | [ADR-2321](adr/2321-praetor-pin-afb739ed.md), [design notes](development/ci-workflow-notes/release-image.md) | `fix/release-image-slsa3` | 2026-12-23 | closed |
 | **T-FFMPEG-PATCH-STACK-NIGHTLY-N91-2026-12-17** — the nightly FFmpeg patch refresh had failed on every scheduled run since 2026-11-20. It selected `n9.1` while shared series `v0.7.0` targeted `n9.0.2`, so the first shared patch conflicted; the runs of 2026-11-22 and 2026-11-23 stopped earlier with `Directory not empty`. | **FIXED on `fix/ffmpeg-n9.1-series-pin`.** `build-config.env` pins FFmpeg `n9.1` and shared series `v0.8.0-rc.2` together. `python3 scripts/ci/ffmpeg_patch_stack.py --check` replays 44 shared patches and four local patches. `Containerfile.vmafx` now follows the generated tag mirrors. | [ADR-3143](adr/3143-ffmpeg-shared-fix-series.md) | `fix/ffmpeg-n9.1-series-pin` | 2026-12-17 | closed |
 | **T-VMAFX-LINUX-WHEELS-2026-12-17** — both Linux legs of the v0.1.0 release failed in cibuildwheel 4.3.5 `before-all`. The manylinux_2_28 image selected Python 3.9, but `meson==1.12.1` requires Python 3.10 or later. macOS arm64 and Windows AMD64 passed. The runner-native dry run missed the container failure. | **FIXED on `fix/vmafx-linux-wheels`.** Linux puts CPython 3.12 first on `PATH` for the native build and installs `xxd` for model embedding. Selected pull requests exercise the same [four-platform wheel matrix](development/release.md#rehearsing-the-vmafx-wheels) as releases. | [Release run 50115853973](https://github.com/vidiko/vmafx/actions/runs/50115853973) | `fix/vmafx-linux-wheels` | 2026-12-17 | closed |
@@ -3207,9 +3208,15 @@ preserves bit-exactness against._
 
 ## Update protocol
 
-When a PR closes / opens / rules out a bug:
+When a PR closes / opens / rules out a bug, add one new file under
+`docs/state.d/` instead of editing this page. The file names its section,
+carries the row and, to move or update a row, names the id it replaces
+and a digest of the old row, which the check prints ([format](https://github.com/vidiko/vmafx/blob/master/docs/state.d/_README.md),
+[ADR-3668](adr/3668-state-ledger-fragments.md)). The render at landing puts the
+row here, so two pull requests no longer conflict on this page. A direct edit
+of this page is still accepted.
 
-1. Add or move the row in the appropriate section above. **Move the row;
+1. Put the row in the appropriate section. **Move the row (`replaces:`);
    never leave a resolved row under "Open bugs" with its status edited to
    `closed` / `fixed`.** A row whose status token disagrees with its section
    reads as an open bug forever, and `scripts/ci/check-state-md-rows.sh`
