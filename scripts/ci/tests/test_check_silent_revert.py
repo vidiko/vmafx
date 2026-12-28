@@ -203,12 +203,12 @@ class SilentRevertGateTest(unittest.TestCase):
         """Merge two independent input updates whose locks conflict on the digest."""
         self.lock = "requirements/locks/example.txt"
         self.source = "requirements/locks/example.in"
-        self.entry = {
+        self.lock_entry = {
             "output": self.lock,
             "inputs": [self.source, "docs/requirements.txt"],
             "compile_args": [self.source, "--generate-hashes"],
         }
-        self.manifest = json.dumps({"uv_version": "1.2.3", "locks": [self.entry]})
+        self.manifest = json.dumps({"uv_version": "1.2.3", "locks": [self.lock_entry]})
         self.write(locks.MANIFEST_PATH.as_posix(), self.manifest)
         self.write(".gitattributes", "*.in -text\n*.txt text eol=lf\ndocs/requirements.txt -text\n")
         self.write(self.source, "example==1\n")
@@ -239,7 +239,7 @@ class SilentRevertGateTest(unittest.TestCase):
         """Stamp the fixture with the generator's digest of the current inputs."""
         return (
             f"{locks.LOCK_HEADER}\n# vmafx-uv-version: 1.2.3\n"
-            f"# vmafx-input-sha256: {locks.entry_digest(self.repo, self.entry)}\n"
+            f"# vmafx-input-sha256: {locks.entry_digest(self.repo, self.lock_entry)}\n"
             f"# vmafx-inputs: {self.source}, docs/requirements.txt\n"
             "protected-package==1\n"
         )
