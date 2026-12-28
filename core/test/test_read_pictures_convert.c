@@ -867,7 +867,7 @@ static char *test_models_with_different_displays_cannot_share_a_run(void)
 }
 #endif
 
-static char *run_conversion_tests(void)
+static char *run_color_and_retry_tests(void)
 {
     mu_run_test(test_set_input_colorimetry_contract);
 #ifdef HAVE_ZIMG
@@ -876,6 +876,12 @@ static char *run_conversion_tests(void)
     mu_run_test(test_post_convert_rejection_restores_conversion_state);
     mu_run_test(test_second_converter_rejection_allows_retry);
 #endif
+    return NULL;
+}
+
+static char *run_conversion_tests(void)
+{
+    mu_assert_msg(run_color_and_retry_tests());
     mu_run_test(test_no_model_target_never_converts);
 #ifdef HAVE_ZIMG
     mu_run_test(test_model_target_converts_source);

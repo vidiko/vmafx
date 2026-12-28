@@ -247,22 +247,30 @@ static char *test_later_invalid_input_keeps_buf_type(void)
 }
 
 /* The wrapper needs a per-call answer even when a native reader used this index. */
+static char *submit_native_first_pair(VmafContext *vmaf)
+{
+    VmafPicture ref;
+    VmafPicture dist;
+    mu_assert("ref", !vmaf_picture_alloc(&ref, VMAF_PIX_FMT_YUV420P, 8, 64, 64));
+    mu_assert("dist", !vmaf_picture_alloc(&dist, VMAF_PIX_FMT_YUV420P, 8, 64, 64));
+    const int first = vmaf_engine_read_pictures(vmaf, &ref, &dist, 0);
+    mu_assert("native submission", first == 0);
+    return NULL;
+}
+
 static char *test_duplicate_native_index_is_not_accepted(void)
 {
     VmafContext *vmaf = init_context();
     mu_assert("init", vmaf != NULL);
     VmafPicture ref;
     VmafPicture dist;
-    mu_assert("ref", !vmaf_picture_alloc(&ref, VMAF_PIX_FMT_YUV420P, 8, 64, 64));
-    mu_assert("dist", !vmaf_picture_alloc(&dist, VMAF_PIX_FMT_YUV420P, 8, 64, 64));
-    const int first = vmaf_engine_read_pictures(vmaf, &ref, &dist, 0);
+    mu_assert_msg(submit_native_first_pair(vmaf));
     mu_assert("larger ref", !vmaf_picture_alloc(&ref, VMAF_PIX_FMT_YUV420P, 8, 128, 128));
     mu_assert("larger dist", !vmaf_picture_alloc(&dist, VMAF_PIX_FMT_YUV420P, 8, 128, 128));
     bool accepted = true;
     const int duplicate = vmaf_engine_read_pair(vmaf, &ref, &dist, 0, &accepted);
     const int next = submit_frame_bpc(vmaf, 8, 8, 1);
     mu_assert("close", !vmaf_close(vmaf));
-    mu_assert("native submission", first == 0);
     mu_assert("duplicate rejected", duplicate == -EINVAL);
     mu_assert("duplicate must not set the wrapper baseline", !accepted && next == 0);
     return NULL;
@@ -327,13 +335,19 @@ static char *test_extractor_error_consumes_index(void)
     return NULL;
 }
 
-char *run_tests(void)
+static char *run_depth_tests(void)
 {
     mu_run_test(test_matched_bpc_accepted);
     mu_run_test(test_mismatched_bpc_rejected_on_frame_0);
     mu_run_test(test_mismatched_bpc_reversed_rejected);
     mu_run_test(test_consistent_10bpc_across_frames);
     mu_run_test(test_bpc_change_mid_stream_rejected);
+    return NULL;
+}
+
+char *run_tests(void)
+{
+    mu_assert_msg(run_depth_tests());
     mu_run_test(test_rejected_first_pair_sets_no_baseline);
     mu_run_test(test_later_invalid_input_keeps_buf_type);
     mu_run_test(test_duplicate_native_index_is_not_accepted);

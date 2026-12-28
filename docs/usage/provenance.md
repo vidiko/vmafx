@@ -92,8 +92,10 @@ reference input before any model
 conversion or `resolution.display` scaling (`0` and `unknown` when no frames
 were read). In XML reports, `<params qualityWidth="..." qualityHeight="..." />`
 records the scored frame dimensions after any `conversion_target` scaling.
-The two pairs differ only when the reference is resized. Scaling just the
-distorted input leaves the reference dimensions unchanged.
+After the first accepted frame the two pairs differ only when the reference
+is resized. Scaling just the distorted input leaves the reference dimensions
+unchanged. Before that frame, a preallocated CUDA ring can supply XML
+dimensions while the provenance fields are still zero.
 
 `device_runtime` (and the `runtime` field of feature extractors on the device)
 records the driver and runtime version as reported by each backend:
