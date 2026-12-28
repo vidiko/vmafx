@@ -12,7 +12,7 @@ paths:
   - scripts/git-hooks/pre-push-pr-body-lint.sh
   - scripts/git-hooks/test-pre-push-pr-body-lint.py
   - scripts/ci/test_git_fixture_isolation.py
-  - scripts/ci/tests/test_deliverables_render_only.py
+  - scripts/ci/tests/test_deliverables_*.py
 invariant: `deliverables-check.sh` only parser; validator shims diff, sentinel merge base, sentinel-head checkout only.
 area: gates
 ---
