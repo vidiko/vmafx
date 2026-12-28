@@ -21,7 +21,7 @@ import yaml  # type: ignore[import-untyped]
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from scripts.ci import run_actionlint
+from scripts.ci import precommit_scope, run_actionlint
 from scripts.lib.safe_subprocess import run as run_command
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -419,6 +419,28 @@ class Wiring(unittest.TestCase):
         self.assertNotEqual(dependencies, hook["additional_dependencies"])
         with self.assertRaisesRegex(AssertionError, r"shellcheck-py==[^']+' not found"):
             self.assert_hook_pins(repos)
+
+    def test_actionlint_pin_and_config_are_hook_inputs_even_on_deletion(self) -> None:
+        config = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+        inputs = precommit_scope.hook_inputs(config)
+        for path in ("go.mod", "go.sum", ".github/actionlint.yaml"):
+            self.assertEqual(precommit_scope.touched_inputs([path], inputs), [path])
+
+    def test_hook_checks_workflows_when_the_tool_pin_changes(self) -> None:
+        config = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+        hook = self.actionlint_hook(yaml.safe_load(config)["repos"])
+        self.assertEqual(hook.get("types", ["file"]), ["file"])
+        self.assertFalse(hook["pass_filenames"])
+        for path in (
+            "go.mod",
+            "go.sum",
+            ".github/actionlint.yaml",
+            ".github/workflows/test.yml",
+            ".github/workflows/test.yaml",
+        ):
+            self.assertRegex(path, hook["files"])
+        for path in ("other/go.mod", "goXsum", ".github/workflows/notes.md"):
+            self.assertNotRegex(path, hook["files"])
 
     def test_the_hook_and_the_make_target_go_through_the_wrapper(self) -> None:
         """The hook and Makefile invoke the deadline wrapper."""

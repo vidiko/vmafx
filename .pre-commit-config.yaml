@@ -225,8 +225,7 @@ repos:
         entry: python scripts/ci/run_actionlint.py --locked-tool
         language: python
         additional_dependencies: ['shellcheck-py==0.11.0.1']
-        files: '^\.github/workflows/'
-        types: [yaml]
+        files: '^(?:\.github/workflows/.*\.ya?ml|go\.(?:mod|sum)|\.github/actionlint\.ya?ml)$'
         pass_filenames: false
 
   # Composite actions under .github/actions/ are not workflows: actionlint rejects

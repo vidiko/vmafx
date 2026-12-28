@@ -23,10 +23,15 @@ Start the line at the verified `v0.1.2` commit. Apply
 the same protection policy in `.github/repository-security-policy.json` and
 backport the pull request and merge queue workflows. Also backport the
 master-only dispatch guard in `release-please.yml` before accepting fixes.
-Before cutting a maintenance tag, backport both image workflows
-(`docker-publish-production.yml` and `docker-publish-operator-node.yml`)
-and `scripts/release/promote-latest.sh`. GitHub runs the publishers from
-the tag. Check that the release and recovery paths lock the same version
+Before cutting a maintenance tag, verify the maintenance backport (#3987).
+It includes `docker-publish-production.yml`, `docker-publish-operator-node.yml`
+and `scripts/release/promote-latest.sh`. The maintenance branch builds services
+inline. If copying the service publisher from `master`, also backport
+`.github/workflows/release-image.yml` and its dependencies. Include the
+actionlint pin and checksums in `go.mod` and `go.sum`, the locked wrapper in
+`scripts/ci/run_actionlint.py`, its pre-commit hook and the Makefile target.
+GitHub runs the publishers from the tag. Check that the release and recovery
+paths lock the same version
 and both release lines use the same per-image promotion queue.
 Include the queue checker (`scripts/release/check-candidate-legs.py`)
 and its `candidate-legs.json` inventory with the Standards workflow. Verify
@@ -660,22 +665,24 @@ are signed with Cosign and attached to the release.
 ### Release recovery dispatches
 
 Use the manual supply-chain and Docker dispatches only to recover an existing,
-published GitHub release (a final release or a candidate). To re-run a workflow
-unchanged, run it at the immutable tag ref and pass that same tag as its input:
+published GitHub release (a final release or a candidate). Run supply-chain
+recovery at the immutable tag and pass that same tag as its input:
 
 ```bash
 tag=vX.Y.Z
 gh workflow run supply-chain.yml --ref "$tag" -f tag="$tag"
-gh workflow run docker-publish-production.yml --ref "$tag" -f tag="$tag"
-gh workflow run docker-publish-operator-node.yml --ref "$tag" -f tag="$tag"
 ```
 
 Where each workflow may run:
 
 - `supply-chain.yml` only runs at the tag: its release binaries and their
   signatures must come from the tag's own workflow.
-- The two image workflows can also be dispatched on `master` when the tag's
-  build recipe itself was broken. That run builds the tag's source with
+- Never rerun legacy image jobs or dispatch their old tag workflows. They can
+  move `latest` before signing and outside the shared promotion queue.
+  Only use a tag ref for image recovery if both tagged publishers already
+  serialize same-version builds and queue promotion after signing and smoke
+  checks. For legacy tags such as `v0.1.2` or a broken tag recipe, follow the
+  protected recovery procedure below on `master`. It builds the tag's source with
   `master`'s `docker/` recipe and signs as `master`
   ([ADR-1347](../adr/1347-image-recovery-from-default-branch.md); see
   [Recovering a release's container images](#recovering-a-releases-container-images)).
