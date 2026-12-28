@@ -9,5 +9,5 @@
   build, with no artifact download before it. `praetorctl audit` (HISS-11) measures both.
 - no `cache-from` in `.github/actions/image-licence-artifacts/action.yml`: signing jobs build the
   source image there.
-- the signing identity in the verification recipes: `release-image.yml` after `v0.1.2`,
-  `docker-publish-operator-node.yml` for older tags and for the `-sycl` node image.
+- the signing identity in the verification recipes: `release-image.yml` for delegated builds,
+  `docker-publish-operator-node.yml` for inline builds on `release-0.1.x` and the `-sycl` node image.
