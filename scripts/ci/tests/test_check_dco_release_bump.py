@@ -181,6 +181,10 @@ class ReleaseBumpPrePushTest(unittest.TestCase):
         target = "refs/remotes/origin/release-0.1.x"
         stale = push_to(self.repo, None, base=target)
         self.assertEqual(stale.returncode, 2, stale.stderr)
+        self.assertIn(
+            "refs/heads/release-0.1.x:refs/remotes/origin/release-0.1.x",
+            stale.stderr + stale.stdout,
+        )
         self.repo.git(["push", "-q", "origin", f"{squash}:refs/heads/release-0.1.x"])
         done = push_to(self.repo, None, base=target)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
@@ -188,7 +192,10 @@ class ReleaseBumpPrePushTest(unittest.TestCase):
         commit_paths(self.repo, ("CHANGELOG.md",), "chore: unsigned", fx.HUMAN)
         refused = push_to(self.repo, None, base=target)
         self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
-        self.assertIn(f"git merge-base {squash} HEAD", refused.stdout)
+        self.assertIn(
+            f'base=$(git merge-base {squash} HEAD) && git rebase --signoff --gpg-sign "$base"',
+            refused.stdout,
+        )
         self.assertNotIn("origin/master", refused.stdout)
 
     def test_unlanded_squash_stays_refused(self) -> None:

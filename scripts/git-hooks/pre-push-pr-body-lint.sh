@@ -60,7 +60,7 @@ from safe_subprocess import CommandTimedOut, run
 try:
     with open(os.devnull, "wb") as quiet:
         result = run(
-            ["gh", "pr", "list", "--head", sys.argv[2], "--state", "open", "--json", "author,baseRefName,baseRefOid,body,headRefName,headRepository,isDraft,state"],
+            ["gh", "pr", "list", "--head", sys.argv[2], "--state", "open", "--json", "author,baseRefName,baseRefOid,body,headRefName,headRepository,isDraft,state", "--limit", "100"],
             allowed_executables={"gh"},
             stdout=sys.stdout.buffer,
             stderr=quiet,
@@ -201,18 +201,34 @@ lookup_with_public_web() {
 }
 
 select_open_pr() {
-  python3 - "$1" "$2" "$3" <<'PY'
+  python3 - "$1" "$2" "$3" "$4" <<'PY'
 import json
 import sys
 
+
+def matches_destination(item):
+    if not isinstance(item, dict) or item.get("headRefName") != sys.argv[3]:
+        return False
+    repo = item.get("headRepository")
+    name = repo.get("nameWithOwner") if isinstance(repo, dict) else None
+    return isinstance(name, str) and name.casefold() == sys.argv[4].casefold()
+
+
 with open(sys.argv[1], encoding="utf-8") as handle:
-    pull = json.load(handle)
+    rows = json.load(handle)
 if sys.argv[2] == "gh":
-    if pull == []:
+    if rows == []:
         raise SystemExit(3)
-    if not isinstance(pull, list) or len(pull) != 1:
+    # Refuse a possibly truncated search at the gh pr list limit.
+    if not isinstance(rows, list) or len(rows) >= 100:
         raise SystemExit(2)
-    pull = pull[0]
+else:
+    rows = [rows]
+if sys.argv[4]:
+    rows = [item for item in rows if matches_destination(item)]
+if len(rows) != 1:
+    raise SystemExit(2)
+pull = rows[0]
 if not (
     isinstance(pull, dict)
     and isinstance(pull.get("body"), str)
@@ -333,6 +349,10 @@ finish_without_pr() {
     requested="$(git config --get "branch.$branch.gh-merge-base")" || [ "$?" -eq 1 ] || exit 1
     if [ "$requested" = release-0.1.x ]; then
       verify_destination
+      if [ -z "$destination" ]; then
+        echo "pre-push-pr-body-lint: cannot identify the maintenance push repository." >&2
+        exit 1
+      fi
       finish_without_body refs/remotes/origin/release-0.1.x
     fi
   fi
@@ -398,8 +418,14 @@ else
   exit 1
 fi
 
+push_url="${PRE_COMMIT_REMOTE_URL:-}"
+if [ -z "$push_url" ]; then
+  push_url="$(git remote get-url --push origin)"
+fi
+# Local transports can still skip the body on drafts, never get an exemption.
+destination="$(github_repository "$push_url")" || destination=""
 lookup_status=0
-select_open_pr "$raw_path" "$metadata_source" "$branch" >"$pr_path" || lookup_status=$?
+select_open_pr "$raw_path" "$metadata_source" "$branch" "$destination" >"$pr_path" || lookup_status=$?
 if [ "${lookup_status}" -eq 3 ]; then
   echo "pre-push-pr-body-lint: no open PR for branch '${branch}'." >&2
   finish_without_pr
@@ -421,27 +447,19 @@ tmp_diff="${temporary_directory}/changed-files.txt"
 # A maintenance render already on the target is not part of the next fix.
 # Use a fixed remote ref and verify it against GitHub before any exemption.
 verify_destination
-push_url="${PRE_COMMIT_REMOTE_URL:-}"
-if [ -z "$push_url" ]; then
-  push_url="$(git remote get-url --push origin)"
-fi
-if ! destination="$(github_repository "$push_url")"; then
+if [ -z "$destination" ]; then
   echo "pre-push-pr-body-lint: cannot identify the push repository." >&2
   exit 1
 fi
 target=origin/master
 maintenance="$(
-  python3 - "${pr_path}" "$destination" <<'PY'
+  python3 - "${pr_path}" <<'PY'
 import json
 import re
 import sys
 
 with open(sys.argv[1], encoding="utf-8") as handle:
     pull = json.load(handle)
-repo = pull.get("headRepository")
-name = repo.get("nameWithOwner") if isinstance(repo, dict) else None
-if not isinstance(name, str) or name.casefold() != sys.argv[2].casefold():
-    raise SystemExit("pre-push-pr-body-lint: PR head repository does not match the push destination")
 if pull["baseRefName"] == "release-0.1.x":
     sha = pull.get("baseRefOid")
     print(sha if isinstance(sha, str) and re.fullmatch(r"[a-f0-9]{40}", sha) else "missing")
@@ -450,7 +468,7 @@ PY
 if [ -n "${maintenance}" ]; then
   target=refs/remotes/origin/release-0.1.x
   if ! tip="$(git rev-parse --verify "${target}" 2>/dev/null)" || [ "${tip}" != "${maintenance}" ]; then
-    echo "pre-push-pr-body-lint: refresh the maintenance base with git fetch origin release-0.1.x." >&2
+    echo "pre-push-pr-body-lint: refresh the maintenance base with git fetch origin refs/heads/release-0.1.x:refs/remotes/origin/release-0.1.x." >&2
     exit 1
   fi
   target="${tip}"

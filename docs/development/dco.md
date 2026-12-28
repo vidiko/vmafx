@@ -94,12 +94,12 @@ Limits:
 The `dco-sign-off` pre-push hook in `.pre-commit-config.yaml` runs the check on
 every push, including drafts. It uses the pull request target. For a
 `release-0.1.x` pull request it verifies the remote-tracking ref against the
-reported base commit. Refresh it with `git fetch origin release-0.1.x` if
-they differ. Before the first push of a maintenance fix, set the target
+reported base commit. If they differ, repeat the fetch below. Before
+the first push of a maintenance fix, set the target
 GitHub CLI uses when it creates the pull request:
 
 ```bash
-git fetch origin release-0.1.x
+git fetch origin refs/heads/release-0.1.x:refs/remotes/origin/release-0.1.x
 git config "branch.$(git branch --show-current).gh-merge-base" release-0.1.x
 ```
 
