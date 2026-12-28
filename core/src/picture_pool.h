@@ -68,7 +68,8 @@ int vmaf_picture_pool_init(VmafPicturePool **pool, VmafPicturePoolConfig cfg);
 /**
  * @brief Destroy a picture pool and free all picture memory.
  *
- * @param pool  Pool to close.  May be NULL (no-op).
+ * @param pool  Pool to close. After a callback error, retry close on
+ *              this handle. Successfully released slots are not freed twice.
  * @return 0 on success, negative errno on failure.
  */
 int vmaf_picture_pool_close(VmafPicturePool *pool);

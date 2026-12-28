@@ -47,6 +47,7 @@
 #include "test.h"
 
 #include "picture_pool.h"
+#include "mem.h"
 #include "libvmaf/picture.h"
 #include "picture.h"
 
@@ -236,8 +237,53 @@ static char *test_pool_fetch_unref_refetch(void)
     return NULL;
 }
 
+typedef struct {
+    VmafPicture *first;
+    unsigned calls;
+    bool repeated;
+} CloseProbe;
+
+static int fail_second_release_once(VmafPicture *pic, void *cookie)
+{
+    CloseProbe *probe = cookie;
+    probe->calls++;
+    if (probe->calls == 2)
+        return -EIO;
+    if (pic == probe->first) {
+        probe->repeated = true;
+        return -EINVAL;
+    }
+    if (probe->calls == 1)
+        probe->first = pic;
+    aligned_free(pic->data[0]);
+    return 0;
+}
+
+static char *test_close_retries_only_unreleased_slots(void)
+{
+    CloseProbe probe = {0};
+    VmafPicturePoolConfig cfg = {
+        .pic_cnt = 3,
+        .w = 64,
+        .h = 64,
+        .bpc = 8,
+        .pix_fmt = VMAF_PIX_FMT_YUV420P,
+        .free_picture_callback = fail_second_release_once,
+        .cookie = &probe,
+    };
+    VmafPicturePool *pool = NULL;
+    mu_assert("init", !vmaf_picture_pool_init(&pool, cfg));
+    mu_assert("propagate the second slot error", vmaf_picture_pool_close(pool) == -EIO);
+    VmafPicture pic = {0};
+    mu_assert("closed slots cannot be fetched", vmaf_picture_pool_fetch(pool, &pic) == -EIO);
+    mu_assert("close retry", !vmaf_picture_pool_close(pool));
+    mu_assert("release each slot exactly once", !probe.repeated && probe.calls == 4);
+    return NULL;
+}
+
 char *run_tests(void)
 {
+    mu_run_test(test_close_retries_only_unreleased_slots);
     mu_run_test(test_pool_fetch_priv_not_null_on_success);
     mu_run_test(test_pool_fetch_unref_refetch);
     mu_run_test(test_pool_waiter_woken_on_unref);

@@ -638,19 +638,7 @@ static int cuda_pinned_pic_alloc(VmafPicture *pic, void *cookie)
 static int cuda_pinned_pic_free(VmafPicture *pic, void *cookie)
 {
     VmafContext *vmaf = (VmafContext *)cookie;
-    CudaFunctions *cu_f = vmaf->cuda.pinned_pool.state->f;
-    int _cuda_err = 0;
-    int ctx_pushed = 0;
-    CHECK_CUDA_GOTO(cu_f, cuCtxPushCurrent(vmaf->cuda.pinned_pool.state->ctx), fail);
-    ctx_pushed = 1;
-    CHECK_CUDA_GOTO(cu_f, cuMemFreeHost(pic->data[0]), fail);
-    CHECK_CUDA_GOTO(cu_f, cuCtxPopCurrent(NULL), fail_after_pop);
-    return 0;
-fail:
-    if (ctx_pushed)
-        (void)cu_f->cuCtxPopCurrent(NULL);
-fail_after_pop:
-    return _cuda_err;
+    return vmaf_cuda_buffer_host_free_owned(vmaf->cuda.pinned_pool.state, &pic->data[0]);
 }
 
 static int cuda_pinned_pic_sync(VmafPicture *pic, void *cookie)
@@ -676,20 +664,39 @@ static int cuda_pinned_pic_attach(VmafPicture *pic, unsigned idx, void *cookie)
     return 0;
 }
 
-static void cuda_pinned_pool_destroy_events(VmafContext *vmaf)
+static int cuda_pinned_pool_destroy_events(VmafContext *vmaf)
 {
-    if (!vmaf->cuda.pinned_pool.events)
-        return;
+    CUevent *events = vmaf->cuda.pinned_pool.events;
+    if (!events)
+        return 0;
     CudaFunctions *cu_f = vmaf->cuda.state.f;
-    int push_err = cu_f->cuCtxPushCurrent(vmaf->cuda.state.ctx);
+    const CUresult push = cu_f->cuCtxPushCurrent(vmaf->cuda.state.ctx);
+    if (push != CUDA_SUCCESS)
+        return vmaf_cuda_result_to_errno((int)push);
+    int err = 0;
     for (unsigned i = 0; i < vmaf->cuda.pinned_pool.pic_cnt; i++) {
-        if (vmaf->cuda.pinned_pool.events[i])
-            (void)cu_f->cuEventDestroy(vmaf->cuda.pinned_pool.events[i]);
+        if (!events[i])
+            continue;
+        const CUresult rc = vmafx_test_switch(VMAFX_TEST_FAIL_PINNED_EVENT) ?
+                                CUDA_ERROR_INVALID_VALUE :
+                                cu_f->cuEventDestroy(events[i]);
+        if (rc != CUDA_SUCCESS) {
+            err = vmaf_cuda_result_to_errno((int)rc);
+            break;
+        }
+        events[i] = NULL;
     }
-    if (!push_err)
+    const CUresult pop = cu_f->cuCtxPopCurrent(NULL);
+    if (pop != CUDA_SUCCESS) {
         (void)cu_f->cuCtxPopCurrent(NULL);
-    free((void *)vmaf->cuda.pinned_pool.events);
+        if (!err)
+            err = vmaf_cuda_result_to_errno((int)pop);
+    }
+    if (err)
+        return err;
+    free(events);
     vmaf->cuda.pinned_pool.events = NULL;
+    return 0;
 }
 
 static int prepare_cuda_pinned_pool(VmafContext *vmaf, unsigned pic_cnt, unsigned w, unsigned h,
@@ -734,8 +741,10 @@ static int prepare_cuda_pinned_pool(VmafContext *vmaf, unsigned pic_cnt, unsigne
     if (!err)
         return 0;
 
-    cuda_pinned_pool_destroy_events(vmaf);
-    return err;
+    const int cleanup = cuda_pinned_pool_destroy_events(vmaf);
+    if (cleanup)
+        vmaf->pool_rollback_failed = true;
+    return cleanup ? cleanup : err;
 }
 
 #endif
@@ -818,8 +827,11 @@ static int prepare_picture_pool(VmafContext *vmaf, unsigned pic_cnt, unsigned w,
         return -EINVAL;
 
 #ifdef HAVE_CUDA
-    if (vmaf->cuda.state.ctx && !prepare_cuda_pinned_pool(vmaf, pic_cnt, w, h, pix_fmt, bpc))
-        return 0;
+    if (vmaf->cuda.state.ctx) {
+        const int pinned = prepare_cuda_pinned_pool(vmaf, pic_cnt, w, h, pix_fmt, bpc);
+        if (!pinned || vmaf->pool_rollback_failed)
+            return pinned;
+    }
 #endif
 
 #ifdef HAVE_SYCL
@@ -2128,11 +2140,13 @@ static void preserve_first_error(int *first_err, int err)
         *first_err = err;
 }
 
-static void release_pinned_events(VmafContext *vmaf)
+static int release_pinned_events(VmafContext *vmaf)
 {
     (void)vmaf;
 #ifdef HAVE_CUDA
-    cuda_pinned_pool_destroy_events(vmaf);
+    const int err = cuda_pinned_pool_destroy_events(vmaf);
+    if (err)
+        return err;
 #endif
 #ifdef HAVE_SYCL
     if (vmaf->sycl.pinned_pool.events) {
@@ -2140,14 +2154,14 @@ static void release_pinned_events(VmafContext *vmaf)
         vmaf->sycl.pinned_pool.events = NULL;
     }
 #endif
+    return 0;
 }
 
 static int vmaf_close_backends(VmafContext *vmaf)
 {
-    release_pinned_events(vmaf);
-#if defined(HAVE_CUDA) || defined(HAVE_SYCL)
-    int err = 0;
-#endif
+    int err = release_pinned_events(vmaf);
+    if (err)
+        return err;
 #ifdef HAVE_CUDA
     if (vmaf->cuda.ring_buffer) {
         err = vmaf_gpu_picture_pool_close(vmaf->cuda.ring_buffer);
@@ -3953,6 +3967,27 @@ static int check_sample_ranges(const VmafContext *vmaf, const VmafPicture *ref,
     return err ? err : vmaf_picture_check_sample_range(dist, "distorted");
 }
 
+/* Native CUDA pictures support download. API device imports and foreign
+ * device memory must remain on their selected backend (ADR-1929). */
+static bool can_read_on_cpu(const VmafPicture *pic)
+{
+    const VmafPicturePrivate *priv = pic->priv;
+    if (!priv)
+        return false;
+    switch (priv->buf_type) {
+    case VMAF_PICTURE_BUFFER_TYPE_HOST:
+    case VMAF_PICTURE_BUFFER_TYPE_CUDA_HOST_PINNED:
+    case VMAF_PICTURE_BUFFER_TYPE_SYCL_HOST_PINNED:
+        return true;
+#ifdef HAVE_CUDA
+    case VMAF_PICTURE_BUFFER_TYPE_CUDA_DEVICE:
+        return !priv->cuda.vmafx;
+#endif
+    default:
+        return false;
+    }
+}
+
 /* Validate pair, stream geometry/format and sample range before staging pic_params. */
 static int validate_and_stage_pic_params(VmafContext *vmaf, const VmafPicture *ref,
                                          const VmafPicture *dist, unsigned *prev_w,
@@ -4010,7 +4045,7 @@ static int rollback_new_pools(VmafContext *vmaf, PrepSnapshot before)
         const int close_err = vmaf_picture_pool_close(vmaf->picture_pool);
         if (!close_err) {
             vmaf->picture_pool = NULL;
-            release_pinned_events(vmaf);
+            preserve_first_error(&err, release_pinned_events(vmaf));
         }
         preserve_first_error(&err, close_err);
     }
@@ -4084,6 +4119,8 @@ static int read_pictures_validate_and_prep(VmafContext *vmaf, VmafPicture *ref, 
 #endif
     };
     err = resolve_context_fallbacks(vmaf);
+    if (!err && vmaf->have_pending_fallbacks && (!can_read_on_cpu(ref) || !can_read_on_cpu(dist)))
+        err = -ENOTSUP;
     if (!err)
         err = check_picture_pool(vmaf);
 #ifdef HAVE_CUDA

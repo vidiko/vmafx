@@ -6858,7 +6858,7 @@ test_validate_pic_params_bpc = executable('test_validate_pic_params_bpc',
     ['test.c', 'test_validate_pic_params_bpc.c'],
     include_directories : [libvmaf_inc, test_inc, include_directories('../src/')],
     link_with : vmaf_test_link,
-    dependencies: [pthread_dependency, thread_lib],
+    dependencies: [stdatomic_dependency, pthread_dependency, thread_lib],
     kwargs : test_link_kwargs,
 )
 test('test_validate_pic_params_bpc', test_validate_pic_params_bpc, suite : ['fast'])

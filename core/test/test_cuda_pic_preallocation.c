@@ -380,6 +380,26 @@ static int submit_small_pair(VmafContext *vmaf)
     return vmaf_read_pictures(vmaf, &ref, &dist, 0);
 }
 
+static char *test_pinned_event_cleanup_retries_on_close(void)
+{
+    VmafContext *vmaf = NULL;
+    VmafCudaState *cu_state = NULL;
+    mu_assert_msg(init_cuda_threads(&vmaf, &cu_state, 2));
+    if (!vmaf)
+        return NULL;
+    vmafx_test_set_switches(VMAFX_TEST_FAIL_AFTER_RING | VMAFX_TEST_FAIL_PINNED_EVENT);
+    const int err = submit_small_pair(vmaf);
+    const bool retained = vmaf_context_has_pinned_events_for_test(vmaf);
+    vmafx_test_set_switches(0);
+    const int retry = submit_small_pair(vmaf);
+    mu_assert("close releases retained events", !vmaf_close(vmaf));
+    mu_assert("release CUDA", !vmaf_cuda_state_free(cu_state));
+    mu_assert("event cleanup error propagated", err == -EINVAL);
+    mu_assert("events retained for close", retained);
+    mu_assert("damaged pool cannot be reused", retry == -EIO);
+    return NULL;
+}
+
 static char *test_failed_ring_cleanup_allows_only_close(void)
 {
     VmafContext *vmaf = NULL;
@@ -468,6 +488,7 @@ static char *run_pool_extent_tests(void)
     mu_run_test(test_cuda_pool_rejects_a_larger_pair);
     mu_run_test(test_rollback_releases_only_a_new_ring);
     mu_run_test(test_failed_ring_cleanup_allows_only_close);
+    mu_run_test(test_pinned_event_cleanup_retries_on_close);
 #ifdef HAVE_ZIMG
     mu_run_test(test_cuda_pool_may_match_conversion_target);
 #endif

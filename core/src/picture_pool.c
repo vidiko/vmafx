@@ -52,6 +52,8 @@ typedef struct VmafPicturePool {
     VmafPicture *pictures; // Array of pre-allocated pictures
 
     unsigned *free_list;    // Stack of available picture indices
+    unsigned release_index; /* first slot still owned during close */
+    bool closing;
     unsigned free_list_top; // Index of top of stack (# of free pictures)
 } VmafPicturePool;
 
@@ -224,12 +226,17 @@ int vmaf_picture_pool_close(VmafPicturePool *pool)
     }
 
     // Free all pictures (including their data buffers)
-    for (unsigned i = 0; i < pool->cfg.pic_cnt; i++) {
+    pool->closing = true;
+    for (; pool->release_index < pool->cfg.pic_cnt; pool->release_index++) {
+        VmafPicture *pic = &pool->pictures[pool->release_index];
         if (pool->cfg.free_picture_callback) {
-            pool->cfg.free_picture_callback(&pool->pictures[i], pool->cfg.cookie);
+            const int err = pool->cfg.free_picture_callback(pic, pool->cfg.cookie);
+            if (err) {
+                pthread_mutex_unlock(&pool->lock);
+                return err > 0 ? -err : err;
+            }
         } else {
-            // Data pointers are in the picture, just free them directly
-            aligned_free(pool->pictures[i].data[0]);
+            aligned_free(pic->data[0]);
         }
     }
 
@@ -271,6 +278,10 @@ static int pool_pop_slot(VmafPicturePool *pool, unsigned *idx, VmafPicture *snap
         return err;
 
     // Wait while no pictures are available (event-driven, no polling)
+    if (pool->closing) {
+        pthread_mutex_unlock(&pool->lock);
+        return -EIO;
+    }
     while (pool->free_list_top == 0) {
         err = pthread_cond_wait(&pool->available, &pool->lock);
         if (err) {
