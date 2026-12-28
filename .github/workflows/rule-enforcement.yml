@@ -738,6 +738,12 @@ jobs:
             while IFS= read -r -d '' f; do
               name="${f##*/}"
               if [[ "${f}" =~ ${adr_re} ]] && [ "${name:0:4}" = "${num}" ]; then
+                # A sibling may have landed the same entry since the fork.
+                # A different path, mode or blob still owns the number.
+                if [[ "$f" == "$adr_file" ]] &&
+                  git diff --quiet --no-ext-diff --no-textconv "$BASE_SHA" "$HEAD_SHA" -- ":(literal)$adr_file"; then
+                  continue
+                fi
                 collision="${collision} ${f}"
               fi
             done < "${base_listing}"
