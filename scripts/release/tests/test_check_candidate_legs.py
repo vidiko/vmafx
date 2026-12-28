@@ -52,6 +52,7 @@ def run(run_id: int, event: str, head: str, title: str = "t", created: str = "20
         "event": event,
         "status": "completed",
         "head_sha": head,
+        "head_branch": "master",
         "display_title": title,
         "created_at": created,
     }
@@ -112,6 +113,18 @@ class Green(unittest.TestCase):
 
 
 class Red(unittest.TestCase):
+    def test_tester_dispatch_needs_the_protected_workflow_branch(self) -> None:
+        title = f"Windows tester zips, source {SHA}"
+        for branch in (None, "", "feature/example", "release-0.1.x", "refs/heads/master"):
+            with self.subTest(branch=branch):
+                entry = run(2, "workflow_dispatch", OTHER, title)
+                if branch is None:
+                    del entry["head_branch"]
+                else:
+                    entry["head_branch"] = branch
+                forge = Forge({"windows-tester-bundle.yml": [entry]}, {2: all_green(WINDOWS)})
+                self.assertEqual(len(only_windows(forge)), 1)
+
     def test_synthetic_merge_cannot_supply_a_failed_candidate_leg(self) -> None:
         jobs = all_green(WINDOWS)
         name = WINDOWS["jobs"][0]

@@ -11,8 +11,8 @@ check noticing (the x64 SYCL zip failed on master from 2026-10-05 until the rc.3
 publish run of 2026-10-07). The cut therefore asks the forge, per workflow of
 ``scripts/release/candidate-legs.json``, for runs of that exact commit and requires each
 listed job to have concluded ``success`` in one of them. A run counts for the candidate
-when it is a push or a schedule run on the candidate commit, or a dispatch whose run title
-names only the candidate's full SHA as the source. A dispatch titled for ``master`` or a
+when it is a push or a schedule run on the candidate commit, or a dispatch from protected
+``master`` whose title names only the candidate's full SHA. A dispatch titled for ``master`` or a
 tag proves nothing about a commit. ``skipped`` is not green.
 
 An entry with ``events`` names a workflow that always builds the commit it runs on, such
@@ -134,7 +134,7 @@ def counts_for(run: Mapping[str, Any], sha: str, events: Sequence[str] = ()) -> 
         return run.get("event") in events and run.get("head_sha") == sha
     if run.get("event") == "workflow_dispatch":
         title = run.get("display_title")
-        if not isinstance(title, str):
+        if run.get("head_branch") != "master" or not isinstance(title, str):
             return False
         label, _, source = title.partition(", source ")
         return bool(label) and source == sha
