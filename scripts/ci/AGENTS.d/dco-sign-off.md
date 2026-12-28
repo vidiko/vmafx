@@ -5,7 +5,7 @@ paths:
   - scripts/ci/dco-cutoff.txt
   - scripts/ci/tests/check_dco_fixture.py
   - scripts/ci/tests/test_check_dco.py
-invariant: Check sign-offs against NUL-delimited attribution and bounded event data.
+invariant: DCO attribution: NUL fields, bounded Unicode-normalized messages/bodies, event-file CI input; sign-off rules retained.
 area: gates
 ---
 <!-- markdownlint-disable MD013 MD060 -->
