@@ -50,7 +50,7 @@ run_gh_lookup() {
   local status=0
   local watchdog_pid
 
-  gh pr list --head "${branch_name}" --state open --json author,baseRefName,baseRefOid,body,headRefName,isDraft,state \
+  gh pr list --head "${branch_name}" --state open --json author,baseRefName,baseRefOid,body,headRefName,headRepository,isDraft,state --limit 100 \
     >"${output_path}" 2>/dev/null &
   command_pid=$!
   (
@@ -98,9 +98,7 @@ PY
 }
 
 normalise_pull_page() {
-  local input_path="$1"
-  local output_path="$2"
-  python3 - "${input_path}" >"${output_path}" <<'PY'
+  python3 - "$1" >"$2" <<'PY'
 import json
 import sys
 from html.parser import HTMLParser
@@ -124,6 +122,9 @@ class PullPage(HTMLParser):
                 "baseRefName": pull["baseBranch"],
                 "baseRefOid": pull.get("baseSha"),
                 "headRefName": pull.get("headBranch"),
+                "headRepository": {
+                    "nameWithOwner": f'{pull.get("headRepositoryOwnerLogin", "")}/{pull.get("headRepositoryName", "")}'
+                },
             }
         except (ValueError, KeyError, TypeError):
             return
@@ -131,7 +132,6 @@ class PullPage(HTMLParser):
     def handle_endtag(self, tag):
         if tag == "script":
             self.payload = False
-
 
     def handle_starttag(self, tag, attributes):
         values = dict(attributes)
@@ -158,6 +158,21 @@ json.dump({"body": parser.body, "state": "OPEN", "isDraft": parser.draft, **pars
 PY
 }
 
+github_repository() {
+  local origin="$1"
+  local repository
+
+  case "${origin}" in
+    https://github.com/*) repository="${origin#https://github.com/}" ;;
+    git@github.com:*) repository="${origin#git@github.com:}" ;;
+    ssh://git@github.com/*) repository="${origin#ssh://git@github.com/}" ;;
+    *) return 2 ;;
+  esac
+  repository="${repository%.git}"
+  [[ "$repository" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$ ]] || return 2
+  printf '%s\n' "$repository"
+}
+
 lookup_with_public_web() {
   local branch_name="$1"
   local output_path="$2"
@@ -169,17 +184,7 @@ lookup_with_public_web() {
 
   command -v curl >/dev/null 2>&1 || return 2
   origin="$(git remote get-url origin 2>/dev/null)" || return 2
-  case "${origin}" in
-    https://github.com/*) repository="${origin#https://github.com/}" ;;
-    git@github.com:*) repository="${origin#git@github.com:}" ;;
-    ssh://git@github.com/*) repository="${origin#ssh://git@github.com/}" ;;
-    *) return 2 ;;
-  esac
-  repository="${repository%.git}"
-  case "${repository}" in
-    */*) ;;
-    *) return 2 ;;
-  esac
+  repository="$(github_repository "$origin")" || return 2
   curl --fail --silent --show-error --max-time "${lookup_timeout}" \
     --get --data-urlencode "q=is:pr is:open head:${branch_name}" \
     "https://github.com/${repository}/pulls" >"${search_path}" || return 2
@@ -190,18 +195,34 @@ lookup_with_public_web() {
 }
 
 select_open_pr() {
-  python3 - "$1" "$2" "$3" <<'PY'
+  python3 - "$1" "$2" "$3" "$4" <<'PY'
 import json
 import sys
 
+
+def matches_destination(item):
+    if not isinstance(item, dict) or item.get("headRefName") != sys.argv[3]:
+        return False
+    repo = item.get("headRepository")
+    name = repo.get("nameWithOwner") if isinstance(repo, dict) else None
+    return isinstance(name, str) and name.casefold() == sys.argv[4].casefold()
+
+
 with open(sys.argv[1], encoding="utf-8") as handle:
-    pull = json.load(handle)
+    rows = json.load(handle)
 if sys.argv[2] == "gh":
-    if pull == []:
+    if rows == []:
         raise SystemExit(3)
-    if not isinstance(pull, list) or len(pull) != 1:
+    # Refuse a possibly truncated search at the gh pr list limit.
+    if not isinstance(rows, list) or len(rows) >= 100:
         raise SystemExit(2)
-    pull = pull[0]
+else:
+    rows = [rows]
+if sys.argv[4]:
+    rows = [item for item in rows if matches_destination(item)]
+if len(rows) != 1:
+    raise SystemExit(2)
+pull = rows[0]
 if not (
     isinstance(pull, dict)
     and isinstance(pull.get("body"), str)
@@ -309,7 +330,7 @@ fi
 
 verify_destination() {
   if [ "${PRE_COMMIT_REMOTE_BRANCH:-refs/heads/$branch}" != "refs/heads/$branch" ]; then
-    echo "pre-push-pr-body-lint: maintenance destination differs from the checked branch." >&2
+    echo "pre-push-pr-body-lint: push destination differs from the checked branch." >&2
     exit 1
   fi
 }
@@ -322,6 +343,10 @@ finish_without_pr() {
     requested="$(git config --get "branch.$branch.gh-merge-base")" || [ "$?" -eq 1 ] || exit 1
     if [ "$requested" = release-0.1.x ]; then
       verify_destination
+      if [ -z "$destination" ]; then
+        echo "pre-push-pr-body-lint: cannot identify the maintenance push repository." >&2
+        exit 1
+      fi
       finish_without_body refs/remotes/origin/release-0.1.x
     fi
   fi
@@ -387,8 +412,14 @@ else
   exit 1
 fi
 
+push_url="${PRE_COMMIT_REMOTE_URL:-}"
+if [ -z "$push_url" ]; then
+  push_url="$(git remote get-url --push origin)"
+fi
+# Local transports can still skip the body on drafts, never get an exemption.
+destination="$(github_repository "$push_url")" || destination=""
 lookup_status=0
-select_open_pr "$raw_path" "$metadata_source" "$branch" >"$pr_path" || lookup_status=$?
+select_open_pr "$raw_path" "$metadata_source" "$branch" "$destination" >"$pr_path" || lookup_status=$?
 if [ "${lookup_status}" -eq 3 ]; then
   echo "pre-push-pr-body-lint: no open PR for branch '${branch}'." >&2
   finish_without_pr
@@ -409,9 +440,14 @@ fi
 tmp_diff="${temporary_directory}/changed-files.txt"
 # A maintenance render already on the target is not part of the next fix.
 # Use a fixed remote ref and verify it against GitHub before any exemption.
+verify_destination
+if [ -z "$destination" ]; then
+  echo "pre-push-pr-body-lint: cannot identify the push repository." >&2
+  exit 1
+fi
 target=origin/master
 maintenance="$(
-  python3 - "${pr_path}" "${branch}" <<'PY'
+  python3 - "${pr_path}" <<'PY'
 import json
 import re
 import sys
@@ -419,17 +455,14 @@ import sys
 with open(sys.argv[1], encoding="utf-8") as handle:
     pull = json.load(handle)
 if pull["baseRefName"] == "release-0.1.x":
-    if pull.get("headRefName") != sys.argv[2]:
-        raise SystemExit("pre-push-pr-body-lint: maintenance PR head mismatch")
     sha = pull.get("baseRefOid")
     print(sha if isinstance(sha, str) and re.fullmatch(r"[a-f0-9]{40}", sha) else "missing")
 PY
 )"
 if [ -n "${maintenance}" ]; then
-  verify_destination
   target=refs/remotes/origin/release-0.1.x
   if ! tip="$(git rev-parse --verify "${target}" 2>/dev/null)" || [ "${tip}" != "${maintenance}" ]; then
-    echo "pre-push-pr-body-lint: refresh the maintenance base with git fetch origin release-0.1.x." >&2
+    echo "pre-push-pr-body-lint: refresh the maintenance base with git fetch origin refs/heads/release-0.1.x:refs/remotes/origin/release-0.1.x." >&2
     exit 1
   fi
   target="${tip}"

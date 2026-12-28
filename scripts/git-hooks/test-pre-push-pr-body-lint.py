@@ -142,6 +142,8 @@ class HookFixture(unittest.TestCase):
             "baseBranch": "release-0.1.x",
             "baseSha": base,
             "headBranch": self.git("branch", "--show-current"),
+            "headRepositoryOwnerLogin": "vidiko",
+            "headRepositoryName": "vmafx",
         }
         if base == "master":
             pull["baseBranch"] = "master"
@@ -253,6 +255,7 @@ class ExemptionFixture(HookFixture):
             "author": GITHUB_ACTIONS,
             "body": RELEASE_BODY,
             "headRefName": branch,
+            "headRepository": {"nameWithOwner": "vidiko/vmafx"},
             "isDraft": False,
             "state": "OPEN",
             "baseRefName": "master",
@@ -473,16 +476,60 @@ class DependencyPullRequestExemption(ExemptionFixture):
             self.write_public_page_stub(draft=False, base=invalid)
             result = self.run_hook()
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn("git fetch origin release-0.1.x", result.stderr)
+            self.assertIn(
+                "git fetch origin refs/heads/release-0.1.x:refs/remotes/origin/release-0.1.x",
+                result.stderr,
+            )
             self.assertNotIn("example.py", result.stderr)
         self.serve_pull("fix/next", author=HUMAN, baseRefName="release-0.1.x", baseRefOid=tip)
         self.git("update-ref", "refs/remotes/origin/release-0.1.x", "HEAD")
         result = self.run_hook()
-        self.assertIn("git fetch origin release-0.1.x", result.stderr)
+        self.assertIn(
+            "git fetch origin refs/heads/release-0.1.x:refs/remotes/origin/release-0.1.x",
+            result.stderr,
+        )
         self.assertNotEqual(result.returncode, 0)
         self.serve_pull("fix/next", author=HUMAN, baseRefName="master")
         result = self.run_hook()
         self.assertIn("CHANGELOG.md", result.stderr)
+
+    def test_selects_one_destination_from_same_named_fork_branches(self) -> None:
+        tip = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/release-0.1.x", tip)
+        self.open_pull("fix/next", baseRefName="release-0.1.x", baseRefOid=tip, isDraft=True)
+        local = json.loads(self.pull.read_text())
+        fork = dict(local, headRepository={"nameWithOwner": "someone/vmafx"}, baseRefName="master")
+        checker = self.root / "scripts/ci/check-dco.py"
+        checker.write_text("import sys\nprint(*sys.argv[1:])\n")
+        self.write_tool("gh", f"cat '{self.pull}'\n")
+        self.pull.write_text(json.dumps([fork, local]))
+        result = self.run_hook("--dco-only")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), f"--merge-base {tip}")
+        self.environment["PRE_COMMIT_REMOTE_URL"] = "git@github.com:someone/vmafx.git"
+        self.assertEqual(self.run_hook("--dco-only").stdout.strip(), "--merge-base origin/master")
+        self.pull.write_text(json.dumps([local, fork, fork]))
+        self.assertNotEqual(self.run_hook("--dco-only").returncode, 0)
+
+    def test_same_name_fork_cannot_select_maintenance_or_exempt(self) -> None:
+        tip = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/release-0.1.x", tip)
+        self.open_pull(
+            "fix/next",
+            baseRefName="release-0.1.x",
+            baseRefOid=tip,
+            headRepository={"nameWithOwner": "someone/vmafx"},
+        )
+        checker = self.root / "scripts/ci/check-dco.py"
+        checker.write_text("raise SystemExit(0)\n")
+        self.assertNotEqual(self.run_hook("--dco-only").returncode, 0)
+        self.write_tool("gh", "exit 1\n")
+        self.write_public_page_stub(draft=False, base=tip)
+        self.environment["PRE_COMMIT_REMOTE_URL"] = "git@github.com:someone/vmafx.git"
+        self.assertNotEqual(self.run_hook("--dco-only").returncode, 0)
+        self.assertNotIn(VALIDATOR_MARKER, self.run_hook().stderr)
+        self.environment["PRE_COMMIT_REMOTE_URL"] = "https://github.com/vidiko/vmafx.git"
+        self.assertEqual(self.run_hook("--dco-only").returncode, 0)
 
     def test_inconclusive_search_never_uses_local_target(self) -> None:
         self.git("config", "branch.fix/pr-lookup.gh-merge-base", "release-0.1.x")
@@ -541,7 +588,7 @@ class DependencyPullRequestExemption(ExemptionFixture):
         self.assertEqual(result.returncode, 7, result.stderr)
         self.assertEqual(result.stdout.strip(), f"--merge-base {tip}")
         self.environment["PRE_COMMIT_REMOTE_BRANCH"] = "refs/heads/another"
-        self.assertIn("maintenance destination differs", self.run_hook("--dco-only").stderr)
+        self.assertIn("push destination differs", self.run_hook("--dco-only").stderr)
         del self.environment["PRE_COMMIT_REMOTE_BRANCH"]
         self.serve_pull("fix/next", author=HUMAN, baseRefName="master")
         result = self.run_hook("--dco-only")
@@ -552,7 +599,10 @@ class DependencyPullRequestExemption(ExemptionFixture):
         self.open_pull("fix/next", author=HUMAN, baseRefName="release-0.1.x")
         result = self.run_hook()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("git fetch origin release-0.1.x", result.stderr)
+        self.assertIn(
+            "git fetch origin refs/heads/release-0.1.x:refs/remotes/origin/release-0.1.x",
+            result.stderr,
+        )
         self.assertNotIn(VALIDATOR_MARKER, result.stderr)
 
     def test_bot_dependency_only_pr_is_exempt(self) -> None:

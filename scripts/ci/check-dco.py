@@ -1005,7 +1005,9 @@ def report(failures: list[tuple[Commit, str]], landed: bool = False, *, base: st
         if signoff_failed:
             print("  Add the sign-off to each affected commit, then push again:")
             if re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", base):
-                print(f"    git rebase --signoff $(git merge-base {base} HEAD)")
+                print(
+                    f'    base=$(git merge-base {base} HEAD) && git rebase --signoff --gpg-sign "$base"'
+                )
             else:
                 print("    Use git rebase --signoff from the merge base of your pull request.")
             print("  New commits: git commit -s   (keep the trailers when squashing)")
@@ -1315,7 +1317,7 @@ def resolve_push_range(args: argparse.Namespace) -> None:
         )
         if live != args.base:
             raise UsageError(
-                "cannot verify the maintenance base; run git fetch origin release-0.1.x"
+                "cannot verify the maintenance base; run git fetch origin refs/heads/release-0.1.x:refs/remotes/origin/release-0.1.x"
             )
     pushed_ref = args.pushed_ref or os.environ.get("PRE_COMMIT_FROM_REF", "")
     args.pushed_ref = resolve_pushed_ref(pushed_ref)
