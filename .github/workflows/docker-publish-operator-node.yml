@@ -130,7 +130,6 @@ jobs:
       target: operator
       source-target: source-export
       tag: ${{ needs.validate-release.outputs.tag }}
-      is-latest: ${{ needs.validate-release.outputs.is-latest }}
       recovery: ${{ needs.validate-release.outputs.recovery }}
       recipe-sha: ${{ needs.validate-release.outputs.recipe-sha }}
       source-sha: ${{ needs.validate-release.outputs.source-sha }}
@@ -152,7 +151,6 @@ jobs:
       source-target: source-export
       extra-build-args: VMAF_BUILD_JOBS=4
       tag: ${{ needs.validate-release.outputs.tag }}
-      is-latest: ${{ needs.validate-release.outputs.is-latest }}
       recovery: ${{ needs.validate-release.outputs.recovery }}
       recipe-sha: ${{ needs.validate-release.outputs.recipe-sha }}
       source-sha: ${{ needs.validate-release.outputs.source-sha }}
@@ -174,7 +172,6 @@ jobs:
       source-target: source-export
       extra-build-args: VMAF_BUILD_JOBS=4
       tag: ${{ needs.validate-release.outputs.tag }}
-      is-latest: ${{ needs.validate-release.outputs.is-latest }}
       recovery: ${{ needs.validate-release.outputs.recovery }}
       recipe-sha: ${{ needs.validate-release.outputs.recipe-sha }}
       source-sha: ${{ needs.validate-release.outputs.source-sha }}
@@ -196,7 +193,6 @@ jobs:
       source-target: node-source-export
       extra-build-args: VMAF_BUILD_JOBS=4
       tag: ${{ needs.validate-release.outputs.tag }}
-      is-latest: ${{ needs.validate-release.outputs.is-latest }}
       recovery: ${{ needs.validate-release.outputs.recovery }}
       recipe-sha: ${{ needs.validate-release.outputs.recipe-sha }}
       source-sha: ${{ needs.validate-release.outputs.source-sha }}
@@ -456,6 +452,58 @@ jobs:
           "${{ env.REGISTRY }}/${{ env.NODE_IMAGE }}@${{ needs.publish-node-sycl.outputs.digest }}"
           node-sycl "${{ env.PUBLISH_TAG }}"
 
+  # Keep the mutable alias out of the signed versioned build. Serialize
+  # only this short promotion across release lines, including recovery runs.
+  promote-latest:
+    needs:
+      - validate-release
+      - smoke-test
+      - publish-operator
+      - publish-server
+      - publish-controller
+      - publish-node
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: vmafx-operator
+            digest: ${{ needs.publish-operator.outputs.digest }}
+          - image: vmafx-server
+            digest: ${{ needs.publish-server.outputs.digest }}
+          - image: vmafx-controller
+            digest: ${{ needs.publish-controller.outputs.digest }}
+          - image: vmafx-node
+            digest: ${{ needs.publish-node.outputs.digest }}
+    concurrency:
+      group: ghcr-latest-${{ matrix.image }}
+      cancel-in-progress: false
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    environment: release-publish
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/release
+      - name: Log in to GHCR
+        if: needs.validate-release.outputs.is-latest == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Promote the signed index only while this release owns latest
+        if: needs.validate-release.outputs.is-latest == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.validate-release.outputs.tag }}
+          IMAGE: ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ matrix.image }}
+          DIGEST: ${{ matrix.digest }}
+        run: bash scripts/release/promote-latest.sh
+
   # -------------------------------------------------------------------------
   # Summary gate — CI shows a single green/red status
   # -------------------------------------------------------------------------
@@ -463,6 +511,7 @@ jobs:
     name: Images published
     if: always() && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v'))
     needs:
+      - promote-latest
       - publish-operator
       - publish-server
       - publish-controller
@@ -475,6 +524,10 @@ jobs:
     steps:
       - name: Check results
         run: |
+          if [[ "${{ needs.promote-latest.result }}" != "success" ]]; then
+            echo "promote-latest failed"
+            exit 1
+          fi
           if [[ "${{ needs.publish-operator.result }}" != "success" ]]; then
             echo "publish-operator failed"
             exit 1

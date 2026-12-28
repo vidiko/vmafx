@@ -1,5 +1,7 @@
 ---
 paths:
+  - scripts/ci/tests/test_master_concurrency_contract.py
+  - scripts/release/promote-latest.sh
   - .github/workflows/docker-publish-production.yml
   - .github/workflows/docker-publish-operator-node.yml
   - .github/workflows/release-image.yml
@@ -92,3 +94,7 @@ load-bearing for
   deployment-branch policy, and reviewer binding rules for `supply-chain.yml`
   and `docker-publish-*.yml` live in
   [publication-environment-binding](../../scripts/release/AGENTS.d/publication-environment-binding.md).
+
+- Publish immutable tags first. After smoke checks, serialize `latest` per
+  image across release lines. Recheck GitHub release ownership under the
+  lock, copy the signed index by digest and verify alias readback.

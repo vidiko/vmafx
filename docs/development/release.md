@@ -692,6 +692,11 @@ repoints `latest` when it is recovering the newest release and leaves it alone
 otherwise. (Before ADR-1151 the guard was `github.event_name == 'release'`, so
 a recovery run left `latest` pointing at the broken original digest.)
 
+After smoke checks, each publisher takes a separate lock for its image and
+reads the latest release again. It copies the signed index by digest and
+checks the registry response. If another release has taken over, the
+versioned image stays available and the moving tag stays with its new owner.
+
 ## ADR index regeneration policy
 
 `docs/adr/README.md` is the rendered index of every ADR in the fork. Its

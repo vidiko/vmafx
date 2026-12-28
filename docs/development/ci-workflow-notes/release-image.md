@@ -53,7 +53,7 @@ a cache.
 | `file`, `target` | Dockerfile and stage of the image |
 | `source-target` | stage that exports the corresponding source |
 | `extra-build-args` | build arguments beyond the version ones, one per line |
-| `tag`, `is-latest`, `recovery`, `recipe-sha`, `source-sha` | outputs of the caller's `validate-release` job, passed unchanged |
+| `tag`, `recovery`, `recipe-sha`, `source-sha` | outputs of the caller's `validate-release` job, passed unchanged |
 
 ## build
 

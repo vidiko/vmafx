@@ -40,7 +40,7 @@ IMAGE_CALLERS = {
     "publish-controller": ("docker/Dockerfile.controller", "controller", "source-export"),
     "publish-node": ("docker/Dockerfile.node", "node-cpu", "node-source-export"),
 }
-VALIDATED_INPUTS = ("tag", "is-latest", "recovery", "recipe-sha", "source-sha")
+VALIDATED_INPUTS = ("tag", "recovery", "recipe-sha", "source-sha")
 
 validation_snippets = (
     'expected_ref="refs/tags/$PUBLISH_TAG"',

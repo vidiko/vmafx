@@ -35,10 +35,6 @@ on:
         description: "Validated release tag"
         required: true
         type: string
-      is-latest:
-        description: "'true' when the tag also moves latest"
-        required: true
-        type: string
       recovery:
         description: "'true' when the run recovers a tag from the default branch"
         required: true
@@ -282,7 +278,6 @@ jobs:
           images: ${{ env.REGISTRY }}/${{ inputs.image }}
           tags: |
             type=raw,value=${{ inputs.tag }}
-            type=raw,value=latest,enable=${{ inputs.is-latest == 'true' }}
 
       - name: Merge the platform images into one index
         id: index
