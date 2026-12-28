@@ -393,6 +393,13 @@ class MergeGroupWorkflowContractTests(unittest.TestCase):
         render = section.index("land a separate render-only pull request")
         generate = section.index("gh workflow run release-please.yml --ref master")
         self.assertLess(render, generate)
+        freeze = guide.split("#### Freezing the release PR while you cut it", 1)[1].split(
+            "### Drift-sweep cadence", 1
+        )[0]
+        self.assertIn("after merging or abandoning a maintenance cut", freeze)
+        self.assertIn(
+            "gh workflow run release-please.yml --ref master -f target=release-0.1.x", freeze
+        )
         self.assertLess(generate, section.index("Use its base SHA for the tester runs"))
         self.assertIn("/prep-release --target=release-0.1.x", guide)
         self.assertIn('--target-branch="$TARGET"', skill)

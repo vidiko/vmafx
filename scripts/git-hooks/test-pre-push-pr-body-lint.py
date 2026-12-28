@@ -137,9 +137,13 @@ class HookFixture(unittest.TestCase):
         tool.chmod(0o700)
 
     def write_public_page_stub(
-        self, *, draft: bool = True, body: str = "## Body\n\n- [x] ok"
+        self, *, draft: bool = True, body: str = "## Body\n\n- [x] ok", base: str = ""
     ) -> None:
         status = '<span data-status="draft"></span>\n' if draft else ""
+        pull = {"baseBranch": "release-0.1.x", "baseSha": base, "headBranch": "fix/next"}
+        payload = json.dumps({"payload": {"pullRequestsLayoutRoute": {"pullRequest": pull}}})
+        if base:
+            status += f'<script type="application/json" data-target="react-app.embeddedData">{payload}</script>'
         value = html.escape(body, quote=True).replace("\n", "&#10;")
         self.write_tool(
             "curl",
@@ -451,6 +455,12 @@ class DependencyPullRequestExemption(ExemptionFixture):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("example.py", result.stderr)
         self.assertNotIn("CHANGELOG.md", result.stderr)
+        self.write_tool("gh", "exit 1\n")
+        self.write_public_page_stub(draft=False, base=tip)
+        result = self.run_hook()
+        self.assertIn("example.py", result.stderr)
+        self.assertNotIn("CHANGELOG.md", result.stderr)
+        self.serve_pull("fix/next", author=HUMAN, baseRefName="release-0.1.x", baseRefOid=tip)
         self.git("update-ref", "refs/remotes/origin/release-0.1.x", "HEAD")
         result = self.run_hook()
         self.assertIn("git fetch origin release-0.1.x", result.stderr)

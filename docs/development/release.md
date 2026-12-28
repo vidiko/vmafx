@@ -1435,30 +1435,28 @@ curl -s -H "Authorization: Bearer $token" \
 
 Label the release PR `autorelease: cut` before you push the cut commits.
 
-release-please force-recreates `release-please--branches--master--…` on
-every push to `master`: the branch always ends up with exactly one
-bot-authored commit. The two cut commits are hand-added to that same
-branch, so any merge to `master` after you push them silently destroys the
-cut.
-
-While the label is present, `release-please.yml` skips its PR-update
-invocation and the branch is left alone; it still creates the draft
-release once the PR merges. The procedure is:
+Without the label, the next release-please run can replace your cut commits
+with a new bot commit. On `master`, a push triggers that run. On
+`release-0.1.x`, dispatch it explicitly.
 
 1. Hold merges to the target branch or repeat the cut if it advances.
-2. Label the release PR `autorelease: cut`.
-3. Push the two rollover commits.
-4. Merge the release PR, which makes the tag public, then publish the draft
-   release.
-5. If you abandon the cut, remove the label and release-please regenerates the
-   branch from scratch on the next push.
+2. Label the release PR `autorelease: cut` and push the rollover commits.
+3. Check the candidate and merge the release PR. To abandon a cut instead,
+   remove the label so release-please can regenerate the branch.
+4. On `master`, wait for the next push workflow. Run the following command
+   after merging or abandoning a maintenance cut.
 
-`scripts/release/verify-release-version.sh` is the backstop: when the draft is
-published it requires exactly one `## [X.Y.Z] - YYYY-MM-DD` heading, a matching
+```bash
+gh workflow run release-please.yml --ref master -f target=release-0.1.x
+```
+
+After a merge, confirm that release-please created the public tag and draft.
+Check the draft before publishing. `scripts/release/verify-release-version.sh`
+requires exactly one `## [X.Y.Z] - YYYY-MM-DD` heading, a matching
 `changelog.d/releases/X.Y.Z.json` receipt, zero active fragments, no
-`_pre_fragment_legacy.md`, and no surviving `release-as` / `bootstrap-sha`. A
-tag whose cut never ran cannot publish packages, but the tag itself is public
-from the merge on, so check the cut before you merge.
+`_pre_fragment_legacy.md` and no surviving `release-as` or `bootstrap-sha`.
+This check blocks package publication after a failed cut. Verify the cut
+before merging because the tag is public before this check runs.
 
 ### Drift-sweep cadence
 
