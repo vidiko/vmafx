@@ -442,6 +442,64 @@ skopeo() {
                 self.assertEqual("copied" in result.stdout, data == b"tested")
                 self.assertEqual(output.read_text().strip(), f"digest={expected}" if valid else "")
 
+    def test_source_export_uses_the_promoted_rootfs(self) -> None:
+        jobs = load(self.NAME)["jobs"]
+        for suffix, stage in (("", "assembled"), ("-gpu", "${{ matrix.kit }}-assembled")):
+            steps = jobs["push-digests" + suffix]["steps"]
+            source = next(s for s in steps if s.get("id") == "push-source")
+            context = "docker-image://${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.push.outputs.digest }}"
+            self.assertIn(
+                f"{stage}={context}", source["with"].get("build-contexts", "").splitlines()
+            )
+            self.assertLess(
+                next(i for i, s in enumerate(steps) if s.get("id") == "push"), steps.index(source)
+            )
+
+    def test_gpu_tags_preserve_both_manifest_digests(self) -> None:
+        steps = load(self.NAME)["jobs"]["publish-gpu"]["steps"]
+        script = next(s["run"] for s in steps if s.get("name") == "Tag the pushed digest")
+        stub = """
+docker() {
+  local ref="$IMAGE:$IMAGE_TAG" want="$DIGEST"
+  if [[ "$6" == "$ref-source" || "$4" == "$ref-source" ]]; then
+    ref+="-source"
+    want="$SOURCE_DIGEST"
+  fi
+  case "$3" in
+    create) [[ "$4 $5 $6 $7" == "--prefer-index=false --tag $ref $IMAGE@$want" ]] ;;
+    inspect)
+      [[ "$4" == "$ref" ]] || return 7
+      if [[ "$ref" == "$BAD_TAG" ]]; then want="$BAD_DIGEST"; fi
+      printf '{"digest":"%s"}' "$want"
+      echo "read $ref" >&2 ;;
+    *) return 9 ;;
+  esac
+}
+"""
+        image = "registry/test:rc"
+        for bad_tag in ("", image, image + "-source"):
+            result = run_command(
+                [BASH, "-ec", stub + script],
+                env={
+                    "PATH": os.environ["PATH"],
+                    "IMAGE": "registry/test",
+                    "IMAGE_TAG": "rc",
+                    "DIGEST": "sha256:" + "a" * 64,
+                    "SOURCE_DIGEST": "sha256:" + "b" * 64,
+                    "BAD_TAG": bad_tag,
+                    "BAD_DIGEST": "sha256:" + "c" * 64,
+                },
+                capture_output=True,
+                text=True,
+                allowed_executables={"bash"},
+                timeout_seconds=10,
+            )
+            self.assertEqual(result.returncode == 0, not bad_tag, result.stderr)
+            if not bad_tag:
+                self.assertEqual(
+                    result.stderr.splitlines(), [f"read {image}", f"read {image}-source"]
+                )
+
     def test_gpu_images_and_publishing_are_off_on_a_pull_request(self) -> None:
         jobs = load(self.NAME)["jobs"]
         self.assertIn("pull_request", jobs["build-gpu"]["if"])

@@ -543,6 +543,7 @@ jobs:
           retention-days: 90
       # ADR-1503 rule 5: the corresponding source of the copyleft parts, published
       # next to the image as <tag>-source.
+      # Override the assembled stage with the tested rootfs, even on a cold builder.
       - name: Push the source image by digest
         id: push-source
         if: needs.validate.outputs.publish == 'true'
@@ -553,6 +554,7 @@ jobs:
           target: source-export
           platforms: ${{ matrix.platform }}
           build-contexts: |
+            assembled=docker-image://${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.push.outputs.digest }}
             xref=${{ runner.temp }}/xref
           outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true,${{ env.IMAGE_COMPRESSION }}
           cache-from: type=gha,scope=tester-${{ matrix.arch }}
@@ -1005,6 +1007,7 @@ jobs:
       - name: Promote the tested archive by digest
         id: push
         run: bash scripts/ci/promote-tester-image.sh
+      # Override the assembled stage with the tested rootfs, even on a cold builder.
       - name: Push the source image by digest
         id: push-source
         if: needs.validate.outputs.publish == 'true'
@@ -1014,6 +1017,8 @@ jobs:
           file: docker/Dockerfile.tester
           target: ${{ matrix.kit }}-source-export
           platforms: linux/amd64
+          build-contexts: |
+            ${{ matrix.kit }}-assembled=docker-image://${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.push.outputs.digest }}
           outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true,${{ env.IMAGE_COMPRESSION }}
           secrets: |
             github_token=${{ secrets.GITHUB_TOKEN }}
@@ -1108,9 +1113,21 @@ jobs:
         env:
           IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           DIGEST: ${{ steps.digests.outputs.image }}
+          SOURCE_DIGEST: ${{ steps.digests.outputs.source }}
         run: |
-          docker buildx imagetools create --tag "${IMAGE}:${IMAGE_TAG}" "${IMAGE}@${DIGEST}"
-          docker buildx imagetools inspect "${IMAGE}:${IMAGE_TAG}"
+          set -euo pipefail
+          # Keep each tag on the exact subject used for signing and attestation.
+          for suffix in "" "-source"; do
+            expected="$DIGEST"
+            if [[ -n "$suffix" ]]; then expected="$SOURCE_DIGEST"; fi
+            ref="${IMAGE}:${IMAGE_TAG}${suffix}"
+            docker buildx imagetools create --prefer-index=false --tag "$ref" "$IMAGE@$expected"
+            actual="$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | jq -er .digest)"
+            if [[ "$actual" != "$expected" ]]; then
+              echo "::error::$ref resolves to $actual, expected $expected" >&2
+              exit 1
+            fi
+          done
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
           cosign-release: "v3.1.7"
@@ -1158,12 +1175,11 @@ jobs:
           retention-days: 90
       # ADR-1503 rule 5: the corresponding source of the image's copyleft parts,
       # published at the same place as the image.
-      - name: Tag, sign and attest the source image
+      - name: Sign and attest the tagged source image
         env:
           IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           DIGEST: ${{ steps.digests.outputs.source }}
         run: |
-          docker buildx imagetools create --tag "${IMAGE}:${IMAGE_TAG}-source" "${IMAGE}@${DIGEST}"
           cosign sign --yes "${IMAGE}@${DIGEST}"
           echo "source image: ${IMAGE}:${IMAGE_TAG}-source (${DIGEST})" >> "$GITHUB_STEP_SUMMARY"
       - name: Attest the source image's provenance
