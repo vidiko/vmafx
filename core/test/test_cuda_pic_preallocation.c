@@ -497,6 +497,21 @@ static char *test_rollback_releases_only_a_new_ring(void)
 
 /* Without a conversion target a pair larger than the pool is rejected: the
  * upload copies the pool's extent, so it would be cropped. */
+static char *reject_oversized_pair(VmafContext *vmaf)
+{
+    VmafPicture ref;
+    VmafPicture dist;
+    int err = vmaf_picture_alloc(&ref, VMAF_PIX_FMT_YUV420P, 10, 640, 360);
+    mu_assert("problem during vmaf_picture_alloc(ref)", !err);
+    err = vmaf_picture_alloc(&dist, VMAF_PIX_FMT_YUV420P, 10, 640, 360);
+    if (err)
+        (void)vmaf_picture_unref(&ref);
+    mu_assert("problem during vmaf_picture_alloc(dist)", !err);
+    err = vmaf_read_pictures(vmaf, &ref, &dist, 0);
+    mu_assert("a pair larger than the pool should be rejected", err == -EINVAL);
+    return NULL;
+}
+
 static char *test_cuda_pool_rejects_a_larger_pair(void)
 {
     VmafContext *vmaf = NULL;
@@ -512,14 +527,7 @@ static char *test_cuda_pool_rejects_a_larger_pair(void)
     int err = vmaf_cuda_preallocate_pictures(vmaf, pic_cfg);
     mu_assert("problem during vmaf_cuda_preallocate_pictures", !err);
 
-    VmafPicture ref;
-    VmafPicture dist;
-    err = vmaf_picture_alloc(&ref, VMAF_PIX_FMT_YUV420P, 10, 640, 360);
-    mu_assert("problem during vmaf_picture_alloc(ref)", !err);
-    err = vmaf_picture_alloc(&dist, VMAF_PIX_FMT_YUV420P, 10, 640, 360);
-    mu_assert("problem during vmaf_picture_alloc(dist)", !err);
-    err = vmaf_read_pictures(vmaf, &ref, &dist, 0);
-    mu_assert("a pair larger than the pool should be rejected", err == -EINVAL);
+    mu_assert_msg(reject_oversized_pair(vmaf));
     mu_assert("explicit preallocation retained",
               vmaf_cuda_preallocate_pictures(vmaf, pic_cfg) == -EBUSY);
 

@@ -60,6 +60,8 @@ PROBES = (
     "changelog.d/fixed/x.md",
     "docs/adr/_index_fragments/0001-x.md",
     "docs/rebase-notes.d/x.md",
+    "docs/state.d/x.md",
+    "docs/state.d/_README.md",
     "docs/adr/README.md",
     "CHANGELOG.md",
     "tools/figures/README.md",
@@ -92,11 +94,10 @@ def glob_regex(glob: str) -> re.Pattern[str]:
     ** crosses directories and * does not. **/ needs at least one directory, so
     **/testdata/** does not match the root testdata/x.md (java.nio.file.FileSystem).
     """
+    tokens = {"**/": ".*/", "**": ".*", "*": "[^/]*", "?": "[^/]", "[!_]": "[^/_]"}
     out = []
-    for token in re.split(r"(\*\*/|\*\*|\*|\?)", glob):
-        out.append(
-            {"**/": ".*/", "**": ".*", "*": "[^/]*", "?": "[^/]"}.get(token, re.escape(token))
-        )
+    for token in re.split(r"(\*\*/|\*\*|\*|\?|\[!_\])", glob):
+        out.append(tokens.get(token, re.escape(token)))
     return re.compile("".join(out) + r"\Z")
 
 
@@ -308,6 +309,17 @@ class CodacyConfig(unittest.TestCase):
             ),
             [],
         )
+
+    def test_state_fragments_leave_the_format_guide_linted(self) -> None:
+        """Check both sides even before the first state fragment lands."""
+        glob = "docs/state.d/[!_]*.md"
+        config = CODACY.read_text()
+        hook = PRECOMMIT.read_text()
+        self.assertIn(glob, codacy_markdownlint_excludes(config))
+        missing = without_glob(config, glob)
+        broad = config.replace(glob, "docs/state.d/*.md")
+        self.assertIn("hook-only: docs/state.d/x.md", drift(missing, hook, list(PROBES)))
+        self.assertIn("codacy-only: docs/state.d/_README.md", drift(broad, hook, list(PROBES)))
 
     def test_config_without_changelog_tree_fails(self) -> None:
         """Negative: a planted config that drops changelog.d is reported."""

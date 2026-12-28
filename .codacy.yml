@@ -51,6 +51,8 @@ engines:
       - "CHANGELOG.md"
       - "docs/adr/_index_fragments/**"
       - "docs/rebase-notes.d/**"
+      # ADR-3668 renders individual rows. The format guide stays in scope.
+      - "docs/state.d/[!_]*.md"
       - "changelog.d/**"
       - "tools/figures/**"
       - "docs/hardware-reports/index.md"

@@ -126,8 +126,6 @@ typedef struct VmafContext {
     VmafConfiguration cfg;
     VmafFeatureCollector *feature_collector;
     RegisteredFeatureExtractors registered_feature_extractors;
-    bool have_pending_fallbacks;
-    bool pool_rollback_failed; /* a partially closed pool can only be closed again */
     VmafFeatureExtractorContextPool *fex_ctx_pool;
     VmafThreadPool *thread_pool;
     VmafFrameSyncContext *framesync;
@@ -161,7 +159,6 @@ typedef struct VmafContext {
      * Avoids an O(n_extractors) linear scan on every frame in the common case
      * where the extractor set is fixed before the frame loop starts. */
     unsigned rfe_hw_flags_cache;
-    bool rfe_hw_flags_dirty;
 #endif
 #ifdef HAVE_SYCL
     struct {
@@ -211,6 +208,12 @@ typedef struct VmafContext {
     } pic_params;
     unsigned pic_cnt;
     bool flushed;
+    bool have_pending_fallbacks;
+    bool pool_rollback_failed; /* a partially closed pool can only be closed again */
+    bool have_last_index;
+#ifdef HAVE_CUDA
+    bool rfe_hw_flags_dirty;
+#endif
     /* RC4 WP5 (#2142, ADR-2073): what the provenance record reads of the
      * run. The submitting thread writes it and a record query may read it
      * from any thread while frames are submitted (design section 2.5), so it
@@ -237,7 +240,6 @@ typedef struct VmafContext {
      * corrupts that state (Netflix#910, ADR-0152). Zero-initialised
      * is fine — `have_last_index` guards the first call. */
     unsigned last_index;
-    bool have_last_index;
     VmafConversionState convert; // ADR-2093: model conversion_target + input colorimetry
     VmafPicture prev_ref;        // n-1 ref pic for PREV_REF extractors (in-order only)
     VmafPicture prev_prev_ref;   // n-2 ref pic, kept only while keep_prev_prev_ref (ADR-1478)
@@ -708,7 +710,7 @@ static int cuda_pinned_pool_destroy_events(VmafContext *vmaf)
     }
     if (err)
         return err;
-    free(events);
+    free((void *)events);
     vmaf->cuda.pinned_pool.events = NULL;
     return 0;
 }
