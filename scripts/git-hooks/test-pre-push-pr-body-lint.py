@@ -517,6 +517,26 @@ class DependencyPullRequestExemption(ExemptionFixture):
         result = self.run_hook()
         self.assertIn("CHANGELOG.md", result.stderr)
 
+    def test_tag_push_checks_the_tagged_commit_without_borrowing_a_draft(self) -> None:
+        self.open_pull("fix/next", author=HUMAN, isDraft=True)
+        checker = self.root / "scripts/ci/check-dco.py"
+        checker.symlink_to(EXEMPTION.with_name("check-dco.py"))
+        self.git("commit", "--allow-empty", "-qsm", "fix: signed")
+        self.git("tag", "-a", "archive/topic", "-m", "signed tip")
+        self.git("commit", "--allow-empty", "-qm", "fix: unsigned")
+        self.environment["PRE_COMMIT_REMOTE_BRANCH"] = "refs/tags/archive/topic"
+        self.environment["PRE_COMMIT_TO_REF"] = self.git("rev-parse", "archive/topic")
+        accepted = self.run_hook("--dco-only")
+        self.assertEqual(accepted.returncode, 0, accepted.stdout + accepted.stderr)
+        self.assertIn("PASS - 1 commit(s)", accepted.stdout)
+        self.write_tool("gh", "exit 1\n")
+        self.write_tool("curl", "exit 1\n")
+        self.assertEqual(self.run_hook().returncode, 0)
+        self.environment["PRE_COMMIT_TO_REF"] = self.git("rev-parse", "HEAD")
+        refused = self.run_hook("--dco-only")
+        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+        self.assertIn("Signed-off-by", refused.stdout)
+
     def test_selects_one_destination_from_same_named_fork_branches(self) -> None:
         tip = self.git("rev-parse", "HEAD")
         self.git("update-ref", "refs/remotes/origin/release-0.1.x", tip)
