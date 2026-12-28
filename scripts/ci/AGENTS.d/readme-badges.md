@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/test-validate-pr-body.sh
   - scripts/ci/test_adr_collision_guard_workflow_contract.py
   - scripts/ci/test_ffmpeg_patch_workflow_contract.py
   - scripts/ci/tests/test_check_dco_release_bump.py

@@ -161,9 +161,35 @@ class ReleaseBumpPrePushTest(unittest.TestCase):
         squash = self.maintenance_squash()
         self.repo.git(["update-ref", "refs/remotes/origin/release-0.1.x", squash])
         self.rollover()
-        done = push_to(self.repo, None, base="origin/master")
+        done = push_to(self.repo, None, base="origin/release-0.1.x")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("PASS - 1 commit(s)", done.stdout)
+
+    def test_master_checks_imported_maintenance_squash(self) -> None:
+        """A commit unique to the maintenance line is new to master."""
+        squash = self.maintenance_squash()
+        self.repo.git(["update-ref", "refs/remotes/origin/release-0.1.x", squash])
+        self.rollover()
+        done = push_to(self.repo, None, base="origin/master")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn(squash[:10], done.stdout)
+
+    def test_pre_pr_maintenance_target_must_match_live_tip(self) -> None:
+        squash = self.maintenance_squash()
+        self.repo.git(["update-ref", "refs/remotes/origin/release-0.1.x", squash])
+        self.rollover()
+        target = "refs/remotes/origin/release-0.1.x"
+        stale = push_to(self.repo, None, base=target)
+        self.assertEqual(stale.returncode, 2, stale.stderr)
+        self.repo.git(["push", "-q", "origin", f"{squash}:refs/heads/release-0.1.x"])
+        done = push_to(self.repo, None, base=target)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("PASS - 1 commit(s)", done.stdout)
+        commit_paths(self.repo, ("CHANGELOG.md",), "chore: unsigned", fx.HUMAN)
+        refused = push_to(self.repo, None, base=target)
+        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+        self.assertIn(f"git merge-base {squash} HEAD", refused.stdout)
+        self.assertNotIn("origin/master", refused.stdout)
 
     def test_unlanded_squash_stays_refused(self) -> None:
         """Matching a squash subject or a lookalike branch is insufficient."""

@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/githooks/tests/test_install.py
   - scripts/ci/test_git_fixture_isolation.py
   - scripts/ci/test_fail_closed_ci.py
   - scripts/ci/test_ffmpeg_patch_workflow_contract.py

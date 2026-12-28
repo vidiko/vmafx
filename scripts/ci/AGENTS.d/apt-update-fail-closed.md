@@ -1,10 +1,11 @@
 ---
 paths:
+  - scripts/githooks/tests/test_install.py
+  - scripts/ci/tests/test_check_dco_pre_push.py
   - scripts/dev/tests/test_merge_train_guard.py
-  - scripts/ci/test_ffmpeg_patch_workflow_contract.py
+  - scripts/ci/test_f*.py
   - scripts/ci/tests/test-dedupe-gate.sh
   - scripts/ci/tests/test_codacy_config.py
-  - scripts/ci/test_fail_closed_ci.py
   - scripts/ci/apt-install-cached.sh
   - scripts/ci/tests/test-apt-install-cached.sh
   - scripts/ci/install-*.sh

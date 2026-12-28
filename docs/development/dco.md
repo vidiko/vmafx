@@ -93,7 +93,23 @@ Limits:
 ## Check before you push
 
 The `dco-sign-off` pre-push hook in `.pre-commit-config.yaml` runs the check on
-every push, so a push that would turn the DCO job red stops locally:
+every push, including drafts. It uses the pull request target. For a
+`release-0.1.x` pull request it verifies the remote-tracking ref against the
+reported base commit. Refresh it with `git fetch origin release-0.1.x` if
+they differ. Before the first push of a maintenance fix, set the target
+GitHub CLI uses when it creates the pull request:
+
+```bash
+git fetch origin release-0.1.x
+git config "branch.$(git branch --show-current).gh-merge-base" release-0.1.x
+```
+
+Only an empty result from `gh pr list` confirms there is no open pull
+request. An empty public page cannot establish that. The hook verifies
+the configured maintenance base against the live branch on origin.
+An open pull request takes precedence over this setting. Stacked pull
+requests and branches without an explicit target retain the conservative
+master check. To run that check directly:
 
 ```bash
 python3 scripts/ci/check-dco.py --merge-base origin/master

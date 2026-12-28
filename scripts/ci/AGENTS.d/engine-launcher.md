@@ -1,5 +1,7 @@
 ---
 paths:
+  - scripts/ci/test_git_fixture_isolation.py
+  - scripts/githooks/tests/test_install.py
   - .config/lefthook/engine.sh
   - .config/praetor/engine.mk
   - lefthook.yml

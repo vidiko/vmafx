@@ -1,5 +1,7 @@
 ---
 paths:
+  - scripts/githooks/tests/test_install.py
+  - scripts/ci/tests/test_check_dco_pre_push.py
   - scripts/dev/tests/test_merge_train_guard.py
   - scripts/ci/test_fail_closed_ci.py
   - scripts/ci/test_ffmpeg_patch_workflow_contract.py

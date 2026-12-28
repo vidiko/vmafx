@@ -1,5 +1,8 @@
 ---
 paths:
+  - scripts/ci/test_git_fixture_isolation.py
+  - scripts/githooks/tests/test_install.py
+  - scripts/ci/test-validate-pr-body.sh
   - scripts/ci/pr-body-input.sh
   - scripts/ci/deliverables-check.sh
   - scripts/ci/validate-pr-body.sh

@@ -426,6 +426,14 @@ class QueueCut(unittest.TestCase):
                     with self.assertRaises(legs_check.LegsError):
                         legs_check.release_markers(config)
 
+    def test_master_cannot_claim_a_maintenance_tag(self) -> None:
+        legs_check.check_release_target("release-0.1.x", "0.1.2", "0.1.3")
+        for branch in ("master", "refs/heads/master"):
+            for version in ("0.1.3", "0.1.4", "0.1.3-rc.1"):
+                with self.subTest(branch=branch, version=version):
+                    with self.assertRaisesRegex(legs_check.LegsError, "reserved"):
+                        legs_check.check_release_target(branch, "0.1.2", version)
+
     def test_protected_target_limits_versions(self) -> None:
         for target in ("release-0.1.x", "refs/heads/release-0.1.x"):
             legs_check.check_release_target(target, "0.1.2", "0.1.3")

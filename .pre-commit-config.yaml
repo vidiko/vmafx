@@ -1181,7 +1181,7 @@ repos:
       # branch-creation race ADR-3661 accepts.
       - id: dco-sign-off
         name: DCO sign-off on outgoing commits (ADR-2462, ADR-3661)
-        entry: python3 scripts/ci/check-dco.py --merge-base origin/master
+        entry: scripts/git-hooks/pre-push-pr-body-lint.sh --dco-only
         language: system
         always_run: true
         pass_filenames: false

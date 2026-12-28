@@ -162,7 +162,7 @@ class HookInstallTests(unittest.TestCase):
         self.run_git("remote", "add", "origin", str(self.remote))
         self.write_bin(
             "gh",
-            '#!/bin/sh\nif [ "${HOOK_TEST_DRAFT:-0}" = 1 ]; then\n  echo \'{"state":"OPEN","isDraft":true,"body":"draft"}\'\nelse\n  exit 1\nfi\n',
+            '#!/bin/sh\nif [ "${HOOK_TEST_DRAFT:-0}" = 1 ]; then\n  echo \'[{"state":"OPEN","headRefName":"feature","baseRefName":"master","isDraft":true,"body":"draft"}]\'\nelse\n  exit 1\nfi\n',
         )
         self.write_bin(
             "mkdocs",

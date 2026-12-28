@@ -327,21 +327,7 @@ def parse_commits(out: str) -> list[Commit]:
     return [Commit(*fields[i : i + LOG_FIELDS]) for i in range(0, len(fields), LOG_FIELDS)]
 
 
-def protected_history(merge_base: str) -> list[str]:
-    """Pre-push alone excludes commits inherited from the other protected line."""
-    if merge_base != "origin/master":
-        return []
-    ref = "refs/remotes/origin/release-0.1.x"
-    status = run_git_result(["show-ref", "--verify", "--quiet", ref]).returncode
-    if status == 1:
-        return []
-    if status != 0:
-        raise UsageError(f"cannot inspect {ref}: git show-ref exited {status}")
-    tip = run_git(["rev-parse", "--verify", f"{ref}^{{commit}}"]).strip()
-    return [f"^{tip}"]
-
-
-def list_commits(base: str, head: str, *, merge_base: str = "") -> list[Commit]:
+def list_commits(base: str, head: str) -> list[Commit]:
     """Read bounded metadata, then each non-merge commit separately, oldest first."""
     out = run_git(
         [
@@ -351,7 +337,6 @@ def list_commits(base: str, head: str, *, merge_base: str = "") -> list[Commit]:
             f"--max-count={MAX_COMMITS + 1}",
             "--format=%H",
             f"{base}..{head}",
-            *protected_history(merge_base),
         ]
     )
     shas = out.splitlines()
@@ -974,7 +959,7 @@ def judge_landed(
     *,
     fetch: ci_tier.Fetcher | None = None,
 ) -> str | None:
-    """Judge a commit on master: refuse bot co-authors, generated trailers, and bad sign-offs."""
+    """Judge a landed commit: refuse bot co-authors, generated trailers, and bad sign-offs."""
     message = landed_exempt_message(commit, root, fetch=fetch)
     reason = commit_attribution_reason(replace(commit, message=message))
     if reason:
@@ -1001,7 +986,7 @@ def is_signoff_reason(reason: str) -> bool:
     return reason.startswith(("no 'Signed-off-by:", "sign-off ("))
 
 
-def report(failures: list[tuple[Commit, str]], landed: bool = False) -> None:
+def report(failures: list[tuple[Commit, str]], landed: bool = False, *, base: str = "") -> None:
     """Print commit failures and repair advice appropriate to sign-off or attribution errors."""
     for commit, reason in failures:
         title = "DCO sign-off" if is_signoff_reason(reason) else "DCO attribution"
@@ -1014,12 +999,15 @@ def report(failures: list[tuple[Commit, str]], landed: bool = False) -> None:
         if signoff_failed:
             print("  Landed commit check (ADR-3389): squash merge requires an explicit body file")
             print("  (--body-file / -F) containing commit body and sign-off.")
-        print("  Alarm: commit already on master; published history is not rewritten.")
+        print("  Alarm: commit already landed. Published history is not rewritten.")
     else:
         print(f"dco: {len(failures)} commit(s) refused.")
         if signoff_failed:
             print("  Add the sign-off to each affected commit, then push again:")
-            print("    git rebase --signoff $(git merge-base origin/master HEAD)")
+            if re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", base):
+                print(f"    git rebase --signoff $(git merge-base {base} HEAD)")
+            else:
+                print("    Use git rebase --signoff from the merge base of your pull request.")
             print("  New commits: git commit -s   (keep the trailers when squashing)")
     if attribution_failed and landed:
         print("  The squash body or author identity carried model/tool attribution;")
@@ -1131,7 +1119,7 @@ def check_landed(args: argparse.Namespace, fetch: ci_tier.Fetcher | None = None)
     if failures:
         report(failures, landed=True)
         return 1
-    print(f"dco: PASS - {len(commits)} commit(s) verified on master.")
+    print(f"dco: PASS - {len(commits)} landed commit(s) verified.")
     return 0
 
 
@@ -1203,7 +1191,7 @@ def skip_pushed_release_bumps(commits: list[Commit], pushed: frozenset[str]) -> 
 
 def check_pr(args: argparse.Namespace) -> int:
     """Enforce commit and body attribution on every PR, and commit sign-offs unless exempt."""
-    commits = list_commits(args.base, args.head, merge_base=args.merge_base)
+    commits = list_commits(args.base, args.head)
     pre_push = bool(args.merge_base)
     pushed = pushed_commits(args.base, args.pushed_ref) if pre_push else frozenset()
     root = Path(args.exceptions_root)
@@ -1241,7 +1229,7 @@ def check_pr(args: argparse.Namespace) -> int:
     body_findings = pr_body_attribution(read_pr_body(args))
     failures = [(c, reason) for c in commits if (reason := judge_commit(c)) is not None]
     if failures:
-        report(failures)
+        report(failures, base=args.base)
     report_body_findings(body_findings)
     if failures or body_findings:
         return 1
@@ -1318,6 +1306,17 @@ def resolve_push_range(args: argparse.Namespace) -> None:
     args.head = args.head.strip()
     base = run_git(["rev-parse", "--verify", "--end-of-options", f"{args.merge_base}^{{commit}}"])
     args.base = base.strip()
+    if args.merge_base == "refs/remotes/origin/release-0.1.x":
+        live = destination_tip(
+            {
+                "PRE_COMMIT_REMOTE_URL": "origin",
+                "PRE_COMMIT_REMOTE_BRANCH": "refs/heads/release-0.1.x",
+            }
+        )
+        if live != args.base:
+            raise UsageError(
+                "cannot verify the maintenance base; run git fetch origin release-0.1.x"
+            )
     pushed_ref = args.pushed_ref or os.environ.get("PRE_COMMIT_FROM_REF", "")
     args.pushed_ref = resolve_pushed_ref(pushed_ref)
     args.destination_tip = destination_tip(os.environ)

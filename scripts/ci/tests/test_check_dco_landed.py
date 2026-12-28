@@ -86,6 +86,7 @@ class DcoLandedGateTest(unittest.TestCase):
                 res = repo.gate("--landed", "--landing-identity", fx.LANDING_ID)
                 self.assertEqual(res.returncode, expected_rc, res.stdout + res.stderr)
                 self.assertIn(expected_text, res.stdout)
+                self.assertNotIn("on master", res.stdout)
 
     def test_release_bot_self_coauthor_passes(self) -> None:
         """Assert landed mode accepts a release-bot commit with one self co-author."""
