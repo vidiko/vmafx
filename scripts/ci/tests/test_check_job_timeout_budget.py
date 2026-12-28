@@ -49,9 +49,11 @@ def job(limit: str, *step_caps: str) -> str:
     )
 
 
-def checkout_steps(first_cap: int = 3, retry_cap: int = 3, **change: Any) -> list[dict[str, Any]]:
-    """Build two full-history attempts with independent caps and optional retry edits."""
-    base = {"uses": "actions/checkout@abc", "with": {"fetch-depth": 0, "filter": "blob:none"}}
+def checkout_steps(
+    first_cap: int = 3, retry_cap: int = 3, *, depth: int | str = 0, **change: Any
+) -> list[dict[str, Any]]:
+    """Build two attempts with the same depth, independent caps and optional retry edits."""
+    base = {"uses": "actions/checkout@abc", "with": {"fetch-depth": depth, "filter": "blob:none"}}
     first = {"id": "checkout", "continue-on-error": True, "timeout-minutes": first_cap, **base}
     again = {
         "if": "steps.checkout.outcome != 'success'",
@@ -66,14 +68,15 @@ def run_job(steps: list[dict[str, Any]], minutes_of: list[int], lint_rc: int, li
     """The job conclusion GitHub gives: each checkout takes the next of ``minutes_of``.
 
     A step over its own limit fails, a job over its limit is cancelled, and a
-    failed step with ``continue-on-error`` does not fail the job. The retry is
-    the only condition modelled; every other step counts as run.
+    failed step with ``continue-on-error`` does not fail the job. Only literal
+    ``if: false`` and the checkout retry condition are modelled.
     """
     left, taken, failed = limit, iter(minutes_of), False
     outcomes: dict[str, str] = {}
     for step in steps:
-        is_retry = step.get("if") == "steps.checkout.outcome != 'success'"
-        if failed or (is_retry and outcomes.get("checkout") == "success"):
+        condition = step.get("if")
+        is_retry = condition == "steps.checkout.outcome != 'success'"
+        if failed or condition is False or (is_retry and outcomes.get("checkout") == "success"):
             continue
         is_fetch = budget.is_checkout(step)
         needs = next(taken) if is_fetch else 0
@@ -110,6 +113,41 @@ class CheckoutRuleTest(unittest.TestCase):
             with self.subTest(first=first, retry=retry):
                 steps = checkout_steps(first, retry)
                 self.assertEqual(self.findings([*steps, {"run": "lint"}], limit=8), [])
+
+    def test_dynamic_depth_requires_bounded_pair_only_in_short_jobs(self) -> None:
+        """A working Meson leg can select full history even when idle legs fetch one commit."""
+        depth = "${{ steps.leg.outputs.run != 'true' && 1 || 0 }}"
+        single = {"uses": "actions/checkout@abc", "with": {"fetch-depth": depth}}
+        found = self.findings([single], limit=budget.SHORT_JOB_MINUTES)
+        self.assertEqual(len(found), 1)
+        self.assertIn("one retry (ADR-3671)", found[0])
+        self.assertEqual(self.findings(checkout_steps(depth=depth)), [])
+        self.assertEqual(self.findings([single], limit=budget.SHORT_JOB_MINUTES + 1), [])
+
+    def test_only_omitted_or_positive_integer_depth_is_shallow(self) -> None:
+        """Reject unknown depths, including YAML booleans and non-ASCII digits."""
+        checkout = {"uses": "actions/checkout@abc"}
+        self.assertEqual(self.findings([{**checkout, "with": {"filter": "blob:none"}}]), [])
+        self.assertTrue(self.findings([{**checkout, "with": "${{ inputs.checkout }}"}]))
+        for depth in (1, 23, "1", "23", "01"):
+            with self.subTest(depth=depth):
+                self.assertEqual(self.findings([{**checkout, "with": {"fetch-depth": depth}}]), [])
+        for unknown in ("${{ inputs.depth }}", "0", "00", -1, True, None, 1.5, "", "1\u0662"):
+            with self.subTest(depth=unknown):
+                self.assertTrue(self.findings([{**checkout, "with": {"fetch-depth": unknown}}]))
+
+    def test_conditional_first_checkout_is_refused(self) -> None:
+        """Skipping the first attempt leaves only the retry to absorb a stall."""
+        first, retry = checkout_steps()
+        skipped = [{**first, "if": False}, retry]
+        self.assertEqual(run_job(skipped, [99, 1], 0, 9), "failure")
+        self.assertEqual(run_job([first, retry], [99, 1], 0, 9), "success")
+        for condition in (False, "steps.leg.outputs.run == 'true'"):
+            with self.subTest(condition=condition):
+                found = self.findings([{**first, "if": condition}, retry])
+                self.assertEqual(len(found), 1)
+                self.assertIn("step 0", found[0])
+                self.assertIn("unconditional", found[0])
 
     def test_checkout_limits_are_enforced_per_attempt(self) -> None:
         """Reject invalid attempts even when their sum fits the eight-minute job."""

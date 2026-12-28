@@ -27,10 +27,12 @@ expiry date; past it, the file fails like one without an exception.
 An APT fetch step with its own limit must allow the full retry window plus
 five minutes for the install (ADR-3660).
 
-A job of up to ``SHORT_JOB_MINUTES`` that checks out the full history must allow
-one retry. Each attempt needs a timeout of 1 to 3 minutes. On 2026-12-25 one
-checkout hung for the 5 minutes of the Python Lint job and the pull request left
-the merge queue. The same day one lasted the 10 minutes of a Tidy Metal plan
+A job of up to ``SHORT_JOB_MINUTES`` that may check out the full history needs
+an unconditional first attempt and one retry. Only an omitted depth or a known
+positive integer proves a shallow checkout. Each attempt needs a timeout of
+1 to 3 minutes. On 2026-12-25 one checkout hung for the 5 minutes of the
+Python Lint job and the pull request left the merge queue. The same day one
+lasted the 10 minutes of a Tidy Metal plan
 (ADR-3671). A workflow file this repository cannot edit is a dated exception in
 ``.config/lint-exceptions.d/checkout-limit.toml``.
 
@@ -123,9 +125,12 @@ def is_checkout(step: Any) -> bool:
 
 
 def full_history(step: dict[str, Any]) -> bool:
-    """True when a checkout step asks for every commit (``fetch-depth: 0``)."""
-    inputs = step.get("with")
-    return isinstance(inputs, dict) and str(inputs.get("fetch-depth")) == "0"
+    """Treat a checkout as potentially full unless its depth is provably shallow."""
+    inputs = step.get("with", {})
+    if not isinstance(inputs, dict):
+        return True
+    depth = inputs.get("fetch-depth", 1)
+    return re.fullmatch(r"0*[1-9][0-9]*", str(depth)) is None
 
 
 def repeats_checkout(step: Any, first: dict[str, Any]) -> bool:
@@ -159,7 +164,9 @@ def checkout_findings(where: str, limit: int, steps: list[Any]) -> list[str]:
             continue
         following = steps[index + 1] if index + 1 < len(steps) else None
         bounded = "timeout-minutes" in step and step.get("continue-on-error") is True
-        if not (bounded and step.get("id") and repeats_checkout(following, step)):
+        if "if" in step:
+            findings.append(f"{location}: first checkout attempt must be unconditional (ADR-3671)")
+        elif not (bounded and step.get("id") and repeats_checkout(following, step)):
             findings.append(
                 f"{location}: full-history checkout in a job of up to {SHORT_JOB_MINUTES}"
                 " minutes has no own time limit with one retry (ADR-3671)"
