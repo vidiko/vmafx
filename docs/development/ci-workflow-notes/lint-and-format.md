@@ -275,12 +275,11 @@ the same translation units (T-TIDY-RATCHET-UNMEASURED-AS-CLEAN-2026-10-06).
 ## clang-tidy-lanes
 
 ```text
-Q-315 / ADR-2796: every clang-tidy ratchet lane is a hosted, required check,
-each routed by its own selector (tidy_<lane> in .github/ci-impact.json,
-"own_paths_only", ADR-1700): the leg always starts, so the context always
-reports, and it measures the lane only when a file of that lane changed. The
-cpu lane is `Tidy Ratchet` above; metal is `Tidy Metal` (tidy-metal.yml, a
-macOS runner). A leg that did not run prints why and the lane it skipped: a
+Q-315 / ADR-2796: every clang-tidy ratchet lane starts a hosted check so
+GitHub receives a result. The CPU job, Tidy Ratchet, uses c_core. The other
+lanes use tidy_<lane> selectors in .github/ci-impact.json (ADR-1700).
+Shared inputs such as .clang-tidy can select several lanes at once.
+Tidy Metal runs on macOS in tidy-metal.yml. A leg that did not run prints why and the lane it skipped: a
 skipped lane is never reported as clean (HISS-18). The toolchains (nvcc,
 hipcc, icpx, the aarch64 cross compiler, the GStreamer and FFmpeg build
 dependencies of the integrations lane, #2860; the rust lane installs the

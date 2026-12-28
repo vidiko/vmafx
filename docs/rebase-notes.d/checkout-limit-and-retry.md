@@ -4,5 +4,5 @@
   `Check out the full history` with `id: checkout`, and `Check out again after a
   failed or slow checkout` ([ADR-3671](adr/3671-checkout-has-its-own-limit-and-retry.md)).
 - **On sync**: when an action pin or a checkout option changes, change both steps.
-  `python3 scripts/ci/check_job_timeout_budget.py` refuses a retry that differs
-  from the first checkout.
+  `python3 scripts/ci/check_job_timeout_budget.py` rejects a retry that changes
+  the action or its `with` inputs. Each timeout must be one to three minutes.

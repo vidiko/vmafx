@@ -1407,7 +1407,9 @@ of them; it, `Pre-Commit`, the silent-revert guard and the landed-commit check
 keep the full fetch. The last one forbids Git to fetch a missing file later.
 
 `scripts/ci/check_job_timeout_budget.py` names every checkout that lacks the
-limit or the retry, and every retry that differs from its first step.
+limit or retry. It checks that both attempts use the same action and `with`
+inputs. Each step has its own limit of one to three minutes. The two limits
+may differ.
 The one exception is `praetor-docs.yml`, which the Praetor engine locks byte for
 byte; it is a dated entry in `.config/lint-exceptions.d/checkout-limit.toml`.
 
