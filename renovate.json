@@ -622,6 +622,16 @@
       "draftPR": false
     },
     {
+      "description": "ADR-3312: the release Python image (RELEASE_PYTHON_BASE and its Dockerfile copies) stays on the series PYTHON_VERSION names in build-config.env; scripts/ci/check-base-image-single-source.sh refuses another one, as on pull request 3490. Digest updates continue. Raise this together with PYTHON_VERSION and the bound of the CI Python interpreter rule.",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "python"
+      ],
+      "allowedVersions": "/^3\\.14(?:[.-]|$)/"
+    },
+    {
       "description": "ADR-3368: the Gitea twins of the artifact steps keep upload-artifact and download-artifact at v3, the last version Gitea serves; v4 and later refuse every server that is not GitHub. The v7 and v8 pins of the same actions update as usual.",
       "matchManagers": [
         "github-actions"
@@ -712,6 +722,16 @@
         "cordanaLLM/praetor/**",
         "tekmora/praetor",
         "tekmora/praetor/**"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "ADR-1351: PRAETOR_REF moves only together with the files the engine writes, in one adoption pull request. The rule above names the engine packages; the custom manager of the workflow pin has its own dependency name and looks the engine up by address, so that rule does not match it. Moving only the pin failed the standards gate of pull request 3490.",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchDepNames": [
+        "praetor-workflow-engine-pin"
       ],
       "enabled": false
     },

@@ -151,6 +151,31 @@ fixtures:
 python3 -m pytest scripts/ci/tests/test_renovate_file_patterns.py -k PythonCiVersionGroup
 ```
 
+### Release Python image
+
+`RELEASE_PYTHON_BASE` in `build-config.env` and its copies in the Dockerfiles
+must be on the series that `PYTHON_VERSION` names.
+`scripts/ci/check-base-image-single-source.sh` fails otherwise, and
+`tools/rc1-tester/image/licensing.json` needs a licence entry for each new Python
+series. A package rule therefore allows only `3.14` tags for the `python` image.
+Digest updates of the pinned tag continue. To move to 3.15, raise this bound in
+the same pull request as `PYTHON_VERSION` and the bound of the CI interpreter.
+
+`ReleasePythonHold` in `scripts/ci/tests/test_renovate_file_patterns.py` fails
+when the bound is missing, or when it does not match `PYTHON_VERSION`.
+
+### Praetor engine pin
+
+`PRAETOR_REF` in `.github/workflows/standards-gate.yml` moves only together with
+the files the engine writes
+([ADR-1351](../adr/1351-praetor-engine-pin-move.md)). Adoption also adds a
+Renovate manager that proposes a newer commit for this pin alone. A pull request
+with only that change fails the standards gate, so a package rule turns the
+dependency `praetor-workflow-engine-pin` off. The manager itself stays, because
+`praetorctl audit` compares it with what the engine writes.
+
+`EnginePinHold` in the same test file fails when the pin is no longer covered.
+
 ### CI Node.js
 
 Node.js is named in four places: `NODE_VERSION` in `build-config.env`,

@@ -45,6 +45,11 @@ together with `PYTHON_CI_VERSION`, group "CI Python interpreter", `<3.15.0` unti
 
 ## Python, CUDA and chart image rules
 
+- `python` docker image bound = `PYTHON_VERSION` series; raise both plus CI
+  interpreter bound in one PR. Fixture: `ReleasePythonHold`.
+- `praetor-workflow-engine-pin` disabled: pin moves only in adoption PR
+  (ADR-1351). Keep manager itself, engine audit compares it. Fixture:
+  `EnginePinHold`.
 - Python group rules list `poetry` beside `pep621`: Renovate reads
   `pyproject.toml` dependencies with `poetry`. Without it floor and lock split
   over two PRs, lock job red.
