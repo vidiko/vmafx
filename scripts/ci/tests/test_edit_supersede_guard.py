@@ -25,6 +25,23 @@ STAMP = "2026-11-17T06:05:00Z"
 PR = {"title": "title", "body": "body", "base": {"ref": "master"}}
 
 
+def last_checkout_attempt(steps: list[dict[str, object]]) -> int:
+    """Index of the last checkout attempt, or -1 when the retry is not the next step (ADR-3671)."""
+    checkouts = [
+        i
+        for i, step in enumerate(steps)
+        if str(step.get("uses", "")).startswith("actions/checkout@")
+    ]
+    if not checkouts:
+        return -1
+    first = checkouts[0]
+    condition = f"steps.{steps[first].get('id')}.outcome != 'success'"
+    retries = [i for i in checkouts if steps[i].get("if") == condition]
+    if not retries:
+        return first
+    return first + 1 if retries == [first + 1] else -1
+
+
 def findings(workflow_text: str, action_text: str) -> list[str]:
     """Check marked jobs and the composite action using existing YAML and marker conventions."""
     workflow = yaml.safe_load(workflow_text)
@@ -34,14 +51,7 @@ def findings(workflow_text: str, action_text: str) -> list[str]:
         if not re.search(r"^\s*#\s*required-aggregator\s*$", block, re.MULTILINE):
             continue
         steps = job.get("steps", [])
-        checkout = next(
-            (
-                i
-                for i, step in enumerate(steps)
-                if str(step.get("uses", "")).startswith("actions/checkout@")
-            ),
-            -1,
-        )
+        checkout = last_checkout_attempt(steps)
         if checkout < 0 or checkout + 1 >= len(steps) or steps[checkout + 1].get("uses") != USE:
             errors.append(f"{job_id}: guard must follow checkout")
     action = yaml.safe_load(action_text)
@@ -155,6 +165,38 @@ def test_contract_guard_before_checkout() -> None:
         "      - uses: actions/checkout@sha\n"
     )
     assert "example" in findings(workflow, ACTION.read_text())[0]
+
+
+RETRY = "      - uses: actions/checkout@sha\n        if: steps.checkout.outcome != 'success'\n"
+UNTIED = "      - uses: actions/checkout@sha\n        if: always()\n"
+WORK = "      - run: make lint\n"
+GUARD = f"      - uses: {USE}\n"
+
+
+# pytest is untyped for the mypy gate (--no-site-packages)
+@pytest.mark.parametrize(  # type: ignore[untyped-decorator]
+    ("after_first", "passes"),
+    [
+        (RETRY + GUARD, True),
+        (GUARD, True),
+        (RETRY, False),
+        (GUARD + RETRY, False),
+        (RETRY + WORK + GUARD, False),
+        (UNTIED + GUARD, False),
+        (RETRY + RETRY + GUARD, False),
+    ],
+)
+def test_contract_follows_the_checkout_retry(after_first: str, passes: bool) -> None:
+    workflow = (
+        "jobs:\n"
+        "  example:\n"
+        "    # required-aggregator\n"
+        "    steps:\n"
+        "      - uses: actions/checkout@sha\n"
+        "        id: checkout\n"
+        f"{after_first}"
+    )
+    assert (findings(workflow, ACTION.read_text()) == []) is passes
 
 
 def test_contract_action_missing_if() -> None:

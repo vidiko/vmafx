@@ -35,9 +35,22 @@ jobs:
     # required-aggregator
     name: Pre-Commit
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
+    # Two 3-minute checkouts and the hooks: 574 s measured, times 1.25 (ADR-3671).
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Check out the full history
+        id: checkout
+        continue-on-error: true  # one retry follows (ADR-3671)
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          lfs: true
+          persist-credentials: false
+      - name: Check out again after a failed or slow checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
           lfs: true
@@ -396,19 +409,7 @@ jobs:
   clang-tidy-lanes:
     needs: tier
     if: needs.tier.outputs.light == 'true'
-    # Q-315 / ADR-2796: every clang-tidy ratchet lane is a hosted, required
-    # check, each routed by its own selector (tidy_<lane> in
-    # .github/ci-impact.json, "own_paths_only", ADR-1700): the leg always
-    # starts, so the context always reports, and it measures the lane only when
-    # a file of that lane changed. The cpu lane is `Tidy Ratchet` above; metal
-    # is `Tidy Metal` (tidy-metal.yml, a macOS runner). A leg that did not run
-    # prints why and the lane it skipped: a skipped lane is never reported as
-    # clean (HISS-18). The toolchains (nvcc, hipcc, icpx, the aarch64 cross
-    # compiler, the GStreamer and FFmpeg build dependencies of the integrations
-    # lane, #2860; the rust lane installs the pinned Rust toolchain, #2880) come from the dev container, pinned by digest in
-    # .github/actions/tidy-lane/action.yml; bump the digest in the pull request
-    # that re-measures the baselines after a dev/Containerfile change
-    # (docs/development/tidy-ratchet.md, "Hosted lanes").
+    # Q-315, ADR-2796, ADR-1700 (design notes)
     # required-aggregator: Tidy Lane (cuda)
     # required-aggregator: Tidy Lane (hip)
     # required-aggregator: Tidy Lane (sycl)
@@ -861,11 +862,25 @@ jobs:
     # required-aggregator
     name: Python Lint
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    # Two 3-minute checkouts and two minutes of work, measured 9 s (ADR-3671).
+    timeout-minutes: 8
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Check out the full history
+        id: checkout
+        continue-on-error: true  # one retry follows (ADR-3671)
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - name: Check out again after a failed or slow checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
@@ -1188,11 +1203,25 @@ jobs:
     # required-aggregator
     name: Markdown Lint
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    # Two 3-minute checkouts and the work after them, at most 22 s measured (ADR-3671).
+    timeout-minutes: 7
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Check out the full history
+        id: checkout
+        continue-on-error: true  # one retry follows (ADR-3671)
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - name: Check out again after a failed or slow checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:

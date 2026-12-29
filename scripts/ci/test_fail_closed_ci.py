@@ -175,7 +175,8 @@ def workflow_job(text: str, job_id: str) -> str:
 def python_lint_job_problems(job: str) -> list[str]:
     """Return fail-open defects in the required Python Lint job."""
     problems: list[str] = []
-    if "fetch-depth: 0" not in job:
+    checkouts = job.count("uses: actions/checkout@")
+    if not checkouts or job.count("fetch-depth: 0") != checkouts:
         problems.append("Python Lint checkout must fetch merge-base history")
     if "pip install --require-hashes -r requirements/locks/mypy.txt" not in job:
         problems.append("Python Lint must install the hash-locked mypy toolchain")
@@ -1375,6 +1376,33 @@ class UbuntuAptSnapshotContract(unittest.TestCase):
                     [],
                 )
 
+    def test_sycl_uses_the_compiler_in_the_base_image(self) -> None:
+        image = next(p for p in UBUNTU_DEV_DOCKERFILES if p.name.endswith("-sycl.Dockerfile"))
+        text = image.read_text(encoding="utf-8")
+        self.assert_sycl_source_removed(text)
+        source = "/etc/apt/sources.list.d/oneAPI.list"
+        for condition in (f"test -f {source} ||", "false &&"):
+            with (
+                self.subTest(condition=condition),
+                self.assertRaisesRegex(AssertionError, "rm must start RUN"),
+            ):
+                self.assert_sycl_source_removed(
+                    text.replace(f"RUN rm {source}", f"RUN {condition} rm {source}", 1)
+                )
+
+    def assert_sycl_source_removed(self, text: str) -> None:
+        commands, ends, problems = _snapshot_commands(text)
+        self.assertEqual(problems, [])
+        first = next(
+            i for i, (_, cmd) in enumerate(commands) if cmd == APT_CERTIFICATE_BOOTSTRAP[0]
+        )
+        remove = ["rm", "/etc/apt/sources.list.d/oneAPI.list"]
+        self.assertGreater(first, 0)
+        if first > 1:
+            self.assertNotEqual(commands[first - 2][0], commands[first][0], "rm must start RUN")
+        self.assertEqual(commands[first - 1], (commands[first][0], remove))
+        self.assertEqual(ends[first - 1], "&&")
+
     def test_snapshot_is_one_timestamp_in_build_config(self) -> None:
         text = (ROOT / "build-config.env").read_text(encoding="utf-8")
         self.assertEqual(build_config_snapshot_problems(text), [])
@@ -1389,7 +1417,7 @@ class UbuntuAptSnapshotContract(unittest.TestCase):
         for path in UBUNTU_DEV_DOCKERFILES:
             image = path.read_text(encoding="utf-8")
             for plant, before_pin in plants:
-                offset = image.index("RUN apt-get") if before_pin else len(image)
+                offset = image.index("\nRUN ") + 1 if before_pin else len(image)
                 with self.subTest(path=path, plant=plant):
                     planted = image[:offset] + plant + "\n" + image[offset:]
                     self.assertTrue(ubuntu_apt_snapshot_problems(planted))
@@ -2499,9 +2527,25 @@ class FailClosedCIContract(unittest.TestCase):
         self.assertNotIn("|| true", executable_body(registry))
 
     def test_python_lint_uses_the_fail_closed_merge_base_gate(self) -> None:
+        """The checked-in job fetches history and runs the required mypy gate."""
         workflow = (WORKFLOWS / "lint-and-format.yml").read_text(encoding="utf-8")
         job = workflow_job(workflow, "python-lint")
         self.assertEqual(python_lint_job_problems(job), [])
+
+    def test_python_lint_rejects_removing_both_checkouts(self) -> None:
+        """Removing both attempts leaves zero checkouts and zero full-history inputs."""
+        workflow = (WORKFLOWS / "lint-and-format.yml").read_text(encoding="utf-8")
+        job = workflow_job(workflow, "python-lint")
+        for name in (
+            "Check out the full history",
+            "Check out again after a failed or slow checkout",
+        ):
+            job = job.replace(workflow_step(job, name), "", 1)
+        self.assertNotIn("uses: actions/checkout@", job)
+        self.assertNotIn("fetch-depth: 0", job)
+        self.assertEqual(
+            python_lint_job_problems(job), ["Python Lint checkout must fetch merge-base history"]
+        )
 
     def test_python_lint_contract_detects_fail_open_mutations(self) -> None:
         workflow = (WORKFLOWS / "lint-and-format.yml").read_text(encoding="utf-8")

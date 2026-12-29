@@ -100,7 +100,7 @@ class SmallPrGateTest(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "change")
 
-    def gate(self, body: str) -> TextCommandResult:
+    def gate(self, body: str, *, fail_diff: str = "") -> TextCommandResult:
         """Run scripts/ci/deliverables-check.sh on the fixture repository.
 
         ADR-2461: proves the small-PR marker rules and line limits.
@@ -115,6 +115,17 @@ class SmallPrGateTest(unittest.TestCase):
             BASE_SHA=self.base,
             HEAD_SHA=self.git("rev-parse", "HEAD").strip(),
         )
+        if fail_diff:
+            tools = self.repo / "diff-tools"
+            tools.mkdir(exist_ok=True)
+            stub = tools / "git"
+            stub.write_text(
+                '#!/bin/sh\nif [ "$1" = diff ] && [ "$3" = "$FAIL_DIFF" ]; then exit 71; fi\n'
+                'exec "$REAL_GIT" "$@"\n',
+                encoding="utf-8",
+            )
+            stub.chmod(0o755)
+            env.update(PATH=f"{tools}{os.pathsep}{env['PATH']}", REAL_GIT=GIT, FAIL_DIFF=fail_diff)
         return run_command(
             [BASH, str(GATE)],
             allowed_executables=(BASH,),
@@ -141,6 +152,14 @@ class SmallPrGateTest(unittest.TestCase):
         res = self.gate(self.small())
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("small PR track", res.stdout)
+
+    def test_incomplete_diff_never_waives_deliverables(self) -> None:
+        self.branch({"docs/usage/cli.md": lines(5)})
+        for flag in ("--numstat", "--diff-filter=A"):
+            with self.subTest(flag=flag):
+                result = self.gate(self.small(), fail_diff=flag)
+                self.assert_refused(result, "cannot inspect")
+                self.assertNotIn("the diff qualifies", result.stdout)
 
     def test_marker_may_sit_in_backticks(self) -> None:
         self.branch({"docs/usage/cli.md": lines(5)})

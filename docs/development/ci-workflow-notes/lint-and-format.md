@@ -272,6 +272,24 @@ scripts/dev/tidy-lane.sh runs in the dev container, so both measure
 the same translation units (T-TIDY-RATCHET-UNMEASURED-AS-CLEAN-2026-10-06).
 ```
 
+## clang-tidy-lanes
+
+```text
+Q-315 / ADR-2796: on full and light runs, each clang-tidy ratchet lane
+starts a hosted check. A release-light pull request skips these jobs before
+they can report a path-based skip. The CPU job, Tidy Ratchet, uses c_core. The other
+lanes use tidy_<lane> selectors in .github/ci-impact.json (ADR-1700).
+Shared inputs such as .clang-tidy can select several lanes at once.
+Tidy Metal runs on macOS in tidy-metal.yml. A leg that did not run prints why and the lane it skipped: a
+skipped lane is never reported as clean (HISS-18). The toolchains (nvcc,
+hipcc, icpx, the aarch64 cross compiler, the GStreamer and FFmpeg build
+dependencies of the integrations lane, #2860; the rust lane installs the
+pinned Rust toolchain, #2880) come from the dev container, pinned by digest in
+.github/actions/tidy-lane/action.yml; bump the digest in the pull request that
+re-measures the baselines after a dev/Containerfile change
+(docs/development/tidy-ratchet.md, "Hosted lanes").
+```
+
 ## clang-tidy-sycl
 
 ```text

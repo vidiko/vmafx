@@ -250,13 +250,23 @@ small_forbidden='^(core/src/|core/include/|core/tools/|core/meson_options\.txt$|
 small_ok=0
 
 small_pr_problems() {
-  local added removed path total=0 dirs="" top
+  local added removed path total=0 dirs="" top stats additions
+  # A partial clone may need to fetch blobs for numstat. A process
+  # substitution would hide a failed fetch and make the diff look empty.
+  if ! stats="$(git diff --no-renames --numstat "${diff_base}..${diff_head}")"; then
+    echo "cannot inspect changed line counts"
+    return 0
+  fi
+  if ! additions="$(git diff --no-renames --diff-filter=A --name-only "${diff_base}..${diff_head}")"; then
+    echo "cannot inspect added paths"
+    return 0
+  fi
   while IFS=$'\t' read -r added removed path; do
     [ -n "$path" ] || continue
-    if printf '%s\n' "$path" | grep -qE "${small_forbidden}"; then
+    if grep -qE "${small_forbidden}" <<<"$path"; then
       echo "touches ${path}, which signals a surface or numeric change"
     fi
-    if printf '%s\n' "$path" | grep -qE "${small_uncounted}"; then
+    if grep -qE "${small_uncounted}" <<<"$path"; then
       continue
     fi
     if [ "$added" = "-" ] || [ "$removed" = "-" ]; then
@@ -266,7 +276,7 @@ small_pr_problems() {
     total=$((total + added + removed))
     top="${path%%/*}"
     case "$top" in docs | changelog.d) ;; *) dirs="${dirs}${top}"$'\n' ;; esac
-  done < <(git diff --no-renames --numstat "${diff_base}..${diff_head}")
+  done <<<"$stats"
   if [ "$total" -gt "$small_max_lines" ]; then
     echo "changes ${total} lines, more than ${small_max_lines}"
   fi
@@ -277,7 +287,7 @@ small_pr_problems() {
     case "$path" in
       docs/adr/[0-9][0-9][0-9][0-9]-*.md) echo "${path} adds an ADR" ;;
     esac
-  done < <(git diff --no-renames --diff-filter=A --name-only "${diff_base}..${diff_head}")
+  done <<<"$additions"
 }
 
 if grep -qiF -- "${small_marker}" "$tmp_body"; then

@@ -947,14 +947,14 @@ repos:
         name: Every workflow job's time limit covers the sum of its step limits
         entry: python3 scripts/ci/check_job_timeout_budget.py
         language: system
-        files: '^(\.github/workflows/|scripts/ci/check_job_timeout_budget\.py$)'
+        files: '^(\.github/workflows/|scripts/ci/(check_job_timeout_budget|lint_exceptions)\.py$|\.config/lint-exceptions\.d/checkout-limit\.toml$)'
         pass_filenames: false
 
       - id: test-check-job-timeout-budget
         name: Job time-limit budget keeps positive, negative and boundary cases
         entry: python3 scripts/ci/tests/test_check_job_timeout_budget.py
         language: system
-        files: '^(\.github/workflows/|scripts/ci/(check_job_timeout_budget\.py|tests/test_check_job_timeout_budget\.py)|\.pre-commit-config\.yaml$)'
+        files: '^(\.github/workflows/|\.config/lint-exceptions\.d/checkout-limit\.toml$|scripts/ci/((check_job_timeout_budget|lint_exceptions)\.py|tests/test_check_job_timeout_budget\.py)|\.pre-commit-config\.yaml$)'
         pass_filenames: false
 
       - id: check-agent-copyright-rule

@@ -3,12 +3,13 @@ paths:
   - scripts/docs/tests/test_state_ledger_readers.py
   - scripts/ci/tests/test_python_dependency_locks.py
   - scripts/ci/tests/test_markdownlint_fragment_scope.py
+  - scripts/ci/test_fail_closed_ci.py
   - scripts/githooks/tests/test_commit_msg_stage.py
   - scripts/ci/test_git_fixture_isolation.py
   - .pre-commit-config.yaml
   - scripts/ci/tests/test_check_windows_c_syntax_new.py
   - scripts/ci/tests/test_semgrep_new_session_leader_kill.py
-invariant: ADR-3535 Python fixture filters exclude whole `GIT_` prefix; fixture files assign global + system config isolation.
+invariant: ADR-3535. Strip GIT_* and isolate global and system Git config in fixtures.
 area: gates
 ---
 # Fixture Git configuration (ADR-3535)

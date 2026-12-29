@@ -27,6 +27,15 @@ expiry date; past it, the file fails like one without an exception.
 An APT fetch step with its own limit must allow the full retry window plus
 five minutes for the install (ADR-3660).
 
+A job of up to ``SHORT_JOB_MINUTES`` that may check out the full history needs
+an unconditional first attempt and one retry. Only an omitted depth or a known
+positive integer proves a shallow checkout. Each attempt needs a timeout of
+1 to 3 minutes. On 2026-12-25 one checkout hung for the 5 minutes of the
+Python Lint job and the pull request left the merge queue. The same day one
+lasted the 10 minutes of a Tidy Metal plan
+(ADR-3671). A workflow file this repository cannot edit is a dated exception in
+``.config/lint-exceptions.d/checkout-limit.toml``.
+
 Exit 0 when every limit holds, 1 on a budget finding, 2 on a workflow it
 cannot read or a limit it cannot evaluate.
 """
@@ -46,6 +55,7 @@ import yaml  # type: ignore[import-untyped]  # no PyYAML stubs in the hook envir
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
+from scripts.ci import lint_exceptions  # noqa: E402
 from scripts.lib.shell_lines import join_continuation_lines  # noqa: E402
 
 WORKFLOW_DIR = ROOT / ".github" / "workflows"
@@ -66,6 +76,14 @@ APT_FETCH_HELPER = re.compile(
     r"(?<![\w.-])(?:apt-install-cached\.sh|install-llvm\.sh|install-intel-ocloc\.sh|"
     r"install-cuda-toolkit\.sh|install-intel-oneapi\.sh|scripts/setup/ubuntu\.sh)(?![\w./-])"
 )
+
+# A job with at most this much time and a full-history checkout must bound that
+# checkout and repeat it once (ADR-3671): a stalled fetch otherwise uses up the
+# whole job, and the cancelled job takes the pull request out of the merge queue.
+SHORT_JOB_MINUTES = 10
+CHECKOUT_MAX_MINUTES = 3
+CHECKOUT_ACTION = "actions/checkout@"
+CHECKOUT_RULE = "checkout-limit"  # its declared exceptions
 
 # Workflow files whose apt steps get their caps in one follow-up pull request
 # each (ledger vmafx-coverage-apt-cache). Category B, entered 2026-10-23,
@@ -101,14 +119,71 @@ def fetches_apt(step: dict[str, Any]) -> bool:
     )
 
 
+def is_checkout(step: Any) -> bool:
+    """True when a step runs actions/checkout; GitHub ignores the case of the name."""
+    return isinstance(step, dict) and str(step.get("uses", "")).lower().startswith(CHECKOUT_ACTION)
+
+
+def full_history(step: dict[str, Any]) -> bool:
+    """Treat a checkout as potentially full unless its depth is provably shallow."""
+    inputs = step.get("with", {})
+    if not isinstance(inputs, dict):
+        return True
+    depth = inputs.get("fetch-depth", 1)
+    return re.fullmatch(r"0*[1-9][0-9]*", str(depth)) is None
+
+
+def repeats_checkout(step: Any, first: dict[str, Any]) -> bool:
+    """True when ``step`` runs the checkout ``first`` again after it did not succeed."""
+    return (
+        is_checkout(step)
+        and "timeout-minutes" in step
+        and step.get("if") == f"steps.{first.get('id')}.outcome != 'success'"
+        and not step.get("continue-on-error")
+        and (step["uses"], step.get("with")) == (first["uses"], first.get("with"))
+    )
+
+
+def checkout_findings(where: str, limit: int, steps: list[Any]) -> list[str]:
+    """Report the full-history checkouts of a short job that a slow fetch can hold up."""
+    if limit > SHORT_JOB_MINUTES:
+        return []
+    findings: list[str] = []
+    for index, step in enumerate(steps):
+        if not is_checkout(step) or not full_history(step):
+            continue
+        location = f"{where}, {step.get('name', f'step {index}')}"
+        if "timeout-minutes" in step:
+            cap = minutes(step["timeout-minutes"], location)
+            if not 1 <= cap <= CHECKOUT_MAX_MINUTES:
+                findings.append(
+                    f"{location}: full-history checkout requires timeout-minutes"
+                    f" from 1 to {CHECKOUT_MAX_MINUTES} (ADR-3671)"
+                )
+        if index and is_checkout(steps[index - 1]) and repeats_checkout(step, steps[index - 1]):
+            continue
+        following = steps[index + 1] if index + 1 < len(steps) else None
+        bounded = "timeout-minutes" in step and step.get("continue-on-error") is True
+        if "if" in step:
+            findings.append(f"{location}: first checkout attempt must be unconditional (ADR-3671)")
+        elif not (bounded and step.get("id") and repeats_checkout(following, step)):
+            findings.append(
+                f"{location}: full-history checkout in a job of up to {SHORT_JOB_MINUTES}"
+                " minutes has no own time limit with one retry (ADR-3671)"
+            )
+    return findings
+
+
 def apt_exempt(workflow: str, today: datetime.date) -> bool:
     """True while ``workflow`` holds an unexpired uncapped-apt exception."""
     expiry = UNCAPPED_APT_EXCEPTIONS.get(workflow)
     return expiry is not None and today <= expiry
 
 
-def job_findings(workflow: str, doc: Any, today: datetime.date | None = None) -> list[str]:
-    """Report missing job caps, job caps below their step sum and APT step cap findings."""
+def job_findings(
+    workflow: str, doc: Any, today: datetime.date | None = None, *, hold_checkout: bool = True
+) -> list[str]:
+    """Report missing job caps, job caps below their step sum and step cap findings."""
     exempt = apt_exempt(workflow, today or datetime.date.today())
     findings: list[str] = []
     jobs = doc.get("jobs") if isinstance(doc, dict) else None
@@ -124,6 +199,8 @@ def job_findings(workflow: str, doc: Any, today: datetime.date | None = None) ->
                 f" (GitHub default {GITHUB_DEFAULT_JOB_MINUTES} minutes)"
             )
         limit = minutes(job.get("timeout-minutes", GITHUB_DEFAULT_JOB_MINUTES), where)
+        if hold_checkout:
+            findings.extend(checkout_findings(where, limit, job["steps"]))
         step_sum = 0
         for index, step in enumerate(job["steps"]):
             if not isinstance(step, dict):
@@ -153,7 +230,8 @@ def check(directory: Path) -> list[str]:
         if path.suffix not in (".yml", ".yaml") or not path.is_file():
             continue
         doc = yaml.safe_load(path.read_text(encoding="utf-8"))
-        findings.extend(job_findings(path.name, doc))
+        held = bool(lint_exceptions.still_read(CHECKOUT_RULE, [str(path)]))
+        findings.extend(job_findings(path.name, doc, hold_checkout=held))
     return findings
 
 

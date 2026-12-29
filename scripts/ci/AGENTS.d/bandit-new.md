@@ -3,6 +3,7 @@ paths:
   - scripts/docs/tests/test_state_ledger_readers.py
   - scripts/ci/tests/test_python_dependency_locks.py
   - scripts/ci/tests/test_markdownlint_fragment_scope.py
+  - scripts/ci/test_fail_closed_ci.py
   - scripts/githooks/tests/test_commit_msg_stage.py
   - scripts/ci/check_bandit_new.py
   - scripts/ci/check_flawfinder_new.py
@@ -16,7 +17,7 @@ paths:
   - scripts/ci/tests/test_check_windows_c_syntax_new.py
   - scripts/ci/test_git_fixture_isolation.py
   - scripts/ci/tests/test_semgrep_new_session_leader_kill.py
-invariant: Outgoing blobs versus merge base; selected bandit.yml diff scans all Python; Git-detected renames retain findings.
+invariant: Diff blobs from merge base, retain renames, scan all Python on bandit.yml edits.
 area: gates
 ---
 <!-- markdownlint-disable MD013 MD060 -->

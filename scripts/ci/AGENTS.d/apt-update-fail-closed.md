@@ -24,7 +24,7 @@ paths:
   - scripts/ci/test_git_fixture_isolation.py
   - scripts/ci/tests/test_semgrep_new_session_leader_kill.py
   - scripts/ci/tests/test_tidy_lane_container.py
-invariant: ADR-3537 enforces fail-closed flags on every tracked apt refresh command (continuation lines joined).
+invariant: ADR-3537. Join continuations and fail closed on every apt refresh.
 area: gates
 ---
 # APT index refresh fail-closed contract (ADR-3537)
@@ -88,3 +88,7 @@ Diagnostics:
 <path>:<line>: hosted workflow or action YAML contains a duplicate mapping key (ADR-3537)
 <path>: tracked CI text path is not a regular file; the contract cannot read it
 ```
+
+SYCL dev image uses preinstalled oneAPI. Remove inherited
+`/etc/apt/sources.list.d/oneAPI.list` before certificate bootstrap so live
+Intel indexes cannot block Ubuntu package checks. Keep pinned compiler.
