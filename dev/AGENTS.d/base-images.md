@@ -1,5 +1,7 @@
 ---
 paths:
+  - scripts/docs/tests/test_state_ledger_readers.py
+  - scripts/ci/tests/test_ci_impact.py
   - scripts/ci/tests/test_intel_oneapi_lock.py
   - dev/Containerfile
   - build-config.env
