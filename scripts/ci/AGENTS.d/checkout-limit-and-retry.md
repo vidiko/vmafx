@@ -1,5 +1,6 @@
 ---
 paths:
+  - .github/workflows/*.yml
   - .config/lint-exceptions.d/checkout-limit.toml
   - scripts/ci/check_job_timeout_budget.py
   - scripts/ci/tests/test_check_job_timeout_budget.py

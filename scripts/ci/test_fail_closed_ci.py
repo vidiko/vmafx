@@ -1378,12 +1378,28 @@ class UbuntuAptSnapshotContract(unittest.TestCase):
 
     def test_sycl_uses_the_compiler_in_the_base_image(self) -> None:
         image = next(p for p in UBUNTU_DEV_DOCKERFILES if p.name.endswith("-sycl.Dockerfile"))
-        commands, ends, problems = _snapshot_commands(image.read_text(encoding="utf-8"))
+        text = image.read_text(encoding="utf-8")
+        self.assert_sycl_source_removed(text)
+        source = "/etc/apt/sources.list.d/oneAPI.list"
+        for condition in (f"test -f {source} ||", "false &&"):
+            with (
+                self.subTest(condition=condition),
+                self.assertRaisesRegex(AssertionError, "rm must start RUN"),
+            ):
+                self.assert_sycl_source_removed(
+                    text.replace(f"RUN rm {source}", f"RUN {condition} rm {source}", 1)
+                )
+
+    def assert_sycl_source_removed(self, text: str) -> None:
+        commands, ends, problems = _snapshot_commands(text)
         self.assertEqual(problems, [])
         first = next(
             i for i, (_, cmd) in enumerate(commands) if cmd == APT_CERTIFICATE_BOOTSTRAP[0]
         )
         remove = ["rm", "/etc/apt/sources.list.d/oneAPI.list"]
+        self.assertGreater(first, 0)
+        if first > 1:
+            self.assertNotEqual(commands[first - 2][0], commands[first][0], "rm must start RUN")
         self.assertEqual(commands[first - 1], (commands[first][0], remove))
         self.assertEqual(ends[first - 1], "&&")
 
