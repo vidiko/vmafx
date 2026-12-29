@@ -1,5 +1,7 @@
 ---
 paths:
+  - scripts/ci/tests/test_codacy_config.py
+  - scripts/ci/tests/test_package_compression.py
   - scripts/githooks/tests/test_*.py
   - scripts/ci/test_f*.py
   - scripts/ci/tests/test_check_dco_pre_push.py
@@ -12,7 +14,7 @@ paths:
   - scripts/ci/tests/test_check_windows_c_syntax_new.py
   - scripts/ci/tests/test_semgrep_new_session_leader_kill.py
 invariant: Isolate fixtures from Git variables and global config (ADR-3535).
-area: gates
+area: tests
 ---
 # Fixture Git configuration (ADR-3535)
 

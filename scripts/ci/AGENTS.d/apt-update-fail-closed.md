@@ -23,7 +23,7 @@ paths:
   - .pre-commit-config.yaml
   - scripts/ci/tests/test_*_new*.py
   - scripts/ci/tests/test_*_lock*.py
-  - scripts/ci/tests/test_tidy_lane_container.py
+  - scripts/ci/tests/test_*_co*.py
 invariant: ADR-3537 requires fail-closed apt refreshes, including continued lines.
 area: gates
 ---

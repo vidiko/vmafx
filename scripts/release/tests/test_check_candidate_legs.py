@@ -343,8 +343,27 @@ class QueueCut(unittest.TestCase):
             *options,
         )
         self.git("add", "-A")
-        self.git("commit", "-q", "--amend", "--no-edit")
-        self.cut = self.git("rev-parse", "HEAD")
+        self.git("commit", "-q", "-m", "roll over the changelog")
+        # A queue merge has the tested candidate first and the release branch second.
+        tree = self.git("rev-parse", "HEAD^{tree}")
+        self.cut = self.git("commit-tree", tree, "-p", self.other, "-p", "HEAD", "-m", "queue")
+        self.git("reset", "--hard", self.cut)
+
+    def test_receipt_source_must_survive_a_fresh_fetch(self) -> None:
+        tree = self.git("rev-parse", f"{self.cut}^{{tree}}")
+        orphan = self.git("commit-tree", tree, "-p", self.other, "-m", "cut without source")
+        for branch, head, valid in (("cut", self.cut, True), ("missing-source", orphan, False)):
+            self.git("branch", branch, head)
+            with self.subTest(branch=branch), tempfile.TemporaryDirectory() as directory:
+                self.git("clone", "--no-local", "--single-branch", "-b", branch, ".", directory)
+                with mock.patch.object(self, "root", Path(directory)):
+                    code, check = self.main(self.other, head, [])
+                if valid:
+                    self.assertEqual(code, 0)
+                    check.assert_called_once()
+                else:
+                    self.assertNotEqual(code, 0)
+                    check.assert_not_called()
 
     def test_large_inline_rollover(self) -> None:
         self.git("reset", "--hard", self.base)
@@ -453,8 +472,11 @@ class QueueCut(unittest.TestCase):
                     with self.assertRaises(legs_check.LegsError):
                         legs_check.check_release_target(target, "0.1.2", version)
         legs_check.check_release_target("master", "0.1.2", "0.2.0")
-        legs_check.check_release_target("master", "0.1.2", "1.0.0-rc.0")
-        legs_check.check_release_target("master", "1.0.0-rc.0", "1.0.0-rc.1")
+        for version in ("0.2.0-rc.1", "1.0.0-rc.0", "1.0.0-rc.1", "1.0.0-rc.2", "1.0.0-rc.3"):
+            with self.subTest(version=version), self.assertRaises(legs_check.LegsError):
+                legs_check.check_release_target("master", "0.1.2", version)
+        legs_check.check_release_target("master", "0.1.2", "1.0.0-rc.4")
+        legs_check.check_release_target("master", "1.0.0-rc.4", "1.0.0-rc.5")
         legs_check.check_release_target("refs/heads/master", "1.0.0-rc.4", "1.0.0")
         for target in ("", "refs/tags/master", "release-0.2.x", "MASTER"):
             with self.assertRaises(legs_check.LegsError):

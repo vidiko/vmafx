@@ -460,6 +460,80 @@ skopeo() {
                 next(i for i, s in enumerate(steps) if s.get("id") == "push"), steps.index(source)
             )
 
+    def test_publication_locks_the_resolved_tag_before_writing(self) -> None:
+        jobs = load(self.NAME)["jobs"]
+        for name in ("publish", "publish-gpu"):
+            lock = jobs[name].get("concurrency", {})
+            self.assertIn("needs.validate.outputs.image-tag", lock.get("group", ""))
+            self.assertIs(lock["cancel-in-progress"], False)
+        self.assertIn("matrix.kit", jobs["publish-gpu"]["concurrency"]["group"])
+
+    MANIFEST_STUB = """
+docker() {
+  case "$5" in
+    "$IMAGE@$INDEX") echo "$RAW" ;;
+    "$IMAGE@$AMD") echo "$SOURCE" ;;
+    "$IMAGE@$ARM") echo '{"config":{}}' ;;
+    *) return 8 ;;
+  esac
+}
+"""
+
+    def test_only_the_tested_platform_digests_can_be_signed(self) -> None:
+        steps = load(self.NAME)["jobs"]["publish"]["steps"]
+        select = next(step for step in steps if step.get("id") == "sbom")
+        sign = next(step for step in steps if "cosign sign" in step.get("run", ""))
+        self.assertLess(steps.index(select), steps.index(sign))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "digests").mkdir()
+            amd, arm, child, other = ("sha256:" + letter * 64 for letter in "abcd")
+            for arch, digest in (("amd64", amd), ("arm64", arm)):
+                (root / "digests" / digest[7:]).touch()
+                path = root / "sbom" / f"tester-sbom-{arch}"
+                path.mkdir(parents=True)
+                (path / "digest").write_text(digest + "\n")
+            for bad in ("", "child", "duplicate", "extra", "source", "record"):
+                entries = [
+                    {"platform": {"os": "linux", "architecture": arch}, "digest": digest}
+                    for arch, digest in (("amd64", child), ("arm64", arm))
+                ]
+                source = json.dumps({"manifests": entries[:1]})
+                if bad == "child":
+                    entries[0]["digest"] = other
+                if bad in ("duplicate", "extra"):
+                    entries.append(
+                        {
+                            "platform": {
+                                "os": "linux",
+                                "architecture": "amd64" if bad == "duplicate" else "s390x",
+                            },
+                            "digest": other,
+                        }
+                    )
+                (root / "sbom/tester-sbom-amd64/digest").write_text(
+                    other if bad == "record" else amd
+                )
+                result = run_command(
+                    [BASH, "-ec", self.MANIFEST_STUB + select["run"]],
+                    env={
+                        "PATH": os.environ["PATH"],
+                        "IMAGE": "registry/test",
+                        "INDEX": other,
+                        "RAW": json.dumps({"manifests": entries}),
+                        "SOURCE": "{}" if bad == "source" else source,
+                        "AMD": amd,
+                        "ARM": arm,
+                        "RUNNER_TEMP": directory,
+                        "GITHUB_OUTPUT": str(root / "output"),
+                    },
+                    capture_output=True,
+                    text=True,
+                    allowed_executables={"bash"},
+                    timeout_seconds=10,
+                )
+                self.assertEqual(result.returncode == 0, not bad, (bad, result.stderr))
+
     def test_gpu_tags_preserve_both_manifest_digests(self) -> None:
         steps = load(self.NAME)["jobs"]["publish-gpu"]["steps"]
         script = next(s["run"] for s in steps if s.get("name") == "Tag the pushed digest")

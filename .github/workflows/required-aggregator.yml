@@ -479,21 +479,12 @@ jobs:
               ]
             };
 
-            // ADR-1151 kept three release contexts from passing absent on a
-            // release-please branch. Since ADR-3293 no owed context passes
-            // absent on any branch, so that list is gone; the release-light
-            // tier (ADR-2169) still owes the release contract.
-            // ADR-1247: these scopes never wait for each other's future event.
+            // ADR-1151/1247/2169/3293: release-light owes the release contract. Never wait for future events.
             const scorecardGate = context.eventName === 'pull_request'
               ? 'Scorecard PR Gate' : 'Scorecard Master Gate';
             required.splice(required.indexOf(context.eventName === 'pull_request'
               ? 'Scorecard Master Gate' : 'Scorecard PR Gate'), 1);
-            // ADR-1687, ADR-3293: contexts that exist only on a pull request.
-            // Each is required, and must report success, on a pull request.
-            // In any other run each may be absent or skipped, and is named in
-            // the log when it is; one that reports anything but success still
-            // fails. Measured on master pushes of 2026-10-12: these and no
-            // other required names are absent.
+            // ADR-1687/3293: PR-only checks must pass on PRs. Elsewhere only absence or a skip is excused.
             const pullRequestOnly = [
               // release-dry-run.yml runs on pull requests and weekly, never on
               // a push to master (ADR-1595).
@@ -528,13 +519,7 @@ jobs:
             if (context.eventName !== 'pull_request') {
               for (const name of pullRequestOnly) eventExempt.add(name);
             }
-            // ADR-2169 — contexts the tier of this event does not owe. A tier
-            // that is not named (a push, a fork pull request, a labelled own
-            // pull request) owes the whole list, which is the behaviour before
-            // the tiers existed. The tier decision of this run is the one
-            // change detector whose verdict lets an owed name stay absent
-            // (ADR-3293): a name it does not owe may be absent or skipped,
-            // and one that ran must still pass.
+            // ADR-2169/3293: unclassified runs owe all checks. Even optional checks must pass if run.
             const tier = (process.env.CI_TIER || 'full').trim();
             const tierAlways = JSON.parse(process.env.CI_TIER_ALWAYS || '[]');
             const tierFullOnly = JSON.parse(process.env.CI_TIER_FULL_ONLY || '[]');
@@ -653,11 +638,8 @@ jobs:
             const editStampPrefix = isEditedPullRequest
               ? `[${context.payload.pull_request.updated_at}] `
               : '';
-            // Issue 3459 / ADR-3551 — on pull_request `edited` events, only
-            // rule-enforcement.yml gates re-run while earlier build/test checks
-            // keep their ready-head timestamps. Anchor the 2-minute window at the
-            // latest `ready_for_review` timeline event (or pull_request.created_at
-            // when never a draft), and keep the own-run anchor on every other event.
+            // ADR-3551: edits reuse the latest ready time (creation if never a draft). Other events use this run.
+            let retargetMs = null;
             async function windowAnchorMs() {
               if (!isEditedPullRequest) {
                 core.info(`window anchor: own run created at ${ownCreatedAt}`);
@@ -682,6 +664,14 @@ jobs:
                 );
                 if (!response) return null;
                 for (const item of response.data) {
+                  if (item?.event === 'base_ref_changed') {
+                    const changed = Date.parse(item.created_at || '');
+                    if (!Number.isFinite(changed)) {
+                      core.setFailed('Cannot derive window anchor: invalid base_ref_changed date.');
+                      return null;
+                    }
+                    retargetMs = Math.max(retargetMs ?? 0, changed);
+                  }
                   if (!item || item.event !== 'ready_for_review') continue;
                   const eventMs = Date.parse(item.created_at || '');
                   if (!Number.isFinite(eventMs)) {
@@ -724,11 +714,7 @@ jobs:
               return Date.parse(run.started_at || run.created_at || run.completed_at || 0);
             }
 
-            // Outside a pull request, ignore pull-request, scheduled and other-branch
-            // suites: their cancelled/skipped runs were misread as a master verdict
-            // (T-CI-AGGREGATOR-READS-OTHER-EVENT-CHECKS-2026-10-06,
-            // T-CI-AGGREGATOR-READS-OTHER-BRANCH-RUNS-2026-10-06,
-            // T-CI-AGGREGATOR-READS-SCHEDULE-RUNS-2026-10-15; see ADR-0313).
+            // ADR-0313: exclude suites from other events and branches before judging a push.
 
             const pullRequestEvents = new Set(['pull_request', 'pull_request_target']);
             const ownBranch = (context.ref || '').startsWith('refs/heads/')
@@ -767,34 +753,13 @@ jobs:
               return suites;
             }
 
-            // ADR-3539 — converting a pull request to draft and marking it
-            // ready again on an unchanged head re-runs every pull-request
-            // workflow on the same SHA, while github-advanced-security reports
-            // CodeQL, Semgrep OSS and gitleaks once per SHA and does not post
-            // again when an identical analysis is uploaded on a later event
-            // (pull request 3047, head
-            // 80595f3baaa80bdb423550eee237b1d6d279e746, run 43085402627). Pin
-            // each check name to its expected app slug so unrelated apps cannot
-            // satisfy or mask a required context: github-advanced-security
-            // checks count at any age, while github-actions checks (and runs
-            // missing app.slug on github-actions names, failing closed) keep
-            // the minCreatedMs window.
+            // ADR-3539: pin each check to its app. Advanced Security reports once per SHA across draft cycles.
             const expectedAppByCheck = {
               "CodeQL": "github-advanced-security",
               "Semgrep OSS": "github-advanced-security",
               "gitleaks": "github-advanced-security"
             };
-            // Issue 3459 / ADR-3551, PR 3466 review — workflows whose pull_request
-            // trigger includes `edited` and that produce required checks. Each
-            // listed workflow sets a top-level `run-name` starting with the edit
-            // stamp `[<pull_request.updated_at>] `; on an `edited` event, only runs
-            // whose `display_title` starts with editStampPrefix belong to this
-            // edit. Every other run of those workflows is excluded as stale so an
-            // earlier edit (even seconds prior) cannot satisfy or mask the current
-            // edit, each listed workflow must start a current run within the grace
-            // window, and multiple runs sharing editStampPrefix (same-second edits)
-            // fail closed. A run with no stamp that is still waiting for fork
-            // approval-gated current-edit run: name it; older/stamped runs stay stale.
+            // ADR-3551: require one run per edited workflow with this edit stamp. Reject missing or ambiguous stamps. Report pending fork approval.
             const editedRerunWorkflows = [
               '.github/workflows/rule-enforcement.yml',
             ];
@@ -820,7 +785,7 @@ jobs:
                 editedRerunWorkflows.map(p => [p, new Set()])
               );
               for (const run of workflowRuns) {
-                if (!run || !currentRuns.has(run.path)) continue;
+                if (!run || !currentRuns.has(run.path) || !matchesTarget(run)) continue;
                 if (hasCurrentEditStamp(run)) {
                   currentRuns.get(run.path).add(run.id ?? run.check_suite_id ?? Symbol('run'));
                 } else {
@@ -870,6 +835,36 @@ jobs:
               return appSlug === '' || appSlug === 'github-actions';
             }
 
+            // GitHub indexes checks by commit. A second PR can use that same commit.
+            const pr = context.payload.pull_request;
+            const forkSuites = new Set();
+            function matchesTarget(run) {
+              const links = run.pull_requests;
+              if (!Array.isArray(links)) return false;
+              if (!links.length) return forkSuites.has(run.check_suite?.id ?? run.check_suite_id);
+              return links.length === 1 && links[0].number === pr.number &&
+                Boolean(pr.base?.ref) && links[0].base?.ref === pr.base.ref;
+            }
+
+            // Fork checks may omit PR associations. Accept only suites from the
+            // exact fork and branch when that head identifies just one PR.
+            async function uniqueForkHead() {
+              const {data} = await github.rest.pulls.list({
+                ...context.repo, state: 'all', head: pr.head.label, per_page: 2,
+              });
+              return {unique: data.length === 1 && data[0].number === pr.number &&
+                data[0].base.ref === pr.base.ref && data[0].head.sha === sha};
+            }
+            const fork = isPullRequest && pr.head.repo?.fork === true;
+            if (fork) {
+              const head = await withApiBackoff('uniqueForkHead', uniqueForkHead);
+              if (!head) return;
+              if (!head.unique) {
+                core.setFailed('Ambiguous fork branch: use a distinct branch for this target.');
+                return;
+              }
+            }
+
             function newestByName(checkRuns, excludedSuites) {
               const byName = {};
               for (const run of checkRuns) {
@@ -878,6 +873,9 @@ jobs:
                   continue;
                 }
                 const isActionsRun = !Object.hasOwn(expectedAppByCheck, run.name);
+                if (isActionsRun && isPullRequest && !matchesTarget(run)) continue;
+                if (isActionsRun && retargetMs !== null &&
+                    !(Date.parse(run.created_at || run.started_at) > retargetMs)) continue;
                 if (isActionsRun && runTimestampMs(run) < minCreatedMs) continue;
                 if (run.check_suite && excludedSuites.has(run.check_suite.id)) continue;
                 const previous = byName[run.name];
@@ -904,11 +902,7 @@ jobs:
               throw new Error('more than 2000 check runs reported for one SHA');
             }
 
-            // ADR-2169 — every pull-request workflow starts with a `tier` job and
-            // GitHub creates the check runs of the jobs that need it only when it has
-            // completed. While a tier decision is queued, running or only just done,
-            // a required context that has not appeared yet is not absent, it is
-            // pending, whatever the registration grace says.
+            // ADR-2169: dependent checks appear after tier selection. Keep them pending during that transition.
             function tierDecisionPending(nowMs) {
               return Object.values(byName).some(run => {
                 if (!run.name.includes('Decide the CI tier')) return false;
@@ -954,12 +948,7 @@ jobs:
             const switchedOff = new Set(Object.keys(hardwareLanes)
               .filter(name => isPullRequest && !hardwareLanes[name].enabled));
 
-            // ADR-3669 — a pull request never holds a runner for its siblings: with
-            // a sibling run active this check ends red with no verdict, and
-            // aggregator-restart.yml starts it again when the last one completes.
-            // With none active it settles (registration, uploads) in few passes.
-            // Merge groups and master pushes poll for up to 240 minutes: an active
-            // run at the deadline fails, a run absent after the grace never came.
+            // ADR-3669: PRs yield to active siblings and restart on completion. Push and merge groups poll up to 240 minutes.
             const ownWorkflowPath = '.github/workflows/required-aggregator.yml';
             const maxSettlePasses = 15;
             let settlePasses = 0;
@@ -983,13 +972,29 @@ jobs:
               const waitsBeforeLaterListings = rateLimitWaitCount;
               const suites = await withApiBackoff('pullRequestSuites', () => pullRequestSuites());
               if (!suites) return;
+              if (fork) {
+                workflowRuns = await withApiBackoff('listWorkflowRunsForRepo', listWorkflowRunsForSha);
+                if (!workflowRuns) return;
+                forkSuites.clear();
+                for (const run of workflowRuns) {
+                  if (run.event === 'pull_request' && run.head_repository?.id === pr.head.repo.id &&
+                      run.head_branch === pr.head.ref && Number.isInteger(run.check_suite_id)) {
+                    forkSuites.add(run.check_suite_id);
+                  }
+                }
+              }
               if (isEditedPullRequest) {
                 const editedListingStartMs = Date.now();
                 editedListedAfterGrace = editedListingStartMs > registrationGraceDeadline;
-                workflowRuns = await withApiBackoff('listWorkflowRunsForRepo', () =>
+                workflowRuns ??= await withApiBackoff('listWorkflowRunsForRepo', () =>
                   listWorkflowRunsForSha()
                 );
                 if (!workflowRuns) return;
+                if (retargetMs !== null) {
+                  for (const run of workflowRuns) {
+                    if (!(Date.parse(run.created_at) > retargetMs)) suites.add(run.check_suite_id);
+                  }
+                }
                 const editedState = classifyEditedRerunSuites(workflowRuns);
                 if (editedState.ambiguousWorkflows.length > 0) {
                   core.setOutput('judged', 'true');
@@ -1081,10 +1086,10 @@ jobs:
                   listWorkflowRunsForSha()
                 );
                 if (!workflowRuns) return;
-                const active = workflowRuns.filter(run => run.event === 'pull_request' &&
+                const active = workflowRuns.filter(run => run.event === 'pull_request' && matchesTarget(run) &&
                   run.path !== ownWorkflowPath && activeStatuses.has(run.status) &&
                   (stillRunning.length > 0 ||
-                    !workflowRuns.some(o => o.path === run.path && o.event === run.event && o.id > run.id)) &&
+                    !workflowRuns.some(o => matchesTarget(o) && o.path === run.path && o.event === run.event && o.id > run.id)) &&
                   // Waits for a person, not a runner: named below after the grace.
                   !(run.status === 'waiting' && missingEditedWorkflows.includes(run.path)));
                 if (active.length > 0) {

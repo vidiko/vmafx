@@ -627,6 +627,9 @@ jobs:
           fi
 
   publish:
+    concurrency:
+      group: tester-tag-${{ needs.validate.outputs.image-tag }}
+      cancel-in-progress: false
     name: Publish tester image
     needs: [validate, push-digests]
     if: needs.validate.outputs.publish == 'true'
@@ -666,13 +669,16 @@ jobs:
           IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           IMAGE_TAG: ${{ needs.validate.outputs.image-tag }}
         run: |
-          mapfile -t digests < <(find . -maxdepth 1 -type f -printf '%f\n' | sort)
+          set -euo pipefail
+          shopt -s nullglob
+          digests=(*)
           if [[ "${#digests[@]}" -ne 2 ]]; then
             echo "expected 2 platform digests, got ${#digests[@]}" >&2
             exit 1
           fi
           sources=()
           for digest in "${digests[@]}"; do
+            [[ -f "$digest" && "$digest" =~ ^[0-9a-f]{64}$ ]]
             sources+=("${IMAGE}@sha256:${digest}")
           done
           docker buildx imagetools create --tag "${IMAGE}:${IMAGE_TAG}" "${sources[@]}"
@@ -680,6 +686,55 @@ jobs:
             --format '{{json .Manifest}}' | jq -r .digest)"
           docker buildx imagetools inspect "${IMAGE}@${index}"
           echo "digest=${index}" >> "$GITHUB_OUTPUT"
+      # ADR-1503: the SPDX SBOM of each platform image, attested on its digest.
+      - if: ${{ env.GITEA_ACTIONS != 'true' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: tester-sbom-*
+          path: ${{ runner.temp }}/sbom
+      - name: Download artifact (Gitea)
+        if: ${{ env.GITEA_ACTIONS == 'true' }}
+        shell: bash
+        run: |
+          echo '::warning::artifact download skipped on Gitea: v4+ is GitHub-only, v3 lacks pattern'
+      # The SBOM subject is the platform manifest the published index lists, not the
+      # per-arch index the build job pushed: `imagetools create` copies the platform
+      # manifest out of that index, so an attestation on the index digest does not
+      # match what a tester pulls or inspects.
+      - name: Select the platform manifests the published index lists
+        id: sbom
+        env:
+          IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          INDEX: ${{ steps.index.outputs.digest }}
+        run: |
+          set -euo pipefail
+          platform_digest() {
+            jq -er --arg arch "$1" '
+              [.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch)]
+              | select(length == 1) | .[0].digest | select(test("^sha256:[0-9a-f]{64}$"))'
+          }
+          raw="$(docker buildx imagetools inspect --raw "${IMAGE}@${INDEX}")"
+          jq -e '(.manifests | length) == 2' <<<"$raw" >/dev/null
+          previous=''
+          for arch in amd64 arm64; do
+            tested="$(cat "${RUNNER_TEMP}/sbom/tester-sbom-${arch}/digest")"
+            [[ "$tested" =~ ^sha256:[0-9a-f]{64}$ && "$tested" != "$previous" ]]
+            test -f "${RUNNER_TEMP}/digests/${tested#sha256:}"
+            previous="$tested"
+            original="$(docker buildx imagetools inspect --raw "${IMAGE}@${tested}")"
+            if jq -e 'has("manifests")' <<<"$original" >/dev/null; then
+              expected="$(platform_digest "$arch" <<<"$original")"
+            else
+              jq -e '.config | type == "object"' <<<"$original" >/dev/null
+              expected="$tested"
+            fi
+            actual="$(platform_digest "$arch" <<<"$raw")"
+            if [[ "$actual" != "$expected" ]]; then
+              echo "linux/${arch} differs from the tested image" >&2
+              exit 1
+            fi
+            echo "${arch}=${actual}" >> "$GITHUB_OUTPUT"
+          done
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
           cosign-release: "v3.1.7"
@@ -707,41 +762,6 @@ jobs:
             echo "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.index.outputs.digest }}"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-      # ADR-1503: the SPDX SBOM of each platform image, attested on its digest.
-      - if: ${{ env.GITEA_ACTIONS != 'true' }}
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
-        with:
-          pattern: tester-sbom-*
-          path: ${{ runner.temp }}/sbom
-      - name: Download artifact (Gitea)
-        if: ${{ env.GITEA_ACTIONS == 'true' }}
-        shell: bash
-        run: |
-          echo '::warning::artifact download skipped on Gitea: v4+ is GitHub-only, v3 lacks pattern'
-      # The SBOM subject is the platform manifest the published index lists, not the
-      # per-arch index the build job pushed: `imagetools create` copies the platform
-      # manifest out of that index, so an attestation on the index digest does not
-      # match what a tester pulls or inspects.
-      - name: Select the platform manifests the published index lists
-        id: sbom
-        env:
-          IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          INDEX: ${{ steps.index.outputs.digest }}
-        run: |
-          raw="$(docker buildx imagetools inspect --raw "${IMAGE}@${INDEX}")"
-          for arch in amd64 arm64; do
-            [[ "$(cat "${RUNNER_TEMP}/sbom/tester-sbom-${arch}/digest")" =~ ^sha256:[0-9a-f]{64}$ ]] \
-              || { echo "bad per-arch digest for ${arch}" >&2; exit 1; }
-            mapfile -t found < <(jq -r --arg arch "$arch" \
-              '.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest' \
-              <<<"$raw")
-            if [[ "${#found[@]}" -ne 1 || ! "${found[0]}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-              echo "expected one linux/${arch} manifest in ${INDEX}, found ${#found[@]}" >&2
-              exit 1
-            fi
-            echo "linux/${arch}: ${found[0]}"
-            echo "${arch}=${found[0]}" >> "$GITHUB_OUTPUT"
-          done
       - name: Attest the amd64 SBOM
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
         with:
@@ -1064,6 +1084,9 @@ jobs:
           retention-days: 1
 
   publish-gpu:
+    concurrency:
+      group: tester-tag-${{ needs.validate.outputs.image-tag }}-${{ matrix.kit }}
+      cancel-in-progress: false
     name: Publish the ${{ matrix.vendor }} GPU image
     needs: [validate, push-digests-gpu]
     if: needs.validate.outputs.publish == 'true'

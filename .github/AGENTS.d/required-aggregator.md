@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_aggregator_event_scope.py
   - scripts/dev/tests/test_merge_train_guard.py
   - scripts/release/tests/test_check_candidate_legs.py
   - scripts/ci/tests/test_check_dco_landed.py
@@ -28,6 +29,15 @@ window on `github-actions` names only; foreign producers ignored, logged
 once). Polling waits via `delayedRegistrationStillExpected` while mapped
 `externalCheckUploadJobs` run or sit within `registrationPropagationMs`
 (ADR-3539).
+
+## Pull requests sharing a commit
+
+A check from GitHub Actions must belong to this pull request and base
+branch. An unlinked fork check needs a matching workflow suite from the
+exact fork and branch, with a single pull request for that branch.
+After a base change, checks from before the change cannot satisfy the
+new target. Push the updated branch or mark the pull request ready
+again to run the full set. Ordinary text edits reuse the existing build.
 
 ## Required contexts route work in-job (BUG-098)
 

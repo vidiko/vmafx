@@ -56,6 +56,7 @@ EVIDENCE = ".config/lint-exceptions.d/changelog-fragment-evidence-link.toml"
 ACTIVE_FRAGMENT = re.compile(
     r"changelog\.d/(?:(?:added|changed|deprecated|removed|fixed|security)/[^./][^/]*\.md|_pre_fragment_legacy\.md)"
 )
+FIRST_SUPPORTED_RC = 4
 GIT_TIMEOUT_SECONDS = 60
 API = "https://api.github.com"
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -184,6 +185,8 @@ def check_release_target(target: str, old: str, version: str) -> None:
     before, after = key(old), key(version)
     if after <= before:
         raise LegsError("release version must advance")
+    if not after[3] and (after[:3] != (1, 0, 0) or after[4] < FIRST_SUPPORTED_RC):
+        raise LegsError("release candidates are reserved for 1.0.0 starting at 1.0.0-rc.4")
     branch = target.removeprefix("refs/heads/")
     if branch == "release-0.1.x":
         if before[:2] != (0, 1) or not before[3] or version != f"0.1.{before[2] + 1}":

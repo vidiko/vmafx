@@ -56,6 +56,12 @@ SERIALISED: dict[tuple[str, str], str] = {
         "publishes the dev container image to the registry; two publishes must not "
         "interleave, and a pending publish replaced by a newer one is fine (latest wins)"
     ),
+    ("docker-publish-tester.yml", "publish"): (
+        "only a publication writes the resolved CPU tag; pushes and PRs only test"
+    ),
+    ("docker-publish-tester.yml", "publish-gpu"): (
+        "one writer per resolved GPU tag and source pair; pushes and PRs only test"
+    ),
     ("docs-render-pr.yml", "workflow"): (
         "one render branch and pull request per repository (ADR-3373, ADR-3552); "
         "cancel-in-progress is false so one run finishes and one pending run "
@@ -87,7 +93,7 @@ UNSUPERSEDED: dict[str, str] = {
     ),
 }
 
-TOKEN = re.compile(r"\s*(\|\||&&|==|!=|'[^']*'|[A-Za-z_][A-Za-z0-9_.]*|\()")
+TOKEN = re.compile(r"\s*(\|\||&&|==|!=|'[^']*'|[A-Za-z_][A-Za-z0-9_.-]*|\()")
 
 
 def evaluate(expr: str, ctx: dict[str, str]) -> Any:
@@ -623,6 +629,24 @@ class RepositoryWorkflows(unittest.TestCase):
 
     def test_every_pull_request_workflow_supersedes_older_runs(self) -> None:
         self.assertEqual(unsuperseded_findings(load_all(), UNSUPERSEDED), [])
+
+    def test_tester_writers_serialize_only_matching_publication_tags(self) -> None:
+        workflow = load_all()["docker-publish-tester.yml"]
+        blocks = concurrency_blocks(workflow)
+        groups = set()
+        for job, kit in (("publish", ""), ("publish-gpu", "cuda"), ("publish-gpu", "hip")):
+            self.assertEqual(
+                workflow["jobs"][job]["if"], "needs.validate.outputs.publish == 'true'"
+            )
+            block = blocks[job]
+            self.assertIs(block["cancel-in-progress"], False)
+            ctx = {"needs.validate.outputs.image-tag": "v1-tester", "matrix.kit": kit}
+            group = render(block["group"], {**ctx, "inputs.ref": "master"})
+            self.assertEqual(group, render(block["group"], {**ctx, "inputs.ref": "a" * 40}))
+            self.assertNotIn(group, groups)
+            groups.add(group)
+            ctx["needs.validate.outputs.image-tag"] = "v2-tester"
+            self.assertNotEqual(group, render(block["group"], ctx))
 
     def test_release_dispatches_keep_each_target_pending_and_serialize_writes(self) -> None:
         blocks = concurrency_blocks(load_all()["release-please.yml"])

@@ -1,5 +1,7 @@
 ---
 paths:
+  - scripts/ci/tests/test_codacy_config.py
+  - scripts/ci/tests/test_package_compression.py
   - scripts/githooks/tests/test_*.py
   - scripts/ci/tests/test_check_dco_pre_push.py
   - scripts/dev/tests/test_merge_train_guard.py

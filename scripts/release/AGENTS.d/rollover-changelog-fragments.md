@@ -1,5 +1,7 @@
 ---
 paths:
+  - scripts/ci/tests/test_codacy_config.py
+  - scripts/ci/tests/test_package_compression.py
   - scripts/ci/tests/test_run_actionlint.py
   - scripts/githooks/tests/test_*.py
   - scripts/ci/test_fail_closed_ci.py

@@ -183,6 +183,71 @@ class _AggregatorCase(unittest.TestCase):
 class AggregatorEventScope(_AggregatorCase):
     """Event, branch and schedule check-suite scoping on push vs pull_request."""
 
+    def test_same_commit_cannot_supply_a_different_pull_request_or_target(self) -> None:
+        own = {"number": 1, "base": {"ref": "master"}}
+        other = {"number": 2, "base": {"ref": "master"}}
+        moved = {"number": 1, "base": {"ref": "release-0.1.x"}}
+        for links in ([own], [other], [moved], [own, moved], []):
+            with self.subTest(links=links):
+                failures = run_required_aggregator(
+                    PR_ONLY_GATE,
+                    None,
+                    extra_checks=[
+                        {
+                            "name": PR_ONLY_GATE,
+                            "conclusion": "success",
+                            "check_suite": {"id": PR_SUITE},
+                            "pull_requests": links,
+                        }
+                    ],
+                )
+                self.assertEqual(not failures, links == [own], failures)
+
+    def test_unlinked_fork_checks_need_one_matching_pr_and_source_suite(self) -> None:
+        for pulls, repo, branch, expected in (
+            ((1,), 42, "fix/example", True),
+            ((1, 2), 42, "fix/example", False),
+            ((1,), 41, "fix/example", False),
+            ((1,), 42, "fix/another", False),
+        ):
+            with self.subTest(pulls=pulls, repo=repo, branch=branch):
+                failures = run_required_aggregator(
+                    PR_ONLY_GATE,
+                    None,
+                    controls=harness.SimulationControls(fork_numbers=pulls),
+                    workflow_runs=[
+                        {
+                            "event": "pull_request",
+                            "check_suite_id": PR_SUITE,
+                            "head_repository": {"id": repo},
+                            "head_branch": branch,
+                        }
+                    ],
+                    extra_checks=[
+                        {
+                            "name": PR_ONLY_GATE,
+                            "conclusion": "success",
+                            "check_suite": {"id": PR_SUITE},
+                            "pull_requests": [],
+                        }
+                    ],
+                )
+                self.assertEqual(not failures, expected, failures)
+
+    def test_retarget_invalidates_pre_change_checks_inside_grace(self) -> None:
+        for age in (-61, 0):
+            with self.subTest(age=age):
+                failures = run_required_aggregator(
+                    PR_ONLY_GATE,
+                    "success",
+                    action="edited",
+                    pr_created_offset_s=-3600,
+                    timeline_events=[{"event": "base_ref_changed", "created_at_offset_s": -60}],
+                    started_offsets_s={PR_ONLY_GATE: age},
+                    created_offsets_s={PR_ONLY_GATE: age},
+                )
+                self.assertEqual(not failures, age == 0, failures)
+
     def test_push_ignores_cancelled_pull_request_runs(self) -> None:
         """Ignore cancelled pull-request suites during a master push."""
         failures = run_required_aggregator(
