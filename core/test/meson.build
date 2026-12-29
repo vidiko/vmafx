@@ -69,6 +69,16 @@ test('test_setup_scripts_configure_hint',
     timeout : 30,
 )
 
+# ADR-2985: every Sigstore identity expression libvmaf passes to cosign or the
+# guides document is anchored, and the library's refuses prefixed, suffixed and
+# look-alike identities.
+test('test_signer_identity_regexp_contract',
+    import('python').find_installation(),
+    args : files('test_signer_identity_regexp_contract.py'),
+    suite : ['fast'],
+    timeout : 30,
+)
+
 # Execute the compiler-ID policy that selects strict floating-point flags in
 # src/meson.build. The fixture catches GCC-style flags leaking into MSVC-style
 # drivers without requiring a Windows SDK or Intel compiler on this host.
@@ -1984,7 +1994,12 @@ test('test_vmafx_live_pacing', test_vmafx_live_pacing, suite : ['fast'])
 # threads: Linux only; the 576x324 fixture pair or exit 77.
 #
 # The latency budget (two frame periods, 33 ms) is a wall-clock check: it
-# holds only on an idle host. The `fast` suite runs the harness with
+# holds only on an idle host, and only for the harness's paced cases: an
+# unpaced producer fills the engine's queue up to the in-flight bound the
+# test already asserts — held textures never exceed
+# vmafx_context_max_in_flight() — so its latency follows the CPU share the
+# runner gives the workers, which measures the host's load, not the
+# library (#3839). The `fast` suite runs the harness with
 # VMAFX_TEST_TIMING=0 (every other check, the budget not held); the
 # `timing` suite runs it with the budget held, alone (`make test-timing`,
 # docs/development/test-suites.md; maintainer decision Q-325).
@@ -2186,6 +2201,9 @@ pdjson_default_impl = static_library('test_pdjson_impl',
     include_directories : include_directories('../src'),
     c_args : pdjson_default_impl_args,
 )
+
+# Targets compiling dnn_sources directly need the parser for registry entry lookup.
+dnn_deps += [declare_dependency(link_with : pdjson_default_impl)]
 
 test_pdjson = executable('test_pdjson',
     ['test.c', 'test_pdjson.c'],
@@ -5756,7 +5774,7 @@ test_gpu_picture_pool = executable('test_gpu_picture_pool',
 
 test_cuda_pic_preallocation = executable('test_cuda_pic_preallocation',
     ['test.c', 'test_cuda_pic_preallocation.c'],
-    include_directories : [libvmaf_inc, test_inc],
+    include_directories : [libvmaf_inc, test_inc, include_directories('../src/')],
     link_with : vmaf_test_link,
     dependencies: [pthread_dependency, cuda_dependency],
     c_args: ['-DHAVE_CUDA=1', '-DJSON_MODEL_PATH="'+join_paths(meson.project_source_root(), '../model/')+'"'] + zimg_defines,

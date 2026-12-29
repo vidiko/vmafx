@@ -1,6 +1,9 @@
 ---
 paths:
-  - scripts/ci/tests/test_check_dco_pre_push.py
+  - scripts/docs/tests/test_state_ledger_readers.py
+  - scripts/ci/tests/test_python_dependency_locks.py
+  - scripts/ci/tests/test_markdownlint_fragment_scope.py
+  - scripts/githooks/tests/test_commit_msg_stage.py
   - scripts/ci/run_affected_suites.py
   - scripts/ci/tests/test_run_affected_suites.py
   - scripts/lib/push_head.py

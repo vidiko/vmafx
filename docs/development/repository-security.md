@@ -1,28 +1,36 @@
 # Repository security enforcement
 
-VMAFx protects `master` with the active **VMAFx master security** repository
-ruleset. Its desired settings live in
+VMAFx protects `master` and the maintenance branch `release-0.1.x` with the
+active **VMAFx master security** repository ruleset. Its desired settings live in
 [repository-security-policy.json](../../.github/repository-security-policy.json).
 The existing classic branch protection remains in place.
 
 ## Merge requirements
 
-Every merge needs one independent human approval after the latest push, resolved
-review threads, and an up-to-date branch with the **Required Checks Aggregator**
-check passing from GitHub Actions. New commits dismiss stale approvals. Only
-squash and rebase merges are allowed; history stays linear. Force pushes and
-branch deletion are blocked. AI reviews do not satisfy the human approval
-requirement.
+Every merge needs resolved review threads and the **Required Checks Aggregator**
+check passing from GitHub Actions. No approving review is required while the
+repository has one maintainer
+([ADR-3313](../adr/3313-solo-ruleset-zero-reviews.md)). New commits dismiss
+stale approvals. Only squash and rebase merges are allowed; history stays
+linear. Force pushes and branch deletion are blocked.
+
+A branch does not have to be up to date with `master` before it enters the
+merge queue ([ADR-3672](../adr/3672-no-up-to-date-rule-before-queue.md)). The
+queue builds the pull request on top of the current `master` and runs the
+required check on that result, so a pull request that only works on an older
+`master` fails there and does not merge. Update a branch only to resolve a
+conflict or to pick up a change it needs.
 
 ### The single bypass actor
 
 The ruleset carries **exactly one** bypass actor: the `lusoris` account, by
 numeric user id, declared in `.github/repository-security-policy.json`.
 
-What it waives:
+Its limits:
 
-- The bypass waives the approval requirement, not the tests: `Required Checks
-  Aggregator` is still a required status check.
+- No approval is required, so the bypass is not needed for one. It is no way
+  around the tests either: `Required Checks Aggregator` stays a required status
+  check.
 - No role tier, bot or second account holds bypass, and the drift checker fails
   on any actor that is not the declared one.
 
@@ -108,6 +116,8 @@ The checker reads only GitHub metadata and returns nonzero for configuration
 drift, incomplete responses, or API failures. It verifies the named ruleset and
 its effective rules on `master`, including the origin app for the required
 check.
+The list of protected branches has to match the policy file as well: a branch
+that is added to or removed from the live ruleset alone fails the check.
 Unrelated rulesets are retained.
 
 Its behaviour in detail:

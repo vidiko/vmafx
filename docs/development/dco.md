@@ -48,6 +48,7 @@ line counts when all of these hold:
 - The id is complete. A short id is refused.
 - The line starts at the first column. Several lines cover several commits.
 - The new commit carries its own sign-off with the same address.
+- The new commit is an ordinary commit. The check does not read merge commits.
 
 This is the individual remediation commit of the
 [DCO app](https://github.com/dcoapp/app#individual-remediation-commit-support).
