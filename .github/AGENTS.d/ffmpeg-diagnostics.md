@@ -1,6 +1,5 @@
 ---
 paths:
-  - scripts/ci/test_ffmpeg_patch_workflow_contract.py
   - .github/workflows/ffmpeg-integration.yml
   - .github/workflows/ffmpeg-patch-stack.yml
   - ffmpeg-patches/series.txt
