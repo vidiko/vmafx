@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_check_dco_pre_push.py
   - scripts/ci/check-dco.py
   - scripts/ci/dco-cutoff.txt
   - scripts/ci/tests/check_dco_fixture.py

@@ -89,7 +89,7 @@ RENDER_FAILURES: dict[str, tuple[list[str], str | None, str]] = {
     ),
     "controller without auth": ([*CONTROLLER], None, "controller.enabled needs auth.enabled"),
     "controller image on the server workload": (
-        ["--set", "image.repository=ghcr.io/vmafx/vmafx-controller"],
+        ["--set", "image.repository=ghcr.io/vidiko/vmafx-controller"],
         None,
         "no longer runs the controller",
     ),

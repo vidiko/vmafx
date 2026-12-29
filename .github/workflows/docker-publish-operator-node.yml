@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: docker-publish-operator-node-${{ github.event.release.tag_name || github.ref }}
+  group: docker-publish-operator-node-${{ github.event.release.tag_name || github.event.inputs.tag }}
   cancel-in-progress: false
 
 env:
@@ -110,11 +110,6 @@ jobs:
             echo "::notice::$PUBLISH_TAG is not the newest release (${latest_tag:-none}); skipping the 'latest' tag"
           fi
 
-  # -------------------------------------------------------------------------
-  # Build + push vmafx-operator (amd64 + arm64)
-  # Pure-Go / CGO_ENABLED=0 — uses BuildKit TARGETARCH build-arg for native
-  # cross-compilation; no QEMU emulation needed.
-  # -------------------------------------------------------------------------
   build-operator:
     # ADR-1349 (design notes)
     name: Build vmafx-operator (${{ matrix.arch }})
@@ -308,7 +303,6 @@ jobs:
           images: ${{ env.REGISTRY }}/${{ env.OPERATOR_IMAGE }}
           tags: |
             type=raw,value=${{ env.PUBLISH_TAG }}
-            type=raw,value=latest,enable=${{ needs.validate-release.outputs.is-latest == 'true' }}
 
       - name: Merge the platform images into one index
         id: index
@@ -404,10 +398,6 @@ jobs:
           source-digests: ${{ steps.source-digests.outputs.digests }}
           platforms: linux/amd64,linux/arm64
 
-  # -------------------------------------------------------------------------
-  # Build + push vmafx-server (amd64 + arm64)
-  # CGO + libvmaf stages execute natively for each target under QEMU.
-  # -------------------------------------------------------------------------
   build-server:
     # ADR-1349 (design notes)
     name: Build vmafx-server (${{ matrix.arch }})
@@ -603,7 +593,6 @@ jobs:
           images: ${{ env.REGISTRY }}/${{ env.SERVER_IMAGE }}
           tags: |
             type=raw,value=${{ env.PUBLISH_TAG }}
-            type=raw,value=latest,enable=${{ needs.validate-release.outputs.is-latest == 'true' }}
 
       - name: Merge the platform images into one index
         id: index
@@ -699,12 +688,6 @@ jobs:
           source-digests: ${{ steps.source-digests.outputs.digests }}
           platforms: linux/amd64,linux/arm64
 
-  # -------------------------------------------------------------------------
-  # Build + push vmafx-controller (amd64 + arm64; ADR-1589). A new GHCR
-  # package starts private: the first publish creates
-  # ghcr.io/vidiko/vmafx-controller with private visibility until a maintainer
-  # makes it public in the package settings.
-  # -------------------------------------------------------------------------
   build-controller:
     # ADR-1349, ADR-1589 (design notes)
     name: Build vmafx-controller (${{ matrix.arch }})
@@ -900,7 +883,6 @@ jobs:
           images: ${{ env.REGISTRY }}/${{ env.CONTROLLER_IMAGE }}
           tags: |
             type=raw,value=${{ env.PUBLISH_TAG }}
-            type=raw,value=latest,enable=${{ needs.validate-release.outputs.is-latest == 'true' }}
 
       - name: Merge the platform images into one index
         id: index
@@ -996,10 +978,6 @@ jobs:
           source-digests: ${{ steps.source-digests.outputs.digests }}
           platforms: linux/amd64,linux/arm64
 
-  # -------------------------------------------------------------------------
-  # Build + push vmafx-node CPU variant (amd64 + arm64)
-  # CGO + ffmpeg stages require QEMU for arm64 emulation.
-  # -------------------------------------------------------------------------
   build-node:
     # ADR-1349 (design notes)
     name: Build vmafx-node (${{ matrix.arch }})
@@ -1195,7 +1173,6 @@ jobs:
           images: ${{ env.REGISTRY }}/${{ env.NODE_IMAGE }}
           tags: |
             type=raw,value=${{ env.PUBLISH_TAG }}
-            type=raw,value=latest,enable=${{ needs.validate-release.outputs.is-latest == 'true' }}
 
       - name: Merge the platform images into one index
         id: index
@@ -1433,9 +1410,6 @@ jobs:
             VMAFX_SOURCE_COMMIT=${{ needs.validate-release.outputs.source-sha }}
             VMAFX_IMAGE_TAG=${{ env.PUBLISH_TAG }}-sycl
 
-  # -------------------------------------------------------------------------
-  # Smoke-test: verify signatures, then pull and exercise all three images
-  # -------------------------------------------------------------------------
   smoke-test:
     name: Smoke-test images
     needs:
@@ -1542,13 +1516,63 @@ jobs:
           "${{ env.REGISTRY }}/${{ env.NODE_IMAGE }}@${{ needs.publish-node-sycl.outputs.digest }}"
           node-sycl "${{ env.PUBLISH_TAG }}"
 
-  # -------------------------------------------------------------------------
-  # Summary gate — CI shows a single green/red status
-  # -------------------------------------------------------------------------
+  # Keep the mutable alias out of the signed versioned build. Serialize
+  # only this short promotion across release lines, including recovery runs.
+  promote-latest:
+    needs:
+      - validate-release
+      - smoke-test
+      - publish-operator
+      - publish-server
+      - publish-controller
+      - publish-node
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: vmafx-operator
+            digest: ${{ needs.publish-operator.outputs.digest }}
+          - image: vmafx-server
+            digest: ${{ needs.publish-server.outputs.digest }}
+          - image: vmafx-controller
+            digest: ${{ needs.publish-controller.outputs.digest }}
+          - image: vmafx-node
+            digest: ${{ needs.publish-node.outputs.digest }}
+    concurrency:
+      group: ghcr-latest-${{ matrix.image }}
+      queue: max
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    environment: release-publish
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/release
+      - name: Log in to GHCR
+        if: needs.validate-release.outputs.is-latest == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Promote the signed index only while this release owns latest
+        if: needs.validate-release.outputs.is-latest == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.validate-release.outputs.tag }}
+          IMAGE: ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ matrix.image }}
+          DIGEST: ${{ matrix.digest }}
+        run: bash scripts/release/promote-latest.sh
+
   all-images:
     name: Images published
     if: always() && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v'))
     needs:
+      - promote-latest
       - build-operator
       - publish-operator
       - build-server
@@ -1565,6 +1589,10 @@ jobs:
     steps:
       - name: Check results
         run: |
+          if [[ "${{ needs.promote-latest.result }}" != "success" ]]; then
+            echo "promote-latest failed"
+            exit 1
+          fi
           if [[ "${{ needs.build-operator.result }}" != "success" ]]; then
             echo "build-operator failed"
             exit 1

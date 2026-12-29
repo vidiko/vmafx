@@ -1,5 +1,9 @@
 ---
 paths:
+  - scripts/githooks/tests/test_install.py
+  - scripts/ci/test_git_fixture_isolation.py
+  - scripts/ci/test_fail_closed_ci.py
+  - scripts/ci/test_ffmpeg_patch_workflow_contract.py
   - .github/workflows/lint-and-format.yml
   - scripts/sync-pelorus-interop.sh
 invariant: Pre-Commit job verifies exact declared commit of vidiko/pelorus before pre-commit; no moving branch or tag.

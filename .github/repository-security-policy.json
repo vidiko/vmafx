@@ -9,7 +9,7 @@
     "bypass_actors": [
       {"actor_id": 6750258, "actor_type": "User", "bypass_mode": "pull_request"}
     ],
-    "conditions": {"ref_name": {"include": ["refs/heads/master"], "exclude": []}},
+    "conditions": {"ref_name": {"include": ["refs/heads/master", "refs/heads/release-0.1.x"], "exclude": []}},
     "rules": [
       {"type": "deletion"},
       {"type": "non_fast_forward"},
@@ -32,7 +32,7 @@
         "type": "required_status_checks",
         "parameters": {
           "do_not_enforce_on_create": false,
-          "strict_required_status_checks_policy": true,
+          "strict_required_status_checks_policy": false,
           "required_status_checks": [
             {"context": "Required Checks Aggregator", "integration_id": 15368}
           ]

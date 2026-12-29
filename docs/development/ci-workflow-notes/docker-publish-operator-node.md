@@ -5,6 +5,15 @@ These notes were moved out of
 the 64 KiB input bound of the praetor engine. They are the workflow's original
 comments, grouped by job, unchanged.
 
+## When does the latest tag move?
+
+Each release first publishes and signs its own versioned image. After smoke
+checks, the CPU and service workflows lock each image separately, read
+GitHub's latest release again and copy the signed index by digest. A delayed
+patch therefore keeps its version tag without moving `latest` back from a
+newer release. A failed read or a different digest after the copy fails the
+promotion.
+
 ## general
 
 ```text
@@ -13,7 +22,7 @@ service images when a release-please draft is published.
 
 Triggers:
   - publication of a release-please draft (`release.published`)
-  - workflow_dispatch at an existing published tag for recovery
+  - workflow_dispatch for a published tag (use master to recover legacy images)
 
 Produces:
   ghcr.io/vidiko/vmafx-operator:<tag>   (amd64 + arm64)
@@ -165,4 +174,22 @@ ADR-1589: entrypoint, nonroot user, --version, and an HTTP start with
 auth disabled whose SQLite queue lands in the image's /data.
 Remote storage inputs run rclone (pkg/storage, ADR-0719); mount mode
 needs the FUSE tools (ADR-1593).
+```
+
+## Build and publication notes
+
+```text
+Build + push vmafx-operator (amd64 + arm64)
+Pure-Go / CGO_ENABLED=0 — uses BuildKit TARGETARCH build-arg for native
+cross-compilation; no QEMU emulation needed.
+Build + push vmafx-server (amd64 + arm64)
+CGO + libvmaf stages execute natively for each target under QEMU.
+Build + push vmafx-controller (amd64 + arm64; ADR-1589). A new GHCR
+package starts private: the first publish creates
+ghcr.io/vidiko/vmafx-controller with private visibility until a maintainer
+makes it public in the package settings.
+Build + push vmafx-node CPU variant (amd64 + arm64)
+CGO + ffmpeg stages require QEMU for arm64 emulation.
+Smoke-test: verify signatures, then pull and exercise all three images
+Summary gate — CI shows a single green/red status
 ```

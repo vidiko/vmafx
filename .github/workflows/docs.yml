@@ -7,7 +7,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
     types: [checks_requested]
-    branches: [master]
+    branches: [master, release-0.1.x]
   workflow_dispatch:
 
 permissions:

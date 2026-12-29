@@ -32,15 +32,23 @@ event action (ADR-3557); only `synchronize` cancels the superseded run.
 from __future__ import annotations
 
 import fnmatch
+import os
 import re
+import shutil
+import sys
 import unittest
 from pathlib import Path
 from typing import Any
 
 import yaml  # type: ignore[import-untyped]
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+
+from scripts.lib.safe_subprocess import run as run_command
+
 ROOT = Path(__file__).resolve().parents[3]
 WORKFLOWS = ROOT / ".github" / "workflows"
+BASH = shutil.which("bash") or "/bin/bash"
 
 # (workflow file, "workflow" or job id) -> why master runs share one group.
 SERIALISED: dict[tuple[str, str], str] = {
@@ -57,8 +65,9 @@ SERIALISED: dict[tuple[str, str], str] = {
         "one Pages deployment per repository (ADR-1294); cancelling one mid-write is worse"
     ),
     ("release-please.yml", "workflow"): (
-        "a second release-please run would open a duplicate release PR for the same push"
+        "a new run may replace pending work only for the same release target"
     ),
+    ("release-please.yml", "release-please"): "both release lines must share one draft gate",
     ("scorecard.yml", "workflow"): (
         "publishes the Scorecard attestation; the score describes the repository state, "
         "not one commit, so a superseded pending run loses nothing"
@@ -613,6 +622,131 @@ class RepositoryWorkflows(unittest.TestCase):
     def test_every_pull_request_workflow_supersedes_older_runs(self) -> None:
         self.assertEqual(unsuperseded_findings(load_all(), UNSUPERSEDED), [])
 
+    def test_release_dispatches_keep_each_target_pending_and_serialize_writes(self) -> None:
+        blocks = concurrency_blocks(load_all()["release-please.yml"])
+        outer = blocks["workflow"]
+        push = master_push("a" * 40)
+        dispatch = {**push, "github.event_name": "workflow_dispatch", "inputs.target": "master"}
+        patch = {**dispatch, "inputs.target": "release-0.1.x"}
+        master = render(outer["group"], push)
+        maintenance = render(outer["group"], patch)
+        self.assertEqual(master, render(outer["group"], dispatch))
+        self.assertNotEqual(master, maintenance)
+        self.assertIs(outer["cancel-in-progress"], False)
+        writer = blocks["release-please"]
+        self.assertEqual(writer["group"], "release-please")
+        self.assertNotIn(writer["group"], (master, maintenance))
+        self.assertIs(writer["cancel-in-progress"], False)
+
+    def test_recovery_and_release_serialize_the_same_version(self) -> None:
+        workflows = load_all()
+        for name in ("production", "operator-node"):
+            with self.subTest(publisher=name):
+                block = workflows[f"docker-publish-{name}.yml"]["concurrency"]
+                release = {"github.event.release.tag_name": "v0.1.3"}
+                retry = {"github.event.inputs.tag": "v0.1.3", "github.ref": "refs/tags/v0.1.3"}
+                next_tag = {"github.event.inputs.tag": "v0.2.0", "github.ref": "refs/tags/v0.2.0"}
+                key = render(block["group"], release)
+                self.assertEqual(key, render(block["group"], retry))
+                self.assertNotEqual(key, render(block["group"], next_tag))
+                self.assertIs(block["cancel-in-progress"], False)
+
+    def test_only_locked_promotion_can_move_release_aliases(self) -> None:
+        workflows = load_all()
+        for name, images in (
+            ("production", {"vmafx": "build-cpu"}),
+            (
+                "operator-node",
+                {
+                    f"vmafx-{n}": f"publish-{n}"
+                    for n in ("server", "controller", "operator", "node")
+                },
+            ),
+        ):
+            filename = f"docker-publish-{name}.yml"
+            jobs = workflows[filename]["jobs"]
+            with self.subTest(workflow=name):
+                self.assertFalse(
+                    "value=latest" in (WORKFLOWS / filename).read_text(encoding="utf-8")
+                )
+                promotion = jobs["promote-latest"]
+                self.assertIn("promote-latest", jobs["all-images"]["needs"])
+                self.assertIn("smoke-test", promotion["needs"])
+                self.assertEqual(
+                    promotion["concurrency"]["group"], "ghcr-latest-${{ matrix.image }}"
+                )
+                self.assertEqual(promotion["concurrency"]["queue"], "max")
+                self.assertNotIn("cancel-in-progress", promotion["concurrency"])
+                rows = promotion["strategy"]["matrix"]["include"]
+                expected = {
+                    key: "${{ needs." + job + ".outputs.digest }}" for key, job in images.items()
+                }
+                self.assertEqual({row["image"]: row["digest"] for row in rows}, expected)
+                step = promotion["steps"][-1]
+                self.assertEqual(step["run"], "bash scripts/release/promote-latest.sh")
+                self.assertEqual(step["env"]["DIGEST"], "${{ matrix.digest }}")
+                self.assertEqual(step["env"]["TAG"], "${{ needs.validate-release.outputs.tag }}")
+        reusable = WORKFLOWS / "release-image.yml"
+        if reusable.exists():
+            self.assertFalse("value=latest" in reusable.read_text(encoding="utf-8"))
+
+    def test_delayed_patch_cannot_overwrite_a_newer_image(self) -> None:
+        digest = "sha256:" + "a" * 64
+        image = "ghcr.io/vidiko/vmafx"
+        stub = """
+gh() {
+  [[ "$*" == "api repos/vidiko/vmafx/releases/latest --jq .tag_name" ]] || return 7
+  [[ "$OWNER" != error ]] || return 8
+  echo "$OWNER"
+}
+docker() {
+  if [[ "$3" != inspect ]]; then echo "$*"; return; fi
+  case "$4" in
+    "$IMAGE:$TAG") value=$VERSIONED ;;
+    "$IMAGE:latest") value=$READBACK ;;
+    *) return 9 ;;
+  esac
+  printf '{"digest":"%s"}' "$value"
+}
+source scripts/release/promote-latest.sh
+"""
+        for owner, versioned, readback, code in (
+            ("v0.2.0", digest, digest, 0),
+            ("v0.1.3", digest, digest, 0),
+            ("v0.1.3", "sha256:" + "b" * 64, digest, 0),
+            ("v0.1.3", "bad", digest, 4),
+            ("error", digest, digest, 8),
+            ("v0.1.3", digest, "sha256:" + "c" * 64, 1),
+        ):
+            with self.subTest(owner=owner, versioned=versioned, readback=readback):
+                result = run_command(
+                    [BASH, "-c", stub],
+                    allowed_executables=(BASH,),
+                    cwd=ROOT,
+                    timeout_seconds=10,
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    env={
+                        "PATH": os.environ["PATH"],
+                        "OWNER": owner,
+                        "READBACK": readback,
+                        "VERSIONED": versioned,
+                        "IMAGE": image,
+                        "TAG": "v0.1.3",
+                        "DIGEST": digest,
+                        "GITHUB_REPOSITORY": "vidiko/vmafx",
+                    },
+                )
+                self.assertEqual(result.returncode, code, result.stderr)
+                if owner == "v0.1.3" and versioned == digest:
+                    self.assertIn(
+                        f"buildx imagetools create --prefer-index=false --tag {image}:latest {image}@{digest}",
+                        result.stdout,
+                    )
+                else:
+                    self.assertNotIn("imagetools create", result.stdout)
+
     def test_aggregator_is_sha_scoped_on_master(self) -> None:
         block = load_all()["required-aggregator.yml"]["concurrency"]
         self.assertNotEqual(
@@ -970,8 +1104,7 @@ class Contract(unittest.TestCase):
             AGGREGATOR_NEW,
             aggregator_jobs(
                 step_if=(
-                    "github.event_name == 'pull_request' && "
-                    "github.event.pull_request.draft == true"
+                    "github.event_name == 'pull_request' && github.event.pull_request.draft == true"
                 )
             ),
         )

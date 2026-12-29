@@ -1,5 +1,9 @@
 ---
 paths:
+  - scripts/ci/tests/test_master_concurrency_contract.py
+  - scripts/ci/test_e2e_runtime_contract.py
+  - scripts/ci/tests/test_check_dco_landed.py
+  - scripts/ci/test_adr_collision_guard_workflow_contract.py
   - .github/workflows/rule-enforcement.yml
   - .github/PULL_REQUEST_TEMPLATE.md
   - scripts/ci/test_fail_closed_ci.py

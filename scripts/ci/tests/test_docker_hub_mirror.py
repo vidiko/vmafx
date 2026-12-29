@@ -152,10 +152,10 @@ jobs:
     container: semgrep/semgrep@sha256:0123
     services:
       db: {image: postgres:16}
-      cache: docker.io/library/redis:7
+      cache: docker.io/library/redis@sha256:0123
     steps:
       - uses: docker://alpine:3.20
-      - uses: docker://index.docker.io/fsfe/reuse:6
+      - uses: docker://index.docker.io/fsfe/reuse@sha256:0123
   b:
     container: {image: ubuntu}
 """
@@ -164,9 +164,9 @@ jobs:
             [
                 ("a", "semgrep/semgrep@sha256:0123"),
                 ("a", "postgres:16"),
-                ("a", "docker.io/library/redis:7"),
+                ("a", "docker.io/library/redis@sha256:0123"),
                 ("a", "alpine:3.20"),
-                ("a", "index.docker.io/fsfe/reuse:6"),
+                ("a", "index.docker.io/fsfe/reuse@sha256:0123"),
                 ("b", "ubuntu"),
             ],
         )

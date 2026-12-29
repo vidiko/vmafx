@@ -1,5 +1,7 @@
 ---
 paths:
+  - scripts/ci/test_git_fixture_isolation.py
+  - scripts/githooks/tests/test_install.py
   - .config/lefthook/engine.sh
   - .config/praetor/engine.mk
   - lefthook.yml
@@ -7,6 +9,7 @@ paths:
   - scripts/githooks/state-sync.sh
   - .config/lint-exceptions.d/shfmt.toml
   - scripts/ci/tests/test_shfmt_scope.py
+  - scripts/ci/tests/test-dedupe-gate.sh
 invariant: Governance hooks reach engine only through `sh .config/lefthook/engine.sh`; launcher stays praetor's unedited text.
 area: gates
 ---

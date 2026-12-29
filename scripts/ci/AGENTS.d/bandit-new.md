@@ -1,5 +1,13 @@
 ---
 paths:
+  - scripts/ci/tests/test_run_actionlint.py
+  - scripts/githooks/tests/test_install.py
+  - scripts/ci/tests/test_check_dco_pre_push.py
+  - scripts/dev/tests/test_merge_train_guard.py
+  - scripts/ci/test_fail_closed_ci.py
+  - scripts/ci/test_ffmpeg_patch_workflow_contract.py
+  - scripts/ci/tests/test-dedupe-gate.sh
+  - scripts/ci/tests/test_codacy_config.py
   - scripts/ci/check_bandit_new.py
   - scripts/ci/check_flawfinder_new.py
   - scripts/ci/tests/bandit_new_test_support.py
@@ -9,6 +17,7 @@ paths:
   - scripts/lib/new_scanner_findings.py
   - bandit.yml
   - .pre-commit-config.yaml
+  - scripts/ci/test_git_fixture_isolation.py
 invariant: Outgoing blobs versus merge base; selected bandit.yml diff scans all Python; Git-detected renames retain findings.
 area: gates
 ---

@@ -1,9 +1,13 @@
 ---
 paths:
+  - scripts/ci/test_fail_closed_ci.py
+  - scripts/ci/tests/test_check_dco_landed.py
+  - scripts/ci/tests/test_check_dco_release_bump.py
   - scripts/ci/classify-dependency-pr.sh
   - scripts/ci/test-classify-dependency-pr.sh
   - scripts/ci/tests/test_renovate_file_patterns.py
   - renovate.json
+  - scripts/ci/test_git_fixture_isolation.py
 invariant: Bot exemption = bot author AND every changed path allowlisted; new pinning surface -> allowlist entry plus fixture.
 area: release
 ---

@@ -27,7 +27,8 @@ and its [`commit-msg` status update](../adr/1249-praetor-governance-adoption.md#
 Its `pre-commit`, `commit-msg` and `pre-push` jobs run the corresponding
 pre-commit framework stage through `scripts/git-hooks/framework-hooks.sh`, next
 to the praetor governance checks on `pre-commit` and `pre-push`
-(`compile-context --verify`, `audit`, `hiss coverage --verify`, `dedupe scan`).
+(`compile-context --verify`, `audit`, `hiss coverage --verify`, and `dedupe scan` through
+`scripts/git-hooks/dedupe-scan.sh`).
 `post-commit` synchronises private state. `make install-hooks` installs the
 `pre-rebase` dispatcher (worktree drift guard) and leaves lefthook's shims in
 place, installing `pre-commit`, `commit-msg` and `pre-push` dispatchers only
@@ -416,9 +417,9 @@ Two consequences worth knowing:
 
 The delta keeps inherited debt from blocking unrelated changes. The required
 hosted `Python Lint` job and the local hook both run this same gate; neither
-uses a separate whole-tree exception list. Pull requests compare with the
-fetched `origin/master`, while a master push supplies the event's exact prior
-commit through `VMAFX_MYPY_BASE_REF`, so post-merge CI checks the Python paths
+uses a separate whole-tree exception list. Pull requests and merge groups use
+their event's base SHA. A master push supplies its exact prior commit
+through `VMAFX_MYPY_BASE_REF`, so post-merge CI checks the Python paths
 that actually landed rather than comparing `HEAD` with itself.
 
 Both blocking callers pass `--no-site-packages` and
@@ -516,8 +517,12 @@ device source (the CUDA / HIP decouple header, the Metal kernels) for the host, 
 ## GitHub Actions workflow validation
 
 The `actionlint` hook checks GitHub Actions workflows whenever staged changes
-include YAML files under `.github/workflows/`. It installs actionlint `v1.7.12`
-and ShellCheck `0.11.0` from PyPI using `actionlint-py==1.7.12.25` and
+include workflow YAML, the actionlint settings, or the root tool pins
+in `go.mod` or `go.sum`. Install the Go version in
+`go.mod`. Go builds [Astral's actionlint fork](https://github.com/astral-sh/actionlint)
+from the tool pin in `go.mod` and checksums in `go.sum`. It validates
+`concurrency.queue` without suppressing syntax errors. The hook installs
+ShellCheck `0.11.0` from PyPI using
 `shellcheck-py==0.11.0.1`. The actionlint settings live in `.github/actionlint.yaml`.
 
 To check all workflows:
@@ -928,21 +933,23 @@ signing provenance, licence records, source offers and dated state ledger rows
 that name pre-move images. Inline exceptions use the marker defined as
 `INLINE_MARKER` in `scripts/ci/check-old-org-refs.py`. The scanner honours
 that marker only in the paths listed by `MARKER_RULE` in the same module,
-still through 2026-12-22, and refuses it anywhere else.
+through 2027-04-21, and refuses it anywhere else.
 
-Four MEL category C exceptions were entered on 2026-11-20 and renewed on
-2026-12-01 and 2026-12-12; they expire on 2026-12-22. Revisit them when the
-vidiko image tags publish, the next ffmpeg-patches series is signed under the
-vidiko identity and Praetor renders the renamed references; before 2026-12-22
-each is re-filed with its own category and trigger. After expiry their
-references are reported with the reason:
+The 0.1 branch follows the
+[2026-12-22 decision](https://github.com/vidiko/vmafx/blob/5dbeada2f85ffebde2f4cfa123280b675d9cdf2a/docs/adr/3642-old-org-exception-renewal.md#status-update-2026-12-22).
+Each dated exception carries its own MEL category, entry date and trigger in
+`scripts/ci/check-old-org-refs.py`. Category C lasts 10 days and category D 120
+days. A dated rule without its own window fails the tests, and a rule that
+names no expiry at all does not load. After its expiry the check reports the
+references with the reason. The rules entered on 2026-12-22 are:
 
-- Vendored Pelorus files and its interoperability guide: update banners when Pelorus is re-vendored from vidiko/pelorus.
-- `FFMPEG_FIX_SERIES_REPO` in `build-config.env`: the signed ffmpeg-patches v0.7.0 workflow identity changes with the next series release.
-- `lua/standards.lua` and the two `tools/markdownlint` package files: Praetor renders them and must rename them.
-- `ghcr.io/` image references in Kubernetes manifests, chart configuration and
-  the workflows, docs and tests that use them: switch in the follow-up PR when
-  vidiko image tags exist.
+| References | Category, expiry | Removed when |
+| --- | --- | --- |
+| Vendored Pelorus files, their interoperability guide and its inline markers | D, 2027-04-21 | Pelorus is re-vendored from vidiko/pelorus |
+| `lua/standards.lua` and the two `tools/markdownlint` package files | D, 2027-04-21 | Praetor, which renders them, uses the new names |
+| `FFMPEG_FIX_SERIES_REPO` in `build-config.env` | C, 2027-01-01 | the pin moves to a series signed under vidiko ([issue 3917](https://github.com/vidiko/vmafx/issues/3917)) |
+
+The Helm chart, workflows and examples require the vidiko image repositories.
 
 The tester guide's pre-move signing identity uses a MEL category D exception
 from 2026-11-20 through 2027-03-20.

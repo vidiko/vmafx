@@ -1,10 +1,16 @@
 ---
 paths:
+  - scripts/ci/tests/test_run_actionlint.py
+  - scripts/dev/tests/test_merge_train_guard.py
+  - scripts/ci/test_fail_closed_ci.py
+  - scripts/ci/test_git_fixture_isolation.py
   - scripts/ci/setup-golden-build.sh
   - scripts/ci/golden-arm64-preflight.sh
   - scripts/ci/tests/test_golden_gate_makefile_contract.py
   - build-aux/aarch64-linux-gnu-clang.ini
   - Makefile
+  - scripts/ci/tests/test-dedupe-gate.sh
+  - scripts/ci/tests/test_make_governance_engine_pin.py
 invariant: Golden gate builds: one profile (`setup-golden-build.sh`), native and aarch64 cross; preflight before any configure.
 area: tests
 ---

@@ -38,6 +38,7 @@ def push_to(
     branch: str = "release",
     tracking: str | None = "",
     push_url: str | None = None,
+    base: str = "main",
 ) -> TextCommandResult:
     """Run the gate as pre-commit runs it for a push of ``release`` to ``origin/<branch>``.
 
@@ -59,7 +60,7 @@ def push_to(
     if from_ref is not None:
         env["PRE_COMMIT_FROM_REF"] = from_ref
     return run(
-        [sys.executable, "-I", str(fx.GATE), "--merge-base", "main"],
+        [sys.executable, "-I", str(fx.GATE), "--merge-base", base],
         allowed_executables=(sys.executable,),
         cwd=repo.path,
         env=env,
@@ -142,6 +143,82 @@ class ReleaseBumpPrePushTest(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn(f"dco: skip {bump[:12]} {SUBJECT}", done.stdout)
         self.assertIn("PASS - 1 commit(s)", done.stdout)
+
+    def maintenance_squash(self) -> str:
+        """Mirror the bot author and human landing trailers of v0.1.2."""
+        self.repo.git(["update-ref", "refs/remotes/origin/master", "HEAD"])
+        return self.bump(
+            paths=(MANIFEST, "CHANGELOG.md", "changelog.d/releases/0.1.3.json"),
+            message=(
+                "chore(release-0.1.x): release 0.1.3 (#1)\n\n"
+                "Signed-off-by: lusoris <lusoris@proton.me>\n"
+                "Co-authored-by: lusoris <lusoris@proton.me>"
+            ),
+        )
+
+    def test_human_fix_after_landed_maintenance_release(self) -> None:
+        """A release on the protected maintenance ref is inherited history."""
+        squash = self.maintenance_squash()
+        self.repo.git(["update-ref", "refs/remotes/origin/release-0.1.x", squash])
+        self.rollover()
+        done = push_to(self.repo, None, base="origin/release-0.1.x")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("PASS - 1 commit(s)", done.stdout)
+
+    def test_master_checks_imported_maintenance_squash(self) -> None:
+        """A commit unique to the maintenance line is new to master."""
+        squash = self.maintenance_squash()
+        self.repo.git(["update-ref", "refs/remotes/origin/release-0.1.x", squash])
+        self.rollover()
+        done = push_to(self.repo, None, base="origin/master")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn(squash[:10], done.stdout)
+
+    def test_pre_pr_maintenance_target_must_match_live_tip(self) -> None:
+        squash = self.maintenance_squash()
+        self.repo.git(["update-ref", "refs/remotes/origin/release-0.1.x", squash])
+        self.rollover()
+        target = "refs/remotes/origin/release-0.1.x"
+        stale = push_to(self.repo, None, base=target)
+        self.assertEqual(stale.returncode, 2, stale.stderr)
+        self.assertIn(
+            "refs/heads/release-0.1.x:refs/remotes/origin/release-0.1.x",
+            stale.stderr + stale.stdout,
+        )
+        self.repo.git(["push", "-q", "origin", f"{squash}:refs/heads/release-0.1.x"])
+        done = push_to(self.repo, None, base=target)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("PASS - 1 commit(s)", done.stdout)
+        commit_paths(self.repo, ("CHANGELOG.md",), "chore: unsigned", fx.HUMAN)
+        refused = push_to(self.repo, None, base=target)
+        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+        self.assertIn(
+            f'base=$(git merge-base {squash} HEAD) && git rebase --signoff --gpg-sign "$base"',
+            refused.stdout,
+        )
+        self.assertNotIn("origin/master", refused.stdout)
+
+    def test_unlanded_squash_stays_refused(self) -> None:
+        """Matching a squash subject or a lookalike branch is insufficient."""
+        squash = self.maintenance_squash()
+        self.repo.git(["update-ref", "refs/remotes/origin/release-0.1.xx", squash])
+        self.rollover()
+        done = push_to(self.repo, None, base="origin/master")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn(squash[:10], done.stdout)
+
+    def test_maintenance_release_subject(self) -> None:
+        """Allow the release bot to refresh the patch line."""
+        bump = self.bump(message="chore(release-0.1.x): release 0.1.3")
+        self.rollover()
+        done = push_to(self.repo, bump)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_lookalike_release_subject_is_refused(self) -> None:
+        """Require literal dots in the maintenance branch name."""
+        bump = self.bump(message="chore(release-0x1xx): release 0.1.3")
+        self.rollover()
+        self.assert_refused(bump, bump)
 
     def test_planted_bump_not_on_remote_is_refused(self) -> None:
         """Planted: the same bump as outgoing work (no remote ref) is still refused."""

@@ -1,5 +1,8 @@
 ---
 paths:
+  - scripts/githooks/tests/test_install.py
+  - scripts/ci/tests/test_check_dco_pre_push.py
+  - scripts/ci/test_git_fixture_isolation.py
   - scripts/ci/validate-pr-body.sh
   - scripts/ci/deliverables-check.sh
   - scripts/ci/test-validate-pr-body.sh
@@ -9,7 +12,7 @@ paths:
   - scripts/git-hooks/pre-push
   - scripts/git-hooks/pre-push-pr-body-lint.sh
   - scripts/git-hooks/test-pre-push-pr-body-lint.py
-invariant: `deliverables-check.sh` only parser; validator shims diff, sentinel merge base, sentinel-head checkout only.
+invariant: `deliverables-check.sh` only parser; pre-push passes real merge base, standalone lists use shim.
 area: gates
 ---
 <!-- markdownlint-disable MD013 MD060 -->
@@ -19,7 +22,9 @@ area: gates
 `scripts/git-hooks/pre-push-pr-body-lint.sh` = local mirrors of
 `.github/workflows/rule-enforcement.yml` deep-dive-checklist gate
 (ADR-0108). Re-use `scripts/ci/deliverables-check.sh` verbatim as
-parser; validator only injects diff via `PATH`-shim that
+parser. Pre-push passes the actual target's merge base via `--base-commit`.
+The parser reads real revisions for the file list and line counts.
+For standalone file lists the validator injects a diff via a `PATH` shim that
 intercepts `git diff --name-only`, plus `git merge-base
 validator-base validator-head` (answers `validator-base`), since
 the gate diffs from the merge base (`pr-diff-base.sh`), plus `git worktree
@@ -58,7 +63,7 @@ Checklist and Doc-Substance Gate call; never re-implement allowlist in hook.
 Inputs = CI's: `PR_AUTHOR` from same author mapping (`app/renovate` ->
 `renovate[bot]`), `HEAD_REF` = PR's `headRefName` (must equal local branch;
 numeric branch names resolve to other PRs), `DIFF_FILE` = branch's diff
-against `origin/master`. Hook clears `GITHUB_ACTOR` and `PR_BRANCH`, classifier's
+against the verified PR target. Hook clears `GITHUB_ACTOR` and `PR_BRANCH`, classifier's
 fallbacks, so ambient CI variables never stand in for PR identity. Public-page
 fallback never exempts; branch without classifier validates as before. Merge
 train pushes Renovate PRs through this hook: without exemption, every

@@ -187,6 +187,8 @@ def python_lint_job_problems(job: str) -> list[str]:
     if (
         "VMAFX_MYPY_BASE_REF:" not in check
         or "github.event.before" not in check
+        or "github.event.merge_group.base_sha" not in check
+        or "github.event.pull_request.base.sha" not in check
         or "origin/master" not in check
     ):
         problems.append("Python Lint must select a PR or push merge-base authority")
@@ -1346,6 +1348,17 @@ class UbuntuAptSnapshotContract(unittest.TestCase):
                     [],
                 )
 
+    def test_sycl_uses_the_compiler_in_the_base_image(self) -> None:
+        image = next(p for p in UBUNTU_DEV_DOCKERFILES if p.name.endswith("-sycl.Dockerfile"))
+        commands, ends, problems = _snapshot_commands(image.read_text(encoding="utf-8"))
+        self.assertEqual(problems, [])
+        first = next(
+            i for i, (_, cmd) in enumerate(commands) if cmd == APT_CERTIFICATE_BOOTSTRAP[0]
+        )
+        remove = ["rm", "/etc/apt/sources.list.d/oneAPI.list"]
+        self.assertEqual(commands[first - 1], (commands[first][0], remove))
+        self.assertEqual(ends[first - 1], "&&")
+
     def test_snapshot_is_one_timestamp_in_build_config(self) -> None:
         text = (ROOT / "build-config.env").read_text(encoding="utf-8")
         self.assertEqual(build_config_snapshot_problems(text), [])
@@ -1360,7 +1373,7 @@ class UbuntuAptSnapshotContract(unittest.TestCase):
         for path in UBUNTU_DEV_DOCKERFILES:
             image = path.read_text(encoding="utf-8")
             for plant, before_pin in plants:
-                offset = image.index("RUN apt-get") if before_pin else len(image)
+                offset = image.index("\nRUN ") + 1 if before_pin else len(image)
                 with self.subTest(path=path, plant=plant):
                     planted = image[:offset] + plant + "\n" + image[offset:]
                     self.assertTrue(ubuntu_apt_snapshot_problems(planted))
@@ -2429,6 +2442,8 @@ class FailClosedCIContract(unittest.TestCase):
             "shallow checkout": job.replace("fetch-depth: 0", "fetch-depth: 1", 1),
             "unhashed checker": job.replace(" --require-hashes", "", 1),
             "missing push base": job.replace("github.event.before", "github.sha", 1),
+            "missing queue base": job.replace("github.event.merge_group.base_sha || ", "", 1),
+            "missing PR base": job.replace("github.event.pull_request.base.sha || ", "", 1),
             "advisory status": job.replace(
                 "python3 scripts/git-hooks/pre-push-mypy.py",
                 'python3 scripts/git-hooks/pre-push-mypy.py || echo "advisory"',

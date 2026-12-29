@@ -204,7 +204,7 @@ PYTHON_LOCK_SUBJECT = "chore(deps): refresh Python dependency locks"
 # A pre-push release-please version bump already on the remote branch (ADR-3661): the
 # exact release subject in ASCII digits, and only the manifest and the configured markers.
 RELEASE_BUMP_SUBJECT_RE = re.compile(
-    r"chore\(master\): release [0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[0-9]+)?"
+    r"chore\((?:master|release-0\.1\.x)\): release [0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[0-9]+)?"
 )
 RELEASE_PLEASE_CONFIG = "release-please-config.json"
 RELEASE_PLEASE_MANIFEST = ".release-please-manifest.json"
@@ -959,7 +959,7 @@ def judge_landed(
     *,
     fetch: ci_tier.Fetcher | None = None,
 ) -> str | None:
-    """Judge a commit on master: refuse bot co-authors, generated trailers, and bad sign-offs."""
+    """Judge a landed commit: refuse bot co-authors, generated trailers, and bad sign-offs."""
     message = landed_exempt_message(commit, root, fetch=fetch)
     reason = commit_attribution_reason(replace(commit, message=message))
     if reason:
@@ -986,7 +986,7 @@ def is_signoff_reason(reason: str) -> bool:
     return reason.startswith(("no 'Signed-off-by:", "sign-off ("))
 
 
-def report(failures: list[tuple[Commit, str]], landed: bool = False) -> None:
+def report(failures: list[tuple[Commit, str]], landed: bool = False, *, base: str = "") -> None:
     """Print commit failures and repair advice appropriate to sign-off or attribution errors."""
     for commit, reason in failures:
         title = "DCO sign-off" if is_signoff_reason(reason) else "DCO attribution"
@@ -999,12 +999,17 @@ def report(failures: list[tuple[Commit, str]], landed: bool = False) -> None:
         if signoff_failed:
             print("  Landed commit check (ADR-3389): squash merge requires an explicit body file")
             print("  (--body-file / -F) containing commit body and sign-off.")
-        print("  Alarm: commit already on master; published history is not rewritten.")
+        print("  Alarm: commit already landed. Published history is not rewritten.")
     else:
         print(f"dco: {len(failures)} commit(s) refused.")
         if signoff_failed:
             print("  Add the sign-off to each affected commit, then push again:")
-            print("    git rebase --signoff $(git merge-base origin/master HEAD)")
+            if re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", base):
+                print(
+                    f'    base=$(git merge-base {base} HEAD) && git rebase --signoff --gpg-sign "$base"'
+                )
+            else:
+                print("    Use git rebase --signoff from the merge base of your pull request.")
             print("  New commits: git commit -s   (keep the trailers when squashing)")
     if attribution_failed and landed:
         print("  The squash body or author identity carried model/tool attribution;")
@@ -1116,7 +1121,7 @@ def check_landed(args: argparse.Namespace, fetch: ci_tier.Fetcher | None = None)
     if failures:
         report(failures, landed=True)
         return 1
-    print(f"dco: PASS - {len(commits)} commit(s) verified on master.")
+    print(f"dco: PASS - {len(commits)} landed commit(s) verified.")
     return 0
 
 
@@ -1226,7 +1231,7 @@ def check_pr(args: argparse.Namespace) -> int:
     body_findings = pr_body_attribution(read_pr_body(args))
     failures = [(c, reason) for c in commits if (reason := judge_commit(c)) is not None]
     if failures:
-        report(failures)
+        report(failures, base=args.base)
     report_body_findings(body_findings)
     if failures or body_findings:
         return 1
@@ -1303,6 +1308,17 @@ def resolve_push_range(args: argparse.Namespace) -> None:
     args.head = args.head.strip()
     base = run_git(["rev-parse", "--verify", "--end-of-options", f"{args.merge_base}^{{commit}}"])
     args.base = base.strip()
+    if args.merge_base == "refs/remotes/origin/release-0.1.x":
+        live = destination_tip(
+            {
+                "PRE_COMMIT_REMOTE_URL": "origin",
+                "PRE_COMMIT_REMOTE_BRANCH": "refs/heads/release-0.1.x",
+            }
+        )
+        if live != args.base:
+            raise UsageError(
+                "cannot verify the maintenance base; run git fetch origin refs/heads/release-0.1.x:refs/remotes/origin/release-0.1.x"
+            )
     pushed_ref = args.pushed_ref or os.environ.get("PRE_COMMIT_FROM_REF", "")
     args.pushed_ref = resolve_pushed_ref(pushed_ref)
     args.destination_tip = destination_tip(os.environ)

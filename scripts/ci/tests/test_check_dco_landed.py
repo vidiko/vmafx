@@ -86,6 +86,7 @@ class DcoLandedGateTest(unittest.TestCase):
                 res = repo.gate("--landed", "--landing-identity", fx.LANDING_ID)
                 self.assertEqual(res.returncode, expected_rc, res.stdout + res.stderr)
                 self.assertIn(expected_text, res.stdout)
+                self.assertNotIn("on master", res.stdout)
 
     def test_release_bot_self_coauthor_passes(self) -> None:
         """Assert landed mode accepts a release-bot commit with one self co-author."""
@@ -397,7 +398,7 @@ class DcoWiringTest(unittest.TestCase):
         wf_path = fx.ROOT / ".github" / "workflows" / "landed-commit-messages.yml"
         self.assertTrue(wf_path.exists(), "landed-commit-messages.yml missing")
         text = self.read(".github/workflows/landed-commit-messages.yml")
-        self.assertIn("branches: [master]", text)
+        self.assertIn("branches: [master, release-0.1.x]", text)
         self.assertIn("python3 scripts/ci/check-dco.py --landed", text)
         self.assertIn("BASE_SHA: ${{ github.event.before }}", text)
         self.assertIn("HEAD_SHA: ${{ github.sha }}", text)

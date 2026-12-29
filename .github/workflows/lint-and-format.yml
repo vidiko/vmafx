@@ -5,12 +5,12 @@ on:
   push:
     branches: [master]
   pull_request:
-    branches: [master]
+    branches: [master, release-0.1.x]
     # ADR-0331 (design notes)
     types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
     types: [checks_requested]
-    branches: [master]
+    branches: [master, release-0.1.x]
   workflow_dispatch:
 
 permissions:
@@ -874,7 +874,7 @@ jobs:
         run: pip install --require-hashes -r requirements/locks/mypy.txt
       - name: Run merge-base mypy gate
         env:
-          VMAFX_MYPY_BASE_REF: ${{ github.event_name == 'push' && github.event.before || github.event.merge_group.base_sha || 'origin/master' }}
+          VMAFX_MYPY_BASE_REF: ${{ github.event_name == 'push' && github.event.before || github.event.merge_group.base_sha || github.event.pull_request.base.sha || 'origin/master' }}
         run: python3 scripts/git-hooks/pre-push-mypy.py
 
   registry-validate:

@@ -1,9 +1,14 @@
 ---
 paths:
-  - scripts/ci/test_fail_closed_ci.py
-  - scripts/ci/apt-install-cached.sh
+  - scripts/ci/tests/test_run_actionlint.py
+  - scripts/githooks/tests/test_install.py
+  - scripts/ci/tests/test_check_dco_pre_push.py
+  - scripts/dev/tests/test_merge_train_guard.py
+  - scripts/ci/test_f*.py
+  - scripts/ci/tests/test-dedupe-gate.sh
+  - scripts/ci/tests/test_codacy_config.py
   - scripts/ci/tests/test-apt-install-cached.sh
-  - scripts/ci/install-*.sh
+  - scripts/ci/*install-*.sh
   - scripts/dev/tidy-lane.sh
   - scripts/release/tests/test-docker-image-runtime-contract.sh
   - scripts/setup/*.sh
@@ -18,6 +23,7 @@ paths:
   - mcp-server/vmaf-mcp/Dockerfile
   - .pre-commit-config.yaml
   - scripts/ci/tests/test_intel_oneapi_lock.py
+  - scripts/ci/test_git_fixture_isolation.py
 invariant: ADR-3537 enforces fail-closed flags on every tracked apt refresh command (continuation lines joined).
 area: gates
 ---
@@ -82,3 +88,7 @@ Diagnostics:
 <path>:<line>: hosted workflow or action YAML contains a duplicate mapping key (ADR-3537)
 <path>: tracked CI text path is not a regular file; the contract cannot read it
 ```
+
+SYCL dev image uses preinstalled oneAPI. Remove inherited
+`/etc/apt/sources.list.d/oneAPI.list` before certificate bootstrap so live
+Intel indexes cannot block Ubuntu package checks. Keep pinned compiler.

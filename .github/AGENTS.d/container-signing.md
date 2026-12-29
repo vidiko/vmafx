@@ -1,5 +1,8 @@
 ---
 paths:
+  - scripts/ci/test_ffmpeg_patch_workflow_contract.py
+  - scripts/ci/tests/test_master_concurrency_contract.py
+  - scripts/release/promote-latest.sh
   - .github/workflows/docker-publish-production.yml
   - .github/workflows/docker-publish-operator-node.yml
   - .github/workflows/supply-chain.yml
@@ -61,3 +64,11 @@ load-bearing for
   Docker workflows and both `supply-chain.yml` jobs must move together.
   Mixed-version chain produces signature-format mismatches, surfacing
   only at consumer-verify time.
+- Server-side `release-publish` / `pypi-publish` environment preflight,
+  deployment-branch policy, and reviewer binding rules for `supply-chain.yml`
+  and `docker-publish-*.yml` live in
+  [publication-environment-binding](../../scripts/release/AGENTS.d/publication-environment-binding.md).
+
+- Publish immutable tags first. After smoke checks, serialize `latest` per
+  image across release lines. Recheck GitHub release ownership under the
+  lock, copy the signed index by digest and verify alias readback.

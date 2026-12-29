@@ -6,8 +6,8 @@
 from __future__ import annotations
 
 import os
-import re
 import shlex
+import shutil
 import signal
 import stat
 import sys
@@ -22,7 +22,7 @@ import yaml  # type: ignore[import-untyped]
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from scripts.ci import run_actionlint
+from scripts.ci import precommit_scope, run_actionlint
 from scripts.lib.safe_subprocess import run as run_command
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -327,6 +327,46 @@ class Diagnosis(unittest.TestCase):
             self.assertGreaterEqual(capacity, 4096)
 
 
+class LockedTool(unittest.TestCase):
+    """The tool pin is mandatory even if a different binary is installed."""
+
+    def test_exact_executable_from_module(self) -> None:
+        result = mock.Mock(returncode=0, stdout=f"{sys.executable}\n")
+        with (
+            mock.patch.dict(os.environ, clear=True),
+            mock.patch.object(shutil, "which", return_value="/usr/bin/go"),
+            mock.patch.object(run_actionlint, "run_command", return_value=result) as invoke,
+        ):
+            self.assertEqual(run_actionlint._locked_tool(), sys.executable)
+        self.assertEqual(invoke.call_args.args[0], ["/usr/bin/go", "tool", "-n", "actionlint"])
+        self.assertEqual(invoke.call_args.kwargs["cwd"], ROOT)
+        env = invoke.call_args.kwargs["env"]
+        self.assertEqual(env["GOWORK"], "off")
+        self.assertEqual(env["GOMAXPROCS"], "2")
+        self.assertIn("-mod=readonly", env["GOFLAGS"])
+
+    def test_failed_or_ambiguous_lookup_never_uses_path(self) -> None:
+        for code, output in (
+            (1, sys.executable),
+            (0, ""),
+            (0, "relative"),
+            (0, f"{sys.executable}\n{sys.executable}"),
+        ):
+            result = mock.Mock(returncode=code, stdout=output, stderr="lookup failed")
+            with (
+                self.subTest(code=code, output=output),
+                mock.patch.object(shutil, "which", return_value="/usr/bin/go"),
+                mock.patch.object(run_actionlint, "run_command", return_value=result),
+                mock.patch.object(run_actionlint, "_find_actionlint") as fallback,
+            ):
+                self.assertEqual(run_actionlint.main(["--locked-tool"]), 2)
+                fallback.assert_not_called()
+
+    def test_missing_go_reports_missing_tool(self) -> None:
+        with mock.patch.object(shutil, "which", return_value=None):
+            self.assertEqual(run_actionlint.main(["--locked-tool"]), 127)
+
+
 class Wiring(unittest.TestCase):
     @staticmethod
     def actionlint_hook(repos: list[dict[str, Any]]) -> dict[str, Any]:
@@ -352,16 +392,15 @@ class Wiring(unittest.TestCase):
         deps = self.actionlint_hook(repos).get("additional_dependencies", [])
         self.assertIn(f"shellcheck-py=={shellcheck_rev.removeprefix('v')}", deps)
         self.assertFalse(any(dep.lower().startswith("pyyaml") for dep in deps), deps)
-        actionlint_dep = next((dep for dep in deps if dep.startswith("actionlint-py==")), "")
-        self.assertRegex(actionlint_dep, r"^actionlint-py==\d+\.\d+\.\d+\.\d+$")
-        version = actionlint_dep.removeprefix("actionlint-py==").rsplit(".", 1)[0]
-        makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+        self.assertFalse(any(dep.startswith("actionlint-py") for dep in deps))
+        module = "github.com/astral-sh/actionlint"
+        manifest = (ROOT / "go.mod").read_text(encoding="utf-8").splitlines()
+        self.assertIn(f"{module}/cmd/actionlint", [line.strip() for line in manifest])
+        pins = [line.split()[1] for line in manifest if line.strip().startswith(f"{module} ")]
+        self.assertEqual(len(pins), 1)
+        self.assertIn(f"{module} {pins[0]} h1:", (ROOT / "go.sum").read_text(encoding="utf-8"))
         docs = (ROOT / "docs/development/pre-commit-hooks.md").read_text(encoding="utf-8")
-        self.assertRegex(
-            makefile,
-            rf"go install github\.com/rhysd/actionlint/cmd/actionlint@v{re.escape(version)}\)",
-        )
-        self.assertIn(f"It installs actionlint `v{version}`", docs)
+        self.assertIn(f"https://{module}", docs)
 
     def test_hook_pins_match_other_install_paths(self) -> None:
         """The checked-in pins agree with the standalone tools."""
@@ -382,14 +421,36 @@ class Wiring(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, r"shellcheck-py==[^']+' not found"):
             self.assert_hook_pins(repos)
 
+    def test_actionlint_pin_and_config_are_hook_inputs_even_on_deletion(self) -> None:
+        config = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+        inputs = precommit_scope.hook_inputs(config)
+        for path in ("go.mod", "go.sum", ".github/actionlint.yaml"):
+            self.assertEqual(precommit_scope.touched_inputs([path], inputs), [path])
+
+    def test_hook_checks_workflows_when_the_tool_pin_changes(self) -> None:
+        config = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+        hook = self.actionlint_hook(yaml.safe_load(config)["repos"])
+        self.assertEqual(hook.get("types", ["file"]), ["file"])
+        self.assertFalse(hook["pass_filenames"])
+        for path in (
+            "go.mod",
+            "go.sum",
+            ".github/actionlint.yaml",
+            ".github/workflows/test.yml",
+            ".github/workflows/test.yaml",
+        ):
+            self.assertRegex(path, hook["files"])
+        for path in ("other/go.mod", "goXsum", ".github/workflows/notes.md"):
+            self.assertNotRegex(path, hook["files"])
+
     def test_the_hook_and_the_make_target_go_through_the_wrapper(self) -> None:
         """The hook and Makefile invoke the deadline wrapper."""
         config = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
         hook = self.actionlint_hook(yaml.safe_load(config)["repos"])
-        self.assertEqual(hook.get("entry"), "python scripts/ci/run_actionlint.py")
+        self.assertEqual(hook.get("entry"), "python scripts/ci/run_actionlint.py --locked-tool")
         makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
         target = makefile.split("\nlint-actions:\n", 1)[1].split("\n\n", 1)[0]
-        self.assertIn("python3 scripts/ci/run_actionlint.py", target)
+        self.assertIn("python3 scripts/ci/run_actionlint.py --locked-tool", target)
         self.assertNotIn("\t@actionlint\n", target)
 
 

@@ -277,9 +277,9 @@ lint-go:
 # scripts/ci/check_gitea_artifact_steps.py checks that every artifact step has
 # a Gitea path (ADR-3368).
 lint-actions:
-	$(call require-tool,actionlint,go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12)
+	$(call require-tool,go,install Go as specified in go.mod)
 	@echo "--- actionlint (.github/workflows) ---"
-	@python3 scripts/ci/run_actionlint.py
+	@python3 scripts/ci/run_actionlint.py --locked-tool
 	@echo "--- composite actions (.github/actions): structure + shellcheck ---"
 	@python3 scripts/ci/check_composite_actions.py
 	@echo "--- hosted runner labels (.github/workflows): explicit image, dated fallbacks ---"
@@ -1193,7 +1193,7 @@ hiss-coverage:
 	@$(PRAETORCTL) hiss coverage --verify
 
 dedupe-check:
-	@$(PRAETORCTL) dedupe scan .
+	@bash scripts/git-hooks/dedupe-scan.sh $(PRAETORCTL)
 
 # Documentation site (mkdocs.yml writes build-docs/site). docs-build is the
 # strict build the docs workflow and the pre-push MkDocs gate run; docs-serve

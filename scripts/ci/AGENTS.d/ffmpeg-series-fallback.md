@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/test_ffmpeg_patch_workflow_contract.py
   - scripts/ci/ffmpeg-shared-series.sh
   - scripts/ci/test_ffmpeg_shared_series_fallback.py
   - .github/workflows/ffmpeg-patch-stack.yml

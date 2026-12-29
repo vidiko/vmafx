@@ -119,8 +119,10 @@ python3 scripts/dev/merge_train_guard.py queue-audit \
   Continue to `queue-audit` only after confirming `autoMergeRequest` is null. If there is
   a pending request, stop and have its owner disable auto-merge before retrying admission.
 - `queue-audit` takes no PR number, refuses `--apply` (exit `1`), and queries
-  `mergeQueue(branch: "master")` on `vidiko/vmafx` via `gh api graphql`. In-repository
-  queue entries are skipped. Each cross-repository entry must satisfy the same
+  both `mergeQueue(branch: "master")` and `maintenance: mergeQueue(branch: "release-0.1.x")`
+  on `vidiko/vmafx` via `gh api graphql`. If either queue is missing or returns
+  an incomplete inventory, the audit refuses to proceed. It skips in-repository
+  entries. Each cross-repository entry must satisfy the same
   `fork_reviewers` approval rule on its live `headRefOid`; the entry `headCommit` is the
   squash commit GitHub builds, never the pull request head, so the audit does not request
   it. When

@@ -41,6 +41,30 @@ class RepositorySecurityTests(unittest.TestCase):
             ],
         }
 
+        self.responses["/repos/vidiko/vmafx/rules/branches/release-0.1.x?per_page=100"] = (
+            copy.deepcopy(self.responses["/repos/vidiko/vmafx/rules/branches/master?per_page=100"])
+        )
+
+    def test_policy_covers_both_protected_branches(self) -> None:
+        """Keep both release targets in the one managed rule."""
+        self.assertCountEqual(
+            self.rule["conditions"]["ref_name"]["include"],
+            ["refs/heads/master", "refs/heads/release-0.1.x"],
+        )
+
+    def test_duplicate_protected_branch_is_refused(self) -> None:
+        """A duplicated ref can hide drift when comparing only sets."""
+        desired = self.policy["ruleset"]
+        desired["conditions"]["ref_name"]["include"].append("refs/heads/master")
+        with self.assertRaisesRegex(ValueError, "unexpected protected branch declaration"):
+            CHECK.check_effective_rules("/repos/vidiko/vmafx", 8123, desired, {})
+
+    def test_missing_maintenance_queue_is_detected(self) -> None:
+        """A passing master audit must not mask missing patch protection."""
+        rules = self.responses["/repos/vidiko/vmafx/rules/branches/release-0.1.x?per_page=100"]
+        rules[:] = [rule for rule in rules if rule["type"] != "merge_queue"]
+        self.assertIn("maintenance_effective_rules", " ".join(self.inspect()))
+
     def inspect(self) -> list[str]:
         with patch.object(CHECK, "get_json", side_effect=self.responses.__getitem__):
             errors, _ = CHECK.inspect(self.policy)
@@ -62,6 +86,17 @@ class RepositorySecurityTests(unittest.TestCase):
         self.assertIs(review["require_last_push_approval"], False)
         self.assertIs(review["require_code_owner_review"], False)
         self.assertNotIn("required_signatures", {r["type"] for r in rules})
+
+    def test_the_merge_queue_tests_the_merged_result(self) -> None:
+        """No up-to-date rule is declared, so the queue and the check must be (ADR-3672)."""
+        rules = {rule["type"]: rule for rule in self.policy["ruleset"]["rules"]}
+        checks = rules["required_status_checks"]["parameters"]
+        self.assertIs(checks["strict_required_status_checks_policy"], False)
+        self.assertEqual(
+            checks["required_status_checks"],
+            [{"context": "Required Checks Aggregator", "integration_id": 15368}],
+        )
+        self.assertEqual(rules["merge_queue"]["parameters"]["grouping_strategy"], "ALLGREEN")
 
     def test_a_declared_value_stricter_than_live_is_detected(self) -> None:
         self.rule["rules"] = copy.deepcopy(self.policy["ruleset"]["rules"])
@@ -151,7 +186,7 @@ class RepositorySecurityTests(unittest.TestCase):
             ("pull_request", "required_approving_review_count", 1),
             ("pull_request", "require_last_push_approval", True),
             ("pull_request", "dismiss_stale_reviews_on_push", False),
-            ("required_status_checks", "strict_required_status_checks_policy", False),
+            ("required_status_checks", "strict_required_status_checks_policy", True),
             (
                 "required_status_checks",
                 "required_status_checks",

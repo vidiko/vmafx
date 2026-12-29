@@ -808,7 +808,7 @@ path = "operator.image"
 
 [[chart]]
 path = "operator.image.repository"
-value = "ghcr.io/vmafx/vmafx-operator"
+value = "ghcr.io/vidiko/vmafx-operator"
 
 [[chart]]
 path = "operator.image.tag"
@@ -1079,7 +1079,7 @@ path = "controller.image"
 
 [[chart]]
 path = "controller.image.repository"
-value = "ghcr.io/vmafx/vmafx-controller"
+value = "ghcr.io/vidiko/vmafx-controller"
 
 [[chart]]
 path = "controller.image.tag"
@@ -1437,10 +1437,10 @@ lead = '''
 path = "image.repository"
 lead = '''
   # vmafx-server is the production Go gRPC + HTTP scoring service (ADR-0703).
-  # The Python vmaf-mcp server image (ghcr.io/vmafx/vmafx) remains available
+  # The Python vmaf-mcp server image (ghcr.io/vidiko/vmafx) remains available
   # for MCP/stdio IDE deployments; see docs/server/grpc.md for the migration guide.
 '''
-value = "ghcr.io/vmafx/vmafx-server"
+value = "ghcr.io/vidiko/vmafx-server"
 
 [[chart]]
 path = "image.tag"
@@ -3517,7 +3517,7 @@ additionalProperties = false
 
 [[chart]]
 path = "node.image.repository"
-value = "ghcr.io/vmafx/vmafx-node"
+value = "ghcr.io/vidiko/vmafx-node"
 
 [chart.schema]
 type = "string"

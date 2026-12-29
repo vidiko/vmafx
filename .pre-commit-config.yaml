@@ -130,14 +130,14 @@ repos:
         # .config/lint-exceptions.d/black.toml (a reason and an expiry each);
         # scripts/ci/tests/test_python_format_scope.py keeps this regex, the list and
         # pyproject.toml's extend-exclude equal.
-        exclude: '^\.config/hiss/testdata/HISS-02/python/positive/spaced-while-true\.py$'
+        exclude: '^(\.config/hiss/testdata/HISS-02/python/positive/spaced-while-true\.py|\.config/agent/hooks/block_evasion\.py|tools/figures/mkdocs_hook\.py)$'
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.17.6
     hooks:
       - id: ruff-check
         # Same scope rule as black above; list: .config/lint-exceptions.d/ruff.toml.
-        exclude: '^(\.config/hiss/testdata/HISS-04/python/(gap/cyclomatic-high|negative/loc-at-cap-60|positive/loc-def-over-cap)\.py|\.config/hiss/testdata/HISS-08/python/positive/eval-call\.py|tools/figures/mkdocs_hook\.py)$'
+        exclude: '^(\.config/hiss/testdata/HISS-04/python/(gap/cyclomatic-high|negative/loc-at-cap-60|positive/loc-def-over-cap)\.py|\.config/hiss/testdata/HISS-08/python/positive/eval-call\.py|\.config/agent/hooks/block_evasion\.py|tools/figures/mkdocs_hook\.py)$'
         args: ["--fix"]
 
   - repo: https://github.com/scop/pre-commit-shfmt
@@ -222,11 +222,10 @@ repos:
         # it writes to shellcheck before starting it, which a user holding many
         # pipes makes common. The wrapper runs it under a deadline and fails loudly.
         name: actionlint (pinned shellcheck, bounded run)
-        entry: python scripts/ci/run_actionlint.py
+        entry: python scripts/ci/run_actionlint.py --locked-tool
         language: python
-        additional_dependencies: ['actionlint-py==1.7.12.25', 'shellcheck-py==0.11.0.1']
-        files: '^\.github/workflows/'
-        types: [yaml]
+        additional_dependencies: ['shellcheck-py==0.11.0.1']
+        files: '^(?:\.github/workflows/.*\.ya?ml|go\.(?:mod|sum)|\.github/actionlint\.ya?ml)$'
         pass_filenames: false
 
   # Composite actions under .github/actions/ are not workflows: actionlint rejects
@@ -336,7 +335,7 @@ repos:
         name: Distribution manifest agrees with the tree and its generators keep their contract (#2314)
         entry: bash -c 'python3 -B scripts/release/distribution.py check && python3 -B -m unittest scripts/release/tests/test_distribution.py'
         language: system
-        files: '^(packaging/|scripts/release/(distribution\.py|lint-distribution-recipes\.sh|tests/test_distribution\.py)|scripts/ci/check_licence_metadata\.py|tools/rc1-tester/image/licensing\.json|REUSE\.toml|mcp-server/vmaf-mcp/pyproject\.toml|bindings/rust/vmafx(-sys)?/Cargo\.toml|\.github/workflows/(supply-chain|windows-tester-bundle|macos-tester-bundle)\.yml|\.pre-commit-config\.yaml)'
+        files: '^(packaging/|core/(meson_options\.txt|tools/meson\.build)$|scripts/release/(distribution\.py|lint-distribution-recipes\.sh|prove-homebrew-formula\.sh|tests/test_distribution\.py)|scripts/ci/check_licence_metadata\.py|tools/rc1-tester/image/licensing\.json|REUSE\.toml|mcp-server/vmaf-mcp/pyproject\.toml|bindings/rust/vmafx(-sys)?/Cargo\.toml|\.github/workflows/(supply-chain|windows-tester-bundle|macos-tester-bundle)\.yml|\.pre-commit-config\.yaml)'
         pass_filenames: false
         stages: [pre-commit, pre-push]
 
@@ -1181,7 +1180,7 @@ repos:
       # branch-creation race ADR-3661 accepts.
       - id: dco-sign-off
         name: DCO sign-off on outgoing commits (ADR-2462, ADR-3661)
-        entry: python3 scripts/ci/check-dco.py --merge-base origin/master
+        entry: scripts/git-hooks/pre-push-pr-body-lint.sh --dco-only
         language: system
         always_run: true
         pass_filenames: false

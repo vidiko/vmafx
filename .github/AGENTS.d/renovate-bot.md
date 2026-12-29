@@ -1,9 +1,13 @@
 ---
 paths:
+  - scripts/ci/test_fail_closed_ci.py
+  - scripts/ci/tests/test_check_dco_landed.py
+  - scripts/ci/tests/test_check_dco_release_bump.py
   - renovate.json
   - scripts/ci/tests/test_renovate_file_patterns.py
   - docs/development/dependency-bot.md
-invariant: Mend Renovate config in renovate.json; dependabot.yml disabled; RENOVATE_TOKEN repository secret.
+  - scripts/ci/test_git_fixture_isolation.py
+invariant: Mend Renovate GitHub App (ADR-0387) reads in-tree renovate.json; dependabot.yml stays disabled.
 ---
 # Renovate dependency-update bot (ADR-0363)
 
