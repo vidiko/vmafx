@@ -253,7 +253,9 @@ and the exception list, never the generated block.
 Praetor reads that one `exceptions` key for its other rules too. Since the pin `afb739ed81f3`
 ([ADR-2321](../adr/2321-praetor-pin-afb739ed.md)) the script also copies the exception list's
 entries for the rules in `PRAETOR_RULES` into the block, with the same expiry cap: `HISS-11`
-(`.config/lint-exceptions.d/HISS-11.toml`, a declared supply-chain gap) and, since the pin
+(`.config/lint-exceptions.d/HISS-11.toml`, a declared supply-chain gap; no file since the
+release images are built and attested in
+[one reusable workflow](ci-workflow-notes/release-image.md)) and, since the pin
 `3a766f2d56ad` ([ADR-2784](../adr/2784-praetor-pin-3a766f2d.md)), `HISS-10`
 (`.config/lint-exceptions.d/HISS-10.toml`, a workflow whose lanes praetor's build-warnings gate
 reads as compiling without warnings as errors; empty, because every lane spells its switch,
@@ -274,8 +276,7 @@ The release workflows pass that audit without an exception since
 | C, C++ and the device kernels | `cpu`, `clang`, `cuda`, `hip`, `sycl`, `arm64` (the six container lanes) | |
 | Metal host code (`core/src/metal/*.mm`, `core/src/feature/metal/*_metal.mm`) and the Metal-only C tests | `metal` (macOS, below) | |
 | Metal kernels (`core/src/feature/metal/*.metal`) | nothing | Upstream clang-tidy has no Metal language mode (`clang -x metal` answers "language not recognized"). |
-| Pelorus mirror (`core/src/interop/pelorus_*.c`) | `cpu`, `cuda`, `hip`, `sycl`, `arm64` (the `clang` lane compiles it and measures its two selected paths only) | Byte-identical mirror of vidiko/pelorus (ADR-1113): a finding is fixed there and re-vendored by `scripts/sync-pelorus-interop.sh`, never here. |
-| Pelorus mirror test (`core/test/test_pelorus_interop.c`) | nothing | Its test functions exceed the branch limit until the fixed file arrives with a Pelorus release. The declared exception alone keeps it out; deleting the entry measures it again. |
+| Pelorus mirror (`core/src/interop/pelorus_*.c`, `core/test/test_pelorus_interop.c`) | `cpu`, `cuda`, `hip`, `sycl`, `arm64` (the `clang` lane compiles it and measures its two selected paths only) | Byte-identical mirror of vidiko/pelorus (ADR-1113): a finding is fixed there and re-vendored by `scripts/sync-pelorus-interop.sh`, never here. |
 | `.config/hiss/testdata/` | nothing | The planted defect is the fixture. |
 | Units absent from the CPU lane's Meson compile database: `cmd/vmafx-node/bpf/rclone_bypass.bpf.c`, `core/tools/compat/win32/getopt.c`, `core/tools/test/test_vmaf_windows_utf8_argv.cpp`, `core/test/test_sycl_cuda_serial_upload_lifetime.c`, `pkg/libvmaf/testdata/c_api_pooled_mean.c`, `scripts/dev/upstream_parity_harness.c` | `cpu` | `scripts/ci/gen-mex-compile-commands.py` adds a compile command with the flags of each file's own build (mingw-w64 or BPF target, both GPU macros). The headers come from the packages in `.github/apt/tidy-ratchet.txt`. |
 | `core/src/feature/tad_rust.c`, `core/test/test_tad_rust.c` | `rust` | |
