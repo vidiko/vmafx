@@ -474,6 +474,8 @@ class CollectTests(Tree):
     def test_record_pages_are_not_read(self) -> None:
         self.page("docs/adr/0001-a.md", f"{APP}:v1\n")
         self.page("docs/state.md", f"{APP}:v1\n")
+        (self.root / "docs/state.d").mkdir()
+        self.page("docs/state.d/pending.md", f"{APP}:v1\n")
         self.assertEqual(check.collect(self.root), [])
 
     def test_historical_name_is_allowed_on_its_page_only(self) -> None:
