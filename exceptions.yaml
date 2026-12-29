@@ -13,7 +13,7 @@ exceptions:
     expires: "2027-04-24"
     reason: >-
       Category D, 120-day interval. OpenSSF Scorecard CI-Tests, code-scanning
-      alert #7: every merged pull request passes the required checks, but
+      alert #7: the ruleset of master requires the aggregated checks, but
       Scorecard looks for a successful run in the first 30 check suites of a
       head only. A head pushed as a draft fills those with skipped draft runs,
       so its later successful runs are not counted (4 of the last 30 merged

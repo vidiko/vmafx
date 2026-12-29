@@ -511,9 +511,12 @@ Pelorus and the mirror is re-vendored), two praetor-managed files (`spdx`) and
 eight third-party MEX sources of the Netflix MATLAB harness (`copyright`).
 
 A code-scanning finding with no file at all has its entry in [`exceptions.yaml`](../../exceptions.yaml)
-at the repository root, because every entry of this list needs a path. `CITestsID` is the only one:
+at the repository root, because every entry of this list needs a path. The only entry is `CITestsID`:
 Scorecard reads the first 30 check suites of a merged head, and a head pushed as a draft fills them with
-skipped runs. The entry ends on its `expires` date; the alert stays open.
+skipped runs. `check-lint-exceptions` reads this file too. It fails on a missing field, on an interval longer
+than the category allows (B 3, C 10, D 120 days) and once the `expires` date has passed. The alert stays open.
+A dependency advisory that Scorecard reports as `VulnerabilitiesID` has its dated entry in
+[`osv-scanner.toml`](../../osv-scanner.toml) instead.
 
 The `codeql-include-non-header` entries are not file standards: they name the two tests that compile a
 device source (the CUDA / HIP decouple header, the Metal kernels) for the host, where CodeQL's

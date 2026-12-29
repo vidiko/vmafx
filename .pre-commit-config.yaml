@@ -817,7 +817,7 @@ repos:
         name: Lint exception list keeps positive, negative and boundary cases
         entry: python3 scripts/ci/tests/test_lint_exceptions.py
         language: system
-        files: '^(scripts/ci/(lint_exceptions\.py|check-copyright\.sh|tests/test_lint_exceptions\.py)|\.config/lint-exceptions\.d/|\.pre-commit-config\.yaml)'
+        files: '^(scripts/ci/(lint_exceptions\.py|check-copyright\.sh|tests/test_lint_exceptions\.py)|exceptions\.yaml$|\.config/lint-exceptions\.d/|\.pre-commit-config\.yaml)'
         pass_filenames: false
 
       - id: check-composite-actions
