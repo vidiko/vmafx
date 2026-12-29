@@ -8,6 +8,7 @@ import contextlib
 import datetime as dt
 import importlib.util
 import io
+import os
 import subprocess
 import sys
 import tempfile
@@ -220,7 +221,42 @@ class RootExceptionsTests(unittest.TestCase):
                 code = bare.main(["lint_exceptions.py", "filter", "spdx", "--", "README.md"])
         self.assertEqual((code, out.getvalue()), (0, "README.md\n"))
 
-    def test_the_file_of_this_repository_is_checked_by_the_cli_date(self) -> None:
+    def test_repeated_keys_and_deep_nesting_are_refused(self) -> None:
+        entry = "exceptions:\n  - rule: A\n    expires: 2026-01-01\n    expires: 2027-01-01\n"
+        cases = {
+            entry: "repeated key 'expires'",
+            "exceptions: [1]\nexceptions: []\n": "repeated key 'exceptions'",
+            "exceptions: " + "[" * 20000: "unreadable",
+        }
+        for text, wanted in cases.items():
+            with self.subTest(wanted=wanted):
+                (self.root / le.ROOT_FILE).write_text(text, encoding="utf-8")
+                self.assertIn(wanted, le.root_findings(self.root, TODAY)[0])
+
+    def test_rule_name_is_compared_without_outer_spaces(self) -> None:
+        self.found()
+        row = yaml.safe_load((self.root / le.ROOT_FILE).read_text())["exceptions"][0]
+        twin = {**row, "rule": "CITestsID "}
+        self.assertEqual(
+            self.found_doc({"exceptions": [row, twin]}),
+            ["exceptions.yaml CITestsID: declared twice"],
+        )
+
+    def test_the_check_command_reports_an_expired_root_entry(self) -> None:
+        rows = yaml.safe_load((ROOT / le.ROOT_FILE).read_text(encoding="utf-8"))["exceptions"]
+        last = max(dt.date.fromisoformat(str(row["expires"])) for row in rows)
+        late = (last + dt.timedelta(days=1)).isoformat()
+        with (
+            mock.patch.dict(os.environ, {"LINT_EXCEPTIONS_TODAY": late}),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()) as err,
+        ):
+            code = le.main(["lint_exceptions.py", "check"])
+        self.assertEqual(code, 1)
+        for row in rows:
+            self.assertIn(f"exceptions.yaml {row['rule']}: expired on", err.getvalue())
+
+    def test_every_entry_of_this_repository_expires(self) -> None:
         rows = yaml.safe_load((ROOT / le.ROOT_FILE).read_text(encoding="utf-8"))["exceptions"]
         after = max(dt.date.fromisoformat(str(row["expires"])) for row in rows)
         late = le.root_findings(ROOT, after + dt.timedelta(days=1))

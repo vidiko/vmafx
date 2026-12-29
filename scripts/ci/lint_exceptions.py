@@ -46,16 +46,18 @@ import sys
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 LIST_DIR = Path(".config/lint-exceptions.d")
 OSV_FILE = Path("osv-scanner.toml")
 ROOT_FILE = Path("exceptions.yaml")
 ROOT_REQUIRED = ("rule", "category", "entered", "expires", "reason")
-# Longest interval per praetor category; A states its own interval in the reason.
+# Longest interval per praetor category; an A entry states its own, up to MAX_DAYS.
 CATEGORY_DAYS = {"A": None, "B": 3, "C": 10, "D": 120}
 MAX_DAYS = 400
 MAX_ENTRIES = 4096
+MAX_NODES = 65536  # YAML nodes read from the root exceptions.yaml
 CHECK_ARGC = 2  # lint_exceptions.py check
 FILTER_ARGC = 4  # lint_exceptions.py filter <rule> --
 REQUIRED = ("path", "reason", "expires")
@@ -217,8 +219,8 @@ def _iso_date(value: object) -> dt.date | None:
 def _check_root_entry(raw: object, index: int, seen: set[str], now: dt.date) -> list[str]:
     """Validate one entry of the root exceptions.yaml."""
     fields = raw if isinstance(raw, dict) else {}
-    rule = fields.get("rule")
-    where = f"{ROOT_FILE} {rule}" if isinstance(rule, str) else f"{ROOT_FILE} entry {index}"
+    rule = str(fields.get("rule") or "").strip()
+    where = f"{ROOT_FILE} {rule}" if rule else f"{ROOT_FILE} entry {index}"
     entered, expires = _iso_date(fields.get("entered")), _iso_date(fields.get("expires"))
     texts = [fields.get(key) for key in ("rule", "category", "reason")]
     if (
@@ -232,8 +234,8 @@ def _check_root_entry(raw: object, index: int, seen: set[str], now: dt.date) -> 
     category = str(fields["category"])
     if category not in CATEGORY_DAYS:
         return [f"{where}: category {category!r} is not one of {', '.join(CATEGORY_DAYS)}"]
-    findings = [f"{where}: declared twice"] if str(rule) in seen else []
-    seen.add(str(rule))
+    findings = [f"{where}: declared twice"] if rule in seen else []
+    seen.add(rule)
     days = (expires - entered).days
     cap = CATEGORY_DAYS[category] or MAX_DAYS
     if not 0 <= days <= cap:
@@ -247,6 +249,23 @@ def _check_root_entry(raw: object, index: int, seen: set[str], now: dt.date) -> 
     return findings
 
 
+def _repeated_keys(document: Any) -> list[str]:
+    """Keys a YAML mapping repeats; ``safe_load`` keeps the last value and drops the others."""
+    repeated: list[str] = []
+    pending = [document]
+    for _ in range(MAX_NODES):
+        if not pending:
+            return repeated
+        node = pending.pop()
+        children = node.value if node is not None and isinstance(node.value, list) else []
+        if node is not None and node.id == "mapping":
+            keys = [str(key.value) for key, _value in children]
+            repeated += sorted({key for key in keys if keys.count(key) > 1})
+            children = [value for _key, value in children]
+        pending.extend(children)
+    raise ValueError(f"more than {MAX_NODES} YAML nodes")
+
+
 def root_findings(root: Path, now: dt.date) -> list[str]:
     """Findings for the root exceptions.yaml: bad fields, intervals or expired dates."""
     target = root / ROOT_FILE
@@ -256,9 +275,13 @@ def root_findings(root: Path, now: dt.date) -> list[str]:
     import yaml  # type: ignore[import-untyped]  # noqa: PLC0415 -- see above; no stubs
 
     try:
-        data = yaml.safe_load(target.read_text(encoding="utf-8"))
-    except (yaml.YAMLError, OSError, ValueError) as exc:
+        text = target.read_text(encoding="utf-8")
+        repeated = _repeated_keys(yaml.compose(text, Loader=yaml.SafeLoader))
+        data = yaml.safe_load(text)
+    except (yaml.YAMLError, OSError, ValueError, RecursionError) as exc:
         return [f"{ROOT_FILE}: unreadable: {exc}"]
+    if repeated:
+        return [f"{ROOT_FILE}: repeated key {key!r}" for key in repeated]
     rows = data.get("exceptions") if isinstance(data, dict) else None
     if not isinstance(rows, list) or set(data) != {"exceptions"}:
         return [f"{ROOT_FILE}: needs one key, exceptions, with a list"]

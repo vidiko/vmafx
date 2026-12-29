@@ -15,8 +15,9 @@ exceptions:
       Category D, 120-day interval. OpenSSF Scorecard CI-Tests, code-scanning
       alert #7: the ruleset of master requires the aggregated checks, but
       Scorecard looks for a successful run in the first 30 check suites of a
-      head only. A head pushed as a draft fills those with skipped draft runs,
-      so its later successful runs are not counted (4 of the last 30 merged
-      pull requests on 2026-12-25: 3747, 3858, 3948, 3952). Remove the entry
-      once Scorecard reads every suite, or once draft runs no longer fill the
-      first 30.
+      head only. An earlier set of runs on the same head, skipped for a draft
+      or cancelled, fills those, so the later successful runs are not counted.
+      On 2026-12-29 it counted 23 of the last 30 merged pull requests: 3974,
+      3977, 4000, 4004 and 4007 began with skipped runs, 3944 with cancelled
+      ones, and the head of 3523 had no workflow run. Remove the entry once
+      the alert closes.
