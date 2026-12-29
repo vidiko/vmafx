@@ -385,6 +385,9 @@ class TesterImage(unittest.TestCase):
                 self.assertIn("tester.tar", upload["with"]["path"])
                 self.assertIn("tester.sha256", upload["with"]["path"])
             promote = next(s for s in push if s.get("id") == "push")
+            probe = next(s for s in push if s.get("run") == "skopeo --version")
+            login = next(s for s in push if s.get("uses", "").startswith("docker/login-action@"))
+            self.assertLess(push.index(probe), push.index(login))
             self.assertNotIn("uses", promote)
             for download in downloads:
                 self.assertLess(push.index(download), push.index(promote))
@@ -447,6 +450,8 @@ skopeo() {
         for suffix, stage in (("", "assembled"), ("-gpu", "${{ matrix.kit }}-assembled")):
             steps = jobs["push-digests" + suffix]["steps"]
             source = next(s for s in steps if s.get("id") == "push-source")
+            self.assertNotIn("secrets", source["with"])
+            self.assertIs(source["with"].get("provenance"), False)
             context = "docker-image://${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.push.outputs.digest }}"
             self.assertIn(
                 f"{stage}={context}", source["with"].get("build-contexts", "").splitlines()

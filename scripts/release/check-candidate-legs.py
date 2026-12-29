@@ -225,7 +225,7 @@ def replay_rollover(root: Path, base: str, head: str, snapshot: Path, version: s
     ):
         raise LegsError("release receipt lacks the original release-please commit")
     date = actual.get("date")
-    if not isinstance(date, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
+    if not isinstance(date, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date, re.ASCII):
         raise LegsError("invalid release receipt date")
     files = {"CHANGELOG.md", RELEASE_CONFIG}
     if git_bytes(root, "ls-tree", base, "--", EVIDENCE):

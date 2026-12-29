@@ -113,6 +113,17 @@ class Green(unittest.TestCase):
 
 
 class Red(unittest.TestCase):
+    def test_receipt_rejects_non_ascii_date_before_replay(self) -> None:
+        date = "\uff12\uff10\uff12\uff16-12-28"  # Fullwidth year digits.
+        receipt = json.dumps({"source_commit": "a" * 40, "date": date}).encode()
+        with (
+            mock.patch.object(
+                legs_check, "git_bytes", side_effect=[receipt, AssertionError("date accepted")]
+            ),
+            self.assertRaisesRegex(legs_check.LegsError, "invalid release receipt date"),
+        ):
+            legs_check.replay_rollover(ROOT, "base", "head", ROOT, "0.1.3")
+
     def test_dispatch_title_must_match_its_workflow(self) -> None:
         labels = {
             "windows-tester-bundle.yml": "Windows tester zips",

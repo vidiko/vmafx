@@ -471,6 +471,8 @@ jobs:
         with:
           name: tester-oci-${{ matrix.arch }}
           path: ${{ runner.temp }}/verified
+      - name: Check archive transport before registry login
+        run: skopeo --version
       - name: Log in to GHCR
         if: needs.validate.outputs.publish == 'true'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
@@ -556,6 +558,8 @@ jobs:
           build-contexts: |
             assembled=docker-image://${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.push.outputs.digest }}
             xref=${{ runner.temp }}/xref
+          # Keep a single platform manifest. The publish job attests its digest.
+          provenance: false
           outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true,${{ env.IMAGE_COMPRESSION }}
           cache-from: type=gha,scope=tester-${{ matrix.arch }}
           build-args: |
@@ -997,6 +1001,8 @@ jobs:
         with:
           name: tester-oci-${{ matrix.kit }}
           path: ${{ runner.temp }}/verified
+      - name: Check archive transport before registry login
+        run: skopeo --version
       - name: Log in to GHCR
         if: needs.validate.outputs.publish == 'true'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
@@ -1019,9 +1025,9 @@ jobs:
           platforms: linux/amd64
           build-contexts: |
             ${{ matrix.kit }}-assembled=docker-image://${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.push.outputs.digest }}
+          # Keep a single platform manifest. The publish job attests its digest.
+          provenance: false
           outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true,${{ env.IMAGE_COMPRESSION }}
-          secrets: |
-            github_token=${{ secrets.GITHUB_TOKEN }}
           cache-from: type=gha,scope=tester-${{ matrix.kit }}
           build-args: |
             VMAF_BUILD_JOBS=4
