@@ -12,7 +12,7 @@ paths:
   - scripts/ci/tests/test_check_windows_c_syntax_new.py
   - scripts/ci/test_git_fixture_isolation.py
   - scripts/ci/tests/test_semgrep_new_session_leader_kill.py
-invariant: Push tests use registry, clean HEAD paths, discovery, NOT RUN reasons and CI.
+invariant: Run registry tests on clean HEAD paths and report gaps.
 area: gates
 ---
 # Affected push tests
