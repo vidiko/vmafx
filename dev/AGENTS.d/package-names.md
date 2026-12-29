@@ -1,5 +1,7 @@
 ---
 paths:
+  - scripts/docs/tests/test_state_ledger_readers.py
+  - scripts/ci/tests/test_ci_impact.py
   - dev/Containerfile
   - scripts/ci/install-cuda-toolkit.sh
   - scripts/ci/install-intel-oneapi.sh
