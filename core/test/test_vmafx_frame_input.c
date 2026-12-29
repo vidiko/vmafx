@@ -502,12 +502,8 @@ static int compat_read_sized_pair(VmafContext *vmaf, unsigned w_ref, unsigned h_
     return err;
 }
 
-/* Public vmaf_read_pictures retry at index 0 without a conversion target. */
-static char *test_compat_read_pictures_retry_no_target(void)
+static char *exercise_compat_retry_no_target(VmafContext *vmaf, bool *scored)
 {
-    VmafContext *vmaf = NULL;
-    const VmafConfiguration cfg = {.log_level = VMAF_LOG_LEVEL_NONE};
-    mu_assert("vmaf_init", vmaf_init(&vmaf, cfg) == 0);
     mu_assert("use psnr", vmaf_use_feature(vmaf, "psnr", NULL) == 0);
     mu_assert("mismatched first pair refused",
               compat_read_sized_pair(vmaf, W, H, SMALL_W, SMALL_H, 0) == -EINVAL);
@@ -515,10 +511,23 @@ static char *test_compat_read_pictures_retry_no_target(void)
     mu_assert("next pair at index 1", compat_read_sized_pair(vmaf, W, H, W, H, 1) == 0);
     double s0 = 0.0;
     double s1 = 0.0;
-    const bool scored = vmaf_read_pictures(vmaf, NULL, NULL, 0) == 0 &&
-                        vmaf_feature_score_at_index(vmaf, "psnr_y", &s0, 0) == 0 &&
-                        vmaf_feature_score_at_index(vmaf, "psnr_y", &s1, 1) == 0;
-    mu_assert("flush, score and close", vmaf_close(vmaf) == 0 && scored);
+    *scored = vmaf_read_pictures(vmaf, NULL, NULL, 0) == 0 &&
+              vmaf_feature_score_at_index(vmaf, "psnr_y", &s0, 0) == 0 &&
+              vmaf_feature_score_at_index(vmaf, "psnr_y", &s1, 1) == 0;
+    return NULL;
+}
+
+/* Public vmaf_read_pictures retry at index 0 without a conversion target. */
+static char *test_compat_read_pictures_retry_no_target(void)
+{
+    VmafContext *vmaf = NULL;
+    const VmafConfiguration cfg = {.log_level = VMAF_LOG_LEVEL_NONE};
+    mu_assert("vmaf_init", vmaf_init(&vmaf, cfg) == 0);
+    bool scored = false;
+    char *const msg = exercise_compat_retry_no_target(vmaf, &scored);
+    const int closed = vmaf_close(vmaf);
+    mu_assert_msg(msg);
+    mu_assert("flush, score and close", closed == 0 && scored);
     return NULL;
 }
 
@@ -554,6 +563,19 @@ static bool compat_target_retry_ok(VmafContext *vmaf, VmafModel *model)
 #endif
 }
 
+static char *exercise_compat_colour_retry(VmafContext *vmaf, VmafModel *model, bool *retried)
+{
+    const bool ready = vmaf != NULL && vmaf_use_features_from_model(vmaf, model) == 0 &&
+                       vmaf_set_input_colorimetry(vmaf, &compat_pq_ncl, &compat_pq_ncl) == 0;
+    mu_assert("context setup", ready);
+    mu_assert("mismatched first pair refused",
+              compat_read_sized_pair(vmaf, W, H, SMALL_W, SMALL_H, 0) == -EINVAL);
+    mu_assert("colorimetry not busy",
+              vmaf_set_input_colorimetry(vmaf, &compat_pq_ncl, &compat_pq_ncl) == 0);
+    *retried = compat_target_retry_ok(vmaf, model);
+    return NULL;
+}
+
 /* Public vmaf_read_pictures retry at index 0 with a colour-only conversion target. */
 static char *test_compat_read_pictures_retry_colour_target(void)
 {
@@ -561,17 +583,14 @@ static char *test_compat_read_pictures_retry_colour_target(void)
     mu_assert("load model", load_compat_target_model(&model) == 0 && model != NULL);
     VmafContext *vmaf = NULL;
     const VmafConfiguration cfg = {.log_level = VMAF_LOG_LEVEL_NONE};
-    bool ready = vmaf_init(&vmaf, cfg) == 0;
-    ready = ready && vmaf_use_features_from_model(vmaf, model) == 0;
-    ready = ready && vmaf_set_input_colorimetry(vmaf, &compat_pq_ncl, &compat_pq_ncl) == 0;
-    mu_assert("context setup", ready);
-    mu_assert("mismatched first pair refused",
-              compat_read_sized_pair(vmaf, W, H, SMALL_W, SMALL_H, 0) == -EINVAL);
-    mu_assert("colorimetry not busy",
-              vmaf_set_input_colorimetry(vmaf, &compat_pq_ncl, &compat_pq_ncl) == 0);
-    const bool retried = compat_target_retry_ok(vmaf, model);
+    const int init_err = vmaf_init(&vmaf, cfg);
+    bool retried = false;
+    char *const msg =
+        init_err == 0 ? exercise_compat_colour_retry(vmaf, model, &retried) : "context setup";
+    const int closed = init_err == 0 ? vmaf_close(vmaf) : 0;
     vmaf_model_destroy(model);
-    mu_assert("retry and close", vmaf_close(vmaf) == 0 && retried);
+    mu_assert_msg(msg);
+    mu_assert("retry and close", closed == 0 && retried);
     return NULL;
 }
 

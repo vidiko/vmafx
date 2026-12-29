@@ -290,10 +290,9 @@ static int fail_extract(VmafFeatureExtractor *fex, VmafPicture *ref, VmafPicture
     return -EIO;
 }
 
-static char *test_wrapper_records_pair_before_extractor_error(void)
+static char *exercise_wrapper_extractor_error(VmafxContext *context, VmafxStatus *result,
+                                              bool *retained)
 {
-    VmafxContext *context = NULL;
-    mu_assert("context", vmafx_context_create(NULL, &context, NULL) == VMAFX_OK);
     static const char *features[] = {"fail_extract", NULL};
     const VmafFeatureExtractor fex = {
         .name = "fail_extract", .extract = fail_extract, .provided_features = features};
@@ -303,11 +302,28 @@ static char *test_wrapper_records_pair_before_extractor_error(void)
     const uint8_t data[64 * 32 * 3 / 2] = {0};
     VmafxFrame *ref = vt_copy_frame(&desc, data);
     VmafxFrame *dist = vt_copy_frame(&desc, data);
-    mu_assert("frames", ref && dist);
-    const VmafxStatus result = vmafx_submit(context, ref, dist, 7, NULL);
-    const bool retained = context->have_frame && context->last_index == 7 &&
-                          context->first_desc[0].w == 64 && context->first_desc[1].h == 32;
-    mu_assert("destroy", vmafx_context_destroy(context, NULL) == VMAFX_OK);
+    if (!ref || !dist) {
+        vmafx_frame_unref(ref);
+        vmafx_frame_unref(dist);
+        return "frames";
+    }
+    *result = vmafx_submit(context, ref, dist, 7, NULL);
+    *retained = context->have_frame && context->last_index == 7 && context->first_desc[0].w == 64 &&
+                context->first_desc[1].h == 32;
+    return NULL;
+}
+
+/* Verify VMAFx wrapper records accepted geometry and index before extractor failure. */
+static char *test_wrapper_records_pair_before_extractor_error(void)
+{
+    VmafxContext *context = NULL;
+    mu_assert("context", vmafx_context_create(NULL, &context, NULL) == VMAFX_OK);
+    VmafxStatus result = VMAFX_OK;
+    bool retained = false;
+    char *const msg = exercise_wrapper_extractor_error(context, &result, &retained);
+    const VmafxStatus closed = vmafx_context_destroy(context, NULL);
+    mu_assert_msg(msg);
+    mu_assert("destroy", closed == VMAFX_OK);
     mu_assert("extractor error", result == VMAFX_E_IO);
     mu_assert("wrapper keeps accepted geometry and index", retained);
     return NULL;

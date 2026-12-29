@@ -683,12 +683,21 @@ static int submit_pair_size(VmafContext *vmaf, unsigned ref_w, unsigned ref_h, u
     return vmaf_read_pictures(vmaf, &ref, &dist, index);
 }
 
-/* Rejected first pair with a colour-only target must not pin zimg contexts. */
-static char *test_rejected_first_pair_pins_no_conversion(void)
+static char *with_color_target_context(char *(*exercise)(VmafContext *, VmafModel *))
 {
     VmafContext *vmaf = NULL;
     VmafModel *model = NULL;
     mu_assert("open target context", !open_color_target_context(&vmaf, &model));
+    char *const msg = exercise(vmaf, model);
+    const int closed = vmaf_close(vmaf);
+    vmaf_model_destroy(model);
+    mu_assert_msg(msg);
+    mu_assert("close", !closed);
+    return NULL;
+}
+
+static char *exercise_rejected_first_pair_no_conversion(VmafContext *vmaf, VmafModel *model)
+{
     mu_assert("set color",
               !vmaf_set_input_colorimetry(vmaf, &pq_bt2020nc_color, &pq_bt2020nc_color));
     mu_assert("mismatched first pair rejected",
@@ -699,17 +708,20 @@ static char *test_rejected_first_pair_pins_no_conversion(void)
     const bool retried = !submit_pair_size(vmaf, W / 2, H / 2, W / 2, H / 2, 0) &&
                          !vmaf_read_pictures(vmaf, NULL, NULL, 0) &&
                          !vmaf_score_pooled(vmaf, model, VMAF_POOL_METHOD_MEAN, &score, 0, 0);
-    vmaf_model_destroy(model);
-    mu_assert("retry at index 0 and close", !vmaf_close(vmaf) && retried);
+    mu_assert("retry at index 0", retried);
     return NULL;
 }
 
-/* The reference converter succeeds before the distorted matrix is refused. */
-static char *test_second_converter_rejection_allows_retry(void)
+/* Rejected first pair with a colour-only target must not pin zimg contexts. */
+static char *test_rejected_first_pair_pins_no_conversion(void)
 {
-    VmafContext *vmaf = NULL;
-    VmafModel *model = NULL;
-    mu_assert("open target context", !open_color_target_context(&vmaf, &model));
+    return with_color_target_context(exercise_rejected_first_pair_no_conversion);
+}
+
+/* Exercise second-converter matrix refusal and subsequent index-0 retry. */
+static char *exercise_second_converter_rejection(VmafContext *vmaf, VmafModel *model)
+{
+    (void)model;
     VmafColor unsupported = pq_bt2020nc_color;
     unsupported.matrix = VMAF_COLOR_MATRIX_BT601;
     mu_assert("set unsupported matrix",
@@ -718,19 +730,21 @@ static char *test_second_converter_rejection_allows_retry(void)
     const bool restored =
         !vmaf_set_input_colorimetry(vmaf, &pq_bt2020nc_color, &pq_bt2020nc_color) &&
         !submit_pair_size(vmaf, W / 2, H / 2, W / 2, H / 2, 0);
-    vmaf_model_destroy(model);
-    mu_assert("close", !vmaf_close(vmaf));
     mu_assert("second converter refused", err == -EINVAL);
     mu_assert("corrected colour and geometry at index zero", restored);
     return NULL;
 }
 
-/* Post-conversion validation failure rolls back newly built zimg contexts. */
-static char *test_post_convert_rejection_restores_conversion_state(void)
+/* The reference converter succeeds before the distorted matrix is refused. */
+static char *test_second_converter_rejection_allows_retry(void)
 {
-    VmafContext *vmaf = NULL;
-    VmafModel *model = NULL;
-    mu_assert("open target context", !open_color_target_context(&vmaf, &model));
+    return with_color_target_context(exercise_second_converter_rejection);
+}
+
+/* Exercise post-conversion sample-range rejection and conversion-state rollback. */
+static char *exercise_post_convert_rejection(VmafContext *vmaf, VmafModel *model)
+{
+    (void)model;
     mu_assert("enable range check", !vmaf_set_sample_range_check_enabled(vmaf, 1));
     mu_assert("ref converts, dist matches target",
               !vmaf_set_input_colorimetry(vmaf, &pq_bt2020nc_color, &pq_ictcp_color));
@@ -738,7 +752,7 @@ static char *test_post_convert_rejection_restores_conversion_state(void)
     VmafPicture dist;
     mu_assert("alloc ref", !vmaf_picture_alloc(&ref, VMAF_PIX_FMT_YUV420P, BPC, W, H));
     if (vmaf_picture_alloc(&dist, VMAF_PIX_FMT_YUV420P, BPC, W, H)) {
-        (void)vmaf_picture_unref(&ref);
+        mu_assert("unref ref", !vmaf_picture_unref(&ref));
         return "alloc dist";
     }
     fill_picture(&ref, 0, 0);
@@ -749,9 +763,14 @@ static char *test_post_convert_rejection_restores_conversion_state(void)
     const bool restored =
         !vmaf_set_input_colorimetry(vmaf, &pq_bt2020nc_color, &pq_bt2020nc_color) &&
         !submit_pair_size(vmaf, W / 2, H / 2, W / 2, H / 2, 0);
-    vmaf_model_destroy(model);
-    mu_assert("conversion context rolled back and close", !vmaf_close(vmaf) && restored);
+    mu_assert("conversion context rolled back", restored);
     return NULL;
+}
+
+/* Post-conversion validation failure rolls back newly built zimg contexts. */
+static char *test_post_convert_rejection_restores_conversion_state(void)
+{
+    return with_color_target_context(exercise_post_convert_rejection);
 }
 #endif
 

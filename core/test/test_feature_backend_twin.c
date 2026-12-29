@@ -334,12 +334,36 @@ static char *test_report_follows_context_fallback(void)
     return NULL;
 }
 
+static char *with_vmaf_context(mu_message_t init_msg, mu_message_t close_msg,
+                               char *(*exercise)(VmafContext *))
+{
+    VmafContext *vmaf = NULL;
+    mu_assert(init_msg, !vmaf_init(&vmaf, (VmafConfiguration){0}));
+    char *const msg = exercise(vmaf);
+    const int closed = vmaf_close(vmaf);
+    mu_assert_msg(msg);
+    mu_assert(close_msg, !closed);
+    return NULL;
+}
+
+static char *alloc_qhd_pair(VmafPicture *ref, VmafPicture *dist, mu_message_t ref_msg,
+                            mu_message_t dist_msg)
+{
+    *ref = (VmafPicture){0};
+    *dist = (VmafPicture){0};
+    mu_assert(ref_msg, !vmaf_picture_alloc(ref, VMAF_PIX_FMT_YUV420P, 8, 960, 540));
+    if (!vmaf_picture_alloc(dist, VMAF_PIX_FMT_YUV420P, 8, 960, 540))
+        return NULL;
+    mu_assert("unref ref", !vmaf_picture_unref(ref));
+    return dist_msg;
+}
+
+/* Verify a SYCL device pair is refused when the fallback extractor runs on CPU. */
 static char *reject_device_pair(VmafContext *vmaf)
 {
-    VmafPicture ref;
-    VmafPicture dist;
-    mu_assert("ref", !vmaf_picture_alloc(&ref, VMAF_PIX_FMT_YUV420P, 8, 960, 540));
-    mu_assert("dist", !vmaf_picture_alloc(&dist, VMAF_PIX_FMT_YUV420P, 8, 960, 540));
+    VmafPicture ref = {0};
+    VmafPicture dist = {0};
+    mu_assert_msg(alloc_qhd_pair(&ref, &dist, "ref", "dist"));
     ((VmafPicturePrivate *)ref.priv)->buf_type = VMAF_PICTURE_BUFFER_TYPE_SYCL_DEVICE;
     ((VmafPicturePrivate *)dist.priv)->buf_type = VMAF_PICTURE_BUFFER_TYPE_SYCL_DEVICE;
     bool accepted = true;
@@ -353,31 +377,32 @@ static char *reject_device_pair(VmafContext *vmaf)
     return NULL;
 }
 
-static char *test_cpu_fallback_refuses_device_memory_before_acceptance(void)
+/* Exercise device-memory rejection followed by a host retry at index zero. */
+static char *exercise_cpu_fallback_refuses_device_memory(VmafContext *vmaf)
 {
-    VmafContext *vmaf = NULL;
-    mu_assert("vmaf_init", !vmaf_init(&vmaf, (VmafConfiguration){0}));
     VmafFeatureExtractor twin = mock_twin(true);
     twin.context_fallback_name = "float_ssim";
     mu_assert("append",
               !vmaf_context_append_registered_feature_extractor_for_test(vmaf, &twin, true));
     mu_assert_msg(reject_device_pair(vmaf));
-    VmafPicture ref;
-    VmafPicture dist;
+    VmafPicture ref = {0};
+    VmafPicture dist = {0};
     bool accepted = false;
-    mu_assert("host ref", !vmaf_picture_alloc(&ref, VMAF_PIX_FMT_YUV420P, 8, 960, 540));
-    mu_assert("host dist", !vmaf_picture_alloc(&dist, VMAF_PIX_FMT_YUV420P, 8, 960, 540));
+    mu_assert_msg(alloc_qhd_pair(&ref, &dist, "host ref", "host dist"));
     const int retry = vmaf_engine_read_pair(vmaf, &ref, &dist, 0, &accepted);
-    mu_assert("close", !vmaf_close(vmaf));
     mu_assert("host pair accepted at index zero", !retry && accepted);
     return NULL;
 }
 
-/* A second twin can reject a geometry after the first chose its CPU fallback. */
-static char *test_fallback_rejection_keeps_first_twin(void)
+/* Verify CPU fallback refuses device memory before counting index zero. */
+static char *test_cpu_fallback_refuses_device_memory_before_acceptance(void)
 {
-    VmafContext *vmaf = NULL;
-    mu_assert("init", !vmaf_init(&vmaf, (VmafConfiguration){0}));
+    return with_vmaf_context("vmaf_init", "close", exercise_cpu_fallback_refuses_device_memory);
+}
+
+/* Check that a later fallback rejection leaves an earlier twin intact. */
+static char *check_fallback_rejection_keeps_first_twin(VmafContext *vmaf)
+{
     VmafFeatureExtractor first = mock_twin(true);
     first.context_fallback_name = "float_ssim";
     VmafFeatureExtractor second = mock_twin(true);
@@ -391,10 +416,15 @@ static char *test_fallback_rejection_keeps_first_twin(void)
     const char *name = NULL;
     enum VmafBackend backend = VMAF_BACKEND_UNKNOWN;
     const int report = vmaf_registered_feature_extractor(vmaf, 0, &name, &backend);
-    mu_assert("close", !vmaf_close(vmaf));
     mu_assert("second rejects", err == -EINVAL);
     mu_assert("first twin must survive rejection", !report && backend == VMAF_BACKEND_SYCL);
     return NULL;
+}
+
+/* A second twin can reject a geometry after the first chose its CPU fallback. */
+static char *test_fallback_rejection_keeps_first_twin(void)
+{
+    return with_vmaf_context("init", "close", check_fallback_rejection_keeps_first_twin);
 }
 
 char *run_tests(void)
