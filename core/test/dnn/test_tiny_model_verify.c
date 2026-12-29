@@ -2418,10 +2418,12 @@ static void run_foreign_terminate_child(pid_t other)
     _exit(vmaf_dnn_cosign_terminate(other) == -EINTR ? 0 : 1);
 }
 
-/* Live until the write end of @p gate closes, then exit 0; exit 1 after a minute. */
+/* Live until the write end of @p gate closes, then exit 0; exit 1 after a minute.
+ * POLLIN is requested although nothing is written: macOS watches a descriptor
+ * only for requested events, so with none its poll() misses the hang-up. */
 static void run_gated_bystander(const int gate[2])
 {
-    struct pollfd hangup = {.fd = gate[0], .events = 0, .revents = 0};
+    struct pollfd hangup = {.fd = gate[0], .events = POLLIN, .revents = 0};
     const int released =
         close(gate[1]) == 0 && poll(&hangup, 1, 60000) == 1 && (hangup.revents & POLLHUP) != 0;
     _exit(released ? 0 : 1);
