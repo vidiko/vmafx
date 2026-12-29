@@ -215,6 +215,35 @@ class PullRequestLookup(HookFixture):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("is a draft", result.stderr)
 
+    def test_absolute_github_search_link_finds_the_open_pull(self) -> None:
+        self.write_tool("gh", "exit 1\n")
+        self.write_public_page_stub()
+        curl = self.bin / "curl"
+        curl.write_text(
+            curl.read_text().replace('href="/vidiko/', 'href="https://github.com/vidiko/')
+        )
+
+        result = self.run_hook()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("is a draft", result.stderr)
+
+    def test_web_search_needs_one_matching_github_pull(self) -> None:
+        self.write_tool("gh", "exit 1\n")
+        self.write_public_page_stub()
+        curl = self.bin / "curl"
+        stub = curl.read_text()
+        for href in (
+            "https://github.com.example/vidiko/vmafx/pull/1514",
+            "https://github.com/other/vmafx/pull/1514",
+            'https://github.com/vidiko/vmafx/pull/1514">one</a><a href="/vidiko/vmafx/pull/1515',
+        ):
+            with self.subTest(href=href):
+                curl.write_text(stub.replace("/vidiko/vmafx/pull/1514", href))
+                result = self.run_hook()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("cannot determine PR state", result.stderr)
+
     def test_both_metadata_lookups_failing_blocks_push(self) -> None:
         self.write_tool("gh", "exit 1\n")
         self.write_tool("curl", "exit 22\n")

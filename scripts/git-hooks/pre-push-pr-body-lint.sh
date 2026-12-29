@@ -84,7 +84,7 @@ from html.parser import HTMLParser
 class PullLinks(HTMLParser):
     def __init__(self, repository):
         super().__init__()
-        self.pattern = re.compile(rf"^/{re.escape(repository)}/pull/([0-9]+)$")
+        self.pattern = re.compile(rf"^(?:https://github\.com)?/{re.escape(repository)}/pull/([0-9]+)$")
         self.numbers = set()
 
     def handle_starttag(self, _tag, attributes):
