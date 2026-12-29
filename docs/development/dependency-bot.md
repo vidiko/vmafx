@@ -159,7 +159,9 @@ must be on the series that `PYTHON_VERSION` names.
 `tools/rc1-tester/image/licensing.json` needs a licence entry for each new Python
 series. A package rule therefore allows only `3.14` tags for the `python` image.
 Digest updates of the pinned tag continue. To move to 3.15, raise this bound in
-the same pull request as `PYTHON_VERSION` and the bound of the CI interpreter.
+the same pull request as `PYTHON_VERSION`, `requires-python` and the bound of the
+CI interpreter. Renovate proposes no pull request for a new series, so revisit
+this hold when the CI interpreter moves, after 1.0.0.
 
 `ReleasePythonHold` in `scripts/ci/tests/test_renovate_file_patterns.py` fails
 when the bound is missing, or when it does not match `PYTHON_VERSION`.
@@ -172,7 +174,8 @@ the files the engine writes
 Renovate manager that proposes a newer commit for this pin alone. A pull request
 with only that change fails the standards gate, so a package rule turns the
 dependency `praetor-workflow-engine-pin` off. The manager itself stays, because
-`praetorctl audit` compares it with what the engine writes.
+`praetorctl audit` compares it with what the engine writes. Renovate therefore
+announces no newer engine: move the pin by hand as ADR-1351 describes.
 
 `EnginePinHold` in the same test file fails when the pin is no longer covered.
 

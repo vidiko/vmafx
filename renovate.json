@@ -622,7 +622,7 @@
       "draftPR": false
     },
     {
-      "description": "ADR-3312: the release Python image (RELEASE_PYTHON_BASE and its Dockerfile copies) stays on the series PYTHON_VERSION names in build-config.env; scripts/ci/check-base-image-single-source.sh refuses another one, as on pull request 3490. Digest updates continue. Raise this together with PYTHON_VERSION and the bound of the CI Python interpreter rule.",
+      "description": "The release Python image (RELEASE_PYTHON_BASE and its Dockerfile copies) stays on the series PYTHON_VERSION names in build-config.env; scripts/ci/check-base-image-single-source.sh refuses another one, as on pull request 3490. Digest updates continue. Raise this together with PYTHON_VERSION, requires-python and the bound of the CI Python interpreter rule (ADR-3312).",
       "matchDatasources": [
         "docker"
       ],
