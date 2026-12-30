@@ -84,7 +84,7 @@ make -j4
 
 FFmpeg `n9.1` is the supported base. Run
 `python3 scripts/ci/ffmpeg_patch_stack.py --check` from the VMAFx repository
-to replay all 44 patches of shared series `v0.8.0-rc.2` and the four local
+to replay all 46 patches of shared series `v0.8.0` and the four local
 patches against the commit pinned in `build-config.env`.
 
 See [FFmpeg patch automation](../development/ffmpeg-patch-automation.md) for
@@ -935,7 +935,7 @@ All fork-added options and standalone backend filters have been retired in issue
     FFmpeg `libavfilter/vf_libvmaf.c`, not in libvmaf.
 
     The [shared fix series](../development/ffmpeg-patch-automation.md#shared-ffmpeg-fix-series)
-    has carried the fix since `v0.6.0`. In `v0.8.0-rc.2`, patches `0039` and
+    has carried the fix since `v0.6.0`. In `v0.8.0`, patches `0039` and
     `0040` from FFmpeg pull request 25708 copy every plane and accept 8- and
     10-bit planar 4:2:0, 4:2:2 and 4:4:4 CUDA frames. Patch `0041` pops the CUDA
     context if a plane copy fails. Patch `0039` also lists the 12-bit planar

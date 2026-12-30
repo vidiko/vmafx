@@ -74,7 +74,7 @@ the release repository and tag. The verified tarball
 is cached under `<cache root>/vmafx/ffmpeg-fix-series/` and unpacked afresh on
 every run; the container builds cache nothing (`FFMPEG_FIX_SERIES_CACHE=none`).
 
-The `v0.8.0-rc.2` release targets FFmpeg `n9.1`. Its `series.txt` lists 44
+The `v0.8.0` release targets FFmpeg `n9.1`. Its `series.txt` lists 46
 patches in application order. The four local patches start at `0001` again
 after this series finishes.
 
@@ -105,6 +105,8 @@ after this series finishes.
 | 0042 | Encoders | Add a common `-qpfile` option for libx264, libsvtav1 and libaom. |
 | 0043 | Loopback decoding | Allow hardware acceleration options before `-dec`. |
 | 0044 | `hqdn3d_vulkan` tests | Check the 12-bit output range and require `EINVAL` when the filter refuses a frame. |
+| 0045 | Vulkan interop | Build with Vulkan-Headers 1.4.370. |
+| 0046 | Vulkan execution | Release the resources allocated before pool creation failed. |
 
 Send fixes to FFmpeg itself to the shared repository. When updating the
 series, update the three release pins together and replace
@@ -249,7 +251,7 @@ it. Development, RC and snapshot refs are excluded.
 
 The pinned shared fix series targets one FFmpeg release. When a newer release
 exists, the refresh reports the new tag and the base of the pinned series
-(currently `v0.8.0-rc.2` targets `n9.1`). It leaves the tree unchanged and
+(currently `v0.8.0` targets `n9.1`). It leaves the tree unchanged and
 keeps the rebased candidate patches under `<output-dir>/patches`. Move
 `FFMPEG_FIX_SERIES_TAG` and `FFMPEG_FIX_SERIES_SHA256` to a series release for
 the new FFmpeg together with `FFMPEG_TAG` and `FFMPEG_COMMIT`, then run
