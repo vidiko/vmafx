@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_ort_tarball_single_source.py
   - core/src/meson.build
   - core/test/meson.build
   - core/test/test_win32_pthread_shim_contract.py

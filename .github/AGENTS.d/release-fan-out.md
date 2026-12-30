@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_ort_tarball_single_source.py
   - .github/workflows/release-please.yml
   - .github/workflows/supply-chain.yml
   - release-please-config.json

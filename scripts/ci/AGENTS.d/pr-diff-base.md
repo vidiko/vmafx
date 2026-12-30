@@ -1,7 +1,11 @@
 ---
 paths:
+<<<<<<< HEAD
   - scripts/ci/test-classify-dependency-pr.sh
   - scripts/ci/tests/test-release-pr-exempt.sh
+=======
+  - scripts/ci/tests/test_ort_tarball_single_source.py
+>>>>>>> f61bd16f8 (fix(ci): tie ONNX Runtime anchors to the files that install them)
   - scripts/ci/pr-diff-base.sh
   - scripts/ci/classify-dependency-pr.sh
   - scripts/ci/release-pr-exempt.sh

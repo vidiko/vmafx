@@ -1,4 +1,31 @@
 {
+  "tracked": {
+    "cpu": "1.30.0",
+    "gpu": "1.22.0"
+  },
+  "consumers": {
+    "cpu": {
+      "follows": [".github/workflows/go-ci.yml", "dev/Containerfile"],
+      "held": {
+        ".github/workflows/build.yml": {
+          "version": "1.29.0",
+          "reason": "Not raised by the 2026-09-17 dependency bump that moved go-ci and the dev container to 1.30.0; no platform or ABI constraint is recorded."
+        },
+        ".github/workflows/libvmaf-build-matrix.yml": {
+          "version": "1.22.0",
+          "reason": "Fixed line of the DNN matrix legs (ADR-0120, ADR-3334)."
+        },
+        ".github/workflows/tests-and-quality-gates.yml": {
+          "version": "1.22.0",
+          "reason": "Fixed line of the Tiny AI CPU job (ADR-3334)."
+        }
+      }
+    },
+    "gpu": {
+      "follows": [".github/workflows/tests-and-quality-gates.yml"],
+      "held": {}
+    }
+  },
   "packages": {
     "cpu": {
       "source": "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/{version}/microsoft.ml.onnxruntime.{version}.nupkg",
