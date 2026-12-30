@@ -11,7 +11,7 @@
     "helmUpdateSubChartArchives"
   ],
   "schedule": [
-    "before 6am on Monday"
+    "* 0-5 * * *"
   ],
   "rebaseWhen": "conflicted",
   "updateNotScheduled": false,
@@ -104,10 +104,7 @@
       "groupName": "GitHub Actions (minor + patch)",
       "automerge": true,
       "draftPR": false,
-      "automergeType": "pr",
-      "schedule": [
-        "before 6am on Monday"
-      ]
+      "automergeType": "pr"
     },
     {
       "description": "Major Action upgrades require human review — breaking changes possible.",
@@ -335,10 +332,7 @@
       "groupName": "Go deps (minor + patch)",
       "automerge": true,
       "draftPR": false,
-      "automergeType": "pr",
-      "schedule": [
-        "before 6am on Monday"
-      ]
+      "automergeType": "pr"
     },
     {
       "description": "Go major upgrades travel individually and require human review — module path and API changes.",
@@ -366,10 +360,7 @@
       "groupName": "Cargo deps (minor + patch)",
       "automerge": true,
       "draftPR": false,
-      "automergeType": "pr",
-      "schedule": [
-        "before 6am on Monday"
-      ]
+      "automergeType": "pr"
     },
     {
       "description": "Cargo major upgrades require human review — breaking API changes, unsafe code review.",

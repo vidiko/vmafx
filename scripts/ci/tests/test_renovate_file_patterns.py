@@ -104,6 +104,21 @@ class RenovateFilePatterns(unittest.TestCase):
             compiled.append(re.compile(pattern[1:-1]))
         return compiled
 
+    def test_daily_window_keeps_the_queue_bounded(self) -> None:
+        """A manager-specific Monday rule would override the daily window."""
+        self.assertEqual(self.config["schedule"], ["* 0-5 * * *"])
+        self.assertEqual(self.config["timezone"], "Europe/Vienna")
+        self.assertIs(self.config["updateNotScheduled"], False)
+        self.assertEqual(self.config["rebaseWhen"], "conflicted")
+        self.assertEqual(self.config["prConcurrentLimit"], 2)
+        self.assertEqual(self.config["branchConcurrentLimit"], 3)
+        exceptions = [
+            (rule.get("matchPackageNames"), rule["schedule"])
+            for rule in self.config["packageRules"]
+            if "schedule" in rule
+        ]
+        self.assertEqual(exceptions, [(["ubuntu-apt-snapshot"], ["* 0-5 * * 1"])])
+
     def test_every_custom_pattern_selects_a_tracked_input(self) -> None:
         for manager in self.config["customManagers"]:
             name = manager.get("depNameTemplate", manager.get("description", "custom"))

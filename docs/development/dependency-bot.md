@@ -3,7 +3,8 @@
 
 The fork uses **Mend Renovate** as a [GitHub App][app], not self-hosted.
 The App reads the in-tree [`renovate.json`](../../renovate.json) and opens
-grouped dependency-update PRs on the configured weekday schedule.
+grouped dependency updates during the daily window. The Ubuntu archive
+snapshot keeps its weekly window (ADR-3541).
 
 [app]: https://github.com/apps/renovate
 
@@ -54,9 +55,10 @@ the preset's default. Top-level knobs:
 | Setting | Value |
 |---------|-------|
 | `extends` | `github>plurano/horistes`, `config:best-practices`, `:semanticCommits`, `helpers:disableTypesNodeMajor` |
-| `schedule` | `before 6am on Monday` (`Europe/Vienna`) |
+| `schedule` | `* 0-5 * * *` (daily before 06:00, `Europe/Vienna`) |
 | `prHourlyLimit` | `0` (unlimited) |
-| `prConcurrentLimit` | `3` |
+| `prConcurrentLimit` | `2` |
+| `branchConcurrentLimit` | `3` |
 | `prCreation` | `immediate` |
 | `commitBody` | `Signed-off-by: {{{gitAuthor}}}` |
 | `minimumReleaseAge` | `3 days` (from the preset) |
