@@ -3,7 +3,11 @@
 # shellcheck shell=sh
 #
 # Sourced by every lefthook hook shim before lefthook starts (lefthook.yml rc:).
-# $1 is Git's first hook argument as data; scripts/git-hooks/framework-hooks.sh
-# reads it for commit-msg.
+# $1 and $2 are Git's first two hook arguments as data;
+# scripts/git-hooks/framework-hooks.sh reads the first for commit-msg and both
+# (remote name, remote URL) for pre-push. Lefthook pastes {1} and {2} into
+# sh -c unescaped, so no lefthook.yml run: value names them.
 VMAFX_GIT_HOOK_ARG1=${1-}
 export VMAFX_GIT_HOOK_ARG1
+VMAFX_GIT_HOOK_ARG2=${2-}
+export VMAFX_GIT_HOOK_ARG2

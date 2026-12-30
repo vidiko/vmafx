@@ -161,7 +161,7 @@ change; see `T-HOOKS-WINDOWS-POSIX-FIXTURES-2026-09-30` in
 | --- | --- | --- | --- |
 | `pre-commit` | `framework-hooks.sh pre-commit` plus governance checks | Configured formatters and checks | Three native formatters |
 | `commit-msg` | `framework-hooks.sh commit-msg` (Conventional Commits and DCO sign-off) | Conventional Commits validation, DCO sign-off and four checks of the message file | Same framework checks |
-| `pre-push` | `framework-hooks.sh pre-push {1} {2}` plus governance checks | All configured push checks | Same framework checks |
+| `pre-push` | `framework-hooks.sh pre-push` plus governance checks | All configured push checks | Same framework checks |
 | `pre-rebase` | Not declared (`make install-hooks` owns it) | Agent worktree drift guard | Same guard |
 
 `framework-hooks.sh` (`pre-push`) and the ADR-1241 dispatcher forward Git's
@@ -210,6 +210,16 @@ refuses a symlinked message file.
 `scripts/githooks/tests/test_commit_msg_hook.py` drives the real `pre-commit`
 framework through `framework-hooks.sh commit-msg` with a planted stand-in hook,
 offline, refusing a non-conventional subject and passing a conventional one.
+
+At `pre-push`, `lefthook.yml` passes no `{1} {2}` placeholders either: a
+remote name or URL containing shell syntax such as `;` or `&` would otherwise
+run as shell code and reach `pre-commit hook-impl` truncated. The same
+`hook-args.rc` exports Git's second hook argument as `VMAFX_GIT_HOOK_ARG2`, and
+the bridge, called without arguments, forwards `VMAFX_GIT_HOOK_ARG1` (remote
+name) and `VMAFX_GIT_HOOK_ARG2` (remote URL); a direct caller still passes
+`REMOTE URL`. `scripts/githooks/tests/test_install.py` refuses any numbered
+placeholder (`{0}`, `{1}`, ...) in a `lefthook.yml` `run:` value; file
+templates such as `{staged_files}` stay allowed because lefthook quotes them.
 
 The Lefthook job allows 300 seconds for the framework, including its first-run
 environment installation. Lefthook fails the job when that time expires.
