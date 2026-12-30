@@ -268,6 +268,52 @@ with the count of links checked otherwise. `make docs-fragments-check` runs it
 on `docs/api`; `scripts/docs/tests/test_check_doc_links.py` holds a passing,
 a failing, a boundary and an unreadable case.
 
+## Documented images and downloads
+
+`scripts/docs/check_documented_downloads.py` asks the registry and GitHub
+whether each documented name exists, so that a command a reader copies does not
+fail with "not found". It reads `README.md` and `docs/**/*.md` without the
+record pages (decision records, research digests, the changelog archive, the
+state ledger and the rebase notes), and takes every `ghcr.io` or `docker.io`
+reference with a tag or digest and every GitHub release download address. It
+does not look up an image without a registry name, or a tag given as a Helm
+value.
+
+The check replaces shell variables the way a shell does. `$tag` stands for the
+value the page set last before that line, or for the first later value when the
+page sets it further down. A value that is itself a placeholder (`tag=vX.Y.Z`)
+does not count, so it cannot hide a real one. When a page sets variables of a
+compose file under `deploy/`, as [the compose
+guide](../observability/compose.md) does with `VMAFX_IMAGE_REGISTRY` and
+`VMAFX_TAG`, the check looks up the images that file names with those values.
+Only a YAML file under `deploy/` with `compose` in its path is read, and a test
+refuses a compose file there with another name. The page has to name the compose
+file or, for a file that `docker compose` finds by itself, its directory; a
+compose file the page does not name is not paired with its values. A `docker
+compose` command takes the files on its own line, or those named last above it,
+with the values set above it, so two commands with two tags do not mix. A
+default may name another variable (`${VMAFX_TAG:-${DEFAULT_TAG}}`), up to two
+levels deep.
+
+```bash
+make docs-downloads-check
+```
+
+It needs network access and no credentials. It exits 1 and prints `file:line
+reference: not found` for a dead name, and exits 2 when a server stays
+unreachable, or GitHub refuses with HTTP 403, after three tries, so an outage
+never counts as a pass. The docs workflow runs it in the `Docs Site Build` job.
+
+Placeholders such as `<tag>`, `vX.Y.Z`, `...` and a variable that the page never
+gives a usable value are not looked up.
+Two lists in the script name the other exceptions, each with its reason:
+`LOCAL_BUILDS` for images a documented command builds on your machine, and
+`HISTORICAL` for the tag of a withdrawn image that one page mentions as history.
+
+Name only published tags. A release pull request rewrites lines that carry an
+`x-release-please` marker before the new images exist, so the check also fails
+a reference on such a line.
+
 ## Search
 
 The site search indexes user pages only

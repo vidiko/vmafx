@@ -11,7 +11,7 @@ paths:
   - scripts/ci/tests/test_check_windows_c_syntax_new.py
   - scripts/ci/test_git_fixture_isolation.py
   - scripts/ci/tests/test_semgrep_new_session_leader_kill.py
-invariant: Focused push tests reuse registry; clean selected HEAD paths, unmapped-file discovery, NOT RUN reasons + CI coverage.
+invariant: Registry tests clean HEAD paths. Report unmapped files, NOT RUN reasons and CI coverage.
 area: gates
 ---
 # Affected push tests

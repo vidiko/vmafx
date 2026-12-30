@@ -5,6 +5,9 @@
   `<component>.image.repository` and `<component>.image.tag` in your Helm
   values; for the server, set `image.repository` and `image.tag`. An empty tag
   follows the chart's `appVersion`, so without your previous tag an upgrade
-  asks the old repository for a newer image. The getting-started,
-  operator and gRPC server guides now run the published `v0.1.0` images from
-  `ghcr.io/vidiko/`.
+  asks the old repository for a newer image. The
+  [getting-started](docs/getting-started/index.md),
+  [first-score](docs/getting-started/first-score.md),
+  [operator](docs/development/operator.md) and
+  [gRPC server](docs/server/grpc.md) guides now run the published `v0.1.0`
+  images from `ghcr.io/vidiko/`.

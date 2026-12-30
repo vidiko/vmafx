@@ -1231,6 +1231,11 @@ docs-build:
 docs-math-check:
 	@python3 scripts/docs/check_math.py --site build-docs/site
 
+# Needs network access to ghcr.io and github.com, so it is not part of
+# docs-fragments-check.
+docs-downloads-check:
+	@python3 scripts/docs/check_documented_downloads.py
+
 docs-serve:
 	@command -v mkdocs >/dev/null || { echo "mkdocs not found: pip install -r docs/requirements.txt"; exit 1; }
 	mkdocs serve
