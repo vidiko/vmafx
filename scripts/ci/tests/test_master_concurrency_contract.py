@@ -633,7 +633,7 @@ class RepositoryWorkflows(unittest.TestCase):
     def test_tester_writers_serialize_only_matching_publication_tags(self) -> None:
         workflow = load_all()["docker-publish-tester.yml"]
         blocks = concurrency_blocks(workflow)
-        groups = set()
+        groups: set[str] = set()
         for job, kit in (("publish", ""), ("publish-gpu", "cuda"), ("publish-gpu", "hip")):
             self.assertEqual(
                 workflow["jobs"][job]["if"], "needs.validate.outputs.publish == 'true'"
