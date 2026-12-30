@@ -147,8 +147,13 @@ jobs:
             exit 1
           fi
           make -j "$build_jobs" "${fate_targets[@]}" 2>&1 | tee -a /tmp/ffmpeg-build.log
-          if grep -Ei '(^|[[:space:]])warning([[:space:]#:])' /tmp/ffmpeg-build.log; then
+          status=0
+          bash "$GITHUB_WORKSPACE/scripts/ci/check-ffmpeg-build-warnings.sh" /tmp/ffmpeg-build.log || status=$?
+          if [ "$status" -eq 1 ]; then
             echo "FATAL: FFmpeg emitted compiler warnings" >&2
+            exit 1
+          elif [ "$status" -ne 0 ]; then
+            echo "FATAL: the warning scan failed to read the build log" >&2
             exit 1
           fi
           sudo make install
@@ -288,8 +293,13 @@ jobs:
             exit 1
           fi
           make -j "$(nproc)" "${fate_targets[@]}" 2>&1 | tee -a /tmp/ffmpeg-build.log
-          if grep -Ei '(^|[[:space:]])warning([[:space:]#:])' /tmp/ffmpeg-build.log; then
+          status=0
+          bash "$GITHUB_WORKSPACE/scripts/ci/check-ffmpeg-build-warnings.sh" /tmp/ffmpeg-build.log || status=$?
+          if [ "$status" -eq 1 ]; then
             echo "FATAL: FFmpeg emitted compiler warnings" >&2
+            exit 1
+          elif [ "$status" -ne 0 ]; then
+            echo "FATAL: the warning scan failed to read the build log" >&2
             exit 1
           fi
           sudo make install

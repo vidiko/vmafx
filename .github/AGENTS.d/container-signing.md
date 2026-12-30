@@ -6,6 +6,7 @@ paths:
   - .github/workflows/supply-chain.yml
   - scripts/release/tests/test_distribution.py
   - scripts/ci/tests/test_pr_time_verify_workflows.py
+  - scripts/ci/test_ffmpeg_patch_workflow_contract.py
   - scripts/release/tests/test-docker-publish-source-binding.sh
   - scripts/release/tests/test-publication-environment-binding.sh
 invariant: Every container image dual-signed with cosign and attest-build-provenance; SBOM attached; smoke verifies cosign.

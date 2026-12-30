@@ -1,5 +1,7 @@
 ---
 paths:
+  - scripts/ci/test_e2e_runtime_contract.py
+  - scripts/ci/test_ffmpeg_patch_workflow_contract.py
   - .github/workflows/release-please.yml
   - .github/workflows/supply-chain.yml
   - release-please-config.json

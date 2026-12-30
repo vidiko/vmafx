@@ -1,5 +1,7 @@
 ---
 paths:
+  - scripts/ci/test_e2e_runtime_contract.py
+  - scripts/ci/test_ffmpeg_patch_workflow_contract.py
   - dev/Containerfile
   - scripts/ci/tests/test_intel_oneapi_lock.py
 invariant: WORKDIR creates directories as root; precede non-root directory creations with explicit chown.
