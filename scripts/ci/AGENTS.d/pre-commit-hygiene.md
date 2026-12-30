@@ -45,5 +45,5 @@ deadlocks writing `run:` script to shellcheck stdin pipe before start;
 `fs.pipe-user-pages-soft` exhaustion shrinks pipes to 8 KiB. Wrapper = 90 s
 deadline, SIGQUIT first (goroutine dump saved to a named file), exit 124 +
 named cause, never pass. Do not call bare `actionlint`
-in hook or target; do not lengthen deadline to hide a hang;
-`test_run_actionlint.py` plants hang.
+in hook or target; do not lengthen deadline to hide hangs;
+`test_run_actionlint.py` plants a hang.

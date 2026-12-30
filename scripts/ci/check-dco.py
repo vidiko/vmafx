@@ -259,12 +259,13 @@ GENERATED_LINE_RE = re.compile(
 ORDERED_MARKER_RE = re.compile(r"[0-9]{1,9}[.)]")
 SIGNOFF_RE = re.compile(r"^signed-off-by:\s+(.+?)\s+<([^<>\s]+@[^<>\s]+)>\s*$", re.IGNORECASE)
 # The individual remediation line of the DCO app (github.com/dcoapp/app, ISC,
-# lib/dco.js). The first group matches its third-party form, which is refused.
+# lib/dco.js). Its third-party form starts with BEHALF_RE and is refused. One
+# optional group for both would try every ", I, " and scan the rest of the line each time.
 REMEDIATION_RE = re.compile(
-    r"^(On behalf of [^\n]*, )?I, ([^<>\n]+) <([^<>\s]+)>, "
-    r"hereby add my Signed-off-by to this commit: (\S+)[ \t\r]*$",
-    re.IGNORECASE | re.MULTILINE,
+    r"I, ([^<>\n]+) <([^<>\s]+)>, " r"hereby add my Signed-off-by to this commit: (\S+)[ \t\r]*",
+    re.IGNORECASE,
 )
+BEHALF_RE = re.compile(r"On behalf of [^\n]*, (?=I, )", re.IGNORECASE)
 MIN_SHORT_ID = 7
 FIELD_SEP = "\0"
 LOG_FIELDS = 7  # sha, author name/e-mail, committer name/e-mail, subject, body
@@ -288,6 +289,17 @@ class Commit:
     committer_email: str
     subject: str
     message: str
+
+
+@dataclass(frozen=True)
+class RemediationLine:
+    """One remediation line and the commit ``by`` whose message carries it."""
+
+    by: Commit
+    behalf: bool
+    name: str
+    email: str
+    named: str
 
 
 def run_git_result(
@@ -657,15 +669,28 @@ def signoff_reason(commit: Commit) -> str | None:
     return None
 
 
-def remediation_fault(commit: Commit, by: Commit, line: re.Match[str]) -> str | None:
-    """Return None when ``line`` in commit ``by`` signs off ``commit``, else why it does not."""
-    behalf, name, email, named = line.groups()
-    if behalf:
+def remediation_lines(commits: list[Commit]) -> list[RemediationLine]:
+    """Return every remediation line of every message, in time linear in their length."""
+    found = []
+    for by in commits:
+        for text in by.message.split("\n"):
+            behalf = BEHALF_RE.match(text)
+            line = REMEDIATION_RE.fullmatch(text, behalf.end() if behalf else 0)
+            if line is not None:
+                name, email, named = line.groups()
+                found.append(RemediationLine(by, behalf is not None, name, email, named))
+    return found
+
+
+def remediation_fault(commit: Commit, line: RemediationLine) -> str | None:
+    """Return None when ``line`` signs off ``commit``, else why it does not."""
+    by = line.by
+    if line.behalf:
         return "a sign-off on behalf of somebody else is not accepted"
-    if named.lower() != commit.sha:
-        return f"it names {named}, not the full commit id"
+    if line.named.lower() != commit.sha:
+        return f"it names {line.named}, not the full commit id"
     author = (commit.author_name.lower(), commit.author_email.lower())
-    if (name.lower(), email.lower()) != author:
+    if (line.name.lower(), line.email.lower()) != author:
         return "the line does not carry the name and address of this commit's author"
     if (by.author_name.lower(), by.author_email.lower()) != author:
         return "it was not made by this commit's author"
@@ -674,22 +699,22 @@ def remediation_fault(commit: Commit, by: Commit, line: re.Match[str]) -> str | 
     return None
 
 
-def unremediated_reason(commit: Commit, commits: list[Commit], reason: str) -> str | None:
+def unremediated_reason(commit: Commit, lines: list[RemediationLine], reason: str) -> str | None:
     """Return None when a later commit of the same author adds the sign-off, else the reason.
 
     A line that names this commit but does not count is explained in the reason.
     """
     refused = ""
-    for by in commits:
-        for line in REMEDIATION_RE.finditer(by.message):
-            named = line.group(4).lower()
-            if len(named) < MIN_SHORT_ID or not commit.sha.startswith(named):
-                continue
-            fault = remediation_fault(commit, by, line)
-            if fault is None:
-                print(f"dco: {commit.sha[:10]} signed off by remediation commit {by.sha[:10]}")
-                return None
-            refused = f"; remediation commit {by.sha[:10]} does not count: {fault}"
+    for line in lines:
+        named = line.named.lower()
+        if len(named) < MIN_SHORT_ID or not commit.sha.startswith(named):
+            continue
+        by = line.by.sha[:10]
+        fault = remediation_fault(commit, line)
+        if fault is None:
+            print(f"dco: {commit.sha[:10]} signed off by remediation commit {by}")
+            return None
+        refused = f"; remediation commit {by} does not count: {fault}"
     return reason + refused
 
 
@@ -698,10 +723,11 @@ def pr_failures(
 ) -> list[tuple[Commit, str]]:
     """Judge every commit; only a missing sign-off can be added by a remediation commit."""
     failures = []
+    lines = remediation_lines(commits)
     for commit in commits:
         reason = judge_commit(commit)
         if reason is not None and is_signoff_reason(reason):
-            reason = unremediated_reason(commit, commits, reason)
+            reason = unremediated_reason(commit, lines, reason)
         if reason is not None:
             failures.append((commit, reason))
     return failures
@@ -1059,10 +1085,10 @@ def is_signoff_reason(reason: str) -> bool:
 def report_remediation(commits: list[Commit]) -> None:
     """Print the lines a remediation commit needs, for a branch that is not rewritten."""
     print("  Or keep the history: the author of the commit pushes one more commit, made with")
-    print("  git commit --allow-empty -s, whose message carries this line on a line of its own:")
+    print("  git commit --allow-empty -s, whose message carries this line, unindented:")
     for commit in commits:
         print(
-            f"    I, {commit.author_name} <{commit.author_email}>, "
+            f"I, {commit.author_name} <{commit.author_email}>, "
             f"hereby add my Signed-off-by to this commit: {commit.sha}"
         )
 

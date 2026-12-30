@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -23,6 +24,8 @@ from scripts.lib.safe_subprocess import TextCommandResult, run  # noqa: E402
 
 OTHER = ("Bob Example", "bob@example.org")
 SUBJECT = "docs: add the missing sign-off"
+# The quadratic form needed 42 s for a message of this size, the linear one a few ms.
+MAX_READ_S = 2.0
 
 
 def remediation(sha: str, ident: tuple[str, str] = fx.HUMAN) -> str:
@@ -164,11 +167,29 @@ class DcoRemediationTest(unittest.TestCase):
                 self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
                 self.assertNotIn(f"{bad[:10]} signed off by remediation", done.stdout)
 
-    def test_failure_prints_the_line_to_use(self) -> None:
-        """The advice gives the author the exact line for the refused commit."""
+    def test_negative_same_address_with_another_author_name_is_refused(self) -> None:
+        """The author of the remediation commit is compared by name and address."""
+        self.add(remediation(self.unsigned), ("Someone Else", fx.HUMAN[1]))
+        self.assert_refused("not made by this commit's author")
+
+    def test_the_printed_line_can_be_copied_as_it_is(self) -> None:
+        """The advice prints the line at the first column, where the check reads it."""
+        line = remediation(self.unsigned)
         for mode, done in enumerate(self.results()):
             with self.subTest(mode=mode):
-                self.assertIn(f"    {remediation(self.unsigned)}\n", done.stdout)
+                self.assertIn(line, done.stdout.splitlines())
+        self.add(line)
+        self.assert_passes()
+
+    def test_boundary_a_hostile_message_is_read_in_linear_time(self) -> None:
+        """Near misses that fill a message must not make the check scan it again and again."""
+        gate = fx.load_gate("dco_remediation_gate")
+        for hostile in ("On behalf of " + ", I, " * 40_000, "I, " * 60_000, "I, a <" * 30_000):
+            with self.subTest(start=hostile[:16]):
+                commit = gate.Commit("0" * 40, "", "", "", "", "", hostile)
+                start = time.process_time()
+                self.assertEqual(gate.remediation_lines([commit]), [])
+                self.assertLess(time.process_time() - start, MAX_READ_S)
 
 
 if __name__ == "__main__":
