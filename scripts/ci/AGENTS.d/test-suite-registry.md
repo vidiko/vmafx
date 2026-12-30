@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_suite_registry_python_default.py
   - scripts/docs/tests/test_state_ledger_readers.py
   - scripts/ci/tests/test_python_dependency_locks.py
   - scripts/ci/tests/test_markdownlint_fragment_scope.py
