@@ -12,19 +12,37 @@ on:
   push:
     branches: [master]
   workflow_dispatch:
+    inputs:
+      target:
+        description: Protected release branch
+        type: choice
+        required: true
+        default: master
+        options:
+          - master
+          - release-0.1.x
 
 permissions:
   contents: read
 
-# Prevent duplicate release PRs for the same push. cancel-in-progress: false
-# preserves the in-flight run that may already have created or updated the
-# release PR; the queue drains naturally.
+# Keep one active workflow per target. A later master push can replace
+# pending master work without displacing a maintenance dispatch.
 concurrency:
-  group: release-please
+  group: release-target-${{ github.ref }}-${{ inputs.target || 'master' }}
   cancel-in-progress: false
 
 jobs:
   release-please:
+    # Only two targets reach this shared writer, so there is at most
+    # one waiter while the other checks the draft gate and publishes.
+    concurrency:
+      group: release-please
+      cancel-in-progress: false
+    # Only master owns the release App. A maintenance run reads the target
+    # manifest through release-please, without executing that branch's code.
+    if: >-
+      github.ref == 'refs/heads/master' &&
+      (github.event_name == 'push' || inputs.target == 'master' || inputs.target == 'release-0.1.x')
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     # ADR-1151 — every write is made with the release-bot App installation
@@ -34,6 +52,18 @@ jobs:
     permissions:
       contents: read
     steps:
+      # Job expressions compare strings without regard to case. Check the
+      # exact protected branch names before exposing the App key to a step.
+      - name: Validate release refs
+        shell: bash
+        env:
+          RELEASE_TARGET: ${{ inputs.target }}
+        run: |
+          case "$GITHUB_EVENT_NAME:$GITHUB_REF:$RELEASE_TARGET" in
+            push:refs/heads/master:|workflow_dispatch:refs/heads/master:master|workflow_dispatch:refs/heads/master:release-0.1.x) ;;
+            *) echo "Unexpected release ref or target" >&2; exit 1 ;;
+          esac
+
       # ADR-1151 finding 1. release-please used to authenticate with
       # `secrets.GITHUB_TOKEN`; GitHub suppresses follow-on workflow events
       # for anything that token creates, so the release PR received zero
@@ -97,9 +127,12 @@ jobs:
 
       - name: Detect a hand-finished release PR frozen for merge
         id: cut
+        shell: bash
         env:
+          RELEASE_TARGET: ${{ inputs.target || 'master' }}
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
+          set -euo pipefail
           # release-please force-recreates `release-please--branches--...` on
           # every push to master: the branch always carries exactly one commit,
           # authored fresh by the bot. The documented cut procedure
@@ -113,8 +146,9 @@ jobs:
           prs="$RUNNER_TEMP/open-prs.json"
           gh api --paginate --slurp \
             "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" > "$prs"
-          frozen="$(jq -r '
+          frozen="$(jq -r --arg target "$RELEASE_TARGET" '
             [ .[][]
+              | select(.base.ref == $target)
               | select(.head.ref | startswith("release-please--"))
               | select([.labels[].name] | index("autorelease: cut"))
               | .number
@@ -137,6 +171,7 @@ jobs:
         uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc  # v5.0.4
         id: release
         with:
+          target-branch: ${{ inputs.target || 'master' }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
           token: ${{ steps.app-token.outputs.token }}
@@ -149,6 +184,7 @@ jobs:
           steps.release.outputs.release_created != 'true'
         uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc  # v5.0.4
         with:
+          target-branch: ${{ inputs.target || 'master' }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
           token: ${{ steps.app-token.outputs.token }}

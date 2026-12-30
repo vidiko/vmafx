@@ -13,6 +13,56 @@ and a draft release; publishing the draft triggers the full build, signing and
 publication pipeline. The [automation flow](#automation-flow) below shows each
 step.
 
+## Patch releases from the 0.1 line
+
+Use `release-0.1.x` for fixes that must ship before the next minor. The queue
+reserves 0.1 tags after `v0.1.2` for this branch. Cut `0.2.0` or later on
+`master` so both branches cannot claim the same tag.
+
+Start the line at the verified `v0.1.2` commit. Apply
+the same protection policy in `.github/repository-security-policy.json` and
+backport the pull request and merge queue workflows. Also backport the
+master-only dispatch guard in `release-please.yml` before accepting fixes.
+Before cutting a maintenance tag, verify the maintenance backport (#3987).
+It includes `docker-publish-production.yml`, `docker-publish-operator-node.yml`
+and `scripts/release/promote-latest.sh`. The maintenance branch builds services
+inline. If copying the service publisher from `master`, also backport
+`.github/workflows/release-image.yml` and its dependencies. Include the
+actionlint pin and checksums in `go.mod` and `go.sum`, the locked wrapper in
+`scripts/ci/run_actionlint.py`, its pre-commit hook and the Makefile target.
+GitHub runs the publishers from the tag. Check that the release and recovery
+paths lock the same version
+and both release lines use the same per-image promotion queue.
+Include the queue checker (`scripts/release/check-candidate-legs.py`)
+and its `candidate-legs.json` inventory with the Standards workflow. Verify
+the queue can run `--cut-head` and both branches require the same aggregator
+and merge queue. Check that the release package in `release-please-config.json`
+sets both `draft` and `force-tag-creation` to true.
+
+Open a pull request against the maintenance branch with the original
+signed-off fixes, tests and changelog fragments. After it merges, run
+`make docs-render` on the maintenance branch. If outputs change,
+land a separate render-only pull request on `release-0.1.x` first.
+Then generate the release pull request from `master` with the reviewed
+automation.
+
+```bash
+gh workflow run release-please.yml --ref master -f target=release-0.1.x
+```
+
+Check that the generated pull request targets `release-0.1.x` and proposes the
+next patch. Preview that branch with `/prep-release --target=release-0.1.x`.
+Use its base SHA for the tester runs described below. Dispatch the
+dry run with `gh workflow run release-dry-run.yml --ref release-0.1.x`. Verify
+that its head equals that base SHA. Follow the same changelog and cut
+procedure. After the cut merges, run release-please again to create the
+tag and draft. A pending draft blocks both lines. Publish through the normal
+release process.
+
+Before publishing another 0.1 patch after a newer stable minor ships, check
+the Homebrew formula and the GitHub latest release setting. Keep both on the
+newest stable line. Do not merge a tap update that would downgrade users.
+
 ## Version scheme
 
 Releases follow ordinary SemVer tags, `vX.Y.Z`:
@@ -207,15 +257,15 @@ graphically):
    Commit headers (`feat:`, `fix:`, `docs:`, `chore:`, `ci:`, …) to determine
    whether a release is warranted. If so, it opens or updates one release PR
    that bumps the root manifest and every coordinated version marker.
-2. **Finalize the generated release PR.** After all other release changes are
-   merged, run `make docs-render` (the rendered changelog, ADR index,
-   rebase notes and state ledger are written when pull requests land, so this
-   is normally a no-op) and the fragment rollover with the PR's exact version
-   and UTC date. Commit that result as the release PR's final change. Any later
-   fragment invalidates the cut and must be rolled again.
-3. **Merging the release PR** creates the public `vX.Y.Z` tag and a draft
-   GitHub release (`force-tag-creation` next to `draft` in
-   `release-please-config.json`). No package is published yet.
+2. **Prepare the candidate.** Run `make docs-render` on the target branch.
+   Land changes to generated files, including the state ledger, in a
+   separate render-only pull request. Collect tester evidence on that tip,
+   then [roll over the changelog](#cutting-a-release-from-fragments) on the
+   release PR. A later fragment requires a fresh cut.
+3. **Merge the release PR.** Release-please creates the public `vX.Y.Z`
+   tag and a draft GitHub release on its next run for that branch. For the
+   maintenance line, dispatch that run manually from `master`. No package is
+   published yet.
 4. **An authenticated operator publishes the draft.** Publication emits the
    `release.published` event, which starts the publication workflows. Only a
    person takes this step.
@@ -621,22 +671,24 @@ are signed with Cosign and attached to the release.
 ### Release recovery dispatches
 
 Use the manual supply-chain and Docker dispatches only to recover an existing,
-published GitHub release (a final release or a candidate). To re-run a workflow
-unchanged, run it at the immutable tag ref and pass that same tag as its input:
+published GitHub release (a final release or a candidate). Run supply-chain
+recovery at the immutable tag and pass that same tag as its input:
 
 ```bash
 tag=vX.Y.Z
 gh workflow run supply-chain.yml --ref "$tag" -f tag="$tag"
-gh workflow run docker-publish-production.yml --ref "$tag" -f tag="$tag"
-gh workflow run docker-publish-operator-node.yml --ref "$tag" -f tag="$tag"
 ```
 
 Where each workflow may run:
 
 - `supply-chain.yml` only runs at the tag: its release binaries and their
   signatures must come from the tag's own workflow.
-- The two image workflows can also be dispatched on `master` when the tag's
-  build recipe itself was broken. That run builds the tag's source with
+- Never rerun legacy image jobs or dispatch their old tag workflows. They can
+  move `latest` before signing and outside the shared promotion queue.
+  Only use a tag ref for image recovery if both tagged publishers already
+  serialize same-version builds and queue promotion after signing and smoke
+  checks. For legacy tags such as `v0.1.2` or a broken tag recipe, follow the
+  protected recovery procedure below on `master`. It builds the tag's source with
   `master`'s `docker/` recipe and signs as `master`
   ([ADR-1347](../adr/1347-image-recovery-from-default-branch.md); see
   [Recovering a release's container images](#recovering-a-releases-container-images)).
@@ -652,6 +704,12 @@ published release rather than from the trigger event, so a recovery dispatch
 repoints `latest` when it is recovering the newest release and leaves it alone
 otherwise. (Before ADR-1151 the guard was `github.event_name == 'release'`, so
 a recovery run left `latest` pointing at the broken original digest.)
+
+Publication and recovery for the same tag run one at a time. After smoke
+checks, each publisher takes a separate lock for its image. It checks that
+the release still owns `latest` and the version tag still names the signed
+digest. Only then does it copy the index by digest and check the registry
+response. A superseded retry leaves the moving tag alone.
 
 ## ADR index regeneration policy
 
@@ -847,9 +905,11 @@ repo or in CI secrets.
   [ADR-1589](../adr/1589-helm-controller-workload.md)),
   `ghcr.io/vidiko/vmafx-operator:<tag>`, and
   `ghcr.io/vidiko/vmafx-node:<tag>`): the same cosign signature, CycloneDX SBOM,
-  and GitHub-native build provenance. `docker-publish-operator-node.yml` calls
-  `release-image.yml` for each of them, which builds, signs and attests the
-  image in one place ([why](ci-workflow-notes/release-image.md)). Each is built
+  and GitHub-native build provenance. On `master`, the publisher
+  `docker-publish-operator-node.yml` calls `release-image.yml` for each
+  of them. The reusable workflow builds, signs and attests the
+  image in one place ([why](ci-workflow-notes/release-image.md)). Maintenance
+  tags without that call sign inline in the publisher. Each image is built
   per architecture on a native runner and published as one multi-arch index,
   which carries the signature, SBOM and provenance
   ([ADR-1349](../adr/1349-native-arch-node-image-build.md)).
@@ -858,10 +918,15 @@ repo or in CI secrets.
 
 The OIDC identity is the workflow path inside the repo. The release blobs
 and MCP wheel come from `supply-chain.yml`; the CLI, GPU and MCP server images
-come from `docker-publish-production.yml`. The Go service images depend on the
-release:
+come from `docker-publish-production.yml`. For Go service images, inspect
+`docker-publish-operator-node.yml` in the trusted publishing revision.
+The original `v0.1.0` through `v0.1.2` tags sign inline. For later
+maintenance tags, check whether the tagged publisher calls
+`release-image.yml` or signs inline. For a default-branch recovery, check the
+`master` revision used by that run and use `@refs/heads/master` even
+when the rebuilt tag is older.
 
-| Image | Releases after `v0.1.2` | `v0.1.2` and earlier |
+| Image | Publisher calls the reusable workflow | Inline publisher |
 | --- | --- | --- |
 | `vmafx-operator`, `vmafx-server`, `vmafx-controller`, `vmafx-node:<tag>` | `release-image.yml` | `docker-publish-operator-node.yml` |
 | `vmafx-node:<tag>-sycl` | `docker-publish-operator-node.yml` | `docker-publish-operator-node.yml` |
@@ -915,11 +980,10 @@ gh attestation verify oci://ghcr.io/vidiko/vmafx@sha256:DIGEST --repo vidiko/vma
 # rebuilt, use refs/heads/master in place of refs/tags/${tag} in both container
 # commands above.
 
-# Go service images: the identity from the table above. v0.1.0 to v0.1.2 were
-# signed by docker-publish-operator-node.yml, later releases by
-# release-image.yml. Keep the repository flag: any repository can call a
-# reusable workflow, and only this flag names the repository that did.
-signer=docker-publish-operator-node.yml # release-image.yml after v0.1.2
+# Go service images: check the publisher at the tag before selecting the signer.
+# Set signer=release-image.yml for a tag that delegates this image.
+# Keep the repository flag to reject signatures from other callers.
+signer=docker-publish-operator-node.yml
 cosign verify ghcr.io/vidiko/vmafx-node@sha256:DIGEST \
   --certificate-identity \
     "https://github.com/vidiko/vmafx/.github/workflows/${signer}@refs/tags/${tag}" \
@@ -1124,16 +1188,16 @@ cosign verify ghcr.io/vmafx/vmafx@sha256:DIGEST \
     "https://github.com/VMAFx/vmafx/.github/workflows/docker-publish-production.yml@refs/heads/master" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
-# vmafx-server, vmafx-operator and vmafx-node came from another workflow, which
-# signed them up to v0.1.2.
+# This historical recovery signed the Go images inline.
 cosign verify ghcr.io/vmafx/vmafx-node@sha256:DIGEST \
   --certificate-identity \
     "https://github.com/VMAFx/vmafx/.github/workflows/docker-publish-operator-node.yml@refs/heads/master" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-A recovery run made after `v0.1.2` signs the operator, server, controller and
-CPU node images as `release-image.yml`, also when it rebuilds an older tag. The
+A recovery from a `master` revision that delegates to `release-image.yml`
+uses that signer for the operator, server, controller and CPU node images,
+even when it rebuilds a maintenance tag. The
 `docker-publish-operator-node.yml` command above fits only an image that the
 former workflow signed. For a newer recovery run, name the new signer and the
 repository that called it:
@@ -1240,18 +1304,26 @@ Released sections below are untouched.
 
 ### Cutting a release from fragments
 
-Release-please has `skip-changelog: true`; it never edits `CHANGELOG.md`.
-The cut is two commits on the generated release PR, made after it contains
-the final manifest and version-marker updates.
+Before collecting tester evidence, run `make docs-render` on the target
+branch. If any output changed, land it in a separate render-only pull
+request. This includes the ADR and research indexes and the rebase notes.
+Use the resulting branch tip as the candidate. A later change to that tip
+requires fresh evidence.
+
+Release-please updates the manifest and version markers. It leaves
+`CHANGELOG.md` alone because `skip-changelog` is enabled. Keep the release
+pull request limited to the coordinated version bump and changelog rollover.
 
 1. Label the release PR `autorelease: cut` so release-please leaves the
    branch alone (see
    [Freezing the release PR while you cut it](#freezing-the-release-pr-while-you-cut-it)).
-2. Render the final notes:
+2. Render only the changelog on the release branch. If it changed, commit
+   it before the rollover so the receipt identifies the rendered input.
 
     ```bash
-    make docs-render
-    git commit -am 'docs(release): render final 0.1.0 notes'  # skip if nothing changed
+    bash scripts/release/concat-changelog-fragments.sh --write
+    git add -- CHANGELOG.md
+    git commit -s -S -m 'docs(release): render final release notes'  # skip if unchanged
     ```
 
 3. Roll the fragments over into the versioned section. Replace the example
@@ -1260,13 +1332,20 @@ the final manifest and version-marker updates.
     ```bash
     scripts/release/rollover-changelog-fragments.sh \
       --version 0.1.0 --date YYYY-MM-DD
-    git add CHANGELOG.md changelog.d release-please-config.json docs/changelog-archive \
-      .config/lint-exceptions.d/changelog-fragment-evidence-link.toml
-    git commit -m 'chore(release): cut 0.1.0 changelog'
+    git add -u -- CHANGELOG.md changelog.d release-please-config.json .config/lint-exceptions.d
+    git add -- changelog.d/releases/0.1.0.json
+    if test -f docs/changelog-archive/0.1.0.md; then
+      git add -- docs/changelog-archive/0.1.0.md
+    fi
+    git commit -s -S -m 'chore(release): cut 0.1.0 changelog'
     ```
 
-4. Push both commits, merge the release PR (this makes the tag public) and
-   publish the draft release.
+4. Push the release branch and queue the cut alone. Keep the receipt's
+   source commit reachable on that branch. If a rebase changes the source
+   commit, regenerate the rollover. The queue checks the original source
+   tree, rendered notes, receipt and tester runs against the candidate.
+   After the merge, run release-please for the same target to create the
+   tag and draft, then follow the publication checks.
 
 The rollover requires:
 
@@ -1305,18 +1384,34 @@ push skips a leg whose inputs did not change, so a leg can be red for days
 unseen (the x64 SYCL Windows zip was, from 2026-10-05 to the rc.3 publish run).
 Before you label the release pull request `autorelease: cut`, dispatch every leg
 at the commit the release is cut on (the release pull request's base, the head
-of `master`) with the **full SHA**, so the run title names its source:
+of the target branch) with the **full SHA**, so the run title names its source.
+For a maintenance cut, set `TARGET=release-0.1.x`. The tester workflows run
+from master and only verify the current maintenance tip. They refuse a
+maintenance publication request. A frozen cut pauses updates to its own
+release pull request. A draft blocks both lines.
 
 ```bash
-SHA=$(git rev-parse origin/master)
-for wf in windows-tester-bundle.yml macos-tester-bundle.yml docker-publish-tester.yml; do
+TARGET=${TARGET:-master}
+SHA=$(git rev-parse "origin/$TARGET")
+gh workflow run docker-publish-tester.yml -R vidiko/vmafx --ref master -f ref="$SHA" -f verify_only=true
+for wf in windows-tester-bundle.yml macos-tester-bundle.yml; do
   gh workflow run "$wf" -R vidiko/vmafx --ref master -f ref="$SHA"
 done
-gh workflow run release-dry-run.yml -R vidiko/vmafx --ref master
+gh workflow run release-dry-run.yml -R vidiko/vmafx --ref "$TARGET"
 ```
 
-The dry run takes no `ref`: it builds the head of `master` at the moment of the
+The dry run takes no `ref` input. It builds the target branch head at the
 dispatch, and only counts when that is `$SHA`.
+
+Use the full commit ID as the only source value for a tester dispatch.
+A revision expression can select an ancestor. Pull request jobs can build
+a synthetic merge, so they cannot certify the candidate.
+
+Queue the release cut alone. If the target branch advances, discard the
+stale cut. Run the tester jobs on the new candidate and verify the results.
+Regenerate the release source and roll over the fragments from that candidate
+before requeuing. The receipt must name a source commit that descends from
+the tested candidate.
 
 Then check them (the same script the cut pull request runs, see below):
 
@@ -1500,30 +1595,28 @@ curl -s -H "Authorization: Bearer $token" \
 
 Label the release PR `autorelease: cut` before you push the cut commits.
 
-release-please force-recreates `release-please--branches--master--…` on
-every push to `master`: the branch always ends up with exactly one
-bot-authored commit. The two cut commits are hand-added to that same
-branch, so any merge to `master` after you push them silently destroys the
-cut.
+Without the label, the next release-please run can replace your cut commits
+with a new bot commit. On `master`, a push triggers that run. On
+`release-0.1.x`, dispatch it explicitly.
 
-While the label is present, `release-please.yml` skips its PR-update
-invocation and the branch is left alone; it still creates the draft
-release once the PR merges. The procedure is:
+1. Hold merges to the target branch or repeat the cut if it advances.
+2. Label the release PR `autorelease: cut` and push the rollover commits.
+3. Check the candidate and merge the release PR. To abandon a cut instead,
+   remove the label so release-please can regenerate the branch.
+4. On `master`, wait for the next push workflow. Run the following command
+   after merging or abandoning a maintenance cut.
 
-1. Hold merges to `master` (or accept that you may have to redo the cut).
-2. Label the release PR `autorelease: cut`.
-3. Push the two rollover commits.
-4. Merge the release PR, which makes the tag public, then publish the draft
-   release.
-5. If you abandon the cut, remove the label and release-please regenerates the
-   branch from scratch on the next push.
+```bash
+gh workflow run release-please.yml --ref master -f target=release-0.1.x
+```
 
-`scripts/release/verify-release-version.sh` is the backstop: when the draft is
-published it requires exactly one `## [X.Y.Z] - YYYY-MM-DD` heading, a matching
+After a merge, confirm that release-please created the public tag and draft.
+Check the draft before publishing. `scripts/release/verify-release-version.sh`
+requires exactly one `## [X.Y.Z] - YYYY-MM-DD` heading, a matching
 `changelog.d/releases/X.Y.Z.json` receipt, zero active fragments, no
-`_pre_fragment_legacy.md`, and no surviving `release-as` / `bootstrap-sha`. A
-tag whose cut never ran cannot publish packages, but the tag itself is public
-from the merge on, so check the cut before you merge.
+`_pre_fragment_legacy.md` and no surviving `release-as` or `bootstrap-sha`.
+This check blocks package publication after a failed cut. Verify the cut
+before merging because the tag is public before this check runs.
 
 ### Drift-sweep cadence
 
@@ -1559,7 +1652,7 @@ from the development checkout:
   tags do not necessarily exist in `vidiko/vmafx` and can make a local
   preview select the wrong previous release.
 - The preview clone must expose only the fork's advertised tags and the
-  candidate `master` tree.
+  candidate tree from the target branch.
 - Supply credentials through a protected file descriptor or token-file path
   so the CLI never echoes a literal token in its argument list.
 

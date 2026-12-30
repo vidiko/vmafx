@@ -375,10 +375,12 @@ longer receives auth settings, so a controller there would run without them.
 Move such a release to `controller.enabled` (see
 [upgrading](#upgrading-to-the-controller-workload)).
 
-The controller image is published with the other Go images by
+On `master`, the controller image is published with the other Go images by
 `docker-publish-operator-node.yml` through
 [`release-image.yml`](ci-workflow-notes/release-image.md), with licence notices in the image, signed
 SBOMs and a `<tag>-source` image (see [what is signed](release.md#what-is-signed)).
+On `release-0.1.x`, the publisher signs inline. Check the
+[signer for your release](release.md#consumer-verification-recipes).
 Its GHCR package is new: the first release that publishes it creates it, and
 until a maintainer has checked that it is public
 ([making the images public](release.md#making-the-container-images-public))

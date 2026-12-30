@@ -40,8 +40,11 @@ Nothing publishes on merge except build-and-test runs of the image and of the Wi
 1. **Container**: dispatch `Publish Tester Image` on `master` with exactly one of `ref`
    (a commit SHA reachable from master, or `master`, resolved to its SHA) or `tag` (a
    published release tag). The source is that commit, built with master's recipe as
-   ADR-1347 does for recovery; anything not reachable from master is refused. The image
-   tag is `<git describe of the commit>-tester`, for example
+   ADR-1347 does for recovery. To test without publishing, set `verify_only` and
+   supply a `ref`. For a divergent maintenance commit, only the full SHA of the
+   current `release-0.1.x` tip is accepted, and only for verification. A release
+   tag cannot be combined with `verify_only`. The image tag is
+   `<git describe of the commit>-tester`, for example
    `v1.0.0-rc.2-312-g1a2b3c4d-tester`. Publishing needs approval in the `tester-publish`
    environment (master only); `release-publish` is for product releases and is not used. The workflow builds both architectures on native runners, runs the
    documented `docker run` line on each, validates the report, pushes by digest, merges

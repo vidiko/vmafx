@@ -240,7 +240,8 @@ _SCENARIO_DRIVER = r"""
 const input = JSON.parse(require('fs').readFileSync(0, 'utf8'));
 const origin = Date.now(); let clock = origin; let poll = 0;
 class VirtualDate extends Date { static now() { return clock; } }
-const completed = name => ({name, status: 'completed', conclusion: 'success',
+const targetPr = {number: 42, base: {ref: 'master'}};
+const completed = name => ({name, pull_requests: [targetPr], status: 'completed', conclusion: 'success',
   app: {slug: input.expectedApps[name] || 'github-actions'},
   started_at: new Date(origin).toISOString(), completed_at: new Date(origin).toISOString()});
 const target = 'Dev Container Build';
@@ -258,7 +259,7 @@ const github = {rest: {
     poll += 1;
     if (poll <= 6) {
       return {data: {check_runs: baseline.concat({name: 'Dev Container Build work',
-        status: 'in_progress', conclusion: null, started_at: new Date(origin).toISOString(),
+        pull_requests: [targetPr], status: 'in_progress', conclusion: null, started_at: new Date(origin).toISOString(),
         completed_at: null})}};
     }
     return {data: {check_runs: baseline.concat(
@@ -266,7 +267,7 @@ const github = {rest: {
   }},
 }};
 const context = {eventName: 'pull_request', repo: {owner: 'test', repo: 'test'},
-  payload: {pull_request: {head: {ref: 'fix/example', sha: 'abc'}}}};
+  payload: {pull_request: {...targetPr, head: {ref: 'fix/example', sha: 'abc'}}}};
 const failures = [];
 const core = {info: () => {}, setFailed: message => failures.push(message)};
 const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;

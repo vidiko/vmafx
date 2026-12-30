@@ -79,14 +79,11 @@ will be retired only by a release that announces a breaking change.
 
 ## Recovering a published image set
 
-Manual publication is an idempotent recovery path for an existing published
-release (final or candidate), not a way to mint an arbitrary image tag from a
-branch. Run the workflow at the same immutable tag passed as input:
-
-```bash
-tag=vX.Y.Z
-gh workflow run docker-publish-production.yml --ref "$tag" -f tag="$tag"
-```
+Manual publication recovers an existing published release or candidate.
+Follow the [image recovery procedure](release.md#release-recovery-dispatches).
+For legacy images, dispatch on `master` with the published tag as input.
+Do not rerun an old image job or dispatch a legacy tag workflow. It can
+move `latest` before signing and outside the promotion queue.
 
 The preflight rejects, before granting package-write or OIDC permissions:
 
@@ -96,7 +93,7 @@ The preflight rejects, before granting package-write or OIDC permissions:
 - a source SHA mismatch;
 - coordinated version drift.
 
-A dispatch on `master` is the recovery for a broken build recipe: it builds
+A dispatch on `master` also recovers a broken build recipe. It builds
 the tag's source with `master`'s build recipe (`docker/`,
 `Dockerfile.go-server`, `ffmpeg-patches/`) and signs as `master`; see
 [Recovering a release's container images](release.md#recovering-a-releases-container-images).

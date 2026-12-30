@@ -20,11 +20,13 @@ verification that now runs earlier:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -33,6 +35,10 @@ from typing import Any
 import yaml  # type: ignore[import-untyped]
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT))
+
+from scripts.lib.safe_subprocess import run as run_command  # noqa: E402
+
 WORKFLOWS = ROOT / ".github" / "workflows"
 GIT = shutil.which("git") or "/usr/bin/git"
 BASH = shutil.which("bash") or "/bin/bash"
@@ -133,6 +139,23 @@ def _scratch_clone(tmp_path: Path, env: dict[str, str]) -> tuple[Path, str]:
     return work, _git(env, work, "rev-parse", "HEAD")
 
 
+def _maintenance_candidate(
+    tmp_path: Path, work: Path, env_base: dict[str, str], extra_env: dict[str, str]
+) -> str:
+    """Return a fresh or stale patch commit from the synthetic origin."""
+    origin = tmp_path / "origin"
+    _git(env_base, origin, "checkout", "-q", "-b", "release-0.1.x")
+    _git(env_base, origin, "commit", "-q", "--allow-empty", "-m", "backport")
+    candidate = _git(env_base, origin, "rev-parse", "HEAD")
+    if extra_env["CANDIDATE"] == "stale":
+        _git(env_base, origin, "commit", "-q", "--allow-empty", "-m", "next")
+    _git(env_base, work, "fetch", "-q", "origin")
+    helper = Path("scripts/release/check-maintenance-candidate.sh")
+    (work / helper).parent.mkdir(parents=True)
+    shutil.copyfile(ROOT / helper, work / helper)
+    return candidate
+
+
 def run_validate(
     name: str, event: str, ref: str, extra_env: dict[str, str] | None = None
 ) -> tuple[int, dict[str, str], str]:
@@ -150,6 +173,9 @@ def run_validate(
             "GIT_COMMITTER_EMAIL": "t@example.invalid",
         }
         work, sha = _scratch_clone(tmp_path, env_base)
+        if extra_env and extra_env.get("CANDIDATE"):
+            candidate = _maintenance_candidate(tmp_path, work, env_base, extra_env)
+            extra_env = {**extra_env, "REF": candidate, "SOURCE_REF": candidate}
         out = tmp_path / "output"
         out.touch()
         (tmp_path / "summary").touch()
@@ -206,7 +232,7 @@ def assert_routed_in_job(case: unittest.TestCase, name: str, selector: str) -> N
     """ADR-1687: the workflow always starts and the impact planner routes the build."""
     wf = load(name)
     on = triggers(wf)
-    case.assertEqual(on["pull_request"]["branches"], ["master"])
+    case.assertEqual(on["pull_request"]["branches"], ["master", "release-0.1.x"])
     case.assertEqual(on["push"]["branches"], ["master"])
     for event in ("pull_request", "push"):
         case.assertNotIn("paths", on[event])
@@ -215,6 +241,41 @@ def assert_routed_in_job(case: unittest.TestCase, name: str, selector: str) -> N
     )
     case.assertEqual(wf["jobs"]["validate"]["needs"], "impact")
     case.assertIn("needs.impact.outputs.selected == 'true'", wf["jobs"]["validate"]["if"])
+
+
+class MaintenanceTester(unittest.TestCase):
+    """Run the actual validation scripts against a divergent maintenance commit."""
+
+    def test_dispatch_only_verifies_the_tip(self) -> None:
+        """Exercise tip, stale and publication requests through each validation step."""
+        for name in (TesterImage.NAME, WindowsBundle.NAME, MacosBundle.NAME):
+            for case in ("tip", "stale", "publish"):
+                with self.subTest(workflow=name, case=case):
+                    env = {"CANDIDATE": case, "PUBLISH_INPUT": str(case == "publish").lower()}
+                    if name == TesterImage.NAME:
+                        env["VERIFY_ONLY"] = str(case != "publish").lower()
+                    rc, out, err = run_validate(name, "workflow_dispatch", "refs/heads/master", env)
+                    if case == "tip":
+                        self.assertEqual(rc, 0, err)
+                        self.assertTrue(out["source_sha"])
+                        self.assertEqual(out.get("publish", "false"), "false")
+                    else:
+                        self.assertNotEqual(rc, 0)
+                        self.assertIn("ERROR:", err)
+
+    def test_windows_maintenance_queue_does_not_publish(self) -> None:
+        """Only the exact maintenance queue prefix may verify a Windows build."""
+        for branch in ("release-0.1.x", "release-0.1.xx"):
+            ref = f"refs/heads/gh-readonly-queue/{branch}/pr-7"
+            rc, out, err = run_validate(
+                WindowsBundle.NAME, "merge_group", ref, {"SELECTED": "true"}
+            )
+            if branch == "release-0.1.x":
+                self.assertEqual(rc, 0, err)
+                self.assertEqual(out["publish"], "false")
+            else:
+                self.assertNotEqual(rc, 0)
+                self.assertIn("ERROR:", err)
 
 
 class TesterImage(unittest.TestCase):
@@ -238,6 +299,285 @@ class TesterImage(unittest.TestCase):
     def test_build_job_takes_its_matrix_from_validate(self) -> None:
         build = load(self.NAME)["jobs"]["build"]
         self.assertIn("needs.validate.outputs.matrix", build["strategy"]["matrix"])
+
+    def test_explicit_verification_never_publishes_master(self) -> None:
+        """A release line can share a commit with the default branch."""
+        for verify, expected in (("true", "false"), ("false", "true")):
+            env = {"SOURCE_REF": "master", "VERIFY_ONLY": verify}
+            rc, out, err = run_validate(self.NAME, "workflow_dispatch", "refs/heads/master", env)
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(out["publish"], expected)
+
+    def test_verification_rejects_a_publishing_tag(self) -> None:
+        """A verification request cannot also select a published tag."""
+        env = {"PUBLISH_TAG": "v1.0.0", "VERIFY_ONLY": "true"}
+        rc, _, err = run_validate(self.NAME, "workflow_dispatch", "refs/heads/master", env)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("verification requires a ref", err)
+
+    def test_invalid_verification_input_is_not_a_publication_request(self) -> None:
+        """A malformed request must never make a build publish."""
+        env = {"SOURCE_REF": "master", "VERIFY_ONLY": "unknown"}
+        rc, _, err = run_validate(self.NAME, "workflow_dispatch", "refs/heads/master", env)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("verify_only must be true or false", err)
+
+    def test_local_test_images_receive_no_package_credentials(self) -> None:
+        """Only publication steps may pass a token into the build."""
+        jobs = load(self.NAME)["jobs"]
+        for name, spec in jobs.items():
+            if spec.get("permissions", {}).get("packages") == "write":
+                self.assertEqual(spec.get("if"), "needs.validate.outputs.publish == 'true'", name)
+        for job in ("build", "build-gpu"):
+            self.assertEqual(jobs[job]["permissions"], {"contents": "read"})
+            builds = [
+                step
+                for step in jobs[job]["steps"]
+                if step.get("uses", "").startswith("docker/build-push-action@")
+                and step.get("if") != "needs.validate.outputs.publish == 'true'"
+            ]
+            self.assertEqual(len(builds), 1, job)
+            inputs = builds[0]["with"]
+            self.assertEqual(inputs.get("github-token"), "", job)
+            self.assertEqual(inputs["context"], ".", job)
+            for channel in ("secrets", "secret-envs", "secret-files"):
+                self.assertNotIn(channel, inputs, job)
+            self.assertNotIn("token", str(inputs).lower().replace("github-token", ""), job)
+
+    def test_publication_reuses_the_tested_build_inputs(self) -> None:
+        """The checkout-order checker requires explicit steps in each isolated job."""
+        jobs = load(self.NAME)["jobs"]
+        for suffix in ("", "-gpu"):
+            build = jobs["build" + suffix]
+            push = jobs["push-digests" + suffix]
+            self.assertEqual(push["needs"], ["validate", "build" + suffix])
+            self.assertEqual(push["strategy"], build["strategy"])
+            self.assertIn("push-digests" + suffix, jobs["publish" + suffix]["needs"])
+            inputs = []
+            for step in build["steps"]:
+                if step.get("uses", "").startswith("docker/build-push-action@"):
+                    break
+                inputs.append(step)
+            self.assertTrue(inputs)
+            self.assertEqual(push["steps"][: len(inputs)], inputs)
+
+    def test_publication_transfers_the_tested_archive(self) -> None:
+        """A successful report must lead to the same image, even on a cold runner."""
+        jobs = load(self.NAME)["jobs"]
+        for suffix, leg in (("", "arch"), ("-gpu", "kit")):
+            build = jobs["build" + suffix]["steps"]
+            push = jobs["push-digests" + suffix]["steps"]
+            image = next(s for s in build if s.get("uses", "").startswith("docker/build-push"))
+            outputs = image["with"]["outputs"]
+            self.assertIn("type=oci,dest={0}/tester.tar", outputs)
+            self.assertIn("env.IMAGE_COMPRESSION", outputs)
+            self.assertIn("|| 'type=docker'", outputs)
+            load_image = next(s for s in build if "docker load" in s.get("run", ""))
+            report = next(s for s in build if "check-hardware-reports.py" in s.get("run", ""))
+            self.assertLess(build.index(load_image), build.index(report))
+            name = "tester-oci-$" + "{{ matrix." + leg + " }}"
+            uploads = [s for s in build if s.get("with", {}).get("name") == name]
+            downloads = [s for s in push if s.get("with", {}).get("name") == name]
+            self.assertEqual((len(uploads), len(downloads)), (2, 2))
+            for upload in uploads:
+                self.assertLess(build.index(report), build.index(upload))
+                self.assertIn("outputs.publish == 'true'", upload["if"])
+                self.assertIn("tester.tar", upload["with"]["path"])
+                self.assertIn("tester.sha256", upload["with"]["path"])
+            promote = next(s for s in push if s.get("id") == "push")
+            probe = next(s for s in push if s.get("run") == "skopeo --version")
+            login = next(s for s in push if s.get("uses", "").startswith("docker/login-action@"))
+            self.assertLess(push.index(probe), push.index(login))
+            self.assertNotIn("uses", promote)
+            for download in downloads:
+                self.assertLess(push.index(download), push.index(promote))
+            self.assertEqual(promote["run"], "bash scripts/ci/promote-tester-image.sh")
+        self.check_archive_promotion((ROOT / "scripts/ci/promote-tester-image.sh").read_text())
+
+    def check_archive_promotion(self, script: str) -> None:
+        """Run the actual promotion shell without accessing the registry."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "verified"
+            path.mkdir()
+            archive = path / "tester.tar"
+            stub = """
+skopeo() {
+  case "$1" in
+    inspect) test "$2 $3" = "--raw oci-archive:tester.tar" || return 8; cat tester.tar ;;
+    copy)
+      test "$2 $3 $4 $5" = "--preserve-digests --digestfile pushed.digest oci-archive:tester.tar" || return 9
+      test "$6" = "docker://ghcr.io/test/image@$EXPECTED" || return 10
+      echo copied
+      echo "$ACTUAL" > pushed.digest ;;
+    *) return 11 ;;
+  esac
+}
+"""
+
+            expected = "sha256:" + hashlib.sha256(b"tested").hexdigest()
+            (path / "tester.sha256").write_text(expected[7:] + "  tester.tar\n")
+            for data, actual in (
+                (b"tested", expected),
+                (b"tampered", expected),
+                (b"tested", "bad"),
+            ):
+                archive.write_bytes(data)
+                output = path / "output"
+                output.write_text("")
+                result = run_command(
+                    [BASH, "-ec", stub + script],
+                    env={
+                        "PATH": os.environ["PATH"],
+                        "RUNNER_TEMP": tmp,
+                        "GITHUB_OUTPUT": str(output),
+                        "REGISTRY": "ghcr.io",
+                        "IMAGE_NAME": "test/image",
+                        "EXPECTED": expected,
+                        "ACTUAL": actual,
+                    },
+                    capture_output=True,
+                    text=True,
+                    allowed_executables={"bash"},
+                    timeout_seconds=10,
+                )
+                valid = data == b"tested" and actual == expected
+                self.assertEqual(result.returncode == 0, valid, result.stderr)
+                self.assertEqual("copied" in result.stdout, data == b"tested")
+                self.assertEqual(output.read_text().strip(), f"digest={expected}" if valid else "")
+
+    def test_source_export_uses_the_promoted_rootfs(self) -> None:
+        jobs = load(self.NAME)["jobs"]
+        for suffix, stage in (("", "assembled"), ("-gpu", "${{ matrix.kit }}-assembled")):
+            steps = jobs["push-digests" + suffix]["steps"]
+            source = next(s for s in steps if s.get("id") == "push-source")
+            self.assertNotIn("secrets", source["with"])
+            self.assertIs(source["with"].get("provenance"), False)
+            context = "docker-image://${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.push.outputs.digest }}"
+            self.assertIn(
+                f"{stage}={context}", source["with"].get("build-contexts", "").splitlines()
+            )
+            self.assertLess(
+                next(i for i, s in enumerate(steps) if s.get("id") == "push"), steps.index(source)
+            )
+
+    def test_publication_locks_the_resolved_tag_before_writing(self) -> None:
+        jobs = load(self.NAME)["jobs"]
+        for name in ("publish", "publish-gpu"):
+            lock = jobs[name].get("concurrency", {})
+            self.assertIn("needs.validate.outputs.image-tag", lock.get("group", ""))
+            self.assertIs(lock["cancel-in-progress"], False)
+        self.assertIn("matrix.kit", jobs["publish-gpu"]["concurrency"]["group"])
+
+    MANIFEST_STUB = """
+docker() {
+  case "$5" in
+    "$IMAGE@$INDEX") echo "$RAW" ;;
+    "$IMAGE@$AMD") echo "$SOURCE" ;;
+    "$IMAGE@$ARM") echo '{"config":{}}' ;;
+    *) return 8 ;;
+  esac
+}
+"""
+
+    def test_only_the_tested_platform_digests_can_be_signed(self) -> None:
+        steps = load(self.NAME)["jobs"]["publish"]["steps"]
+        select = next(step for step in steps if step.get("id") == "sbom")
+        sign = next(step for step in steps if "cosign sign" in step.get("run", ""))
+        self.assertLess(steps.index(select), steps.index(sign))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "digests").mkdir()
+            amd, arm, child, other = ("sha256:" + letter * 64 for letter in "abcd")
+            for arch, digest in (("amd64", amd), ("arm64", arm)):
+                (root / "digests" / digest[7:]).touch()
+                path = root / "sbom" / f"tester-sbom-{arch}"
+                path.mkdir(parents=True)
+                (path / "digest").write_text(digest + "\n")
+            for bad in ("", "child", "duplicate", "extra", "source", "record"):
+                entries = [
+                    {"platform": {"os": "linux", "architecture": arch}, "digest": digest}
+                    for arch, digest in (("amd64", child), ("arm64", arm))
+                ]
+                source = json.dumps({"manifests": entries[:1]})
+                if bad == "child":
+                    entries[0]["digest"] = other
+                if bad in ("duplicate", "extra"):
+                    entries.append(
+                        {
+                            "platform": {
+                                "os": "linux",
+                                "architecture": "amd64" if bad == "duplicate" else "s390x",
+                            },
+                            "digest": other,
+                        }
+                    )
+                (root / "sbom/tester-sbom-amd64/digest").write_text(
+                    other if bad == "record" else amd
+                )
+                result = run_command(
+                    [BASH, "-ec", self.MANIFEST_STUB + select["run"]],
+                    env={
+                        "PATH": os.environ["PATH"],
+                        "IMAGE": "registry/test",
+                        "INDEX": other,
+                        "RAW": json.dumps({"manifests": entries}),
+                        "SOURCE": "{}" if bad == "source" else source,
+                        "AMD": amd,
+                        "ARM": arm,
+                        "RUNNER_TEMP": directory,
+                        "GITHUB_OUTPUT": str(root / "output"),
+                    },
+                    capture_output=True,
+                    text=True,
+                    allowed_executables={"bash"},
+                    timeout_seconds=10,
+                )
+                self.assertEqual(result.returncode == 0, not bad, (bad, result.stderr))
+
+    def test_gpu_tags_preserve_both_manifest_digests(self) -> None:
+        steps = load(self.NAME)["jobs"]["publish-gpu"]["steps"]
+        script = next(s["run"] for s in steps if s.get("name") == "Tag the pushed digest")
+        stub = """
+docker() {
+  local ref="$IMAGE:$IMAGE_TAG" want="$DIGEST"
+  if [[ "$6" == "$ref-source" || "$4" == "$ref-source" ]]; then
+    ref+="-source"
+    want="$SOURCE_DIGEST"
+  fi
+  case "$3" in
+    create) [[ "$4 $5 $6 $7" == "--prefer-index=false --tag $ref $IMAGE@$want" ]] ;;
+    inspect)
+      [[ "$4" == "$ref" ]] || return 7
+      if [[ "$ref" == "$BAD_TAG" ]]; then want="$BAD_DIGEST"; fi
+      printf '{"digest":"%s"}' "$want"
+      echo "read $ref" >&2 ;;
+    *) return 9 ;;
+  esac
+}
+"""
+        image = "registry/test:rc"
+        for bad_tag in ("", image, image + "-source"):
+            result = run_command(
+                [BASH, "-ec", stub + script],
+                env={
+                    "PATH": os.environ["PATH"],
+                    "IMAGE": "registry/test",
+                    "IMAGE_TAG": "rc",
+                    "DIGEST": "sha256:" + "a" * 64,
+                    "SOURCE_DIGEST": "sha256:" + "b" * 64,
+                    "BAD_TAG": bad_tag,
+                    "BAD_DIGEST": "sha256:" + "c" * 64,
+                },
+                capture_output=True,
+                text=True,
+                allowed_executables={"bash"},
+                timeout_seconds=10,
+            )
+            self.assertEqual(result.returncode == 0, not bad_tag, result.stderr)
+            if not bad_tag:
+                self.assertEqual(
+                    result.stderr.splitlines(), [f"read {image}", f"read {image}-source"]
+                )
 
     def test_gpu_images_and_publishing_are_off_on_a_pull_request(self) -> None:
         jobs = load(self.NAME)["jobs"]
@@ -397,7 +737,7 @@ class ReleaseDryRun(unittest.TestCase):
 
     def test_runs_on_pull_requests_and_weekly(self) -> None:
         on = triggers(self.wf)
-        self.assertEqual(on["pull_request"]["branches"], ["master"])
+        self.assertEqual(on["pull_request"]["branches"], ["master", "release-0.1.x"])
         self.assertNotIn("paths", on["pull_request"])  # routed in-job, ADR-1140
         self.assertEqual(len(on["schedule"]), 1)
         self.assertIn("workflow_dispatch", on)

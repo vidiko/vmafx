@@ -223,11 +223,10 @@ repos:
         # it writes to shellcheck before starting it, which a user holding many
         # pipes makes common. The wrapper runs it under a deadline and fails loudly.
         name: actionlint (pinned shellcheck, bounded run)
-        entry: python scripts/ci/run_actionlint.py
+        entry: python scripts/ci/run_actionlint.py --locked-tool
         language: python
-        additional_dependencies: ['actionlint-py==1.7.12.25', 'shellcheck-py==0.11.0.1']
-        files: '^\.github/workflows/'
-        types: [yaml]
+        additional_dependencies: ['shellcheck-py==0.11.0.1']
+        files: '^(?:\.github/workflows/.*\.ya?ml|go\.(?:mod|sum)|\.github/actionlint\.ya?ml)$'
         pass_filenames: false
 
   # Composite actions under .github/actions/ are not workflows: actionlint rejects
@@ -1182,7 +1181,7 @@ repos:
       # branch-creation race ADR-3661 accepts.
       - id: dco-sign-off
         name: DCO sign-off on outgoing commits (ADR-2462, ADR-3661)
-        entry: python3 scripts/ci/check-dco.py --merge-base origin/master
+        entry: scripts/git-hooks/pre-push-pr-body-lint.sh --dco-only
         language: system
         always_run: true
         pass_filenames: false

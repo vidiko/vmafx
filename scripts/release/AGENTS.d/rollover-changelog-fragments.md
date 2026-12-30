@@ -1,9 +1,16 @@
 ---
 paths:
+  - scripts/ci/tests/test_codacy_config.py
+  - scripts/ci/tests/test_package_compression.py
+  - scripts/ci/tests/test_run_actionlint.py
+  - scripts/githooks/tests/test_*.py
+  - scripts/ci/test_fail_closed_ci.py
+  - scripts/ci/test_ffmpeg_patch_workflow_contract.py
+  - scripts/ci/tests/test_check_dco_pre_push.py
+  - scripts/dev/tests/test_merge_train_guard.py
   - scripts/docs/tests/test_state_ledger_readers.py
   - scripts/ci/tests/test_python_dependency_locks.py
   - scripts/ci/tests/test_markdownlint_fragment_scope.py
-  - scripts/githooks/tests/test_commit_msg_stage.py
   - scripts/release/rollover-changelog-fragments.sh
   - scripts/release/tests/test-rollover-changelog-fragments.sh
   - .pre-commit-config.yaml

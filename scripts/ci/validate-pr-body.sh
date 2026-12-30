@@ -15,7 +15,7 @@
 # scripts/ci/deliverables-check.sh's parser verbatim, so the two should
 # agree on parser-shape failures, but CI's environment (BASE_SHA /
 # HEAD_SHA from the PR object) may diverge from the local
-# `git diff origin/master..HEAD` heuristic the hook uses.
+# standalone default. Pre-push supplies the verified target merge base.
 #
 # Usage:
 #   # Body from stdin, diff from a file (one path per line):
@@ -43,10 +43,12 @@ set -euo pipefail
 
 usage() {
   cat >&2 <<EOF
-Usage: $0 [--body PATH] [--diff PATH]
+Usage: $0 [--body PATH] [--diff PATH | --base-commit SHA [--head-commit SHA]]
 
 Options:
   --body PATH   Read PR body from PATH.
+  --base-commit SHA   Check the real commit range from a verified merge base.
+  --head-commit SHA   Outgoing commit for --base-commit (default: HEAD).
   --diff PATH   Read changed-file paths from PATH, one per line
                 (default: \`git diff --name-only origin/master..HEAD\`).
   -h, --help    Show this help.
@@ -64,11 +66,25 @@ EOF
 
 body_path=""
 diff_path=""
+base_commit=""
+head_commit=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --body)
       body_path="${2:-}"
+      shift 2
+      ;;
+    --base-commit | --head-commit)
+      if [[ ! "${2:-}" =~ ^[a-f0-9]{40}$ ]]; then
+        echo "validate-pr-body: $1 requires a full commit SHA." >&2
+        exit 2
+      fi
+      if [ "$1" = --base-commit ]; then
+        base_commit="$2"
+      else
+        head_commit="$2"
+      fi
       shift 2
       ;;
     --diff)
@@ -173,6 +189,21 @@ deliverables_script="${repo_root}/scripts/ci/deliverables-check.sh"
 if [ ! -x "${deliverables_script}" ]; then
   echo "validate-pr-body: cannot execute ${deliverables_script}" >&2
   exit 2
+fi
+
+# The pre-push hook already found the merge base of the actual PR target.
+# Use real revisions for the file list, line counts and state ledger replay.
+if [ -n "${head_commit}" ] && [ -z "${base_commit}" ]; then
+  echo "validate-pr-body: --head-commit requires --base-commit." >&2
+  exit 2
+fi
+if [ -n "${base_commit}" ]; then
+  head_commit="$(git rev-parse --verify --end-of-options "${head_commit:-HEAD}^{commit}")"
+  if [ -n "${diff_path}" ] || ! git merge-base --is-ancestor "${base_commit}" "${head_commit}"; then
+    echo "validate-pr-body: --base-commit needs an ancestor of the outgoing commit and excludes --diff." >&2
+    exit 2
+  fi
+  PR_BODY="${body_text}" BASE_SHA="${base_commit}" HEAD_SHA="${head_commit}" exec bash "${deliverables_script}"
 fi
 
 tmpdir="$(mktemp -d)"

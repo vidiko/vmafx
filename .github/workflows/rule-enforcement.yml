@@ -213,7 +213,7 @@ jobs:
           git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null \
             || git fetch --no-tags origin "${HEAD_SHA}"
 
-          git diff --name-only "${BASE_SHA}".."${HEAD_SHA}" > /tmp/diff_files.txt
+          git diff --name-only "${BASE_SHA}"..."${HEAD_SHA}" > /tmp/diff_files.txt
 
           # Per-PR opt-out for refactor / bug-fix / test-only PRs that
           # genuinely have no user-visible delta. Stripping markdown
@@ -574,7 +574,7 @@ jobs:
           git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null \
             || git fetch --no-tags origin "${HEAD_SHA}"
 
-          git diff --name-only "${BASE_SHA}".."${HEAD_SHA}" > /tmp/diff_files.txt
+          git diff --name-only "${BASE_SHA}"..."${HEAD_SHA}" > /tmp/diff_files.txt
 
           adr_added=0
           if grep -qE '^docs/adr/[0-9]+-' /tmp/diff_files.txt; then
@@ -606,11 +606,11 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     # Blocking gate: every ADR file added in this PR must have a 4-digit prefix
-    # that does NOT already exist on origin/master AND does NOT collide with any
+    # that is free on both protected branches and does not collide with any
     # number already claimed by another OPEN PR (ADR-0628).
     #
     # Two-phase check:
-    #   Phase 1 — vs master: catches numbers already merged, and two ADR
+    #   Phase 1 — vs both branches: catches numbers already merged, and two ADR
     #     files this PR adds with one number (ADR-3648).
     #   Phase 2 — vs open PRs: catches in-flight collisions before merge.
     #     For each open PR (excluding this one and descendant stacked PRs), we
@@ -631,13 +631,9 @@ jobs:
 
       - uses: ./.github/actions/edit-supersede-guard
 
-      - name: Fetch origin/master (cross-branch collision baseline)
-        run: |
-          set -euo pipefail
-          git fetch origin master --quiet
-
-      - name: Check for ADR number collisions with origin/master
+      - name: Check for ADR number collisions on protected branches
         env:
+          TARGET_BRANCH: ${{ github.base_ref }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
@@ -659,11 +655,19 @@ jobs:
           # Collect every ADR file ADDED (status A) or RENAMED to (status R)
           # between the base and head tips of the event.
           listing="$(mktemp)"
-          git diff -z -M --name-only --diff-filter=AR "${BASE_SHA}" "${HEAD_SHA}" \
+          git diff -z -M --name-only --diff-filter=AR "${BASE_SHA}"..."${HEAD_SHA}" \
             -- docs/adr/ > "${listing}"
           added_adrs=()
           while IFS= read -r -d '' f; do
             if [[ "${f}" =~ ${adr_re} ]]; then
+              # Only new claims compete with sibling branches. The target
+              # can already hold this exact path, mode and blob.
+              if git diff --quiet --no-ext-diff --no-textconv "$BASE_SHA" "$HEAD_SHA" -- ":(literal)$f"; then
+                continue
+              else
+                status=$?
+                if [[ $status != 1 ]]; then exit "$status"; fi
+              fi
               added_adrs+=("${f}")
             fi
           done < "${listing}"
@@ -706,6 +710,35 @@ jobs:
           # The recursive listing holds blobs only, never a directory entry.
           base_listing="$(mktemp)"
           git ls-tree -z -r --name-only "${BASE_SHA}" -- docs/adr/ > "${base_listing}"
+          # A backport or a forward port may carry an identical record.
+          # The full checkout fetches both branches. A missing sibling ref
+          # must fail the tree read before an ADR can claim its number.
+          # Compare the tree entries, including mode and full path.
+          case "${TARGET_BRANCH:-}" in
+            master) sibling=release-0.1.x ;;
+            release-0.1.x) sibling=master ;;
+            *) sibling='' ;;
+          esac
+          if [[ -n "$sibling" ]]; then
+            sibling_ref="refs/remotes/origin/$sibling"
+            sibling_listing="$(mktemp)"
+            git ls-tree -z -r --name-only "$sibling_ref" -- docs/adr/ > "$sibling_listing"
+            for adr_file in "${added_adrs[@]}"; do
+              ours="$(git ls-tree "$HEAD_SHA" -- "$adr_file")"
+              name="${adr_file##*/}"
+              num="${name:0:4}"
+              while IFS= read -r -d '' f; do
+                name="${f##*/}"
+                if [[ "$f" =~ ${adr_re} && "${name:0:4}" == "$num" ]]; then
+                  theirs="$(git ls-tree "$sibling_ref" -- "$f")"
+                  if [[ "$ours" != "$theirs" ]]; then
+                    echo "::error::ADR number collision with $sibling: $adr_file and $f"
+                    fail=1
+                  fi
+                fi
+              done < "$sibling_listing"
+            done
+          fi
           for adr_file in "${added_adrs[@]}"; do
             name="${adr_file##*/}"
             num="${name:0:4}"
@@ -760,11 +793,19 @@ jobs:
 
           # Collect ADR files added by THIS PR (same listing as phase 1).
           listing="$(mktemp)"
-          git diff -z -M --name-only --diff-filter=AR "${BASE_SHA}" "${HEAD_SHA}" \
+          git diff -z -M --name-only --diff-filter=AR "${BASE_SHA}"..."${HEAD_SHA}" \
             -- docs/adr/ > "${listing}"
           added_files=()
           while IFS= read -r -d '' f; do
             if [[ "${f}" =~ ${adr_re} ]]; then
+              # Three-dot listings include identical records that landed
+              # since this branch forked. They no longer claim a number.
+              if git diff --quiet --no-ext-diff --no-textconv "$BASE_SHA" "$HEAD_SHA" -- ":(literal)$f"; then
+                continue
+              else
+                status=$?
+                if [[ $status != 1 ]]; then exit "$status"; fi
+              fi
               added_files+=("${f}")
             fi
           done < "${listing}"
@@ -1061,12 +1102,14 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          if [[ "$EVENT_NAME" == pull_request ]] && ! grep -q . <<<"$(git diff --name-only "$BASE_SHA" HEAD -- \
-              packaging scripts/release/distribution.py \
-              scripts/release/lint-distribution-recipes.sh \
-              tools/rc1-tester/image/licensing.json REUSE.toml)"; then
-            echo "skipped: no change to the distribution manifest, its generator or its inputs;"
-            echo "the manifest check above covers this pull request."
-            exit 0
+          if [[ "$EVENT_NAME" == pull_request ]]; then
+            changes="$(git diff --name-only "$BASE_SHA"...HEAD -- \
+                packaging scripts/release/distribution.py \
+                scripts/release/lint-distribution-recipes.sh \
+                tools/rc1-tester/image/licensing.json REUSE.toml)"
+            if [[ -z "$changes" ]]; then
+              echo "skipped: the manifest check covers this pull request."
+              exit 0
+            fi
           fi
           PYTHON="$RUNNER_TEMP/dist/bin/python" scripts/release/lint-distribution-recipes.sh

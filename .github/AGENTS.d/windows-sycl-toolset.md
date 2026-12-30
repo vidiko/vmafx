@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/release/tests/test_check_candidate_legs.py
   - scripts/docs/tests/test_state_ledger_readers.py
   - scripts/ci/tests/test_ci_impact.py
   - .github/workflows/libvmaf-build-matrix.yml

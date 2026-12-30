@@ -1,5 +1,9 @@
 ---
 paths:
+  - scripts/ci/tests/test_hiss_replay_contract.py
+  - scripts/ci/test_fail_closed_ci.py
+  - scripts/ci/tests/test_run_actionlint.py
+  - scripts/dev/tests/test_merge_train_guard.py
   - scripts/ci/tests/test_pr_body_gates.py
   - core/test/test_stale_text_contract.py
   - scripts/docs/tests/test_state_ledger_readers.py

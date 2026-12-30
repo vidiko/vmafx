@@ -5,9 +5,9 @@
 # scripts/git-hooks/pre-push-pr-body-lint.sh — standalone PR-body lint entry point.
 #
 # This script is the named, standalone sibling to scripts/git-hooks/pre-push.
-# It contains only the PR-body deliverables validation logic so that it can
-# be referenced directly from .pre-commit-config.yaml as a pre-push stage
-# hook (pre-commit requires a single-purpose entry script per hook id).
+# The DCO and body hooks share the PR target lookup. In --dco-only mode
+# even a draft, bot PR or push without a PR must run the sign-off check.
+# The body exemptions below apply only to the separate body hook.
 #
 # The omnibus scripts/git-hooks/pre-push delegates to this script when the
 # hook is installed via `make hooks-install`. The two are kept in sync by
@@ -22,8 +22,8 @@
 #     (ADR-1152) classifies it as a strictly dependency-only bot PR, exactly as
 #     CI's deep-dive-checklist does. Only `gh` metadata carries the author
 #     identity both need; the public-page fallback never exempts.
-#   - Otherwise: fetches the PR body via `gh pr view`, computes the diff
-#     via `git diff --name-only origin/master..HEAD`, and runs
+#   - Otherwise: fetches the PR body via `gh pr list`, computes the diff
+#     from the merge base with the protected target, and runs
 #     scripts/ci/validate-pr-body.sh. Non-zero exit blocks the push.
 #   - Fails closed if neither metadata path can determine PR state.
 #
@@ -60,7 +60,7 @@ from safe_subprocess import CommandTimedOut, run
 try:
     with open(os.devnull, "wb") as quiet:
         result = run(
-            ["gh", "pr", "view", sys.argv[2], "--json", "author,body,headRefName,isDraft,state"],
+            ["gh", "pr", "list", "--head", sys.argv[2], "--state", "open", "--json", "author,baseRefName,baseRefOid,body,headRefName,headRepository,isDraft,state", "--limit", "100"],
             allowed_executables={"gh"},
             stdout=sys.stdout.buffer,
             stderr=quiet,
@@ -84,7 +84,7 @@ from html.parser import HTMLParser
 class PullLinks(HTMLParser):
     def __init__(self, repository):
         super().__init__()
-        self.pattern = re.compile(rf"^/{re.escape(repository)}/pull/([0-9]+)$")
+        self.pattern = re.compile(rf"^(?:https://github\.com)?/{re.escape(repository)}/pull/([0-9]+)$")
         self.numbers = set()
 
     def handle_starttag(self, _tag, attributes):
@@ -97,8 +97,6 @@ class PullLinks(HTMLParser):
 parser = PullLinks(sys.argv[2])
 with open(sys.argv[1], encoding="utf-8") as handle:
     parser.feed(handle.read())
-if not parser.numbers:
-    raise SystemExit(3)
 if len(parser.numbers) != 1:
     raise SystemExit(2)
 print(parser.numbers.pop())
@@ -106,9 +104,7 @@ PY
 }
 
 normalise_pull_page() {
-  local input_path="$1"
-  local output_path="$2"
-  python3 - "${input_path}" >"${output_path}" <<'PY'
+  python3 - "$1" >"$2" <<'PY'
 import json
 import sys
 from html.parser import HTMLParser
@@ -120,10 +116,34 @@ class PullPage(HTMLParser):
         self.body = None
         self.draft = False
         self.open = None
+        self.payload = False
+        self.refs = {}
+
+    def handle_data(self, data):
+        if not self.payload:
+            return
+        try:
+            pull = json.loads(data)["payload"]["pullRequestsLayoutRoute"]["pullRequest"]
+            self.refs = {
+                "baseRefName": pull["baseBranch"],
+                "baseRefOid": pull.get("baseSha"),
+                "headRefName": pull.get("headBranch"),
+                "headRepository": {
+                    "nameWithOwner": f'{pull.get("headRepositoryOwnerLogin", "")}/{pull.get("headRepositoryName", "")}'
+                },
+            }
+        except (ValueError, KeyError, TypeError):
+            return
+
+    def handle_endtag(self, tag):
+        if tag == "script":
+            self.payload = False
 
     def handle_starttag(self, tag, attributes):
         values = dict(attributes)
         classes = values.get("class", "").split()
+        if tag == "script" and values.get("data-target") == "react-app.embeddedData":
+            self.payload = True
         if "js-pull-header-details" in classes:
             self.open = values.get("data-pull-is-open") == "true"
         if values.get("data-status") == "draft":
@@ -138,8 +158,25 @@ with open(sys.argv[1], encoding="utf-8") as handle:
     parser.feed(handle.read())
 if parser.open is not True or parser.body is None:
     raise SystemExit(2)
-json.dump({"body": parser.body, "state": "OPEN", "isDraft": parser.draft}, sys.stdout)
+if not parser.refs:
+    raise SystemExit("pre-push-pr-body-lint: public page lacks a base.")
+json.dump({"body": parser.body, "state": "OPEN", "isDraft": parser.draft, **parser.refs}, sys.stdout)
 PY
+}
+
+github_repository() {
+  local origin="$1"
+  local repository
+
+  case "${origin}" in
+    https://github.com/*) repository="${origin#https://github.com/}" ;;
+    git@github.com:*) repository="${origin#git@github.com:}" ;;
+    ssh://git@github.com/*) repository="${origin#ssh://git@github.com/}" ;;
+    *) return 2 ;;
+  esac
+  repository="${repository%.git}"
+  [[ "$repository" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$ ]] || return 2
+  printf '%s\n' "$repository"
 }
 
 lookup_with_public_web() {
@@ -153,17 +190,7 @@ lookup_with_public_web() {
 
   command -v curl >/dev/null 2>&1 || return 2
   origin="$(git remote get-url origin 2>/dev/null)" || return 2
-  case "${origin}" in
-    https://github.com/*) repository="${origin#https://github.com/}" ;;
-    git@github.com:*) repository="${origin#git@github.com:}" ;;
-    ssh://git@github.com/*) repository="${origin#ssh://git@github.com/}" ;;
-    *) return 2 ;;
-  esac
-  repository="${repository%.git}"
-  case "${repository}" in
-    */*) ;;
-    *) return 2 ;;
-  esac
+  repository="$(github_repository "$origin")" || return 2
   curl --fail --silent --show-error --max-time "${lookup_timeout}" \
     --get --data-urlencode "q=is:pr is:open head:${branch_name}" \
     "https://github.com/${repository}/pulls" >"${search_path}" || return 2
@@ -173,27 +200,52 @@ lookup_with_public_web() {
   normalise_pull_page "${page_path}" "${output_path}"
 }
 
-validate_pr_json() {
-  local input_path="$1"
-  python3 - "${input_path}" <<'PY'
+select_open_pr() {
+  python3 - "$1" "$2" "$3" "$4" <<'PY'
 import json
 import sys
 
+
+def matches_destination(item):
+    if not isinstance(item, dict) or item.get("headRefName") != sys.argv[3]:
+        return False
+    repo = item.get("headRepository")
+    name = repo.get("nameWithOwner") if isinstance(repo, dict) else None
+    return isinstance(name, str) and name.casefold() == sys.argv[4].casefold()
+
+
 with open(sys.argv[1], encoding="utf-8") as handle:
-    pull = json.load(handle)
-valid = (
+    rows = json.load(handle)
+if sys.argv[2] == "gh":
+    if rows == []:
+        raise SystemExit(3)
+    # Refuse a possibly truncated search at the gh pr list limit.
+    if not isinstance(rows, list) or len(rows) >= 100:
+        raise SystemExit(2)
+else:
+    rows = [rows]
+if sys.argv[4]:
+    rows = [item for item in rows if matches_destination(item)]
+if len(rows) != 1:
+    raise SystemExit(2)
+pull = rows[0]
+if not (
     isinstance(pull, dict)
     and isinstance(pull.get("body"), str)
-    and isinstance(pull.get("state"), str)
+    and pull.get("state") == "OPEN"
+    and pull.get("headRefName") == sys.argv[3]
+    and isinstance(pull.get("baseRefName"), str)
+    and pull["baseRefName"].strip()
     and isinstance(pull.get("isDraft"), bool)
-)
-raise SystemExit(0 if valid else 1)
+):
+    raise SystemExit(2)
+json.dump(pull, sys.stdout)
 PY
 }
 
 # Print the pull request's head ref, author login and author type as the
 # pull_request event hands them to CI (github.event.pull_request.head.ref,
-# .user.login, .user.type), one per line. `gh pr view --json author` reports a
+# .user.login, .user.type), one per line. `gh pr list --json author` reports a
 # User as {"is_bot": false, "login": "<login>"} and every other actor as
 # {"is_bot": true, "login": "app/<login>"} (cli/cli api/queries_issue.go
 # Author.MarshalJSON), while the event payload names the same App
@@ -245,8 +297,6 @@ release_pr_exempt() {
     'release-pr-exempt: exempt=true '*) ;;
     *) return 1 ;;
   esac
-  # gh resolves a numeric branch name ("1213", "#1213") to that PR number, so
-  # the PR found may not be this branch's PR. Only the branch's own PR counts.
   if [ "${identity[0]:-}" != "${local_branch}" ]; then
     printf 'pre-push-pr-body-lint: PR head ref %s is not the local branch %s; release-PR exemption not applied\n' \
       "'${identity[0]:-}'" "'${local_branch}'" >&2
@@ -268,7 +318,6 @@ dependency_pr_exempt() {
 
   mapfile -t identity < <(pr_identity "${input_path}" 2>/dev/null ||
     echo "pre-push-pr-body-lint: could not read the PR identity" >&2)
-  # gh resolves a numeric branch name to that PR number (see release_pr_exempt).
   if [ -z "${identity[0]:-}" ] || [ "${identity[0]}" != "${local_branch}" ]; then
     printf 'pre-push-pr-body-lint: PR head ref %s is not the local branch %s; dependency-PR exemption not applied\n' \
       "'${identity[0]:-}'" "'${local_branch}'" >&2
@@ -280,16 +329,54 @@ dependency_pr_exempt() {
     GITHUB_ACTOR="" PR_BRANCH="" GITHUB_OUTPUT="" bash "${classifier}" >&2
 }
 
+dco_only=false
+if [ "${1:-}" = --dco-only ]; then
+  dco_only=true
+fi
+
+verify_destination() {
+  if [ "${PRE_COMMIT_REMOTE_BRANCH:-refs/heads/$branch}" != "refs/heads/$branch" ]; then
+    echo "pre-push-pr-body-lint: push destination differs from the checked branch." >&2
+    exit 1
+  fi
+}
+
+# Before opening a PR, respect the explicit target used by GitHub CLI.
+# The DCO checker verifies this ref against the live branch on origin.
+finish_without_pr() {
+  local requested
+  if [ "$dco_only" = true ]; then
+    requested="$(git config --get "branch.$branch.gh-merge-base")" || [ "$?" -eq 1 ] || exit 1
+    if [ "$requested" = release-0.1.x ]; then
+      verify_destination
+      if [ -z "$destination" ]; then
+        echo "pre-push-pr-body-lint: cannot identify the maintenance push repository." >&2
+        exit 1
+      fi
+      finish_without_body refs/remotes/origin/release-0.1.x
+    fi
+  fi
+  finish_without_body
+}
+
+# Other branches keep the original conservative master range.
+finish_without_body() {
+  if [ "$dco_only" = true ]; then
+    python3 scripts/ci/check-dco.py --merge-base "${1:-origin/master}" || exit $?
+  fi
+  exit 0
+}
+
 repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" || repo_root=""
 if [ -z "${repo_root}" ]; then
-  exit 0
+  finish_without_body
 fi
 
 validator="${repo_root}/scripts/ci/validate-pr-body.sh"
-if [ ! -x "${validator}" ]; then
+if [ ! -x "${validator}" ] && [ "$dco_only" = false ]; then
   # Validator missing — skip silently. Older branches that pre-date
   # this hook should not be blocked from pushing.
-  exit 0
+  finish_without_body
 fi
 
 # The merge train fast-forwards master from a PR worktree after it ran this check on
@@ -297,21 +384,26 @@ fi
 # train's render commit (ADR-2197), so it is no pull request push; pre-commit names the
 # pushed ref in PRE_COMMIT_REMOTE_BRANCH. Branch protection keeps everyone else off master.
 case "${PRE_COMMIT_REMOTE_BRANCH:-}" in
+  refs/tags/*)
+    # Tags have no PR identity. Keep checking the outgoing commit even
+    # when the checkout happens to name a branch with an open PR.
+    finish_without_body
+    ;;
   refs/heads/master | refs/heads/main)
     echo "pre-push-pr-body-lint: push to ${PRE_COMMIT_REMOTE_BRANCH} is not a pull request push — skipping (the merge train checks each PR before landing)." >&2
-    exit 0
+    finish_without_body
     ;;
 esac
 
 branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null)" || branch=""
 if [ -z "${branch}" ] || [ "${branch}" = "HEAD" ]; then
   # Detached HEAD — no PR association possible.
-  exit 0
+  finish_without_body
 fi
 
 # Skip master / main — no PR body to validate.
 if [ "${branch}" = "master" ] || [ "${branch}" = "main" ]; then
-  exit 0
+  finish_without_body
 fi
 
 temporary_directory="$(mktemp -d)"
@@ -320,53 +412,82 @@ pr_path="${temporary_directory}/pull-request.json"
 search_path="${temporary_directory}/pull-search.html"
 page_path="${temporary_directory}/pull-page.html"
 
-lookup_status=1
-metadata_source=""
-if command -v gh >/dev/null 2>&1 && run_gh_lookup "${branch}" "${pr_path}"; then
-  lookup_status=0
+# Only a successful structured search can establish that no PR exists.
+raw_path="${temporary_directory}/lookup.json"
+if command -v gh >/dev/null 2>&1 && run_gh_lookup "${branch}" "${raw_path}"; then
   metadata_source="gh"
-elif lookup_with_public_web "${branch}" "${pr_path}" "${search_path}" "${page_path}"; then
-  lookup_status=0
+elif lookup_with_public_web "${branch}" "${raw_path}" "${search_path}" "${page_path}"; then
   metadata_source="public-web"
 else
-  lookup_status=$?
+  echo "pre-push-pr-body-lint: cannot determine PR state via gh or GitHub's public pages; blocking push." >&2
+  exit 1
 fi
 
-if [ "${lookup_status}" -eq 3 ]; then
-  echo "pre-push-pr-body-lint: no open PR for branch '${branch}' — skipping (will run on next push after PR opens)." >&2
-  exit 0
+push_url="${PRE_COMMIT_REMOTE_URL:-}"
+if [ -z "$push_url" ]; then
+  push_url="$(git remote get-url --push origin)"
 fi
-if [ "${lookup_status}" -ne 0 ] || ! validate_pr_json "${pr_path}"; then
-  echo "pre-push-pr-body-lint: cannot determine PR state via gh or GitHub's public pages; blocking push." >&2
+# Local transports can still skip the body on drafts, never get an exemption.
+destination="$(github_repository "$push_url")" || destination=""
+lookup_status=0
+select_open_pr "$raw_path" "$metadata_source" "$branch" "$destination" >"$pr_path" || lookup_status=$?
+if [ "${lookup_status}" -eq 3 ]; then
+  echo "pre-push-pr-body-lint: no open PR for branch '${branch}'." >&2
+  finish_without_pr
+elif [ "${lookup_status}" -ne 0 ]; then
+  echo "pre-push-pr-body-lint: cannot determine PR state for '$branch': ambiguous or mismatched response." >&2
   exit 1
 fi
 pr_json="$(<"${pr_path}")"
 
-# Skip closed / merged PRs.
-state="$(printf '%s' "${pr_json}" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("state",""))' 2>/dev/null)" || state=""
-if [ "${state}" != "OPEN" ] && [ -n "${state}" ]; then
-  echo "pre-push-pr-body-lint: PR for '${branch}' is ${state} — skipping." >&2
-  exit 0
-fi
-
 # Draft PRs: CI's deep-dive-checklist job has the same
 # pull_request.draft == false predicate, so mirror that locally.
 is_draft="$(printf '%s' "${pr_json}" | python3 -c 'import json,sys; print(str(json.load(sys.stdin).get("isDraft",False)).lower())' 2>/dev/null || echo "false")"
-if [ "${is_draft}" = "true" ]; then
+if [ "${is_draft}" = "true" ] && [ "$dco_only" = false ]; then
   echo "pre-push-pr-body-lint: PR for '${branch}' is a draft — skipping (CI also skips drafts)." >&2
-  exit 0
+  finish_without_body
 fi
 
 tmp_diff="${temporary_directory}/changed-files.txt"
-if git rev-parse --verify origin/master >/dev/null 2>&1; then
-  base="$(git merge-base origin/master HEAD 2>/dev/null)" || base=""
-  if [ -n "${base}" ]; then
-    git diff --name-only "${base}..HEAD" >"${tmp_diff}" 2>/dev/null || : >"${tmp_diff}"
-  else
-    : >"${tmp_diff}"
+# A maintenance render already on the target is not part of the next fix.
+# Use a fixed remote ref and verify it against GitHub before any exemption.
+verify_destination
+if [ -z "$destination" ]; then
+  echo "pre-push-pr-body-lint: cannot identify the push repository." >&2
+  exit 1
+fi
+target=origin/master
+maintenance="$(
+  python3 - "${pr_path}" <<'PY'
+import json
+import re
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as handle:
+    pull = json.load(handle)
+if pull["baseRefName"] == "release-0.1.x":
+    sha = pull.get("baseRefOid")
+    print(sha if isinstance(sha, str) and re.fullmatch(r"[a-f0-9]{40}", sha) else "missing")
+PY
+)"
+if [ -n "${maintenance}" ]; then
+  target=refs/remotes/origin/release-0.1.x
+  if ! tip="$(git rev-parse --verify "${target}" 2>/dev/null)" || [ "${tip}" != "${maintenance}" ]; then
+    echo "pre-push-pr-body-lint: refresh the maintenance base with git fetch origin refs/heads/release-0.1.x:refs/remotes/origin/release-0.1.x." >&2
+    exit 1
   fi
-else
-  : >"${tmp_diff}"
+  target="${tip}"
+fi
+
+if [ "$dco_only" = true ]; then
+  finish_without_body "$target"
+fi
+
+if ! outgoing="$(git rev-parse --verify --end-of-options "${PRE_COMMIT_TO_REF:-HEAD}^{commit}")" ||
+  ! base="$(git merge-base "${target}" "${outgoing}")" ||
+  ! git diff --name-only "${base}..${outgoing}" >"${tmp_diff}"; then
+  echo "pre-push-pr-body-lint: cannot read the pull request diff against ${target}." >&2
+  exit 1
 fi
 
 # Release PR: CI's deep-dive-checklist consults scripts/ci/release-pr-exempt.sh
@@ -405,13 +526,8 @@ if [ -z "${body}" ]; then
   exit 0
 fi
 
-if ! git rev-parse --verify origin/master >/dev/null 2>&1; then
-  echo "pre-push-pr-body-lint: origin/master missing locally — run 'git fetch origin master'. Skipping." >&2
-  exit 0
-fi
-
 echo "pre-push-pr-body-lint: validating PR body against ADR-0108 deliverables gate..."
-if ! printf '%s' "${body}" | "${validator}" --diff "${tmp_diff}"; then
+if ! printf '%s' "${body}" | "${validator}" --base-commit "${base}" --head-commit "${outgoing}"; then
   cat >&2 <<'EOF'
 
 pre-push-pr-body-lint: BLOCKED — PR body would fail the rule-enforcement.yml

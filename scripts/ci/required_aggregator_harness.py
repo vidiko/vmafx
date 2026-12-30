@@ -89,7 +89,7 @@ const runCreatedAt =
 const offsetIso = offsetSec => new Date(now + offsetSec * 1000).toISOString();
 const expectedApps = input.expectedApps || {};
 const withDefaults = c => {
-  const copy = {...c};
+  const copy = {pull_requests: [{number: input.prNumber, base: {ref: 'master'}}], ...c};
   const startedOffset = copy.started_at_offset_s;
   const createdOffset = copy.created_at_offset_s;
   delete copy.started_at_offset_s;
@@ -118,8 +118,12 @@ const paginate = (items, page, perPage) => items.slice((page - 1) * perPage, pag
 const checks = input.checks.map(withDefaults);
 const laterChecks = (input.laterChecks || []).map(withDefaults);
 const timelineEvents = (input.timelineEvents || []).map(withCreatedOffset);
-const workflowRuns = (input.workflowRuns || []).map(withCreatedOffset);
-const laterWorkflowRuns = (input.laterWorkflowRuns || []).map(withCreatedOffset);
+const withPull = run => ({
+  pull_requests: [{number: input.prNumber, base: {ref: 'master'}}],
+  ...withCreatedOffset(run),
+});
+const workflowRuns = (input.workflowRuns || []).map(withPull);
+const laterWorkflowRuns = (input.laterWorkflowRuns || []).map(withPull);
 let listings = 0;
 const failures = [];
 const outputs = {};
@@ -138,6 +142,11 @@ function checkApiError(name) {
   throw error;
 }
 const github = {rest: {
+  pulls: {list: async ({head}) => {
+    checkApiError('listPulls');
+    if (head !== prPayload.head.label) throw new Error('wrong fork branch');
+    return {data: (input.forkNumbers || []).map(number => ({...prPayload, number}))};
+  }},
   actions: {
     getWorkflowRun: async () => {
       checkApiError('getWorkflowRun');
@@ -176,7 +185,9 @@ const prPayload = {
   ...(input.action === 'edited' && input.prUpdatedAt != null
     ? {updated_at: input.prUpdatedAt}
     : {}),
-  head: {ref: input.headRef || 'fix/example', sha: 'abc'},
+  base: {ref: 'master'},
+  head: {ref: input.headRef || 'fix/example', sha: 'abc',
+    ...(input.forkNumbers ? {label: 'author:fix/example', repo: {id: 42, fork: true}} : {})},
 };
 const context = {
   eventName,
@@ -427,10 +438,12 @@ class SimulationControls:
     changing_check: str | None = None
     # How long after its creation the run starts, as in a re-run.
     start_delay_ms: int = 0
+    fork_numbers: tuple[int, ...] | None = None
 
     def as_input(self) -> dict[str, object]:
         """Return the driver input keys for these controls."""
         return {
+            "forkNumbers": self.fork_numbers,
             "advanceSleep": self.advance_sleep,
             "clockStepMs": self.clock_step_ms,
             "changingCheck": self.changing_check,

@@ -1,12 +1,15 @@
 ---
 paths:
+  - scripts/githooks/tests/test_install.py
+  - scripts/ci/test_fail_closed_ci.py
+  - scripts/ci/test_ffmpeg_patch_workflow_contract.py
   - scripts/docs/tests/test_state_ledger_readers.py
   - scripts/ci/tests/test_markdownlint_fragment_scope.py
   - scripts/ci/tests/test_check_render_on_master.py
   - scripts/ci/precommit_scope.py
   - scripts/ci/tests/test_precommit_scope.py
   - .github/workflows/lint-and-format.yml
-invariant: PR Pre-Commit = diff only if no hook input changed; input change or unreadable diff -> whole tree.
+invariant: Check all files on hook changes or an unreadable diff.
 area: gates
 ---
 <!-- markdownlint-disable MD013 MD060 -->
@@ -21,7 +24,8 @@ diff-only run passed, master push (`a3ea48309`) red on whole tree.
   named by hook command: `entry` plus `args`, local and remote repos
   (remote `entry` override), commands inside `bash -c` / `sh -c`, dotted
   `python -m` modules, `Makefile` for `make`; Python inputs followed through
-  imports.
+  imports. Actionlint also reads root `go.mod`, `go.sum` and
+  `.github/actionlint.yaml` or `.yml` without command-line arguments.
 - Missing file still counts: PR deletes or renames entry script.
 - Bare executable names (`python`, `bash`) never match directory.
 - Fail closed: unreadable file list (git exit, timeout, output flood), bad

@@ -14,11 +14,11 @@ repository has one maintainer
 stale approvals. Only squash and rebase merges are allowed; history stays
 linear. Force pushes and branch deletion are blocked.
 
-A branch does not have to be up to date with `master` before it enters the
+A branch does not have to be up to date with its base before it enters the
 merge queue ([ADR-3672](../adr/3672-no-up-to-date-rule-before-queue.md)). The
-queue builds the pull request on top of the current `master` and runs the
+queue builds the pull request on top of the current base and runs the
 required check on that result, so a pull request that only works on an older
-`master` fails there and does not merge. Update a branch only to resolve a
+base fails there and does not merge. Update a branch only to resolve a
 conflict or to pick up a change it needs.
 
 ### The single bypass actor
@@ -114,7 +114,8 @@ python3 -m unittest discover -s scripts/dev/tests -p test_repository_security.py
 
 The checker reads only GitHub metadata and returns nonzero for configuration
 drift, incomplete responses, or API failures. It verifies the named ruleset and
-its effective rules on `master`, including the origin app for the required
+its effective rules on both protected branches, including the origin app for
+the required
 check.
 The list of protected branches has to match the policy file as well: a branch
 that is added to or removed from the live ruleset alone fails the check.

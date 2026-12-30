@@ -1,9 +1,14 @@
 ---
 paths:
+  - scripts/ci/tests/test_codacy_config.py
+  - scripts/ci/tests/test_package_compression.py
+  - scripts/githooks/tests/test_*.py
+  - scripts/ci/test_f*.py
+  - scripts/ci/tests/test_check_dco_pre_push.py
+  - scripts/dev/tests/test_merge_train_guard.py
   - scripts/docs/tests/test_state_ledger_readers.py
   - scripts/ci/tests/test_python_dependency_locks.py
-  - scripts/ci/tests/test_markdownlint_fragment_scope.py
-  - scripts/githooks/tests/test_commit_msg_stage.py
+  - scripts/ci/tests/test_*?lint*.py
   - scripts/ci/ci_tier.py
   - scripts/ci/tests/test_ci_tier.py
   - .github/ci-tier.json

@@ -2217,6 +2217,15 @@ entries:
   - docker/Dockerfile.controller
   - docker/Dockerfile.node
   - docker/Dockerfile.operator
+- id: astral-actionlint
+  name: Astral actionlint
+  url: https://github.com/astral-sh/actionlint
+  kind: tool
+  relation: used-by-CI
+  license: MIT
+  paths:
+  - go.mod
+  - scripts/ci/run_actionlint.py
 - id: actionlint
   name: actionlint
   url: https://github.com/rhysd/actionlint

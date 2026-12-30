@@ -52,6 +52,26 @@ def fail(message: str) -> NoReturn:
     raise SystemExit(f"FAIL: {message}")
 
 
+source = "\n".join(lines)
+guard = """    if: >-
+      github.ref == 'refs/heads/master' &&
+      (github.event_name == 'push' || inputs.target == 'master' || inputs.target == 'release-0.1.x')"""
+if "  push:\n    branches: [master]\n" not in source or guard not in source:
+    fail("only master can start release-please")
+if "        options:\n          - master\n          - release-0.1.x\n\n" not in source:
+    fail("release dispatch must offer only the protected targets")
+if steps[0][0] != "      - name: Validate release refs" or "        id: app-token" not in steps[1]:
+    fail("validate the exact release refs before minting the token")
+if "          RELEASE_TARGET: ${{ inputs.target }}" not in steps[0]:
+    fail("the validation step needs the raw dispatch target")
+start = steps[0].index("        run: |") + 1
+Path(sys.argv[2]).with_name("refs.sh").write_text("\n".join(steps[0][start:]))
+cut = "\n".join(next(step for step in steps if "        id: cut" in step))
+if "RELEASE_TARGET: ${{ inputs.target || 'master' }}" not in cut:
+    fail("cut guard must use the selected target")
+if 'jq -r --arg target "$RELEASE_TARGET"' not in cut or "select(.base.ref == $target)" not in cut:
+    fail("a finished cut must freeze only its base branch")
+
 drafts = [step for step in steps if "        id: draft" in step]
 if len(drafts) != 1:
     fail(f"expected exactly one step with 'id: draft', found {len(drafts)}")
@@ -87,9 +107,54 @@ if len(invocations) != RELEASE_PLEASE_PHASES:
 for invocation in invocations:
     if "steps.draft.outputs.exists != 'true'" not in "\n".join(invocation):
         fail(f"release-please step not gated on the draft: {invocation[0].strip()}")
-print("PASS: both release-please invocations are gated on the draft")
+    target = "target-branch: ${{ inputs.target || 'master' }}"
+    if sum(line.strip() == target for line in invocation) != 1:
+        fail(f"release-please phase does not target the selected branch: {invocation[0].strip()}")
+print("PASS: both release-please invocations use the selected branch and retain the draft gate")
 PY
 pass=$((pass + 2))
+
+# Actions expression comparisons ignore case. Run the exact pre-token check.
+check_refs() {
+  GITHUB_EVENT_NAME="$1" GITHUB_REF="refs/heads/$2" RELEASE_TARGET="$3" bash -eu "$scratch/refs.sh"
+}
+check_refs push master ""
+check_refs workflow_dispatch master master
+check_refs workflow_dispatch master release-0.1.x
+for bad in Master MASTER Release-0.1.x release-0.1.X feature/example ""; do
+  if check_refs workflow_dispatch "$bad" master || check_refs workflow_dispatch master "$bad"; then
+    bad "release validation accepted unexpected ref or target '$bad'"
+  fi
+done
+
+# Exercise the maintenance guard without touching live refs or publication.
+candidate="$REPO_ROOT/scripts/release/check-maintenance-candidate.sh"
+(
+  export GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/master
+  mkdir -p "$scratch/candidate"
+  cat >"$scratch/candidate/git" <<'STUB'
+#!/usr/bin/env bash
+[[ "$*" == "rev-parse --verify refs/remotes/origin/release-0.1.x^{commit}" ]] || exit 2
+echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+STUB
+  chmod +x "$scratch/candidate/git"
+  candidate_path="$scratch/candidate:$PATH"
+  tip=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  other=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  env PATH="$candidate_path" bash "$candidate" 1 "$tip" "$tip" false
+  for bad in "128 $tip $tip false" "1 $other $other false" "1 $tip $tip true" "1 HEAD $tip false"; do
+    read -r status ref sha publish <<<"$bad"
+    if env PATH="$candidate_path" bash "$candidate" "$status" "$ref" "$sha" "$publish" 2>/dev/null; then
+      echo "FAIL: accepted invalid candidate $bad" >&2
+      exit 1
+    fi
+  done
+  if GITHUB_REF=refs/heads/other env PATH="$candidate_path" bash "$candidate" 1 "$tip" "$tip" false 2>/dev/null; then
+    echo "FAIL: accepted dispatch from another branch" >&2
+    exit 1
+  fi
+)
+pass=$((pass + 1))
 
 # --- stub gh: serves a fixture as `gh api --paginate --slurp` output --------
 mkdir -p "$scratch/bin" "$scratch/empty-repo"

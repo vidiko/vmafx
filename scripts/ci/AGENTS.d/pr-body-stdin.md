@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/githooks/tests/test_install.py
   - scripts/ci/tests/test_pr_body_gates.py
   - scripts/ci/test-validate-pr-body.sh
   - scripts/docs/tests/test_state_ledger_readers.py
@@ -12,7 +13,7 @@ paths:
   - scripts/ci/.shellcheckrc
   - scripts/ci/tests/test-pr-body-input-selection.sh
   - scripts/ci/tests/test_deliverables_render_only.py
-invariant: Five gates source `pr-body-input.sh` from their own directory: classify stdin, read, close; never test `[ ! -t 0 ]`.
+invariant: Use the shared reader to classify, read and close stdin.
 area: gates
 ---
 <!-- markdownlint-disable MD013 MD060 -->

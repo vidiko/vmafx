@@ -25,19 +25,19 @@ or later ([what can pull them](../usage/docker.md#what-can-pull-the-images)).
 docker pull ghcr.io/vidiko/vmafx-operator@sha256:<digest>
 ```
 
-Verify the Sigstore signature. Releases after `v0.1.2` are signed by the
-workflow that builds the image, `release-image.yml`; for `v0.1.2` and earlier,
-write `docker-publish-operator-node.yml` in its place. Name the release tag and
-keep the repository flag: other repositories can call this workflow file, and
-the flag refuses a signature from their runs. An image that a recovery run
-rebuilt is signed at `refs/heads/master` instead of the tag; the
-[release guide](../development/release.md#consumer-verification-recipes) shows
-how to recognise and verify one.
+Verify the Sigstore signature against the publisher in the trusted release
+revision. The `release-0.1.x` maintenance line and original `v0.1.0` through
+`v0.1.2` releases sign inline with `docker-publish-operator-node.yml`.
+When the tagged publisher calls `release-image.yml`, set `signer` to that
+workflow instead. Keep the repository flag to reject signatures from
+another caller. For images rebuilt on `master`, use the
+[recovery identity](../development/release.md#consumer-verification-recipes).
 
 ```bash
-tag=<release tag>
+tag=v0.1.2
+signer=docker-publish-operator-node.yml
 cosign verify \
-  --certificate-identity="https://github.com/vidiko/vmafx/.github/workflows/release-image.yml@refs/tags/${tag}" \
+  --certificate-identity="https://github.com/vidiko/vmafx/.github/workflows/${signer}@refs/tags/${tag}" \
   --certificate-github-workflow-repository=vidiko/vmafx \
   --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
   ghcr.io/vidiko/vmafx-operator@sha256:<digest>
@@ -124,13 +124,11 @@ GitHub release is published and on `workflow_dispatch`. Steps 1 to 6 run in
 7. Verifies the signature, then asserts the image's `--version` output matches
    the published tag before the aggregator gate passes.
 
-Manual recovery must run at the existing published tag and pass the same tag
-as input; a branch ref or mismatched tag fails before any image is pushed:
-
-```bash
-tag=vX.Y.Z
-gh workflow run docker-publish-operator-node.yml --ref "$tag" -f tag="$tag"
-```
+For an existing published release, follow the
+[image recovery procedure](../development/release.md#release-recovery-dispatches).
+Recover legacy images from `master` with the published tag as input.
+Do not rerun an old image job or dispatch a legacy tag workflow. It can
+move `latest` before signing and outside the promotion queue.
 
 ## Upgrade
 

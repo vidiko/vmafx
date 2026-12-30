@@ -7,6 +7,15 @@ comments, grouped by job, unchanged. The notes of the operator, server,
 controller and CPU node images are on the page of the workflow that builds
 them, [`release-image.yml`](release-image.md).
 
+## When does the latest tag move?
+
+Each release first publishes and signs its own versioned image. After smoke
+checks, the CPU and service workflows lock each image separately, read
+GitHub's latest release again and copy the signed index by digest. A delayed
+patch therefore keeps its version tag without moving `latest` back from a
+newer release. A failed read or a different digest after the copy fails the
+promotion.
+
 ## general
 
 ```text
@@ -15,7 +24,7 @@ service images when a release-please draft is published.
 
 Triggers:
   - publication of a release-please draft (`release.published`)
-  - workflow_dispatch at an existing published tag for recovery
+  - workflow_dispatch for a published tag (use master to recover legacy images)
 
 Produces:
   ghcr.io/vidiko/vmafx-operator:<tag>   (amd64 + arm64)

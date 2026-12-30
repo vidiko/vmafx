@@ -41,6 +41,30 @@ class RepositorySecurityTests(unittest.TestCase):
             ],
         }
 
+        self.responses["/repos/vidiko/vmafx/rules/branches/release-0.1.x?per_page=100"] = (
+            copy.deepcopy(self.responses["/repos/vidiko/vmafx/rules/branches/master?per_page=100"])
+        )
+
+    def test_policy_covers_both_protected_branches(self) -> None:
+        """Keep both release targets in the one managed rule."""
+        self.assertCountEqual(
+            self.rule["conditions"]["ref_name"]["include"],
+            ["refs/heads/master", "refs/heads/release-0.1.x"],
+        )
+
+    def test_duplicate_protected_branch_is_refused(self) -> None:
+        """A duplicated ref can hide drift when comparing only sets."""
+        desired = self.policy["ruleset"]
+        desired["conditions"]["ref_name"]["include"].append("refs/heads/master")
+        with self.assertRaisesRegex(ValueError, "unexpected protected branch declaration"):
+            CHECK.check_effective_rules("/repos/vidiko/vmafx", 8123, desired, {})
+
+    def test_missing_maintenance_queue_is_detected(self) -> None:
+        """A passing master audit must not mask missing patch protection."""
+        rules = self.responses["/repos/vidiko/vmafx/rules/branches/release-0.1.x?per_page=100"]
+        rules[:] = [rule for rule in rules if rule["type"] != "merge_queue"]
+        self.assertIn("maintenance_effective_rules", " ".join(self.inspect()))
+
     def inspect(self) -> list[str]:
         with patch.object(CHECK, "get_json", side_effect=self.responses.__getitem__):
             errors, _ = CHECK.inspect(self.policy)

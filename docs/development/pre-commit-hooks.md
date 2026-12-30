@@ -417,9 +417,9 @@ Two consequences worth knowing:
 
 The delta keeps inherited debt from blocking unrelated changes. The required
 hosted `Python Lint` job and the local hook both run this same gate; neither
-uses a separate whole-tree exception list. Pull requests compare with the
-fetched `origin/master`, while a master push supplies the event's exact prior
-commit through `VMAFX_MYPY_BASE_REF`, so post-merge CI checks the Python paths
+uses a separate whole-tree exception list. Pull requests and merge groups use
+their event's base SHA. A master push supplies its exact prior commit
+through `VMAFX_MYPY_BASE_REF`, so post-merge CI checks the Python paths
 that actually landed rather than comparing `HEAD` with itself.
 
 Both blocking callers pass `--no-site-packages` and
@@ -517,8 +517,12 @@ device source (the CUDA / HIP decouple header, the Metal kernels) for the host, 
 ## GitHub Actions workflow validation
 
 The `actionlint` hook checks GitHub Actions workflows whenever staged changes
-include YAML files under `.github/workflows/`. It installs actionlint `v1.7.12`
-and ShellCheck `0.11.0` from PyPI using `actionlint-py==1.7.12.25` and
+include workflow YAML, the actionlint settings, or the root tool pins
+in `go.mod` or `go.sum`. Install the Go version in
+`go.mod`. Go builds [Astral's actionlint fork](https://github.com/astral-sh/actionlint)
+from the tool pin in `go.mod` and checksums in `go.sum`. It validates
+`concurrency.queue` without suppressing syntax errors. The hook installs
+ShellCheck `0.11.0` from PyPI using
 `shellcheck-py==0.11.0.1`. The actionlint settings live in `.github/actionlint.yaml`.
 
 To check all workflows:

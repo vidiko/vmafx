@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/release/tests/test-release-please-draft-gate.sh
   - .github/workflows/release-please.yml
   - .github/workflows/supply-chain.yml
   - release-please-config.json
@@ -12,6 +13,12 @@ paths:
 invariant: Single root draft release; one-shot release-as/bootstrap-sha; release-publish env; native stage; tag-bound recovery.
 ---
 # Single SemVer release fan-out and supply chain (ADR-1127)
+
+## Maintenance releases (ADR-3673)
+
+Only master dispatches release-please. Both phases target same protected
+branch. Keep pull request and merge group filters aligned across both
+lines. Unpublished draft freezes both. Never publish from maintenance CI.
 
 ## Single SemVer release fan-out (ADR-1127)
 
