@@ -94,7 +94,7 @@ after this series finishes.
 | 0022 | Dolby Vision | Add profile 8.1 RPU output to `dovi_reshape`. |
 | 0023–0026 | Denoising | Add `hqdn3d` filters for Vulkan, CUDA, OpenCL and VideoToolbox. |
 | 0027–0028 | Scaling | Allow same-colour YUV repacking and negotiate IPT-C2 in `scale`. |
-| 0029–0034 | HDR | Share HDR10 output properties, reshape Dolby Vision profile 5 in OpenCL, use level 1 peaks in OpenCL and VAAPI and detect peaks on the GPU in OpenCL. |
+| 0029–0034 | HDR | Share HDR10 output properties, reshape Dolby Vision profile 5 in OpenCL, use level 1 peaks in OpenCL and VAAPI and detect peaks on the GPU in OpenCL. Rebuild `tonemap_opencl` when colour properties or Dolby Vision mode change mid-stream. |
 | 0035 | GCC 15.2 | Include `intmath.h` before public headers in `tests/checkasm/snowdsp.c`. |
 | 0036 | GCC 15.2 | Tell the compiler that predicted film grain has at most 14 luma points in `aom_film_grain.c`. |
 | 0037 | GCC 15.2 | Bound the reference corner extension in `vvc/intra_template.c`. |
@@ -102,7 +102,7 @@ after this series finishes.
 | 0039 | `vf_libvmaf` | Accept more planar pixel formats for CUDA frames. |
 | 0040 | `vf_libvmaf` | Copy all planes of a CUDA frame. |
 | 0041 | `vf_libvmaf` | Pop the CUDA context when a plane copy fails. |
-| 0042 | Encoders | Add a common `-qpfile` option for libx264, libsvtav1 and libaom. |
+| 0042 | Encoders | Add `-qpfile` for libx264, libsvtav1 and libaom. Older libaom versions build and encode, but `-qpfile` requires 3.13.0 or newer. |
 | 0043 | Loopback decoding | Allow hardware acceleration options before `-dec`. |
 | 0044 | `hqdn3d_vulkan` tests | Check the 12-bit output range and require `EINVAL` when the filter refuses a frame. |
 | 0045 | Vulkan interop | Build with Vulkan-Headers 1.4.370. |
