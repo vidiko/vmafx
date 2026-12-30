@@ -16,7 +16,8 @@ paths:
   - scripts/ci/tests/test_check_windows_c_syntax_new.py
   - scripts/ci/test_git_fixture_isolation.py
   - scripts/ci/tests/test_semgrep_new_session_leader_kill.py
-invariant: Outgoing blobs versus merge base; selected bandit.yml diff scans all Python; Git-detected renames retain findings.
+  - scripts/ci/test_fail_closed_ci.py
+invariant: Outgoing blobs vs merge base; changed bandit.yml diffs scan all Python; renames keep findings.
 area: gates
 ---
 <!-- markdownlint-disable MD013 MD060 -->
