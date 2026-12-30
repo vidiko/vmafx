@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shlex
 import sys
 import urllib.parse
 from dataclasses import dataclass
@@ -84,6 +85,7 @@ HELPER_FLAGS: frozenset[str] = frozenset(
 MAX_HELPER_FLAGS = len(HELPER_FLAGS)
 CONTAINER_SHAPE_FINDING = "container ort_nuget_install.py instruction violates canonical RUN shape"
 CONTAINER_RUN_RE = re.compile(r"^RUN\s+(?!-|\s*\[)(.+)$", re.I)
+HEREDOC_INSTRUCTION_RE = re.compile(r"^(?:RUN|COPY|ADD)\b", re.I)
 CONTAINER_FORBIDDEN_RE = re.compile(
     r"[\"'`;|(){}]|<<|\$\(|(?<!&)&(?!&)|\beval\b|\b(?:sh|bash)\s+-[A-Za-z]*c\b|\benv\s"
 )
@@ -521,6 +523,94 @@ def _append_continued_part(parts: list[str], text: str, allow_more: bool) -> boo
     return continues and allow_more
 
 
+def _heredoc_delimiter(tokens: list[str], index: int) -> tuple[bool, str] | None:
+    """Return the tab-stripping flag and delimiter for one ``<<`` operator."""
+    if index >= len(tokens):
+        return None
+    value = tokens[index]
+    tabs = value == "-" or value.startswith("-")
+    if value == "-":
+        index += 1
+        if index >= len(tokens):
+            return None
+        value = tokens[index]
+    elif value.startswith("-"):
+        value = value[1:]
+    value = value.replace("\\", "")
+    if not value:
+        return None
+    delimiter = value.strip("\"'")
+    if re.fullmatch(r"[A-Za-z0-9_.-]+", delimiter) is None:
+        return None
+    return tabs, delimiter
+
+
+def _docker_heredocs(header: str) -> list[tuple[bool, str]]:
+    """Recognize ``<<`` / ``<<-`` operators on RUN, COPY and ADD instructions only."""
+    if not HEREDOC_INSTRUCTION_RE.match(header):
+        return []
+    try:
+        lexer = shlex.shlex(header, posix=True, punctuation_chars="<")
+        lexer.commenters = ""
+        tokens = list(lexer)
+    except ValueError:
+        return []
+    delimiters: list[tuple[bool, str]] = []
+    for index, word in enumerate(tokens):
+        if word != "<<":
+            continue
+        if index > 0 and tokens[index - 1].endswith("\\"):
+            continue
+        parsed = _heredoc_delimiter(tokens, index + 1)
+        if parsed is not None:
+            delimiters.append(parsed)
+    return delimiters
+
+
+def _container_heredoc_header(lines: list[str], idx: int) -> tuple[int, list[tuple[bool, str]]]:
+    """Join one instruction header and return its end index plus heredoc delimiters."""
+    parts: list[str] = []
+    j = idx
+    while j < len(lines) and j < idx + MAX_COMMAND_LINES:
+        stripped = lines[j].strip()
+        if j > idx and (not stripped or stripped.startswith("#")):
+            j += 1
+            continue
+        parts.append(stripped.rstrip("\\"))
+        if not _continues_line(stripped):
+            break
+        j += 1
+    return j, _docker_heredocs(" ".join(parts))
+
+
+def _blank_container_heredoc_bodies(lines: list[str]) -> list[str]:
+    """Blank heredoc payload lines so they are not read as instructions."""
+    clean = list(lines)
+    idx = 0
+    while idx < len(lines):
+        header = lines[idx].strip()
+        if not header or header.startswith("#"):
+            idx += 1
+            continue
+        header_end, heredocs = _container_heredoc_header(lines, idx)
+        if not heredocs:
+            idx += 1
+            continue
+        body_idx = header_end + 1
+        body_start = body_idx
+        for tabs, delimiter in heredocs:
+            while body_idx < len(lines):
+                raw = lines[body_idx]
+                body_idx += 1
+                candidate = raw.lstrip("\t") if tabs else raw
+                if candidate == delimiter:
+                    break
+        if not any("ort_nuget_install.py" in lines[k] for k in range(body_start, body_idx)):
+            clean[body_start:body_idx] = [""] * (body_idx - body_start)
+        idx = body_idx
+    return clean
+
+
 def _container_instruction(
     lines: list[str], site_idx: int
 ) -> tuple[int, int, str | None, str | None]:
@@ -553,7 +643,12 @@ def _find_docker_block(lines: list[str], site_idx: int) -> tuple[int, int]:
     for j in range(run_idx - 1, max(-1, run_idx - 1 - MAX_STEP_LINES), -1):
         line = lines[j]
         stripped = line.strip()
-        if not stripped or stripped.startswith("#") or re.match(r"^\s*(?:ARG|ENV)\b", line):
+        if (
+            not stripped
+            or stripped.startswith("#")
+            or re.match(r"^\s*(?:ARG|ENV)\b", line)
+            or _docker_heredocs(stripped)
+        ):
             start_idx = j
             continue
         break
@@ -1783,6 +1878,25 @@ def _prepare_workflow_scan(
     return _blocked_ort_steps(model, path), None
 
 
+def _container_scan_lines(lines: list[str], is_workflow: bool) -> list[str]:
+    """Return workflow lines unchanged, or container lines without heredoc payloads."""
+    return lines if is_workflow else _blank_container_heredoc_bodies(lines)
+
+
+def _scan_container_views(
+    scan_lines: list[str],
+    lines: list[str],
+    idx: int,
+    path: Path,
+    packages: dict[str, dict[str, Any]] | None,
+) -> list[str]:
+    """Scan instructions on the blanked view and addresses on blanked payload lines."""
+    findings = _scan_container_line(scan_lines, idx, path, packages)
+    if scan_lines[idx] != lines[idx]:
+        findings.extend(_scan_container_line(lines, idx, path, None))
+    return findings
+
+
 def scan_file(
     path: Path,
     packages: dict[str, dict[str, Any]] | None = None,
@@ -1797,6 +1911,7 @@ def scan_file(
     if len(lines) > MAX_RUN_LINES:
         return [f"{path}:1: file exceeds {MAX_RUN_LINES} lines"], []
     is_workflow = path.suffix in (".yml", ".yaml")
+    scan_lines = _container_scan_lines(lines, is_workflow)
     blocked_steps, parse_findings = _prepare_workflow_scan(content, path, is_workflow)
     if parse_findings is not None:
         return parse_findings, []
@@ -1817,7 +1932,7 @@ def scan_file(
                 workflow_skip_until, step_findings = _scan_workflow_line(lines, i, path, packages)
                 findings.extend(step_findings)
         else:
-            findings.extend(_scan_container_line(lines, i, path, packages))
+            findings.extend(_scan_container_views(scan_lines, lines, i, path, packages))
         tar_findings, record = _check_tracked_tarball_line(lines, i, path, is_workflow)
         findings.extend(tar_findings)
         if record is not None:
