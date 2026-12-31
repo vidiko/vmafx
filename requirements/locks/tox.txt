@@ -1,6 +1,6 @@
 # VMAFx hash lock; regenerate with: make python-locks-write
 # vmafx-uv-version: 0.14.0
-# vmafx-input-sha256: a8684b97c3b2a23471d88ee88cb721527427893fbedbe3792d3d76290fa57045
+# vmafx-input-sha256: 2db96672ccc25b73ff8982eab7973343ebd62d44c72252aa8bdd7cf2755cdaa3
 # vmafx-inputs: requirements/locks/tox.in
 cachetools==8.0.5 \
     --hash=sha256:bfde872a3964b249d4d8ff61a426010e44b2fa95c1984685831f84ceb678dca6 \
@@ -52,9 +52,9 @@ tomli-w==1.2.0 \
     --hash=sha256:188306098d013b691fcadc011abd66727d3c414c571bb01b1a174ba8c983cf90 \
     --hash=sha256:2dd14fac5a47c27be9cd4c976af5a12d87fb1f0b4512f81d69cce3b35ae25021
     # via tox
-tox==4.67.19 \
-    --hash=sha256:586fe6dbc9ead1b41b0d650c4e6c69a933bdba789598f65dd9e62bc1343d8f5a \
-    --hash=sha256:b9e57faab4f49219f65551ceb13e8c2df827b0bd4069e9f9ed6d21b899674106
+tox==4.71.1 \
+    --hash=sha256:ccbd0364b379f04d1c81fc28946fc6ef4f4753469822cdcd062d36a0f4c0a96f \
+    --hash=sha256:edb1f1c35f37ad6a8e67d3ce0cf9c06d176da33bf1b6e1f1751e502b8e2a6d20
     # via -r requirements/locks/tox.in
 virtualenv==21.16.0 \
     --hash=sha256:7a8d8b57159e6db1079a22a0e18fde320ff542a007dabe14737eb9e3d3d232fc \
