@@ -18,7 +18,8 @@ formula); digest from archive `distribution.py source-url` prints, never
 second URL spelling. Script opens pull request only (branch
 `vmafx-<version>`, contents-API commit with `Signed-off-by:`; tap CI refuses
 commit without it); never push to tap default branch. Commit subject = PR title
-= `title()`, type `chore`: `feat` turns tap lane check red. Dry run default,
+= `title()`, type `chore`: `feat` turns tap lane check red. Rerun on open PR:
+PATCH title when it differs, refusal fails job. Dry run default,
 `--apply` in job. Final versions only (job `if`). Job runs
 `prove-homebrew-formula.sh` before token step: Homebrew container, ffmpeg +
 libvmaf first, then install, `brew test`, `brew linkage --test`; never move
