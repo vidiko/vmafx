@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext, redirect_stdout
 from io import StringIO
 from pathlib import Path
+from typing import Any
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -346,6 +347,9 @@ class RealReplay(unittest.TestCase):
                 "core.hooksPath=/dev/null",
                 "-c",
                 "commit.gpgsign=false",
+                # A detached "git maintenance" drops its lock file while the seed is copied.
+                "-c",
+                "maintenance.auto=false",
                 "-c",
                 "user.name=Test",
                 "-c",
@@ -435,6 +439,21 @@ class RealReplay(unittest.TestCase):
             self.assertFalse(path.samefile(source), path)
         self.git(self.upstream, "tag", "-d", "n9.0.1")
         self.assertEqual(self.git(self.seed_upstream, "rev-parse", "n9.0.1").strip(), self.pin)
+
+    def test_seed_commits_start_no_background_maintenance(self) -> None:
+        """A detached process may still change .git while the seed is being copied."""
+        trace = self.root / "trace"
+        run = run_command
+
+        def traced(*args: Any, **kwargs: Any) -> Any:
+            environment = {**kwargs.pop("env"), "GIT_TRACE": str(trace)}
+            return run(*args, env=environment, **kwargs)
+
+        with patch(f"{__name__}.run_command", traced):
+            self.git(self.upstream, "commit", "--allow-empty", "-qm", "next")
+        commands = trace.read_text()
+        self.assertIn("commit --allow-empty", commands)
+        self.assertNotIn("maintenance run", commands)
 
     def cache_repos(self) -> list[Path]:
         return sorted(self.cache_home.glob("vmafx/ffmpeg-patch-stack/*/source.git"))
