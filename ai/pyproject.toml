@@ -13,7 +13,7 @@ authors = [
   { name = "Lusoris", email = "lusoris@pm.me" },
 ]
 dependencies = [
-  "torch>=2.15.0,<3.0",
+  "torch>=2.16.0,<3.0",
   # torchvision must be pinned as a direct dep to enforce ABI compatibility with
   # the torch floor declared above.  pytorch-lightning → torchmetrics 1.9+
   # eagerly imports `torchvision.transforms` for its arniqa metric; an older
@@ -47,10 +47,10 @@ dependencies = [
   "pyarrow>=27.0.0",
   "Pillow>=13.0.0,<14.0",
   "scipy>=1.18.1",
-  "scikit-learn>=1.9.1",
+  "scikit-learn>=1.10.0",
   "pydantic>=2.14.2",
   "pyyaml>=6.0.5",
-  "typer>=0.27.3",
+  "typer>=0.30.1",
   "rich>=15.0.0",
   "tqdm>=4.70.2",
   # PyTorch deprecated `torch.ao.quantization` wholesale in 2.14 and removes it
@@ -61,14 +61,14 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-tune = ["optuna>=5.0.0", "ray[tune]>=2.59.0"]
+tune = ["optuna>=5.1.0", "ray[tune]>=2.61.0"]
 gpu  = []
 viz  = ["matplotlib>=3.11.2", "seaborn>=0.13.2"]
 dev  = [
   "pytest>=9.2.0",
   "pytest-timeout>=2.4.0",
   "ruff>=0.17.8",
-  "mypy>=2.4.1",
+  "mypy>=2.5.0",
   "types-PyYAML>=6.0.12.20261226",
   "pandas-stubs>=3.1.2.261202",
   "jsonschema==4.26.0",
