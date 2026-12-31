@@ -120,6 +120,8 @@ plan "images=false gpu=false mcp=false wheels=true" "a public header selects the
 plan "images=false gpu=false mcp=false wheels=false" "a core test file selects nothing" core/test/test_x.c
 plan "images=false gpu=false mcp=true wheels=true" "the supply-chain workflow selects the mcp and wheels dry run" .github/workflows/supply-chain.yml
 plan "images=false gpu=false mcp=true wheels=false" "the SBOM verifier selects the mcp dry run" scripts/release/verify-mcp-sbom.sh
+plan "images=false gpu=false mcp=false wheels=true" "the wheel version checker selects the wheels dry run" scripts/release/check-dist-version.sh
+plan "images=false gpu=false mcp=true wheels=true" "the PEP 440 helper selects the mcp and wheels dry run" scripts/release/pep440-version.sh
 plan "images=true gpu=true mcp=true wheels=true" "the dry run's own workflow selects everything" .github/workflows/release-dry-run.yml
 plan "images=true gpu=false mcp=true wheels=false" "mixed paths combine" docker/Dockerfile.node mcp-server/vmaf-mcp/src/a.py docs/x.md
 all="$("$PLAN" --all | tr '\n' ' ' | sed 's/ $//')"

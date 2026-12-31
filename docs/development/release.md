@@ -8,10 +8,10 @@ follow.
 
 Pushes to `master` drive a
 [release-please](https://github.com/googleapis/release-please-action)
-workflow that maintains one release PR. Merging that PR creates a draft
-release; publishing the draft creates the tag and triggers the full build,
-signing and publication pipeline. The [automation flow](#automation-flow)
-below shows each step.
+workflow that maintains one release PR. Merging that PR creates the public tag
+and a draft release; publishing the draft triggers the full build, signing and
+publication pipeline. The [automation flow](#automation-flow) below shows each
+step.
 
 ## Version scheme
 
@@ -80,23 +80,24 @@ of [ADR-1341](../adr/1341-rc-correctness-benchmark-retrain-sequence.md),
 [ADR-2342](../adr/2342-rc-map-amendment-2026-10.md) with plain `0.x` minor
 releases. The work those records assigned to each candidate keeps its order and
 its rules; only the version that ships it changed. Each version is a forge
-milestone, and the user-facing version of this map is
+milestone with at most 30 open issues; most findings, tests, CI checks and refactoring
+go to the Code health milestone. The user-facing version of this map is
 [the roadmap](../roadmap.md).
 
 | Version | Content | Former label |
 | --- | --- | --- |
-| `0.1.0` | First release: the new VMAFx C API with its generated surfaces and the `libvmaf` compatibility library, device-frame import with fences, the VMAFx-named FFmpeg filters, provenance on every score, host input formats, the outside-hardware tester path, packaging and documentation | RC4 (#1723) |
-| `0.2.0` | Foundations, capability tables and benchmarks: deduplication and `libgpudispatch`, the GPU and CPU capability tables with their drift checks and format envelopes, benchmarks, profiling and tuning, training readiness, observability, the remaining twin-exactness rows | RC5-A, RC5-B, RC6, RC7, RC8, RC3 carry-over |
-| `0.3.0` | Rust core P1a | new |
-| `0.4.0` | Encoder feedback, embedding and platforms | 1.2 |
-| `0.5.0` | Rust core P1b | new |
-| `0.6.0` | Rust core P2 | new |
-| `0.7.0` | New metrics with exact twins | 1.3, RC5-C |
-| `0.8.0` | Metric A/B comparison, the best current mix and more training data | 1.4 |
-| `0.9.0` | The next model generation, the one-shot real retrain | 1.5, RC9 (#1246) |
-| `0.10.0` | Integrations, live quality and the cloud-native platform: the OBS Studio plugin (#2239), #2148, #2147, #2144, #2146, #2159, no-reference mode in the plugins (#2413), the live P.1204 monitor (#2417), AI-generated video scoring (#2418), WebRTC, streaming outputs, libVLC and cookbook recipes; the cloud-native platform (#2431) and the work of RC5-D | 1.1, RC5-D |
+| `0.1.0` | First release: the new VMAFx C API with its generated surfaces and the `libvmaf` compatibility library, device-frame import with fences, OpenGL textures included, window scores, the VMAFx-named FFmpeg filters and the first native GStreamer element, provenance on every score, host input formats, the outside-hardware tester path, packaging and documentation | RC4 (#1723) |
+| `0.2.0` | Foundations and capability tables: reference conformance, deduplication and `libgpudispatch`, the GPU and CPU capability tables with their drift checks and format envelopes, the remaining twin-exactness rows | RC5-A, RC5-B, RC6, RC7, RC3 carry-over |
+| `0.3.0` | VMAFx API, packages and Rust core P1a; benchmarks, profiling and tuning (#1245) | RC4 rest, RC8 |
+| `0.4.0` | Encoder feedback, embedding and platforms; the rest of the GStreamer element (#2236) and of the OBS-ready API (#2238) | 1.2 |
+| `0.5.0` | The `vmafx` tool, documentation and Rust core P1b | new |
+| `0.6.0` | Cloud-native platform (#2431), server mode and observability, Rust core P2 | 1.1, RC5-D |
+| `0.7.0` | New metrics with exact twins, HDR checks included; device-targeted scoring (#2276), feed alignment, interlaced video, region masks and container input | 1.3, RC5-C |
+| `0.8.0` | Metric comparison, tuning profiles and more training data | 1.4 |
+| `0.9.0` | The next model generation, the one-shot real retrain, no-reference models and their plugin mode (#2413), AI-generated video scoring (#2418) | 1.5, RC9 (#1246) |
+| `0.10.0` | Integrations and live quality: the OBS Studio plugin (#2239), #2148, #2147, #2144, #2159, the live P.1204 monitor (#2417), WebRTC, streaming outputs and the libVLC sample | 1.1 |
 | `0.11.0` | Breaking changes only: the `libvmaf.h` compatibility library removed (ADR-1852 D7), the rest of #1254 | 2.0 |
-| `1.0.0` | First stable release: Rust core P3 and a frozen public interface; candidates from `v1.0.0-rc.4` | new |
+| `1.0.0` | First stable release: Rust core P3, a frozen public interface, and the integrator pack (#2146); candidates from `v1.0.0-rc.4` | new |
 
 The candidates `v1.0.0-rc.1` (release-blocking correctness and the tester
 report path), `v1.0.0-rc.2` (stabilisation) and `v1.0.0-rc.3` (twin
@@ -108,9 +109,8 @@ what they proved stays recorded in their changelog archives and in the records a
 
 | Version | Content | Former label |
 | --- | --- | --- |
-| `1.1.0` | Rust core P4 and P5 | 1.2 |
-| `1.2.0` | The host C and C++ code removed | 3.0 |
-| `1.3.0` | Open subjective studies | 1.3 |
+| `1.1.0` | Delivery encoder coverage (#3122), Rust core P4 and P5 | 1.2 |
+| `1.2.0` | Mezzanine and lossless encoder coverage (#3148), open subjective studies (#2669), the host C and C++ code removed | 1.3, 3.0 |
 
 ### CPU capability evidence in detail
 
@@ -126,10 +126,11 @@ The CPU capability table of `0.2.0` (formerly RC7) is held to this evidence:
 
 Tags are immutable, candidates included. If a release finds a correctness
 defect, land the fix and rerun the affected evidence before the next release.
-Benchmark and tuning claims start with `0.2.0`, and real training starts only
-in `0.9.0`, after the `0.2.0` training-readiness evidence is accepted. Speed
-given up for exactness is recorded as a tuning row and recovered in `0.2.0`
-(GPU) or in the Rust SIMD phases (CPU), never traded back for a tolerance.
+Benchmark and tuning claims start with `0.3.0`, and real training starts only
+in `0.9.0`, after the training-readiness evidence (`0.2.0`, `0.7.0` and
+`0.8.0`) is accepted. Speed given up for exactness is recorded as a tuning row
+and recovered in `0.3.0` (GPU) or in the Rust SIMD phases (CPU), never traded
+back for a tolerance.
 Candidates exist only for `1.0.0`; the final `v1.0.0` follows accepted
 evidence of its last candidate.
 
@@ -210,17 +211,17 @@ graphically):
    whether a release is warranted. If so, it opens or updates one release PR
    that bumps the root manifest and every coordinated version marker.
 2. **Finalize the generated release PR.** After all other release changes are
-   merged, run `make docs-render` (the rendered changelog, ADR index and
-   rebase notes are written when pull requests land, so this is normally
-   a no-op) and the fragment rollover with the PR's exact version and UTC
-   date. Commit that result as the release PR's final
-   change. Any later fragment invalidates the cut and must be rolled again.
-3. **Merging the release PR** creates a draft GitHub release. It does not yet
-   create the public release tag.
-4. **An authenticated operator publishes the draft.** Publication creates the
-   `vX.Y.Z` tag and emits the `release.published` event. This explicit gate is
-   deliberate: publication is the irreversible step, and a human is the only
-   actor allowed to take it.
+   merged, run `make docs-render` (the rendered changelog, ADR index,
+   rebase notes and state ledger are written when pull requests land, so this
+   is normally a no-op) and the fragment rollover with the PR's exact version
+   and UTC date. Commit that result as the release PR's final change. Any later
+   fragment invalidates the cut and must be rolled again.
+3. **Merging the release PR** creates the public `vX.Y.Z` tag and a draft
+   GitHub release (`force-tag-creation` next to `draft` in
+   `release-please-config.json`). No package is published yet.
+4. **An authenticated operator publishes the draft.** Publication emits the
+   `release.published` event, which starts the publication workflows. Only a
+   person takes this step.
 5. **The publication workflows** check out the published release's immutable
    tag rather than the default branch. The Docker workflows derive their image
    tags from the same `github.event.release.tag_name`; the other release jobs
@@ -242,6 +243,20 @@ gh workflow run fixture-release-provenance.yml -R vidiko/vmafx \
 ```
 
 The workflow refuses a tag outside `fixtures-*` and an asset whose sha256 differs.
+
+### Acts that need a release go
+
+Two steps of a release cannot be taken back, and each needs a release go from
+the maintainer ([ADR-3664](../adr/3664-release-tag-at-merge.md)):
+
+| Act | What becomes public | What a mistake costs |
+| --- | --- | --- |
+| Merge the release PR | The `vX.Y.Z` tag, and with it the source and the Go module version | The version number is used up. Go's module proxy can keep a version it has served, so the tag is neither moved nor reused. |
+| Publish the draft release | The packages: images, wheels, native archives, signatures | Published artifacts stay published. |
+
+Finish every check of the cut before you merge the release PR. If the draft
+turns out wrong after the merge, do not publish it: delete the draft, leave the
+tag where it is, fix the cause on `master` and release the next patch version.
 
 ### What actually gates a release PR
 
@@ -341,8 +356,12 @@ Each of those four jobs therefore runs `scripts/ci/release-pr-exempt.sh` first
 and skips its work step when the predicate says the PR is machine-generated.
 The predicate requires **both** a `release-please--` head ref **and** a bot
 author, so pushing a branch named `release-please--anything` does not disarm a
-required gate. The jobs still report — they report green, not absent, which
-keeps them distinguishable from a path-filter skip.
+required gate. A release PR of the maintainer account is exempt only when its
+diff holds nothing but release files. If it changes the bug ledger or its
+fragments, `docs/state.md` and `CHANGELOG.md` must both be in the diff, because
+the merge queue then replays the ledger and refuses a lost entry. The jobs
+still report — they report green, not absent, which keeps them distinguishable
+from a path-filter skip.
 
 The remaining two stay armed on release PRs on purpose:
 
@@ -367,7 +386,10 @@ HEAD_REF=release-please--branches--master--components--vmafx \
 Before publication, repository setup must provide two protected environments:
 
 - `release-publish` for GHCR writes, release-blob signing, build-provenance
-  attestations, and GitHub Release attachment;
+  attestations, GitHub Release attachment and the Homebrew tap pull request.
+  On final releases, `supply-chain.yml`'s `homebrew-tap` job installs PyYAML
+  from `requirements/locks/docs-check.txt` with hash verification before
+  `scripts/release/distribution.py` generates the formula.
 - `pypi-publish` for the PyPI Trusted Publisher identities of `vmaf-mcp`
   and `vmafx` (the wheels job `vmafx-publish-pypi`). The wheels are built
   by the reusable `.github/workflows/vmafx-wheels.yml`, which
@@ -399,6 +421,38 @@ write scope, so they run in `release-publish` as well, with `contents: read`.
 Each writes its attestation bundle as a workflow artifact; the protected
 attachment job is the sole job that uploads the two bundles to the GitHub
 Release ([ADR-1356](../adr/1356-release-provenance-attest.md)).
+
+### Rehearsing the vmafx wheels
+
+The `wheels` job in `release-dry-run.yml` calls the same
+[`vmafx-wheels.yml`](../../.github/workflows/vmafx-wheels.yml) matrix as the
+release. On a pull request, `scripts/ci/release-dry-run-plan.sh` selects it
+when a wheel input changes. It then builds the merge commit, so a change that
+breaks the wheels only together with `master` fails there. A scheduled or
+manual run builds the commit it was started on. The dry run has read-only
+permissions and skips artifact uploads. Only the release passes the validated
+tag and hands the distributions to the PyPI publisher.
+
+cibuildwheel builds for CPython 3.12 through 3.14 on Linux x86_64, Linux
+aarch64 under QEMU, macOS arm64 and Windows AMD64. It installs each repaired
+wheel and scores five frames with `scripts/ci/score-wheel-fixture.py`.
+The Linux x86_64 job also builds the source distribution and runs
+`twine check --strict` on its dry-run distributions.
+
+To reproduce the Linux x86_64 wheels, run this from the repository root
+with Docker and uv available. The container needs the scoring script and
+both YUV files under `testdata/`.
+
+```bash
+uvx --from cibuildwheel==4.3.5 cibuildwheel --platform linux --archs x86_64 --output-dir dist bindings/python
+```
+
+Linux `before-all` installs `xxd` to embed the models and puts CPython 3.12
+first on `PATH` for the native build only. This lets pip install the locked
+Meson and lets the build script find Meson and Ninja. Each wheel retains
+its own Python interpreter. Change the configuration in
+`scripts/codegen/vmafx_api/emit_python.py` and regenerate it with
+`python3 scripts/codegen/vmafx-api.py --write`.
 
 ### Native Linux release layout
 
@@ -663,16 +717,24 @@ them next to any other file. The outputs are written by one command,
 `make docs-render-check` fails when a render is stale. The master push (the
 `Docs` job) runs `scripts/ci/check_render_on_master.py`
 ([ADR-3295](../adr/3295-render-only-pull-request.md)):
-a current render passes; otherwise the last commit that touched a rendered
-file must pass `make docs-render-check` on its own tree (a hand edit or a
-stale render is red at any age), and the render owed since the first landing
-after it warns for up to 24 hours and turns master red after
-that.
+a current render passes; otherwise the last render commit must pass
+`make docs-render-check` on its own tree (a hand edit or a stale render is red
+at any age). That is the newest commit that touched a rendered file or that
+consumed state fragments and wrote nothing but the ledger. Then the render owed
+since the first landing after it warns for up to 24 hours and turns master red
+after that.
 
 The same `Docs` job runs `python3 scripts/ci/check_render_on_master.py
 --group-base <base-sha>` on the merge-group head with the event's base SHA.
-It checks the last first-parent commit in `<base-sha>..HEAD` that touches a
-rendered path. That commit's own tree must pass `make docs-render-check`.
+It checks the last render commit among the first-parent commits in
+`<base-sha>..HEAD`, chosen as above. That commit's own tree must pass
+`make docs-render-check`.
+Every commit in the group that renders the state ledger must also equal what its
+parent's `docs/state.d/` fragments render to
+([ADR-3668](../adr/3668-state-ledger-fragments.md)). That covers a commit that
+consumes fragments, one that writes the ledger with a rendered file, and one that
+puts back the row of a withdrawn fragment, in any wording it had on master. Other
+direct edits of the ledger pass.
 Groups without a render commit pass at any age. A failure identifies the
 render commit to regenerate after the preceding changes land
 ([ADR-3627](../adr/3627-render-check-in-the-merge-group.md)).
@@ -788,28 +850,33 @@ repo or in CI secrets.
   [ADR-1589](../adr/1589-helm-controller-workload.md)),
   `ghcr.io/vidiko/vmafx-operator:<tag>`, and
   `ghcr.io/vidiko/vmafx-node:<tag>`): the same cosign signature, CycloneDX SBOM,
-  and GitHub-native build provenance, emitted by
-  `docker-publish-operator-node.yml`. Each is built per architecture on a
-  native runner and published as one multi-arch index, which carries the
-  signature, SBOM and provenance
+  and GitHub-native build provenance. `docker-publish-operator-node.yml` calls
+  `release-image.yml` for each of them, which builds, signs and attests the
+  image in one place ([why](ci-workflow-notes/release-image.md)). Each is built
+  per architecture on a native runner and published as one multi-arch index,
+  which carries the signature, SBOM and provenance
   ([ADR-1349](../adr/1349-native-arch-node-image-build.md)).
 
 ### Consumer verification recipes
 
 The OIDC identity is the workflow path inside the repo. The release blobs
-and MCP wheel come from `supply-chain.yml`; the container images come from
-`docker-publish-production.yml`.
+and MCP wheel come from `supply-chain.yml`; the CLI, GPU and MCP server images
+come from `docker-publish-production.yml`. The Go service images depend on the
+release:
+
+| Image | Releases after `v0.1.2` | `v0.1.2` and earlier |
+| --- | --- | --- |
+| `vmafx-operator`, `vmafx-server`, `vmafx-controller`, `vmafx-node:<tag>` | `release-image.yml` | `docker-publish-operator-node.yml` |
+| `vmafx-node:<tag>-sycl` | `docker-publish-operator-node.yml` | `docker-publish-operator-node.yml` |
+
+For a release asset and its matching `FILE.bundle`, use the
+[release blob recipe](#verify-a-release-blob) to check both the signature and
+the signer's numeric owner ID.
 
 ```bash
 # The release tag to verify. v1.0.0-rc.1 and v1.0.0-rc.2 use the
 # slsa-verifier recipe further down.
 tag=v0.1.0
-
-# Release blob. Every vmaf/libvmaf.so*/libvmafx.so* asset has a matching FILE.bundle.
-cosign verify-blob --bundle vmaf.bundle vmaf \
-  --certificate-identity \
-    "https://github.com/vidiko/vmafx/.github/workflows/supply-chain.yml@refs/tags/${tag}" \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
 # Release blob, build provenance (ADR-1356). gh fetches the attestation from
 # GitHub. Works for every native asset; the vmaf-mcp wheel and sdist from the
@@ -840,19 +907,149 @@ cosign verify ghcr.io/vidiko/vmafx@sha256:DIGEST \
     "https://github.com/vidiko/vmafx/.github/workflows/docker-publish-production.yml@refs/tags/${tag}" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
-# Container image, GitHub-native attestation route (added by ADR-0902).
-gh attestation verify oci://ghcr.io/vidiko/vmafx@sha256:DIGEST --repo vidiko/vmafx
+# Container image, GitHub-native attestation route (added by ADR-0902). Pin the
+# production signer and the release tag: other workflows in the repository
+# (for example docker-publish-tester.yml) attest image digests too.
+gh attestation verify oci://ghcr.io/vidiko/vmafx@sha256:DIGEST --repo vidiko/vmafx \
+  --signer-workflow vidiko/vmafx/.github/workflows/docker-publish-production.yml \
+  --source-ref "refs/tags/${tag}"
 
-# Go server/operator/node images use their own workflow identity.
+# A recovery dispatch (ADR-1347) signs from the default branch: for an image it
+# rebuilt, use refs/heads/master in place of refs/tags/${tag} in both container
+# commands above.
+
+# Go service images: the identity from the table above. v0.1.0 to v0.1.2 were
+# signed by docker-publish-operator-node.yml, later releases by
+# release-image.yml. Keep the repository flag: any repository can call a
+# reusable workflow, and only this flag names the repository that did.
+signer=docker-publish-operator-node.yml # release-image.yml after v0.1.2
 cosign verify ghcr.io/vidiko/vmafx-node@sha256:DIGEST \
   --certificate-identity \
-    "https://github.com/vidiko/vmafx/.github/workflows/docker-publish-operator-node.yml@refs/tags/${tag}" \
+    "https://github.com/vidiko/vmafx/.github/workflows/${signer}@refs/tags/${tag}" \
+  --certificate-github-workflow-repository vidiko/vmafx \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
+gh attestation verify oci://ghcr.io/vidiko/vmafx-node@sha256:DIGEST \
+  --repo vidiko/vmafx \
+  --signer-workflow "vidiko/vmafx/.github/workflows/${signer}" \
+  --source-ref "refs/tags/${tag}"
 ```
 
 `supply-chain.yml` runs the provenance recipe above against the attached bundle
 for every subject before the bundle can reach the release, so a release whose
 provenance does not verify is never published.
+
+#### Check the signer’s owner ID
+
+Certificate identity alone names the `vidiko` login; it does not bind the
+numeric owner ID. For a GitHub build-provenance attestation, verify its signer
+and source ref as in the recipe above, and check the owner identifier too:
+
+```bash
+set -o pipefail
+gh attestation verify vmaf --repo vidiko/vmafx \
+  --signer-workflow vidiko/vmafx/.github/workflows/supply-chain.yml \
+  --source-ref "refs/tags/${tag}" --format json \
+  | jq -e 'length > 0 and all(.[]; .verificationResult.signature.certificate.sourceRepositoryOwnerIdentifier == "340303765")'
+```
+
+For release blobs from v1.0.0-rc.3 or earlier, the certificate names the
+original organisation instead of `vidiko`. In `--certificate-identity`, `--repo`
+and `--signer-workflow`, replace `vidiko` with the organisation name in the
+[recorded rc.3 certificate](../research/2985-signer-owner-id-binding.md#findings),
+and use `288567244` in both the attestation and blob certificate owner checks.
+
+##### Verify a release blob
+
+The cosign blob signature is separate from the build attestation.
+For a cosign bundle (`<artifact>.bundle`), require a single-certificate
+Sigstore v0.3 bundle (rejecting legacy, duplicate-key and mixed-format bundles
+so the certificate checked here is the one `cosign verify-blob` verifies) and
+read Fulcio extension `1.3.6.1.4.1.57264.1.17` (source repository owner
+identifier) using Python 3 with `pyasn1` and `pyasn1-modules`.
+
+Run this block from the directory containing `vmaf` and `vmaf.bundle`.
+Set `tag` to the release you downloaded. Use a base directory you own
+whose path other users cannot rename or write to. Both checks read one
+private copy, and a failed signature check skips the owner check.
+
+```bash
+(
+tag=v0.1.0
+work=$(mktemp -d "${XDG_RUNTIME_DIR:-$HOME}/vmafx-verify.XXXXXX") || exit 1
+trap 'rm -rf "$work"' EXIT
+cp vmaf.bundle "$work/vmaf.bundle" || exit 1
+cosign verify-blob --bundle "$work/vmaf.bundle" vmaf \
+  --certificate-identity \
+    "https://github.com/vidiko/vmafx/.github/workflows/supply-chain.yml@refs/tags/${tag}" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com &&
+if python3 - "$work/vmaf.bundle" <<'PY'; then
+import base64, json, pathlib, sys
+from pyasn1.codec.der.decoder import decode
+from pyasn1.type.char import UTF8String
+from pyasn1_modules.rfc5280 import Certificate
+
+def no_dups(pairs):
+    obj = {}
+    for k, v in pairs:
+        if k in obj:
+            raise ValueError(f"duplicate key: {k}")
+        obj[k] = v
+    return obj
+
+try:
+    raw = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+    doc = json.loads(raw, object_pairs_hook=no_dups)
+except (OSError, UnicodeDecodeError, ValueError):
+    sys.exit(1)
+if not isinstance(doc, dict):
+    sys.exit(1)
+if set(doc) - {"mediaType", "verificationMaterial", "messageSignature", "dsseEnvelope"}:
+    sys.exit(1)
+if ("messageSignature" in doc) == ("dsseEnvelope" in doc):
+    sys.exit(1)
+if doc.get("mediaType") not in {
+    "application/vnd.dev.sigstore.bundle.v0.3+json",
+    "application/vnd.dev.sigstore.bundle+json;version=0.3",
+}:
+    sys.exit(1)
+vm = doc.get("verificationMaterial")
+if not isinstance(vm, dict) or "certificate" not in vm:
+    sys.exit(1)
+if set(vm) - {"certificate", "tlogEntries", "timestampVerificationData"}:
+    sys.exit(1)
+cert_obj = vm["certificate"]
+if not isinstance(cert_obj, dict) or set(cert_obj) != {"rawBytes"}:
+    sys.exit(1)
+raw_b64 = cert_obj["rawBytes"]
+if not isinstance(raw_b64, str) or not raw_b64.isascii():
+    sys.exit(1)
+try:
+    der = base64.b64decode(raw_b64, validate=True)
+except ValueError:
+    sys.exit(1)
+cert, rest = decode(der, asn1Spec=Certificate())
+owners = [ext["extnValue"].asOctets() for ext in cert["tbsCertificate"]["extensions"]
+          if str(ext["extnID"]) == "1.3.6.1.4.1.57264.1.17"]
+if rest or len(owners) != 1:
+    sys.exit(1)
+owner, rest = decode(owners[0], asn1Spec=UTF8String())
+sys.exit(bool(rest) or str(owner) != "340303765")
+PY
+  echo "owner ID OK"
+else
+  echo "bundle format or owner ID mismatch" >&2
+  false
+fi
+)
+```
+
+Only accept the asset if the block exits zero. To check failure handling,
+change one byte in a disposable copy of `vmaf` and keep its original bundle.
+Run the block in that directory with the same tag. It must exit nonzero
+without printing `owner ID OK`, even if the shell already defines `work`.
+
+For tiny-model bundles, libvmaf runs this check itself before verification
+([ADR-2985](../adr/2985-signer-owner-id-binding.md)).
 
 ### Build provenance on release assets
 
@@ -930,10 +1127,25 @@ cosign verify ghcr.io/vmafx/vmafx@sha256:DIGEST \
     "https://github.com/VMAFx/vmafx/.github/workflows/docker-publish-production.yml@refs/heads/master" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
-# vmafx-server, vmafx-operator and vmafx-node come from the other workflow.
+# vmafx-server, vmafx-operator and vmafx-node came from another workflow, which
+# signed them up to v0.1.2.
 cosign verify ghcr.io/vmafx/vmafx-node@sha256:DIGEST \
   --certificate-identity \
     "https://github.com/VMAFx/vmafx/.github/workflows/docker-publish-operator-node.yml@refs/heads/master" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+A recovery run made after `v0.1.2` signs the operator, server, controller and
+CPU node images as `release-image.yml`, also when it rebuilds an older tag. The
+`docker-publish-operator-node.yml` command above fits only an image that the
+former workflow signed. For a newer recovery run, name the new signer and the
+repository that called it:
+
+```bash
+cosign verify ghcr.io/vidiko/vmafx-node@sha256:DIGEST \
+  --certificate-identity \
+    "https://github.com/vidiko/vmafx/.github/workflows/release-image.yml@refs/heads/master" \
+  --certificate-github-workflow-repository vidiko/vmafx \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
@@ -1056,7 +1268,8 @@ the final manifest and version-marker updates.
     git commit -m 'chore(release): cut 0.1.0 changelog'
     ```
 
-4. Push both commits, merge the release PR and publish the draft release.
+4. Push both commits, merge the release PR (this makes the tag public) and
+   publish the draft release.
 
 The rollover requires:
 
@@ -1102,7 +1315,11 @@ SHA=$(git rev-parse origin/master)
 for wf in windows-tester-bundle.yml macos-tester-bundle.yml docker-publish-tester.yml; do
   gh workflow run "$wf" -R vidiko/vmafx --ref master -f ref="$SHA"
 done
+gh workflow run release-dry-run.yml -R vidiko/vmafx --ref master
 ```
+
+The dry run takes no `ref`: it builds the head of `master` at the moment of the
+dispatch, and only counts when that is `$SHA`.
 
 Then check them (the same script the cut pull request runs, see below):
 
@@ -1118,6 +1335,13 @@ the `autorelease: cut` label, against the pull request's base commit, so the cut
 cannot merge on an unseen or red leg
 ([ADR-2198](../adr/2198-windows-sycl-leg-and-cut-check.md)). When `master` moves
 after the dispatch, dispatch again at the new head.
+
+The merge queue asks once more, because a pull request may enter it behind
+`master` ([ADR-3672](../adr/3672-no-up-to-date-rule-before-queue.md)). When the
+release manifest changes in a queue entry, `Standards & Invariant Verification
+Gate` runs the check for the commit the queue puts the cut on. Queue the cut
+alone: behind another pull request that commit is new and has no legs, so the
+check fails.
 
 #### The one-shot `release-as` of 0.1.0
 
@@ -1193,6 +1417,14 @@ How a candidate moves through the rest of the pipeline:
   spelling, `1.0.0rc1`, not `1.0.0-rc.1`. `supply-chain.yml` derives that
   spelling once with `scripts/release/pep440-version.sh` and matches the
   `vmaf-mcp` wheel and sdist by it.
+
+  The `vmafx` Python binding takes its distribution version from
+  `bindings/python/vmafx/_version.py` (managed by `release-please`), while
+  `vmafx.ABI_VERSION` in the generated `_api.py` tracks the C binding ABI
+  independently. Every leg of `vmafx-wheels.yml` runs
+  `scripts/release/check-dist-version.sh` against the root manifest version so
+  dry-run and release builds alike reject any `vmafx-*` filename whose PEP 440
+  version differs.
 - **Pushing the cut.** The local pre-push PR-body hook exempts the bot release
   PR, as CI's Deliverables Checklist does, through
   `scripts/ci/release-pr-exempt.sh`. The exemption needs `gh` to be
@@ -1285,15 +1517,17 @@ release once the PR merges. The procedure is:
 1. Hold merges to `master` (or accept that you may have to redo the cut).
 2. Label the release PR `autorelease: cut`.
 3. Push the two rollover commits.
-4. Merge the release PR, then publish the draft release.
+4. Merge the release PR, which makes the tag public, then publish the draft
+   release.
 5. If you abandon the cut, remove the label and release-please regenerates the
    branch from scratch on the next push.
 
-`scripts/release/verify-release-version.sh` is the backstop: at tag time it
-requires exactly one `## [X.Y.Z] - YYYY-MM-DD` heading, a matching
+`scripts/release/verify-release-version.sh` is the backstop: when the draft is
+published it requires exactly one `## [X.Y.Z] - YYYY-MM-DD` heading, a matching
 `changelog.d/releases/X.Y.Z.json` receipt, zero active fragments, no
 `_pre_fragment_legacy.md`, and no surviving `release-as` / `bootstrap-sha`. A
-tag whose cut never ran cannot publish.
+tag whose cut never ran cannot publish packages, but the tag itself is public
+from the merge on, so check the cut before you merge.
 
 ### Drift-sweep cadence
 

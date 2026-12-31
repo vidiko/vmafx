@@ -3,6 +3,7 @@ paths:
   - dev/Containerfile
   - dev/scripts/dev-mcp-entrypoint.sh
   - ai/pyproject.toml
+  - scripts/ci/tests/test_intel_oneapi_lock.py
 invariant: LD_LIBRARY_PATH includes tbb; NEO/ROCm pinned to kernel UAPI; ORT_VERSION pinned and matches ai/pyproject.toml.
 ---
 <!-- markdownlint-disable MD013 -->

@@ -31,7 +31,9 @@
 # Debian / Ubuntu only. Root containers run it directly; hosts run it through
 # sudo.
 #
-# Usage: install-intel-oneapi.sh --mode=builder|runtime [repo-root]
+# The dev image uses repo mode for the same signer check, then applies its
+# own complete Base Kit lock in the cached install layer.
+# Usage: install-intel-oneapi.sh --mode=builder|runtime|repo [repo-root]
 
 set -euo pipefail
 
@@ -65,8 +67,8 @@ while [ $# -gt 0 ]; do
       ;;
   esac
 done
-if [ "$mode" != builder ] && [ "$mode" != runtime ]; then
-  echo "::error::install-intel-oneapi: --mode must be 'builder' or 'runtime'" >&2
+if [ "$mode" != builder ] && [ "$mode" != runtime ] && [ "$mode" != repo ]; then
+  echo "::error::install-intel-oneapi: --mode must be 'builder', 'runtime' or 'repo'" >&2
   exit 2
 fi
 
@@ -101,7 +103,7 @@ if [ "$ONEAPI_APT_PACKAGE" != "intel-oneapi-compiler-dpcpp-cpp-$ONEAPI_VERSION" 
     "the ONEAPI_VERSION=$ONEAPI_VERSION compiler" >&2
   exit 2
 fi
-if ! printf '%s' "$INTEL_ONEAPI_APT_SIGNER_FINGERPRINT" | grep -Eq '^[0-9A-F]{40}$'; then
+if ! printf '%s' "$INTEL_ONEAPI_APT_SIGNER_FINGERPRINT" | grep -E '^[0-9A-F]{40}$' >/dev/null; then
   echo "::error::install-intel-oneapi: INTEL_ONEAPI_APT_SIGNER_FINGERPRINT is not a" \
     "40-digit upper-case fingerprint" >&2
   exit 2
@@ -152,6 +154,10 @@ $SUDO install -m 0644 "$tmp/keyring.gpg" "$keyring"
 echo "deb [signed-by=$keyring] https://apt.repos.intel.com/oneapi all main" |
   $SUDO tee /etc/apt/sources.list.d/intel-oneapi.list >/dev/null
 
+if [ "$mode" = repo ]; then
+  exit 0
+fi
+
 # --- version pins ---------------------------------------------------------
 $SUDO tee /etc/apt/preferences.d/intel-oneapi-release >/dev/null <<EOF
 # build-config.env: ONEAPI_APT_VERSION, ONEAPI_UMF_APT_VERSION (ADR-1368)
@@ -200,7 +206,7 @@ case "$mode" in
       echo "::error::install-intel-oneapi: no icpx at $icpx; the package layout changed" >&2
       exit 1
     fi
-    if ! "$icpx" --version | grep -q "Compiler $release "; then
+    if ! "$icpx" --version | grep "Compiler $release " >/dev/null; then
       "$icpx" --version >&2
       echo "::error::install-intel-oneapi: icpx does not report oneAPI $release" >&2
       exit 1
@@ -209,7 +215,7 @@ case "$mode" in
     ;;
   runtime)
     $SUDO ldconfig
-    if ! $SUDO ldconfig -p | grep -q 'libsycl\.so\.[0-9]'; then
+    if ! $SUDO ldconfig -p | grep 'libsycl\.so\.[0-9]' >/dev/null; then
       echo "::error::install-intel-oneapi: libsycl does not resolve after installing the runtime" >&2
       exit 1
     fi

@@ -373,7 +373,7 @@ into ffmpeg` (ADR-0543). The matrix:
 | `libx265` | `libx265-dev` (apt) | none |
 | `libvpx-vp9` | `libvpx-dev` (apt) | none |
 | `libsvtav1` | source build (SVT-AV1 pinned in `dev/Containerfile`) | none |
-| `libaom-av1` | adapter exists, but the in-image FFmpeg intentionally omits libaom until a separate build change enables libaom >= 3.13.0 (patch 0043 needs >= 3.13.0; v3.12.1 and older lack the ROI fields) | external FFmpeg with `--enable-libaom`, or separate build change |
+| `libaom-av1` | adapter exists, but the in-image FFmpeg intentionally omits libaom until a separate build change enables libaom >= 3.13.0 (patch 0042 needs >= 3.13.0; v3.12.1 and older lack the ROI fields) | external FFmpeg with `--enable-libaom`, or separate build change |
 | `libvvenc` | source build (Fraunhofer VVenC v1.14.0) | none |
 | `h264_nvenc` / `hevc_nvenc` / `av1_nvenc` | `--enable-nvenc` + `nv-codec-headers` | NVIDIA GPU + Container Toolkit; NVENC capability bit on host driver (`av1_nvenc` requires Ada or newer; RTX 4090 is fine) |
 | `h264_qsv` / `hevc_qsv` / `av1_qsv` | `--enable-libvpl` + `libvpl-dev` dispatcher + pinned `intel/vpl-gpu-rt` (`libmfx-gen.so`) source build installed under `/usr/lib/x86_64-linux-gnu/` | Intel GPU + `/dev/dri/renderD*` passthrough; the container auto-selects the Intel render node for QSV |
@@ -442,6 +442,38 @@ abort.
 
 This section is for anyone rebuilding the container or changing
 `dev/Containerfile`. Day-to-day use needs only the sections above.
+
+### Refresh the Intel oneAPI lock
+
+The `gpu-sdks` stage uses the repository signer in `build-config.env` and
+installs every package in `dev/scripts/intel-oneapi.lock` at its recorded
+version. The Base Kit specifies minimum component versions, so its version
+alone cannot reproduce a build. Apt assigns the locked versions priority
+1001 and rejects all other `intel-oneapi-*` and `intel-basekit*` versions at
+priority -1. A package outside the lock, or a locked version Intel no longer
+offers, fails the build and apt names it. The build then compares the
+installed set with the lock and prints the compiler version.
+
+Choose a clean Ubuntu reference environment with the desired Base Kit and
+compiler already installed without recommended packages. From the repository
+root in that environment, run this pipeline in Bash with `pipefail` enabled.
+Replace `2026.2.1-990` with the exact compiler build you tested. A different
+installed compiler stops the refresh before either file changes.
+
+```bash
+dpkg-query -W -f='${db:Status-Status} ${Package}=${Version} ${Pre-Depends}, ${Depends}\n' \
+  'intel-basekit*' 'intel-oneapi-*' | \
+  python3 dev/scripts/intel_oneapi_lock.py --write-lock 2026.2.1-990 \
+    --source 'Dev Container Build run 49774502783'
+```
+
+`--source` names the build the set comes from. The lock file repeats it in
+its header.
+
+Review the lock and `scripts/ci/tests/intel-oneapi-depends.txt` together.
+Run `python3 -m pytest -q scripts/ci/tests/test_intel_oneapi_lock.py` and
+rebuild the image before accepting the update. The Intel GPU driver lock
+and the release image's compiler pins are independent.
 
 ### Rebuild the image
 

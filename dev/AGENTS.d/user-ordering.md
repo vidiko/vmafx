@@ -1,6 +1,7 @@
 ---
 paths:
   - dev/Containerfile
+  - scripts/ci/tests/test_intel_oneapi_lock.py
 invariant: WORKDIR creates directories as root; precede non-root directory creations with explicit chown.
 ---
 <!-- markdownlint-disable MD013 -->

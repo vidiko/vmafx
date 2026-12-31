@@ -155,7 +155,7 @@ docker run --rm vmaf -h filter=vmafx
 | Argument | Default | Effect |
 | --- | --- | --- |
 | `ENABLE_SYCL` | `false` | `true` bundles Intel oneAPI for the SYCL backend. |
-| `FFMPEG_TAG` | `n9.0.2` | FFmpeg release the patch series is applied to. |
+| `FFMPEG_TAG` | `n9.1` | FFmpeg release the patch series is applied to. |
 | `FFMPEG_REMOTE` | FFmpeg's GitHub repository | Where FFmpeg is fetched from. |
 | `NV_CODEC_TAG` | `n13.1.15.0` | nv-codec-headers release. |
 | `NVCC_FLAGS` | Turing, Ampere, Hopper and Blackwell-consumer `-gencode` set | CUDA architectures libvmaf is compiled for. |
@@ -215,7 +215,8 @@ docker run --gpus all -e NVIDIA_DRIVER_CAPABILITIES=compute,video \
 !!! note "Pixel formats on the GPU path"
     For 4:2:0 video, convert NV12 to YUV420P with `scale_cuda`, as shown. For
     4:4:4 and 4:2:2 inputs the decoder output can be fed directly, for example
-    `-filter_complex "[0:v][1:v]vmafx=backend=cuda"`.
+    `-filter_complex "[1:v][0:v]vmafx=backend=cuda"`: the distorted video
+    (input 1 here) goes first and the reference (input 0) second.
 
 ## Run with SYCL
 

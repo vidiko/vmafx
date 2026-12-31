@@ -2,6 +2,7 @@
 paths:
   - dev/Containerfile
   - ffmpeg-patches/series.txt
+  - scripts/ci/tests/test_intel_oneapi_lock.py
 invariant: Source-built SVT-AV1 and libvvenc; vendored AMF; QSV dual runtime; hardware encoder flags in FFmpeg configure.
 ---
 <!-- markdownlint-disable MD013 -->
@@ -24,7 +25,7 @@ would fail to compile:
    distro package.
 
    **libaom intentionally NOT enabled.** Shared fix series
-   patch 0043 needs libaom >= 3.13.0 for its `aom_roi_map_t` fields
+   patch 0042 needs libaom >= 3.13.0 for its `aom_roi_map_t` fields
    (v3.12.1 and older lack them). The dev container base ships 3.13.1, but
    libaom remains omitted until a separate build change adds libaom-dev and
    `--enable-libaom` and proves it in a patch-stack build. The node builder base
@@ -59,7 +60,7 @@ would fail to compile:
    hardware-encoder family from `ffmpeg -encoders` listing, breaks
    `vmaf-tune compare` sweep. build-time encoder probe at end
    of stage 3.5 fails if any promised encoder is missing; listing    compiled hardware encoder does not require device. Do NOT add
-   `--enable-libnpp`. FFmpeg n9.0.2 has
+   `--enable-libnpp`. FFmpeg n9.1 has
    removed libnpp support; option is compatibility no-op that
    emits `libnpp has been removed and enabling it does nothing`.
    Keeping it absent preserves warning-clean configure output.

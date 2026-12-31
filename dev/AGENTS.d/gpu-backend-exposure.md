@@ -2,6 +2,7 @@
 paths:
   - dev/Containerfile
   - dev/docker-compose.yml
+  - scripts/ci/tests/test_intel_oneapi_lock.py
 invariant: LD_LIBRARY_PATH includes tcm; no image ICD pins; /dev/dri directory bind-mounted; stage 3 backend probe.
 ---
 <!-- markdownlint-disable MD013 -->

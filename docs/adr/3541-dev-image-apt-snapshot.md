@@ -97,3 +97,18 @@ No separate bot workflow is introduced.
   `sha256:247f6652229c20ae77f868905b09f9acd658ede7c498dd94f69ed7268c33b676`:
   bundled JSONata `2.2.1` evaluated the timestamp transformation successfully.
 - [ADR-3537: Fail-closed APT refreshes](3537-apt-update-fail-closed.md).
+
+### Status update 2026-12-24: One snapshot date per week
+
+The datasource offers the latest Monday, 00:00 UTC, that is at least seven days
+old. It used to offer the day seven days before each run. Renovate puts the
+version in the branch name, so the first run after midnight UTC looked for a
+new branch, closed the open pull request and deleted its branch; #3938 was
+closed that way on 2026-12-24 with its review done. The offered date is now
+between 7 and 14 days old and changes on Mondays, when the schedule allows a new
+pull request. `test_renovate_offers_one_snapshot_date_per_week` checks this for
+every hour of three weeks.
+
+A fixed `branchTopic` was not chosen: the branch would survive, but a daily date
+would still replace its content every day, and Renovate's documentation advises
+against setting that field by hand.

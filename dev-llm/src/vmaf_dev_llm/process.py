@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import locale
 import math
 import os
@@ -69,8 +70,15 @@ async def _checked_output_async(
         stdout, stderr = await asyncio.wait_for(asyncio.shield(communication), timeout)
     except TimeoutError:
         if not communication.done() and process.returncode is None:
-            process.kill()
-        stdout, stderr = await communication
+            with contextlib.suppress(OSError):
+                process.kill()
+        try:
+            stdout, stderr = await asyncio.wait_for(communication, 5.0)
+        except TimeoutError:
+            communication.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await communication
+            stdout, stderr = b"", b""
         raise subprocess.TimeoutExpired(
             argv,
             timeout,

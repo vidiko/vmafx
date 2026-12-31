@@ -7,7 +7,7 @@
 
 [[exception]]
 path = "core/test/test_adm_decouple_recip.cpp"
-reason = "The test compiles the CUDA and the HIP twin's own decouple header (adm_decouple_inline.cuh / .hip, named by ADM_TWIN_HEADER) for the host and holds it to the CPU: the kernel's bytes are the object under test, so a copy or a renamed header would test something else. Fix: none while the header keeps its device-source extension; the extension is the build lists' contract."
+reason = "The test compiles the CUDA twin's own decouple header (adm_decouple_inline.cuh, named by ADM_TWIN_HEADER; the HIP twin's is a plain .h) for the host and holds it to the CPU: the kernel's bytes are the object under test, so a copy or a renamed header would test something else. Fix: none while the header keeps its device-source extension; the extension is the build lists' contract."
 expires = 2027-06-30
 
 [[exception]]

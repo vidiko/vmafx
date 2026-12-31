@@ -92,7 +92,7 @@ SUBJECT_PREFIX_RE = re.compile(r"^([a-z]+)(\([^)]*\))?(!)?:\s*(.*)$")
 SQUASH_SUFFIX_RE = re.compile(r" \(#\d+\)$")
 
 # Fixed commit subject types supported by praetor internal/forge/commit_message.go
-# (commitSubjectTypes) at pin 4ae64cb27e56.
+# (commitSubjectTypes) at pin d2072cacfdef.
 # Removal trigger: remove ENGINE_TYPES and substitution when tekmora/praetor 1861 lands.
 ENGINE_TYPES: tuple[str, ...] = (
     "build",

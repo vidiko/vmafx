@@ -40,6 +40,8 @@ extend-exclude = '''
   | subprojects
 )/
   | \.config/hiss/testdata/HISS-02/python/positive/spaced-while-true\.py
+  | \.config/agent/hooks/block_evasion\.py
+  | tools/figures/mkdocs_hook\.py
 '''
 
 [tool.ruff]
@@ -56,8 +58,16 @@ extend-exclude = [
   ".config/hiss/testdata/HISS-04/python/negative/loc-at-cap-60.py",
   ".config/hiss/testdata/HISS-04/python/positive/loc-def-over-cap.py",
   ".config/hiss/testdata/HISS-08/python/positive/eval-call.py",
+  ".config/agent/hooks/block_evasion.py",
   "tools/figures/mkdocs_hook.py",
 ]
+
+# The train and its installed helpers must parse on Python 3.10.
+# Keep these paths aligned with TrainContract.test_python310_grammar_floor.
+[tool.ruff.per-file-target-version]
+"scripts/dev/merge_train_guard.py" = "py310"
+"scripts/dev/install_merge_train_guard.py" = "py310"
+"scripts/ci/squash_message.py" = "py310"
 
 [tool.ruff.lint]
 select = [

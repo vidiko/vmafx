@@ -4,12 +4,12 @@
   "alt": "A PR passes its gates and the merge train, lands on master, and release-please and an operator turn master into a release.",
   "text": [
     "Landing: Pull request (Conventional Commit title), PR gates (deliverables, state.md, audit), Merge train (make lint, make test), master (squashed commit).",
-    "Release: release-please (release PR, version bump), Draft release (merged release PR), Operator publishes (creates the vX.Y.Z tag), Publication workflows (build, sign, attest, publish).",
+    "Release: release-please (release PR, version bump), Draft release (public vX.Y.Z tag), Operator publishes (starts publication), Publication workflows (build, sign, attest, publish).",
     "Pull request → PR gates → Merge train → master (fast-forward) → release-please (push) → Draft release (merge) → Operator publishes → Publication workflows (release.published).",
     "Scenario 1, Land: A pull request becomes one commit on master. The PR body carries the deliverables; the gates check it and the diff. The merge train restacks the PR, builds and runs the tests. It lands as one squashed commit, fast-forward.",
-    "Scenario 2, Release: master becomes a published release. release-please reads the commit titles and opens the release PR. Merging the release PR creates a draft release, no tag yet. An operator publishes the draft; that creates the tag. The workflows check out the tag, sign and publish.",
+    "Scenario 2, Release: master becomes a published release. release-please reads the commit titles and opens the release PR. Merging the release PR creates the public tag and a draft release. An operator publishes the draft; that starts the workflows. The workflows check out the tag, sign and publish.",
     "Release candidates follow the phases in AGENTS.md section 11: RC1 to RC8, then v1.0.0.",
-    "Publishing the draft is the one irreversible step and is taken by a person."
+    "Two steps cannot be taken back: merging the release PR makes the tag public, publishing the draft makes the packages public."
   ],
   "evidence": [
     "scripts/ci/deliverables-check.sh:diff_base",
@@ -20,13 +20,13 @@
     ".github/workflows/docker-publish-tester.yml:published_at",
     ".github/workflows/docker-publish-production.yml:release"
   ],
-  "spec_sha256": "e1733a90fafe7cc22457ee137c23008d5549863a36a728ac3c5046fee86274a3",
+  "spec_sha256": "c3b3120008fdeabe5ded1d8f41f26ab052cf7a9c309b26dad8ec84b6feeb1f76",
   "engine": {
     "commit": "ccfe85b4851957ac2adf88b4a9ddf9668b2882f1",
-    "sha256": "6a70b89b2d53c73fa79cb881a89e709622b2cfd2e8568b8e9797a328993dd0fc"
+    "sha256": "e1cf3cf27035d3f08a830c89d6eb0bbebc1d14e70e66a6198dd9df56a6f3af9f"
   },
-  "svg_sha256": "50135b60bd7556502315672cddfdb98c27290f8eda526a248b50ed5067094d92",
-  "static_sha256": "d0e01837cdd295952d7fc4d17ccf6b49cb120df3f264abafe430d71ea9ad6dda",
+  "svg_sha256": "53ad9115c0644f8d5084d58ffedb1d4f9090b692be7aa3cd864a29f1e4faac33",
+  "static_sha256": "3359e30180738de7e145efa0489ed6564ea23ca9d94ae501fca4be1396f45886",
   "width": 1007,
   "height": 386,
   "static_width": 1007,
@@ -65,5 +65,5 @@
       "label": "release.published"
     }
   ],
-  "html": "<figure class=\"praetor-figure\" id=\"fig-merge-release-flow\" data-figure=\"merge-release-flow\" aria-describedby=\"fig-merge-release-flow-text\">\n<picture>\n<source media=\"(prefers-reduced-motion: reduce)\" srcset=\"{{base}}/merge-release-flow.static.svg\" width=\"1007\" height=\"336\">\n<img src=\"{{base}}/merge-release-flow.svg\" alt=\"A PR passes its gates and the merge train, lands on master, and release-please and an operator turn master into a release.\" width=\"1007\" height=\"386\" loading=\"lazy\">\n</picture>\n<figcaption>From a pull request to a published release</figcaption>\n</figure>\n<p><a href=\"{{link}}\">Open the interactive figure</a></p>\n<details class=\"praetor-figure__text\" id=\"fig-merge-release-flow-text\"><summary>Text description</summary>\n<ul>\n<li>Landing: Pull request (Conventional Commit title), PR gates (deliverables, state.md, audit), Merge train (make lint, make test), master (squashed commit).</li>\n<li>Release: release-please (release PR, version bump), Draft release (merged release PR), Operator publishes (creates the vX.Y.Z tag), Publication workflows (build, sign, attest, publish).</li>\n<li>Pull request → PR gates → Merge train → master (fast-forward) → release-please (push) → Draft release (merge) → Operator publishes → Publication workflows (release.published).</li>\n<li>Scenario 1, Land: A pull request becomes one commit on master. The PR body carries the deliverables; the gates check it and the diff. The merge train restacks the PR, builds and runs the tests. It lands as one squashed commit, fast-forward.</li>\n<li>Scenario 2, Release: master becomes a published release. release-please reads the commit titles and opens the release PR. Merging the release PR creates a draft release, no tag yet. An operator publishes the draft; that creates the tag. The workflows check out the tag, sign and publish.</li>\n<li>Release candidates follow the phases in AGENTS.md section 11: RC1 to RC8, then v1.0.0.</li>\n<li>Publishing the draft is the one irreversible step and is taken by a person.</li>\n</ul>\n</details>"
+  "html": "<figure class=\"praetor-figure\" id=\"fig-merge-release-flow\" data-figure=\"merge-release-flow\" aria-describedby=\"fig-merge-release-flow-text\">\n<picture>\n<source media=\"(prefers-reduced-motion: reduce)\" srcset=\"{{base}}/merge-release-flow.static.svg\" width=\"1007\" height=\"336\">\n<img src=\"{{base}}/merge-release-flow.svg\" alt=\"A PR passes its gates and the merge train, lands on master, and release-please and an operator turn master into a release.\" width=\"1007\" height=\"386\" loading=\"lazy\">\n</picture>\n<figcaption>From a pull request to a published release</figcaption>\n</figure>\n<p><a href=\"{{link}}\">Open the interactive figure</a></p>\n<details class=\"praetor-figure__text\" id=\"fig-merge-release-flow-text\"><summary>Text description</summary>\n<ul>\n<li>Landing: Pull request (Conventional Commit title), PR gates (deliverables, state.md, audit), Merge train (make lint, make test), master (squashed commit).</li>\n<li>Release: release-please (release PR, version bump), Draft release (public vX.Y.Z tag), Operator publishes (starts publication), Publication workflows (build, sign, attest, publish).</li>\n<li>Pull request → PR gates → Merge train → master (fast-forward) → release-please (push) → Draft release (merge) → Operator publishes → Publication workflows (release.published).</li>\n<li>Scenario 1, Land: A pull request becomes one commit on master. The PR body carries the deliverables; the gates check it and the diff. The merge train restacks the PR, builds and runs the tests. It lands as one squashed commit, fast-forward.</li>\n<li>Scenario 2, Release: master becomes a published release. release-please reads the commit titles and opens the release PR. Merging the release PR creates the public tag and a draft release. An operator publishes the draft; that starts the workflows. The workflows check out the tag, sign and publish.</li>\n<li>Release candidates follow the phases in AGENTS.md section 11: RC1 to RC8, then v1.0.0.</li>\n<li>Two steps cannot be taken back: merging the release PR makes the tag public, publishing the draft makes the packages public.</li>\n</ul>\n</details>"
 }

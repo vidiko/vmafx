@@ -2,6 +2,7 @@
 paths:
   - dev/Containerfile
   - .dockerignore
+  - scripts/ci/tests/test_intel_oneapi_lock.py
 invariant: Library source path is core/, Python harness is compat/python-vmaf/; verify renames with targeted grep.
 ---
 <!-- markdownlint-disable MD013 -->

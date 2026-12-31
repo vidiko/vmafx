@@ -7,6 +7,7 @@ paths:
   - scripts/ci/tests/test_check_dco.py
   - scripts/ci/tests/test_check_dco_attribution.py
   - scripts/ci/tests/test_check_dco_landed.py
+  - scripts/ci/tests/test_check_dco_release_bump.py
 invariant: DCO attribution: NUL fields, bounded Unicode-normalized messages/bodies, event-file CI input; sign-off rules retained.
 area: gates
 ---
@@ -53,7 +54,19 @@ Gate: `Signed-off-by:` trailer on each non-merge PR commit; model/tool attributi
     Empty/all-zero ref = nothing pushed; unresolvable ref = notice + judge all (fail closed).
     `--pushed-ref` outside `--merge-base` -> exit 2. PR-mode opener check = second barrier.
 
-11. **Message-file mode.** Merge commits exempt; shared sign-off helper; Git failures exit 2;
+11. **Pre-push pushed release bump ([ADR-3661](../../../docs/adr/3661-dco-prepush-pushed-release-bump.md)).**
+    `--merge-base` mode only: commit reachable from pushed ref, pushed ref = destination live
+    tip (`git ls-remote --heads --end-of-options <PRE_COMMIT_REMOTE_URL> <PRE_COMMIT_REMOTE_BRANCH>` = push endpoint, never fetch URL or local tracking ref; records split on LF only, whole ref name compared; else skip withheld), release-bot identity, message =
+    one subject fully matching `RELEASE_BUMP_SUBJECT_RE`, every path = manifest or `extra-files`
+    of `release-please-config.json` read from that commit -> dropped after opener inference
+    (opener from the whole range, so no later bot inherits it), named on a `dco: skip` line. Missing config or wrong container type = nothing exempt;
+    any diff touching `release-please-config.json` judged (self-listing config too).
+    Other outgoing commits judged unchanged; one accepted exception = ADR-3661 creation race
+    (lookup is a separate read, not the push's advertised old ref); compensating check until
+    issue 3886 = post-merge landed check (`landed-commit-messages.yml`). Failed lookup or config read
+    (usage, bound, decode, JSON depth) = skip withheld, commit judged. PR + landed modes untouched.
+
+12. **Message-file mode.** Merge commits exempt; shared sign-off helper; Git failures exit 2;
     `--pushed-ref` refused like every other range option (exit 2).
 
 Required context `DCO Sign-off` = job `dco-sign-off` in `rule-enforcement.yml`; one entry in

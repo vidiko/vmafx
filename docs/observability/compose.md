@@ -20,7 +20,7 @@ The first `up` builds the three VMAFx images from your checkout
 takes a while once. To run published images instead:
 
 ```bash
-VMAFX_IMAGE_REGISTRY=ghcr.io/vmafx VMAFX_TAG=v1.0.0 \
+VMAFX_IMAGE_REGISTRY=ghcr.io/vidiko VMAFX_TAG=v0.1.2 \
   docker compose -f deploy/compose/observability/compose.yaml up -d --no-build
 ```
 

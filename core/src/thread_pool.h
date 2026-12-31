@@ -52,6 +52,15 @@ typedef struct VmafThreadPoolConfig {
  */
 int vmaf_thread_pool_create(VmafThreadPool **tpool, VmafThreadPoolConfig cfg);
 
+/** White-box test observation: 1 for a full queue with a waiting producer,
+ * 0 otherwise, negative on error. */
+int vmaf_thread_pool_has_waiter_for_test(VmafThreadPool *pool);
+
+/** Wait for a free queue slot without reserving it. Only a sole producer
+ * can rely on the slot remaining free. Enqueue still checks capacity.
+ * Returns 0 on success or a negative errno on failure. */
+int vmaf_thread_pool_wait_for_space(VmafThreadPool *pool);
+
 /**
  * @brief Enqueue a work item, waiting while the bounded queue is full.
  *

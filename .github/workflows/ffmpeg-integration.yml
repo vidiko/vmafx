@@ -52,7 +52,7 @@ jobs:
         id: impact
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           python3 scripts/ci/plan-ci-impact.py --event "$EVENT_NAME" \
@@ -89,7 +89,7 @@ jobs:
       - name: Setup python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: 3.14.10
+          python-version: 3.14.11
       - name: Install meson and ninja
         run: python -m pip install --require-hashes -r requirements/locks/build.txt
       - name: Install dependencies (ubuntu)
@@ -173,7 +173,7 @@ jobs:
       - name: Setup python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: 3.14.10
+          python-version: 3.14.11
       - name: Install meson, ninja, and dependencies
         run: |
           python -m pip install --require-hashes -r requirements/locks/build.txt
@@ -182,7 +182,7 @@ jobs:
           # QSV, and on Linux QSV runs through VAAPI: without libva, FFmpeg
           # compiles hwcontext_qsv.c with every #if CONFIG_VAAPI block dropped,
           # which leaves seven declarations unused (185, 528, 533, 536, 1514,
-          # 1515, 2040 in n9.0.2) and trips the warning gate below. It is also a
+          # 1515, 2040 in n9.1) and trips the warning gate below. It is also a
           # QSV configuration nobody ships. Installing it compiles those paths
           # back in rather than patching FFmpeg to delete the variables.
           sudo -E apt-get -yq install ninja-build gcc g++ nasm gpg-agent libvpl-dev libva-dev libzimg-dev
@@ -326,7 +326,7 @@ jobs:
       - name: Setup python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: 3.14.10
+          python-version: 3.14.11
 
       - name: Install meson and ninja
         run: python -m pip install --require-hashes -r requirements/locks/build.txt
@@ -346,8 +346,9 @@ jobs:
           Write-Host "ccache binary disabled"
 
       - name: Install zimg via vcpkg (windows)
-        shell: pwsh
-        run: pwsh -File scripts/ci/setup-zimg-windows.ps1 -Triplet x64-windows-static-md
+        uses: ./.github/actions/zimg-windows
+        with:
+          triplet: x64-windows-static-md
 
       # ADR-2170: the libvmaf build prints no warnings, so they are errors.
       - name: Warnings-as-errors arguments
@@ -360,14 +361,12 @@ jobs:
 
       # Static, so the install holds vmaf.lib and vmafx.lib (ADR-2752); the
       # release buildtype compiles with /MD, the runtime the smoke script gives
-      # FFmpeg. `/experimental:c11atomics` as on every MSVC leg. No tests: the
-      # MSVC legs of libvmaf-build-matrix.yml build and run them; this leg
-      # needs the library and the vmaf CLI.
+      # FFmpeg. `/experimental:c11atomics` as on every MSVC leg, now supplied by
+      # core/meson.build's MSVC project arguments (audit C2-13, #3072). No
+      # tests: the MSVC legs of libvmaf-build-matrix.yml build and run them;
+      # this leg needs the library and the vmaf CLI.
       - name: Build libvmaf (static, MSVC)
         shell: cmd
-        env:
-          CFLAGS: /experimental:c11atomics
-          CXXFLAGS: /experimental:c11atomics
         run: |
           meson setup core core\build -Dwerror=true --buildtype release ^
             --prefix %CD%\install ^
@@ -385,7 +384,7 @@ jobs:
       # the step above; FFmpeg's compat/windows/mslink finds MSVC's link.exe
       # beside cl.exe, ahead of the MSYS2 coreutils `link`. MSYS2's own git
       # takes the POSIX paths and /dev/null the smoke script passes.
-      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c  # v2.34.0
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e  # v2.35.0
         with:
           msystem: UCRT64
           install: >-
@@ -569,7 +568,7 @@ jobs:
       - name: Setup python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: 3.14.10
+          python-version: 3.14.11
 
       - name: Install meson and ninja
         run: python -m pip install --require-hashes -r requirements/locks/build.txt
@@ -628,6 +627,9 @@ jobs:
       # parity with (docs/development/known-upstream-bugs.md): the GStreamer
       # element built against Netflix's headers must score the same on both
       # libraries (#2237, docs/development/upstream-consumers.md).
+      # Warnings are errors here too. The fork never patches the reference tree,
+      # so the two gcc warning classes that pin has of its own stay visible as
+      # warnings; any other class fails the step.
       - name: Build and install Netflix libvmaf (parity pin)
         run: |
           set -euo pipefail
@@ -635,8 +637,12 @@ jobs:
           git clone --filter=blob:none --no-checkout --quiet \
             https://github.com/Netflix/vmaf.git "$RUNNER_TEMP/netflix-src"
           git -C "$RUNNER_TEMP/netflix-src" checkout --quiet --detach "$pin"
+          # shellcheck disable=SC2046  # werror-args.sh prints one meson option per word
           meson setup "$RUNNER_TEMP/netflix-build" "$RUNNER_TEMP/netflix-src/libvmaf" \
-            --buildtype release --prefix "$RUNNER_TEMP/prefix-netflix" -Denable_float=true
+            --buildtype release --prefix "$RUNNER_TEMP/prefix-netflix" -Denable_float=true \
+            -Dwerror=true $(scripts/ci/werror-args.sh true) \
+            "-Dc_args=-Wno-error=maybe-uninitialized -Wno-error=discarded-qualifiers" \
+            -Dcpp_args=-Wno-error=maybe-uninitialized
           ninja -C "$RUNNER_TEMP/netflix-build" -j"$(nproc)"
           ninja -C "$RUNNER_TEMP/netflix-build" install
 

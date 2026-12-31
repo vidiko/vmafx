@@ -269,15 +269,19 @@ class Comparison:
 
 
 def comparison_arguments(
-    parser: argparse.ArgumentParser, argv: list[str] | None, scanner: str
+    parser: argparse.ArgumentParser,
+    argv: list[str] | None,
+    scanner: str,
+    *,
+    namespace: argparse.Namespace | None = None,
 ) -> tuple[str, Comparison, list[Path]]:
-    """Parse shared scanner options and select positional or complete outgoing paths."""
+    """Select comparison paths and retain scanner-specific options in `namespace` if supplied."""
     parser.add_argument("--base-branch")
     parser.add_argument(
         "--outgoing", action="store_true", help="scan the outgoing merge-base delta"
     )
     parser.add_argument("files", nargs="*", type=Path)
-    args = parser.parse_args(argv)
+    args = parser.parse_args(argv, namespace=namespace)
     if args.outgoing and args.files:
         parser.error("--outgoing cannot be combined with positional files")
     executable = tool(scanner)

@@ -25,7 +25,7 @@ from pathlib import Path
 FEATURE = Path(__file__).resolve().parents[1] / "src" / "feature"
 HEADERS = {
     "cuda": FEATURE / "cuda" / "integer_adm" / "adm_decouple_inline.cuh",
-    "hip": FEATURE / "hip" / "integer_adm" / "adm_decouple_inline.hip",
+    "hip": FEATURE / "hip" / "integer_adm" / "adm_decouple_inline.h",
 }
 COMMENT = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
 # The product narrowed to int32 before the bound.

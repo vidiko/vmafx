@@ -2,6 +2,7 @@
 paths:
   - dev/scripts/dev-mcp-entrypoint.sh
   - dev/Containerfile
+  - scripts/ci/tests/test_intel_oneapi_lock.py
 invariant: Entrypoint runs as `vmaf`; it changes path's mode or owner only if path is its own and change is needed.
 ---
 <!-- markdownlint-disable MD013 -->

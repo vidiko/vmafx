@@ -158,20 +158,27 @@ Local lint on these files runs against `core/build-cuda/`.
 lint a file that no longer exists on disk; without this filter
 the script passes a missing path to clang-tidy and fails with
 `clang-diagnostic-error: no such file or directory`.
-  - cmd/vmafx-node/bpf/ — eBPF programs. They include `vmlinux.h`,
-    which is generated from the running kernel's BTF and does not
-    exist on the runner, so clang-tidy cannot parse them at all
-    (`clang-diagnostic-error: 'vmlinux.h' file not found`). What it
-    does report is an artefact of reading an eBPF object as ordinary
-    C++: libbpf's `SEC()` macro identifiers, and programs and maps
-    that must keep external linkage for the loader to find them.
-    Same posture as the CUDA/SYCL/HIP families above.
+  - cmd/vmafx-node/bpf/ — eBPF programs. They include
+    `<bpf/bpf_helpers.h>` from `libbpf-dev`, which this job does not
+    install (`.github/apt/tidy-changed.txt`), so clang-tidy stops at
+    that include. Read without the BPF target and its headers, the
+    program only gives artefacts of ordinary C++: libbpf's `SEC()`
+    macro identifiers, and programs and maps that must keep external
+    linkage for the loader to find them.
+    Same posture as the CUDA/SYCL/HIP families above. The CPU lane of
+    the tidy ratchet does read the program: it parses it for the BPF
+    target against the checked-in `cmd/vmafx-node/bpf/vmlinux.h`,
+    a short list of the kernel types the program uses
+    (docs/development/tidy-lanes.md).
   - Paths in scripts/ci/pelorus-mirror-paths.txt — vendored
     verbatim mirror of the Pelorus interop ABI (ADR-1113),
     byte-identical to its single source of truth; cannot absorb
     fork-local lint fixes without breaking the sync guard. The
     shared filter is exact-path based, so an unmanifested
-    pelorus_*.cpp remains lint-owned. Fix upstream and re-sync.
+    pelorus_*.cpp remains lint-owned. Fix upstream and re-sync. This
+    job skips them because a finding in them cannot be fixed in the
+    pull request; the tidy ratchet measures every mirrored file
+    that has no declared `clang-tidy-coverage` exception.
   - core/src/metal/objc_handle.h — Objective-C++ only: it stops at
     `#error` unless __cplusplus is defined and includes `<bit>`
     and <Metal/Metal.h>, so a C parse of it fails by construction.

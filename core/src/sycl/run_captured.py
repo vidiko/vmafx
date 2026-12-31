@@ -29,9 +29,10 @@ from scripts.lib.safe_subprocess import (
 )
 from scripts.lib.safe_subprocess import run as run_command
 
-# Bound = 10x the slowest measured run, rounded up: the scratch_check.cpp AOT
-# compile for 19 device targets took 10.72 s.
-CC_TIMEOUT_S = 120
+# Hosted run 50115853377 reported 5 of 19 scratch_check.cpp AOT targets in 120 s.
+# At that rate 120 * 19 / 5 = 456 s is an estimate, not a full-run measurement.
+# Double for contention with parallel icpx jobs and round up to the next 5 minutes.
+CC_TIMEOUT_S = 1200
 # Budget: 1 MiB of diagnostics per AOT target plus 1 MiB for the driver (19 targets).
 # This 20 MiB ceiling allows verbose failures without retaining an unbounded compiler log.
 MAX_COMPILE_OUTPUT_BYTES = 20 * 1_048_576

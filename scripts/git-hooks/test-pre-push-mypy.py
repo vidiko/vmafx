@@ -76,6 +76,14 @@ def fake_checker_source() -> str:
     )
 
 
+FIXTURE_IDENTITY = {
+    "GIT_AUTHOR_NAME": "Fixture",
+    "GIT_AUTHOR_EMAIL": "fixture@example.invalid",
+    "GIT_COMMITTER_NAME": "Fixture",
+    "GIT_COMMITTER_EMAIL": "fixture@example.invalid",
+}
+
+
 def clean_fixture_environment(mypy: str) -> dict[str, str]:
     environment = {
         key: value
@@ -86,6 +94,7 @@ def clean_fixture_environment(mypy: str) -> dict[str, str]:
         GIT_CONFIG_NOSYSTEM="1",
         GIT_CONFIG_GLOBAL=os.devnull,
         PATH=f"{Path(mypy).parent}{os.pathsep}{environment.get('PATH', '')}",
+        **FIXTURE_IDENTITY,
     )
     return environment
 
@@ -115,8 +124,6 @@ def run_dual_module_config_fixture(mypy: str) -> TextCommandResult:
         root.mkdir()
         environment = clean_fixture_environment(mypy)
         fixture_git(root, environment, "init", "-q", "--initial-branch=master")
-        fixture_git(root, environment, "config", "user.name", "Fixture")
-        fixture_git(root, environment, "config", "user.email", "fixture@example.invalid")
         fixture_write(
             root,
             "pyproject.toml",
@@ -156,10 +163,10 @@ class MypyScope(unittest.TestCase):
         self.environment = {
             k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "PRE_COMMIT_"))
         }
-        self.environment.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+        self.environment.update(
+            GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, **FIXTURE_IDENTITY
+        )
         self.git("init", "-q", "--initial-branch=master")
-        self.git("config", "user.name", "Fixture")
-        self.git("config", "user.email", "fixture@example.invalid")
         self.write("scripts/api.py", "def value() -> int:\n    return 1\n")
         # Present at the merge base and never touched: the inherited finding.
         self.write("scripts/debt.py", 'unchanged: int = "debt"  # BAD\n')

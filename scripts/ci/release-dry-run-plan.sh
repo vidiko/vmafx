@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Decide which release dry runs a pull request needs (release-dry-run.yml).
 #
-# Reads changed paths, one per line, on standard input and prints three
+# Reads changed paths, one per line, on standard input and prints four
 # `name=true|false` lines for $GITHUB_OUTPUT:
 #   images  the CPU / server / operator / node release images build recipe
 #   gpu     the CUDA, ROCm and oneAPI release images build recipe
@@ -58,6 +58,7 @@ else
         scripts/ci/record-copied-debian-libs.sh | scripts/ci/check-msvc-clz-shim.sh | \
         scripts/ci/release-image-smoke.sh | .github/workflows/docker-publish-production.yml | \
         .github/workflows/docker-publish-operator-node.yml | \
+        .github/workflows/release-image.yml | \
         .github/workflows/release-dry-run.yml | scripts/ci/release-dry-run-plan.sh)
         images=true
         ;;
@@ -72,8 +73,9 @@ else
     esac
     case "$path" in
       bindings/python/* | core/*meson.build | core/meson_options.txt | core/include/* | \
-        scripts/ci/build-wheel-libvmafx.py | \
-        scripts/ci/score-wheel-fixture.py | testdata/ref_576x324_48f.yuv | \
+        .github/workflows/vmafx-wheels.yml | scripts/ci/build-wheel-libvmafx.py | \
+        scripts/ci/score-wheel-fixture.py | scripts/release/check-dist-version.sh | \
+        scripts/release/pep440-version.sh | testdata/ref_576x324_48f.yuv | \
         testdata/dis_576x324_48f.yuv | requirements/locks/build.txt | \
         requirements/locks/package-build.txt | requirements/locks/twine.txt | \
         .github/workflows/supply-chain.yml | .github/workflows/release-dry-run.yml | \

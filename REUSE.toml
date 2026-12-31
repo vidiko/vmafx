@@ -19,6 +19,27 @@ precedence = "closest"
 SPDX-FileCopyrightText = "2026 luoye-cpu"
 SPDX-License-Identifier = "EUPL-1.2"
 
+# The run-result timeline schema, its fixtures, its test and its docs page are
+# contributor-authored (PR #3385, issue #2452): the fork-local EUPL-1.2 default
+# applies, credited to their author.
+[[annotations]]
+path = [
+    "api/run-result-timeline.schema.json",
+    "api/testdata/run-result-timeline/*.json",
+    "changelog.d/added/run-result-timeline-schema.md",
+    "docs/api/run-result-timeline.md",
+    "docs/adr/3538-run-result-timeline-schema.md",
+    "docs/adr/_index_fragments/3538-run-result-timeline-schema.md",
+    "docs/research/2452-run-result-timeline.md",
+    "docs/rebase-notes.d/run-result-timeline-schema.md",
+    "scripts/ci/AGENTS.d/run-result-timeline-schema.md",
+    "scripts/ci/run_result_timeline_contract.py",
+    "scripts/ci/tests/test_run_result_timeline_schema.py",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 luoye-cpu"
+SPDX-License-Identifier = "EUPL-1.2"
+
 # These six files descend from Netflix/vmaf root files.  ADR-1250 requires
 # inherited work, and every fork contribution to it, to remain on the terms it
 # already carried rather than being swept into the fork-local EUPL default.
@@ -276,6 +297,31 @@ precedence = "closest"
 SPDX-FileCopyrightText = "2016-2020 Netflix, Inc."
 SPDX-License-Identifier = "BSD-2-Clause-Patent"
 
+# The CLI golden transcripts (ADR-3543) are diff targets: no inline SPDX
+# header may precede the pinned bytes, so their terms are annotated here
+# (ADR-3401: outside contributors name themselves as holders). This table
+# must stay after the core/** table: REUSE applies the last matching one.
+# Each transcript is the text of its tool, so it keeps the notice and the terms
+# of the source file that prints it: cli_parse.cpp, vmaf_vpl.c, vmaf_roi.c and
+# vmaf_per_shot.c.
+[[annotations]]
+path = [
+    "core/tools/test/golden/vmaf_help.txt",
+    "core/tools/test/golden/vmaf_vpl_help.txt",
+]
+precedence = "override"
+SPDX-FileCopyrightText = ["2016-2026 Netflix, Inc.", "2026 luoye-cpu"]
+SPDX-License-Identifier = "BSD-2-Clause-Patent"
+
+[[annotations]]
+path = [
+    "core/tools/test/golden/vmaf_per_shot_help.txt",
+    "core/tools/test/golden/vmaf_roi_help.txt",
+]
+precedence = "override"
+SPDX-FileCopyrightText = ["2026 Lusoris", "2026 luoye-cpu"]
+SPDX-License-Identifier = "EUPL-1.2"
+
 [[annotations]]
 path = ["core/src/mcp/3rdparty/cJSON/**"]
 precedence = "closest"
@@ -406,25 +452,15 @@ SPDX-License-Identifier = "EUPL-1.2 AND LicenseRef-Apache-2.0-u2netp"
 
 # `praetorctl adopt` writes praetor's figure engine under tools/figures/ for the
 # docs:seo-portal facet. Its vendored interfig sources keep their upstream MIT
-# terms, and the committed player bundles praetor's loader (EUPL-1.2) with
-# interfig, React, react-dom and scheduler (MIT); dist/THIRD-PARTY-LICENSES.txt
-# carries those texts. REUSE 3.3 applies the last matching table, so both
-# overrides stay after the whole-tree table at the top (ADR-1351).
+# terms. The figure player is not in the tree: tools/figures/player.lock.json
+# names praetor's release archive, which carries its own licence texts
+# (ADR-3663). REUSE 3.3 applies the last matching table, so the override stays
+# after the whole-tree table at the top (ADR-1351).
 [[annotations]]
 path = ["tools/figures/third_party/interfig/upstream/**"]
 precedence = "override"
 SPDX-FileCopyrightText = "2025 Vectorize AI, Inc."
 SPDX-License-Identifier = "MIT"
-
-[[annotations]]
-path = ["tools/figures/player/**"]
-precedence = "override"
-SPDX-FileCopyrightText = [
-    "2026 Lusoris <lusoris@proton.me>",
-    "2025 Vectorize AI, Inc.",
-    "Meta Platforms, Inc. and affiliates",
-]
-SPDX-License-Identifier = "EUPL-1.2 AND MIT"
 
 # The documentation site serves its two fonts itself instead of loading them
 # from a font CDN (ADR-1508). Each directory holds the upstream fonts subset to

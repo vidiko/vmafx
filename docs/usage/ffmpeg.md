@@ -64,14 +64,15 @@ make -j4
 make install
 ```
 
-The fork's series builds the new `vmafx`, `vmafx_tune`, and `vmafx_pre` filters,
-the `-vmafx-profile` and `-pass-autotune` options, and `-qpfile` support.
+The fork's patches add the `vmafx`, `vmafx_tune` and `vmafx_pre` filters and
+the `-vmafx-profile` and `-pass-autotune` options. The shared series adds
+`-qpfile` support.
 The series (`ffmpeg-patches/0001` through `0004`, listed in `ffmpeg-patches/series.txt`)
-applies in order to a clean `n9.0.2` checkout after the shared FFmpeg fix series
+applies in order to a clean `n9.1` checkout after the shared FFmpeg fix series
 ([what it changes](../development/ffmpeg-patch-automation.md#shared-ffmpeg-fix-series)):
 
 ```bash
-cd /path/to/ffmpeg && git checkout n9.0.2
+cd /path/to/ffmpeg && git checkout n9.1
 /path/to/vmaf/scripts/ci/ffmpeg-shared-series.sh apply .
 while IFS= read -r patch; do
     case "$patch" in ""|\#*) continue ;; esac
@@ -81,10 +82,10 @@ done < /path/to/vmaf/ffmpeg-patches/series.txt
 make -j4
 ```
 
-The four patches only touch hunk context that FFmpeg `n9.0.2` and `n9.1` share, so the
-same files apply to an `n9.1` checkout once the shared fix series has an `n9.1` release.
-Until then `n9.0.2` is the supported base; `scripts/ci/ffmpeg_patch_stack.py --check`
-replays the shared series and these four patches on it.
+FFmpeg `n9.1` is the supported base. Run
+`python3 scripts/ci/ffmpeg_patch_stack.py --check` from the VMAFx repository
+to replay all 44 patches of shared series `v0.8.0-rc.2` and the four local
+patches against the commit pinned in `build-config.env`.
 
 See [FFmpeg patch automation](../development/ffmpeg-patch-automation.md) for
 how the series tracks the stable release. The patch series was redesigned and renumbered
@@ -191,15 +192,15 @@ more complex filters, and the
 | `vmafx` | `0003` | `--enable-libvmafx` | CPU, CUDA, SYCL, HIP, Metal: device-resident frames imported without a copy |
 | `vmafx_tune` | `0003` | `--enable-libvmafx` | CPU / GPU; recommends a CRF for the next encode pass |
 | `vmafx_pre` | `0004` | `--enable-libvmafx` | Learned pre-filter (ONNX) through the VMAFx DNN session |
-| `-qpfile` | shared fix series `0043` | `--enable-libx264`, `--enable-libsvtav1` or `--enable-libaom` (libaom v3.13.0 or later: older releases lack the ROI fields patch 0043 sets and fail to compile even without `-qpfile`; libaom-av1 takes `-qpfile` only in one-pass encoding with `-usage realtime -cpu-used 7` or `8`) | Per-block QP offsets for libx264, libsvtav1, libaom-av1 |
+| `-qpfile` | shared fix series `0042` | `--enable-libx264`, `--enable-libsvtav1` or `--enable-libaom` (libaom v3.13.0 or later: older releases lack the ROI fields patch 0042 sets and fail to compile even without `-qpfile`; libaom-av1 takes `-qpfile` only in one-pass encoding with `-usage realtime -cpu-used 7` or `8`) | Per-block QP offsets for libx264, libsvtav1, libaom-av1 |
 | `-pass-autotune` | `0001` | `--enable-libvmafx` | Advisory CLI glue for external 2-pass autotuning |
 | `-vmafx-profile` | `0002` | `--enable-libvmafx` | Advisory CLI glue for vmaf-tune profile hand-off |
-| Loopback hwaccel | shared fix series `0044` | none (`fftools`) | GPU loopback decoder hwaccel preceding `-dec` |
+| Loopback hwaccel | shared fix series `0043` | none (`fftools`) | GPU loopback decoder hwaccel preceding `-dec` |
 
 Unpatched stock FFmpeg retains its own `libvmaf` filter (`--enable-libvmaf`) linking against the `libvmaf.so` compatibility wrapper.
 
 Two `fftools` patches belong to the `vmafx` filters: `0002` adds
-`-vmafx-profile`, and shared fix series patch `0044` lets `-hwaccel`, `-hwaccel_device` and
+`-vmafx-profile`, and shared fix series patch `0043` lets `-hwaccel`, `-hwaccel_device` and
 `-hwaccel_output_format` precede `-dec`, so loopback decoders decode on the
 GPU (see [Encode and score in one command](#encode-and-score-in-one-command)).
 
@@ -547,14 +548,14 @@ ffmpeg -init_hw_device cuda=cu:0 -filter_hw_device cu \
   -map "[out]" -f null -
 ```
 
-Shared fix series patch `0044` lets `-hwaccel`, `-hwaccel_device` and `-hwaccel_output_format`
+Shared fix series patch `0043` lets `-hwaccel`, `-hwaccel_device` and `-hwaccel_output_format`
 precede `-dec`; stock FFmpeg reads them for input streams only, so without them
 the loopback decoder returns system memory and the filter scores host frames.
 The measured output on this command is two window lines (means `86.989539` and
 `85.531429`), `vmafx vmaf mean: 86.260484`, `VMAF score: 86.260484` and
 `vmafx frames: 96 imported on the device, 0 host, 0 downloaded`: the decoded
 frames never touch the host. The shared fix series carries the change as
-patch `0044` for every consumer and refreshes it with every FFmpeg release
+patch `0043` for every consumer and refreshes it with every FFmpeg release
 ([ffmpeg-patch-automation.md](../development/ffmpeg-patch-automation.md)).
 `vmafx_filter_check.py e2e` runs it.
 
@@ -933,11 +934,11 @@ All fork-added options and standalone backend filters have been retired in issue
     ([issue 3274](https://github.com/vidiko/vmafx/issues/3274)). The defect is in
     FFmpeg `libavfilter/vf_libvmaf.c`, not in libvmaf.
 
-    The VMAFx patch series carries the fix since
-    [shared fix series v0.6.0](../development/ffmpeg-patch-automation.md#shared-ffmpeg-fix-series)
-    (patches `0040` and `0041`, from FFmpeg pull request 25708, still under FFmpeg
-    review): every plane is copied, and 8- and 10-bit planar 4:2:0, 4:2:2 and
-    4:4:4 CUDA frames are accepted. Patch `0040` also lists the 12-bit planar
+    The [shared fix series](../development/ffmpeg-patch-automation.md#shared-ffmpeg-fix-series)
+    has carried the fix since `v0.6.0`. In `v0.8.0-rc.2`, patches `0039` and
+    `0040` from FFmpeg pull request 25708 copy every plane and accept 8- and
+    10-bit planar 4:2:0, 4:2:2 and 4:4:4 CUDA frames. Patch `0041` pops the CUDA
+    context if a plane copy fails. Patch `0039` also lists the 12-bit planar
     formats, but FFmpeg's CUDA frame context (`libavutil/hwcontext_cuda.c`) does
     not support them, so no CUDA frame can carry them. Two other limits remain:
     16-bit 4:2:0 and 4:2:2 layouts are not accepted, and semi-planar `nv12`/`p010`

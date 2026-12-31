@@ -43,6 +43,7 @@
 #endif
 #include "ref.h"
 #include "status_gen.h"
+#include "thread_pool.h"
 #include "vmafx/vmafx.h"
 
 /* NOLINTBEGIN(modernize-use-nullptr): C translation unit. The fork builds C as
@@ -172,6 +173,17 @@ static VmafxStatus prepare_pair(const VmafxReport *report, const VmafxContext *c
     }
     if (status == VMAFX_OK) {
         status = hand_pair_color(report, context, reference, distorted, index);
+    }
+    /* Wait outside engine_read's lock so completion can pool earlier frames
+     * during backpressure. The externally synchronised feeder is the only
+     * producer of this context's frame jobs (ADR-2074). */
+    VmafThreadPool *const pool = vmaf_engine_frame_pool(context->engine);
+    if (status == VMAFX_OK && pool) {
+        const int err = vmaf_thread_pool_wait_for_space(pool);
+        if (err) {
+            return VMAFX_FAIL(report, vmafx_status_from_errno(err), err, VMAFX_SUBJECT_CONTEXT,
+                              "context", "cannot wait for frame queue capacity (%d)", err);
+        }
     }
     return status;
 }
