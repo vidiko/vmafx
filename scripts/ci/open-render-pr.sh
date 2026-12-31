@@ -9,7 +9,7 @@
 # enough. Renders at the checked-out master tip, commits the rendered paths only
 # as the release-bot App with a matching sign-off, force-pushes RENDER_BRANCH,
 # opens the pull request when none is open and arms auto-merge, so the forge
-# merges it once every required check is green and it is up to date.
+# merges it once every required check is green.
 #
 # An open pull request on RENDER_BRANCH is only considered this workflow's PR
 # when it is same-repository and authored by the App (app/${APP_SLUG} or
@@ -33,7 +33,7 @@ set -euo pipefail
 : "${GH_TOKEN:?}" "${APP_SLUG:?}" "${GITHUB_REPOSITORY:?}" "${RENDER_BRANCH:?}"
 : "${RENDER_DUE:?}" "${RUNNER_TEMP:?}" "${OWED_SINCE:=}"
 rendered=(CHANGELOG.md docs/adr/README.md docs/adr/titles.md docs/research/titles.md
-  docs/adr/by-tag docs/rebase-notes.md)
+  docs/adr/by-tag docs/rebase-notes.md docs/state.md docs/state.d)
 
 find_open_pr() {
   gh pr list --repo "$GITHUB_REPOSITORY" --head "$RENDER_BRANCH" \
