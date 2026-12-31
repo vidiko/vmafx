@@ -120,6 +120,21 @@ LLVM_UNREALIGNED = """
       78:      \tretq
 """
 
+# A pointer rounded inside the frame leaves %rsp as the caller left it, so the
+# spill beside it is still unsafe.
+ROUNDED_POINTER_AND_SPILL = POINTER_ROUNDED.replace(
+    "  19:\tret", "  19:\tvmovaps %zmm1,0x40(%rsp)\n  1f:\tret"
+)
+LLVM_ROUNDED_POINTER_AND_SPILL = LLVM_POINTER_ROUNDED.replace(
+    "      19:      \tretq", "      19:      \tvmovaps\t%zmm1, 0x40(%rsp)\n      1f:      \tretq"
+)
+
+# `n & ~31` on a loop bound masks a register that has nothing to do with the frame.
+LOOP_BOUND_MASK = BROKEN.replace(" 533:", " 530:\tand    $0xffffffffffffffe0,%rdi\n 533:")
+LLVM_LOOP_BOUND_MASK = LLVM_UNREALIGNED.replace(
+    "      23:", "      1f:      \tandq\t$-0x20, %rdi\n      23:"
+)
+
 # A 16-byte mask gives no more than the ABI does.
 LLVM_REALIGNED_16 = LLVM_REALIGNED_32.replace("$-0x20", "$-0x10")
 
@@ -158,6 +173,23 @@ def test_flags_a_clang_frame_without_realignment() -> None:
 
 def test_a_16_byte_mask_does_not_excuse_a_wide_access() -> None:
     assert gate.scan_disassembly(LLVM_REALIGNED_16)
+
+
+def test_a_mask_on_another_register_does_not_excuse_a_wide_spill() -> None:
+    """Only a mask on %rsp aligns the frame; a loop bound or a rounded pointer does not."""
+    for text, unsafe in (
+        (LOOP_BOUND_MASK, EXPECTED_BROKEN_FINDINGS),
+        (LLVM_LOOP_BOUND_MASK, 2),
+        (ROUNDED_POINTER_AND_SPILL, 1),
+        (LLVM_ROUNDED_POINTER_AND_SPILL, 1),
+    ):
+        assert len(gate.scan_disassembly(text)) == unsafe, text
+
+
+def test_accepts_every_mask_of_32_bytes_or_more_in_both_spellings() -> None:
+    for gnu, llvm in (("e0", "20"), ("c0", "40"), ("80", "80"), ("00", "100")):
+        assert gate.scan_disassembly(REALIGNED.replace("c0,%rsp", f"{gnu},%rsp")) == []
+        assert gate.scan_disassembly(LLVM_REALIGNED_64.replace("$-0x40", f"$-0x{llvm}")) == []
 
 
 def test_accepts_fixed_function() -> None:

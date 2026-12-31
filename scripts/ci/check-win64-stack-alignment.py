@@ -4,9 +4,9 @@
 """Reject Win64 objects that assume more stack alignment than the ABI gives.
 
 The Microsoft x64 calling convention guarantees only **16-byte** stack
-alignment at a call boundary, and its unwind contract forbids the
-``and $-32, %rsp`` / ``and $-64, %rsp`` frame realignment that gcc emits
-freely on SysV.  gcc's MinGW target nevertheless allocates 32/64-byte-aligned
+alignment at a call boundary.  clang realigns the frame there with
+``and $-32, %rsp`` / ``and $-64, %rsp``, as gcc does on SysV; gcc's MinGW
+target does not.  It nevertheless allocates 32/64-byte-aligned
 spill slots for ``ymm`` / ``zmm`` registers and addresses them as a fixed
 offset from ``%rsp``, so a function that spills a wide vector register
 executes ``vmovaps %zmm28,0x1a0(%rsp)`` against an address that is 64-byte
@@ -46,17 +46,14 @@ from scripts.lib.safe_subprocess import run as run_command
 # `0000000000004414 <ssim_accumulate_avx512>:`
 _FUNC_RE = re.compile(r"^[0-9a-f]+ <(?P<name>[^>]+)>:$")
 
-# A compiler realigns either by masking %rsp directly, or by rounding a scratch
-# pointer up inside an oversized frame (`lea 0x3f(%rsp),%rax; and $-64,%rax`).
-# Either form means the function knows its alignment is not guaranteed and has
-# dealt with it, so anything it does afterwards is its own business.
+# A function realigns its frame by masking %rsp itself, for 32 bytes or more. Only
+# that makes a fixed offset from %rsp aligned. A pointer rounded up inside an oversized
+# frame (`lea 0x3f(%rsp),%rax; and $-64,%rax`) is aligned on its own, and so are the
+# accesses through it, which are not frame-relative; %rsp stays where the caller left it.
 #
 # The mask has two spellings for the same instruction. GNU objdump prints
 # `and    $0xffffffffffffffe0,%rsp`, llvm-objdump prints `andq $-0x20, %rsp` after a tab.
-_REALIGN_RE = re.compile(
-    r"\bandq?\s+\$(?:0xffffffffffffff(?:c0|e0)|-0x(?:40|20)),\s*%r"
-    r"|\bleaq?\s+0x(?:3f|1f)\(%rsp\),\s*%r"
-)
+_REALIGN_RE = re.compile(r"\bandq?\s+\$(?:0xf{14}(?:e0|c0|80|00)|-0x(?:20|40|80|100)),\s*%rsp\b")
 
 # An ALIGNED wide vector move whose memory operand is frame-relative, in either
 # direction (store to the slot, reload from it).
@@ -90,7 +87,7 @@ def _disassemble(objdump: str, path: Path) -> str:
         # 4 MiB default truncates it into a CommandOutputLimitExceeded rather
         # than a short read. Measured 2026-09-23 on three local x86-64 builds:
         # a 2.2-2.7 MiB libvmaf.so disassembles to 7.5-8.0 MiB in about 90 ms.
-        # The Windows MinGW64 artifact this check actually runs against carries
+        # The Windows UCRT64 artifact this check actually runs against carries
         # more of the matrix, so 256 MiB is roughly 30x the measured size --
         # still a real ceiling against a runaway objdump, with room for the
         # library to keep growing. The 60 s timeout is untouched; the measured
