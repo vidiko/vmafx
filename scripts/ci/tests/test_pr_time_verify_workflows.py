@@ -377,6 +377,10 @@ def release_build_targets() -> set[tuple[str, str]]:
     found: set[tuple[str, str]] = set()
     for name in ("docker-publish-production.yml", "docker-publish-operator-node.yml"):
         for job in load(name)["jobs"].values():
+            if job.get("uses") == "./.github/workflows/release-image.yml":
+                inputs = job["with"]
+                found.add((inputs["file"], inputs["target"]))
+                found.add((inputs["file"], inputs["source-target"]))
             for step in job.get("steps", []):
                 with_ = step.get("with", {})
                 if "build-push-action" in step.get("uses", "") and "target" in with_:
@@ -476,15 +480,14 @@ class ReleaseDryRun(unittest.TestCase):
 
     def test_every_job_but_the_plan_and_the_gate_is_routed_by_it(self) -> None:
         for name, job in self.wf["jobs"].items():
-            if name in {"plan", "gate", "tier", "impact"}:
+            if name in {"plan", "gate", "tier"}:
                 continue
             self.assertEqual(job["needs"], "plan", name)
             self.assertRegex(job["if"], r"needs\.plan\.outputs\.\w+ == 'true'", name)
         # ADR-1687: the required context waits for every routed job.
         gate = self.wf["jobs"]["gate"]
         self.assertEqual(gate["name"], "Release Dry Run")
-        # ADR-2198: an own-input lane of ci-tier.json; the light tier includes the full one.
-        self.assertEqual(gate["if"], "always() && needs.tier.outputs.light == 'true'")
+        self.assertEqual(gate["if"], "always() && needs.tier.outputs.full == 'true'")
         self.assertEqual(set(gate["needs"]), set(self.wf["jobs"]) - {"gate"})
 
     def test_the_images_it_builds_are_the_images_the_release_builds(self) -> None:

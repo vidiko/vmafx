@@ -129,6 +129,10 @@ class HookInstallTests(unittest.TestCase):
         self.env.update(
             GIT_CONFIG_NOSYSTEM="1",
             GIT_CONFIG_GLOBAL=os.devnull,
+            GIT_AUTHOR_NAME="Hook Test",
+            GIT_AUTHOR_EMAIL="hook-test@example.invalid",
+            GIT_COMMITTER_NAME="Hook Test",
+            GIT_COMMITTER_EMAIL="hook-test@example.invalid",
             PRE_COMMIT_HOME=str(self.base / "cache"),
             HOOK_TEST_LOG=str(self.log),
             PATH=f"{self.bin}{os.pathsep}{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
@@ -139,8 +143,6 @@ class HookInstallTests(unittest.TestCase):
         self.env.pop("LEFTHOOK", None)
         self.env.pop("LEFTHOOK_CONFIG", None)
         self.run_git("init", "-b", "master")
-        self.run_git("config", "user.name", "Hook Test")
-        self.run_git("config", "user.email", "hook-test@example.invalid")
         self.copy_hook_sources()
         self.write(".pre-commit-config.yaml", CONFIG)
         self.write("probe.py", PROBE)

@@ -10,7 +10,7 @@ hide:
 <!-- markdownlint-disable MD013 MD024 MD025 MD038 -->
 # ADR titles
 
-Every ADR, one heading each (1477), so the site search finds an ADR by its title; ADR bodies are not in the search index ([ADR-1512](1512-docs-search-user-pages-only.md)).
+Every ADR, one heading each (1490), so the site search finds an ADR by its title; ADR bodies are not in the search index ([ADR-1512](1512-docs-search-user-pages-only.md)).
 
 ## ADR-0001: Treat uncommitted benchmark result JSON as noise
 
@@ -5468,6 +5468,10 @@ Every ADR, one heading each (1477), so the site search finds an ADR by its title
 
 [2949-picture-wrap-compat-port](2949-picture-wrap-compat-port.md)
 
+## ADR-2985: A tiny model's signer is the vidiko owner ID, not only its name
+
+[2985-signer-owner-id-binding](2985-signer-owner-id-binding.md)
+
 ## ADR-3061: Move the praetor pin to d141862c430b so the Go API gate builds its checker against golang.org/x/tools v0.51.0
 
 [3061-praetor-pin-d141862c](3061-praetor-pin-d141862c.md)
@@ -5804,13 +5808,25 @@ Every ADR, one heading each (1477), so the site search finds an ADR by its title
 
 [3537-apt-update-fail-closed](3537-apt-update-fail-closed.md)
 
+## ADR-3538: Run-result timeline schema closes objects and bumps the version per change
+
+[3538-run-result-timeline-schema](3538-run-result-timeline-schema.md)
+
 ## ADR-3539: Count non-Actions app check runs outside the aggregator run window
 
 [3539-aggregator-app-checks-outside-run-window](3539-aggregator-app-checks-outside-run-window.md)
 
+## ADR-3540: Cap every `AGENTS.md` load path at 32 KiB
+
+[3540-agents-chain-budget](3540-agents-chain-budget.md)
+
 ## ADR-3541: Pin Ubuntu development packages to one archive snapshot
 
 [3541-dev-image-apt-snapshot](3541-dev-image-apt-snapshot.md)
+
+## ADR-3543: User-facing CLI text is pinned against golden transcripts
+
+[3543-cli-text-golden-pins](3543-cli-text-golden-pins.md)
 
 ## ADR-3544: Refuse bot-authored commits outside the bot's own branch
 
@@ -5919,3 +5935,39 @@ Every ADR, one heading each (1477), so the site search finds an ADR by its title
 ## ADR-3660: Retry APT fetches for thirteen minutes and build two queued pull requests at once
 
 [3660-apt-retry-window-and-queue-bound](3660-apt-retry-window-and-queue-bound.md)
+
+## ADR-3661: Pre-push skips the release bot's version bump already on the remote branch
+
+[3661-dco-prepush-pushed-release-bump](3661-dco-prepush-pushed-release-bump.md)
+
+## ADR-3662: License the kernel-loaded BPF source as EUPL-1.2 OR GPL-2.0-only
+
+[3662-bpf-source-dual-licence](3662-bpf-source-dual-licence.md)
+
+## ADR-3663: Move the praetor pin to d2072cac and fix what its new gates find
+
+[3663-praetor-pin-d2072cac](3663-praetor-pin-d2072cac.md)
+
+## ADR-3664: Create the release tag when the release PR merges
+
+[3664-release-tag-at-merge](3664-release-tag-at-merge.md)
+
+## ADR-3665: Strip Renovate's own co-author line on landed commits
+
+[3665-landed-renovate-self-coauthor](3665-landed-renovate-self-coauthor.md)
+
+## ADR-3666: Remove the bot auto-merge sign-off workflow
+
+[3666-remove-bot-automerge-signoff](3666-remove-bot-automerge-signoff.md)
+
+## ADR-3668: A state ledger change is one fragment file, applied at landing
+
+[3668-state-ledger-fragments](3668-state-ledger-fragments.md)
+
+## ADR-3669: The required aggregator takes one pass on a pull request
+
+[3669-aggregator-one-pass](3669-aggregator-one-pass.md)
+
+## ADR-3672: A pull request may enter the merge queue without being up to date with master
+
+[3672-no-up-to-date-rule-before-queue](3672-no-up-to-date-rule-before-queue.md)

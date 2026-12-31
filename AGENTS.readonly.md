@@ -1,7 +1,10 @@
-<!-- markdownlint-disable MD013 MD025 -->
-# vmafx Agent Operating Harness
+<!-- markdownlint-capture -->
+<!-- markdownlint-disable MD013 -->
+# vidiko/vmafx Agent Operating Harness
 
 Run read-only: file edits, state mutations, commits prohibited. Mutating steps dropped; prohibitions kept.
+
+<!-- praetor:head -->
 
 ## Core Directives & Invariants (Modernized NASA JPL Power-of-10)
 
@@ -29,27 +32,23 @@ Run read-only: file edits, state mutations, commits prohibited. Mutating steps d
 
 1. **Act on verified state.** Read source files, run real commands before hypothesis or edit. Never guess flag names, library signatures, repo configuration from memory.
 
-2. **Reuse before writing (HISS-19).** Search for the capability first. Extend or call the existing implementation; a second implementation or configuration format is a defect, not redundancy.
+2. **Lead with output.** Direct answers, diffs, commands. No filler preamble, no "Based on", no restatement, no chatter.
 
-3. **Lead with output.** Direct answers, diffs, commands. No filler preamble, no "Based on", no restatement, no chatter.
-
-4. **Context transpiler first.** Never edit `CLAUDE.md`, `.cursor/rules/*.mdc`, `.windsurfrules`, `.github/copilot-instructions.md` manually. All agent instruction updates -> `AGENTS.md`, then:
+3. **Context transpiler first.** Never edit `CLAUDE.md`, `.cursor/rules/hiss-invariants.mdc`, `.github/copilot-instructions.md`, `.windsurfrules`, `.gemini/GEMINI.md`, `.codex/rules.md` manually. All agent instruction updates -> `AGENTS.md`, then:
 
    ```bash
    praetorctl compile-context
    ```
 
-   - `AGENTS.md` = agent-only text -> caveman (internal register). `praetorctl compile-context --verify` + `praetorctl audit` run caveman lint; findings fail gate; no opt-out. Check first:`praetorctl caveman check AGENTS.md`.
+   - `AGENTS.md` = agent-only text -> caveman (internal register). `praetorctl compile-context --verify` + `praetorctl audit` run caveman lint; findings fail gate; no opt-out. Check first: `praetorctl caveman check --kind=context AGENTS.md`.
 
-5. **SARIF diagnostic distillation.** Compiler/linter errors -> distill to $\le 1,500$ tokens ($< 60$ lines): top 3 root-cause failures with file/line pointers; full SARIF logs -> ephemeral storage.
+4. **SARIF diagnostic distillation.** Compiler/linter errors -> distill to $\le 1,500$ tokens ($< 60$ lines): top 3 root-cause failures with file/line pointers; full SARIF logs -> ephemeral storage.
 
-6. **No evasion.** Never attempt `--no-verify`, `LEFTHOOK=0`, or modifying `.git/hooks`. `cordana-standards[bot]` re-checks every pull request in ephemeral isolated sandbox.
+5. **No evasion.** Never attempt `--no-verify`, `LEFTHOOK=0`, or modifying `.git/hooks`. Adoption installed no hooks here (`lefthook.yml` not praetor-written, or `git-hooks` declined). Adoption adds no server-side `praetorctl` gate run. Scaffolded CI: `.github/workflows/praetor-docs.yml` runs step `Stop on a draft pull request`, `node tools/markdownlint/verify.mjs ${BASE:+--changed-since "$BASE"}`, step `Verify figures`; `.github/workflows/praetor-api.yml` runs step `Stop on a draft pull request`, `go run tools/apicompat/gate/main.go -base="$BASE"`.
 
-7. **Anti-loop interception.** Same AST diff + error category repeats $\ge 3$ times -> halt immediately. Re-evaluate design; no micro-textual retries.
+6. **Anti-loop interception.** Same AST diff + error category repeats $\ge 3$ times -> halt immediately. Re-evaluate design; no micro-textual retries.
 
-8. **State ledger discipline (HISS-17).** Turn start: `praetorctl state status` plus `.workingdir/OPEN.md`, never the whole state ledger. `.workingdir` stays private and Git-ignored.
-
-9. **Diff-aware CI (HISS-18).** Use `praetorctl ci filter` for routing. A skipped gate must print the reason and alternate coverage; a gate that did not run is never reported as passing.
+<!-- praetor:config -->
 
 ## Text Register
 
@@ -67,23 +66,28 @@ Register follows the audience, then the task label of your brief (`register:` in
 - An internal return carries verdict, changed paths, commands run, evidence pointers and open questions, nothing else.
 <!-- praetor:register:end -->
 
+<!-- praetor:tail -->
+
 ## Primary Verification Commands
 
 ```bash
 # Fast local test suite
 # Declared commands only; run them before claiming application verification.
-'make' 'verify-all'
+'go' 'build' '-v' './...'
+'cargo' 'build' '--locked'
+'go' 'test' '-v' '-race' './...'
+'cargo' 'test' '--locked'
+'python3' '-m' 'pytest'
 
 # Recompile and verify cross-agent context outputs
 praetorctl compile-context --verify
 
-# Audit repository against declared HISS-21 standards
+# Audit repository against declared HISS standards
 praetorctl audit
-
-# Replay every declared scanner claim against its fixture corpus
-praetorctl hiss coverage --verify
 ```
 
+<!-- markdownlint-restore -->
+<!-- markdownlint-disable MD025 -->
 <!-- praetor:harness:end -->
 
 ---
@@ -121,8 +125,8 @@ make format        # writes
 make format-check  # dry-run
 ```
 
-- Build guide: [docs/getting-started/index.md#build-from-source-any-platform](docs/getting-started/index.md#build-from-source-any-platform)
-- Backend guides: [docs/backends/index.md](docs/backends/index.md)
+- [Build guide](docs/getting-started/index.md#build-from-source-any-platform)
+- [Backend guides](docs/backends/index.md)
 - Toolchains off PATH: oneAPI icpx/icx via `source /opt/intel/oneapi/setvars.sh`, nvcc /opt/cuda/bin, hipcc /opt/rocm/bin. Run scripts/dev/toolchain-probe.sh before any `no <toolchain>` / `not compiled` claim; paste its output.
 
 ## 3. Coding standards
@@ -147,9 +151,8 @@ make format-check  # dry-run
 
 ## 7. Release
 
-- `release-please` triggers on pushes to `master`. 0.x line restarted at `0.1.0` ([ADR-3292](docs/adr/3292-release-line-restart-0x.md)); pre-1.0 breaking = minor bump; release candidates only for 1.0.0.
-- Milestone map: [docs/development/release.md#release-map](docs/development/release.md#release-map).
-- Stage definitions and gate rules: [docs/development/agent-reference.md#release-stages](docs/development/agent-reference.md#release-stages).
+- `release-please` (`master`): 0.x from `0.1.0` ([ADR-3292](docs/adr/3292-release-line-restart-0x.md)); pre-1.0 `!` = minor; RCs 1.0.0 only. `release-please-config.json`, `.release-please-manifest.json` -> [release-line-invariants](scripts/release/AGENTS.d/release-line-invariants.md).
+- [Milestone map](docs/development/release.md#release-map); [stages + gates](docs/development/agent-reference.md#release-stages).
 
 ## 8. Hard rules and invariants
 
@@ -160,7 +163,7 @@ make format-check  # dry-run
 
 ## 9. Reference documentation
 
-- Full reference material: [docs/development/agent-reference.md](docs/development/agent-reference.md) (repository layout, skills table, golden detail, release stages).
+- [Full reference material](docs/development/agent-reference.md) (repository layout, skills table, golden detail, release stages).
 - Read before changing workspace setup or handing off a change: [docs/development/ide-setup.md](docs/development/ide-setup.md) (workspace defaults) and [docs/development/agent-reference.md#agent-integration-contract](docs/development/agent-reference.md#agent-integration-contract) (agent integrations and hand-off).
 
 ## 10. Interaction style

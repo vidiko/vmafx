@@ -44,6 +44,7 @@ starts to call an affected function.
 | Document | Dependency | Advisories | Products | Status |
 | --- | --- | --- | --- | --- |
 | `security/vex/go.openvex.json` | golang.org/x/crypto v0.57.0 | GO-2026-5932 (the deprecated `openpgp` packages; no fixed version) | vmafx Go module | `not_affected`, `vulnerable_code_not_present`: no vmafx binary compiles an `openpgp` package |
+| `security/vex/pillow.openvex.json` | Pillow 13.0.0 | [GHSA-rr9w-vmjp-9cg9](https://github.com/python-pillow/Pillow/security/advisories/GHSA-rr9w-vmjp-9cg9) (`ImageMath` integer division or modulo; patched in 13.1.0, which was not published on 2026-12-22) | vmaf (`python/`), vmaf-train (`ai/`), vmaf-tune | `not_affected`, `vulnerable_code_not_in_execute_path`: no VMAFx source calls `ImageMath`, and among the scanned locked packages only Pillow itself names it (the document lists what was not scanned); the `osv-scanner.toml` entry ends on 2027-01-16 and is removed with the update to 13.1.0 |
 | `security/vex/torch.openvex.json` | torch 2.14.1 | PYSEC-2025-189, -190, -192 to -197, -210 (no fixed release in OSV) | vmaf-train (`ai/`), vmaf-ensemble-training-kit | `not_affected`: no profiler, RNN, TorchScript loading or eager-quantized modules in the training code; `torch.jit.script` and the CUDA allocator never receive adversary input |
 
 ## The Go gate

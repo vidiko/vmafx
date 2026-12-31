@@ -64,6 +64,7 @@ from scripts.lib.safe_subprocess import run as run_command
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TIER_CONFIG_PATH = ".github/ci-tier.json"
 DEFAULT_CONFIG = REPO_ROOT / TIER_CONFIG_PATH
+WORKFLOW_PREFIX = ".github/workflows/"
 EXEMPT_SCRIPT = REPO_ROOT / "scripts" / "ci" / "release-pr-exempt.sh"
 API_TIMEOUT_S = 30
 API_MAX_BYTES = 32 << 20  # a 100-entry API page is well under 1 MiB
@@ -237,6 +238,21 @@ def _tier_config_decision(paths: Sequence[str] | None, prefix: str) -> Decision 
     return None
 
 
+def _release_config_decision(paths: Sequence[str] | None) -> Decision | None:
+    """Return ``full`` when a release pull request changes the tier configuration or a workflow.
+
+    ``release-light`` does not owe Tooling Tests, which hold the workflow policy
+    tests such as ``test_no_pull_request_target.py`` (ADR-3666).
+    """
+    decision = _tier_config_decision(paths, "release pull request changes")
+    if decision is not None or paths is None:
+        return decision
+    workflow = next((path for path in paths if path.startswith(WORKFLOW_PREFIX)), None)
+    if workflow is None:
+        return None
+    return Decision(FULL, f"release pull request changes workflow {workflow!r}")
+
+
 def _matching_full_path(paths: Sequence[str], globs: Sequence[str]) -> tuple[str, str] | None:
     """Return the first ``(changed_path, glob)`` pair matched under ``fnmatchcase``."""
     _check_path_bounds(paths, globs)
@@ -285,7 +301,7 @@ def decide(
     if labels["full"] in event.labels:
         return Decision(FULL, f"label {labels['full']!r}")
     if event.head_ref.startswith(str(config["release_ref_prefix"])) and release_exempt():
-        config_decision = _tier_config_decision(changed_paths(), "release pull request changes")
+        config_decision = _release_config_decision(changed_paths())
         if config_decision is not None:
             return config_decision
         return (
@@ -359,9 +375,8 @@ def _paged(fetch: Fetcher, path: str) -> list[object]:
     raise TierError(f"{path}: more than {MAX_PAGES * PAGE_SIZE} entries")
 
 
-def _paged_strings(fetch: Fetcher, path: str, field: str) -> list[str]:
-    """Read string ``field`` from every object in paginated ``path``."""
-    rows = _paged(fetch, path)
+def _strings(rows: Sequence[object], path: str, field: str) -> list[str]:
+    """Read string ``field`` from every object in the ``rows`` of ``path``."""
     values: list[str] = []
     for idx in range(len(rows)):
         row = rows[idx]
@@ -376,12 +391,24 @@ def _paged_strings(fetch: Fetcher, path: str, field: str) -> list[str]:
 
 def live_labels(fetch: Fetcher, repository: str, number: str) -> tuple[str, ...]:
     """Current label names of a pull request (an issue, to the API)."""
-    return tuple(_paged_strings(fetch, f"/repos/{repository}/issues/{number}/labels", "name"))
+    path = f"/repos/{repository}/issues/{number}/labels"
+    return tuple(_strings(_paged(fetch, path), path, "name"))
 
 
 def changed_paths(fetch: Fetcher, repository: str, number: str) -> list[str]:
-    """Paths a pull request changes, for release-PR and ``full_paths`` checks."""
-    return _paged_strings(fetch, f"/repos/{repository}/pulls/{number}/files", "filename")
+    """Paths a pull request changes, for release-PR and ``full_paths`` checks.
+
+    A renamed file counts with its old path too: that path is gone.
+    """
+    path = f"/repos/{repository}/pulls/{number}/files"
+    files = _paged(fetch, path)
+    names = _strings(files, path, "filename")
+    renamed = [
+        row
+        for row in files
+        if isinstance(row, dict) and (row.get("status") == "renamed" or "previous_filename" in row)
+    ]
+    return names + _strings(renamed, path, "previous_filename")
 
 
 def release_exempt_from_script(event: Event, paths: Sequence[str]) -> bool:

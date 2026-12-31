@@ -3,10 +3,7 @@ paths:
   - scripts/ci/check-dco.py
   - scripts/ci/dco-cutoff.txt
   - scripts/ci/tests/check_dco_fixture.py
-  - scripts/ci/tests/test_check_dco_commit_msg.py
-  - scripts/ci/tests/test_check_dco.py
-  - scripts/ci/tests/test_check_dco_attribution.py
-  - scripts/ci/tests/test_check_dco_landed.py
+  - scripts/ci/tests/test_check_dco*.py
 invariant: DCO attribution: NUL fields, bounded Unicode-normalized messages/bodies, event-file CI input; sign-off rules retained.
 area: gates
 ---
@@ -53,9 +50,29 @@ Gate: `Signed-off-by:` trailer on each non-merge PR commit; model/tool attributi
     Empty/all-zero ref = nothing pushed; unresolvable ref = notice + judge all (fail closed).
     `--pushed-ref` outside `--merge-base` -> exit 2. PR-mode opener check = second barrier.
 
-11. **Message-file mode.** Merge commits exempt; shared sign-off helper; Git failures exit 2;
+11. **Pre-push pushed release bump ([ADR-3661](../../../docs/adr/3661-dco-prepush-pushed-release-bump.md)).**
+    `--merge-base` mode only: commit reachable from pushed ref, pushed ref = destination live
+    tip (`git ls-remote --heads --end-of-options <PRE_COMMIT_REMOTE_URL> <PRE_COMMIT_REMOTE_BRANCH>` = push endpoint, never fetch URL or local tracking ref; records split on LF only, whole ref name compared; else skip withheld), release-bot identity, message =
+    one subject fully matching `RELEASE_BUMP_SUBJECT_RE`, every path = manifest or `extra-files`
+    of `release-please-config.json` read from that commit -> dropped after opener inference
+    (opener from the whole range, so no later bot inherits it), named on a `dco: skip` line. Missing config or wrong container type = nothing exempt;
+    any diff touching `release-please-config.json` judged (self-listing config too).
+    Other outgoing commits judged unchanged; one accepted exception = ADR-3661 creation race
+    (lookup is a separate read, not the push's advertised old ref); compensating check until
+    issue 3886 = post-merge landed check (`landed-commit-messages.yml`). Failed lookup or config read
+    (usage, bound, decode, JSON depth) = skip withheld, commit judged. PR + landed modes untouched.
+
+12. **Message-file mode.** Merge commits exempt; shared sign-off helper; Git failures exit 2;
     `--pushed-ref` refused like every other range option (exit 2).
+
+13. **Remediation commit.** `pr_failures()`: sign-off reason only, never attribution. DCO app individual
+    form (`REMEDIATION_RE`), PR + pre-push mode, not `--landed`. Needs: full id; line name + address ==
+    failing commit author == remediation commit author (case-insensitive); own sign-off of that address.
+    `On behalf of` form refused. Never relax to committer or short id (`test_check_dco_remediation.py`).
+14. **First pre-push hook.** `dco-sign-off` = first hook of first repo in `.pre-commit-config.yaml`,
+    `fail_fast: true`; `lefthook.yml` priorities: tag-guard 1, adr-body-freeze 2, framework-hooks 3.
+    Suites start only after DCO pass.
 
 Required context `DCO Sign-off` = job `dco-sign-off` in `rule-enforcement.yml`; one entry in
 `required-aggregator.yml` list (`check-aggregator-names.sh`).
-Regression: `python3 -B -m pytest -q -p no:cacheprovider -rs scripts/ci/tests/test_check_dco_commit_msg.py scripts/ci/tests/test_check_dco.py scripts/ci/tests/test_check_dco_attribution.py scripts/ci/tests/test_check_dco_landed.py`.
+Regression: `python3 -B -m pytest -q -p no:cacheprovider -rs scripts/ci/tests/test_check_dco_commit_msg.py scripts/ci/tests/test_check_dco.py scripts/ci/tests/test_check_dco_attribution.py scripts/ci/tests/test_check_dco_landed.py scripts/ci/tests/test_check_dco_pre_push.py scripts/ci/tests/test_check_dco_remediation.py`.

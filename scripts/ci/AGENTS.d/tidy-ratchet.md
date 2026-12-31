@@ -3,6 +3,7 @@ paths:
   - scripts/ci/tidy-ratchet.py
   - scripts/ci/tidy-baseline-*.json
   - scripts/ci/tests/test_tidy_ratchet.py
+  - scripts/ci/tests/test_ci_impact.py
   - scripts/ci/tests/test_tidy_scoped_write.py
   - scripts/ci/tests/test_tidy_lane_container.py
   - scripts/ci/tests/test_gen_gpu_compile_commands.py
@@ -12,7 +13,6 @@ paths:
   - .clang-tidy
   - scripts/ci/praetor_tidy_coverage.py
   - scripts/ci/tests/test_praetor_tidy_coverage.py
-  - .config/lint-exceptions.d/HISS-11.toml
 invariant: Baselines only via `make tidy-lane-write` (dev container); counts only decrease; `HeaderFilterRegex` starts `(^|/)`.
 area: tidy
 ---
@@ -21,7 +21,7 @@ area: tidy
 
 - `scripts/ci/tidy-baseline-<lane>.json` generated only by `tidy-ratchet.py --write`
   (or `make tidy-ratchet-write`); never hand-edit count. Baseline may only
-  decrease; raising number to make CI green = policy violation, not fix.
+  decrease; raising it for green CI = policy violation.
 - Dedup key `(path, line, column, check)` and NOLINT rule ("cited" =
   `ADR-NNNN` on previous, same or next line, or anywhere in
   `/* ... */` block comment holding marker; `NOLINTEND` never counts) =
@@ -57,8 +57,8 @@ area: tidy
   2026-10-02) never used.
 - Scoped tightening also in container:
   `scripts/dev/tidy-lane.sh --write --only <tu> <lane>`. Scoped write cannot
-  lower header counts and never extends `measured_sources`; header cleanup
-  or new TU -> full `make tidy-lane-write`.
+  lower header counts; header cleanup -> full `make tidy-lane-write`. New TU
+  named by `--only` joins `measured_sources`.
 - Lane configuration = one definition: `TIDY_RATCHET_COMPILERS_<lane>` +
   `TIDY_RATCHET_SETUP_<lane>` + `TIDY_RATCHET_COMPDB_<lane>` in `Makefile`,
   consumed by `make tidy-ratchet-build` / `make tidy-ratchet`. Hosted cpu
@@ -131,18 +131,15 @@ area: tidy
   parse/compile failures still invalidate that measurement. Reports retain
   actual `measured_sources` and `compile_failures` so partial/error output
   never presented as successful whole-tree scan.
-- ADR-1113's Pelorus mirror and ADR-1276's manifest-owned boundary are outside
-  native-lint ownership.
-  `pelorus-mirror-paths.txt` is single exact-path exemption set consumed by
-  sync guard, format hooks, changed-file tidy gate, and `tidy-ratchet.py`;
-  do not restore prefix/directory classification. Keep one shared
-  `is_exact_pelorus_mirror()` predicate inside ratchet for TU selection,
-  header diagnostics, and legacy-baseline normalization. Scoped baseline
-  write must preserve historical entries for this excluded scope; only full
-  generated write may remove them. Fix mirror diagnostics in Pelorus and
-  re-pin; never edit fixture or raise baseline locally. Tests live in
-  `test_pelorus_mirror.py`, `test_tidy_ratchet.py`, and
-  `test_tidy_scoped_write.py`.
+- ADR-1113's Pelorus mirror (ADR-1276 manifest) stays byte-identical, still
+  measured. `pelorus-mirror-paths.txt` = single exact-path exemption set for
+  sync guard, format hooks and changed-file tidy gate; do not restore
+  prefix/directory classification. `tidy-ratchet.py` skips mirrored file only
+  while `clang-tidy-coverage.toml` of `--repo-root` declares it
+  (`excepted_mirrors()`); manifest exempts nothing. Fix in Pelorus,
+  re-pin, delete entry, add unit to baselines; never renew entry, edit fixture
+  or raise baseline. Tests:
+  `test_pelorus_mirror.py`, `test_tidy_ratchet.py`, `test_check_tidy_coverage.py`.
 
 ## Tidy ratchet counts headers via an absolute-path-safe filter (ADR-1265)
 
@@ -176,12 +173,13 @@ workstation ([measuring lanes](../../../docs/development/tidy-lanes.md)).
   (praetor refuses more than 90 days out). Renew cap with entries.
 - HISS-10 entry path = one workflow; entry excuses every failing lane of it.
   Gate reads werror only as literal on command, never `werror-args.sh`
-  output. List empty since ADR-2828: every lane spells switch. New lane
-  spells switch too; entry only for lane not yet gateable; stale entry fails
+  output. List empty (ADR-2828): every lane spells switch. Netflix parity-pin
+  build in `ffmpeg-integration.yml` too, with `-Wno-error=` for that tree's own
+  two gcc classes; never patch reference tree. New lane spells switch too; entry only for lane not yet gateable; stale entry fails
   audit.
-- HISS-11 entry path = workflow `praetorctl audit` failure line names. Entry
-  for other workflow, or with no gap left, fails audit as stale: remove it
-  when release workflows reach declared level.
+- HISS-11 entry path = workflow `praetorctl audit` failure line names. No
+  entry since `release-image.yml` builds and attests in one job (ADR-2321
+  status update): fix new gap in workflow. Stale entry fails audit.
 
 ## Exception categories
 

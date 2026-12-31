@@ -1,0 +1,48 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://github.com/vidiko/vmafx/blob/master/security/vex/pillow.openvex.json",
+  "author": "VMAFx maintainers",
+  "role": "Project maintainer",
+  "timestamp": "2026-12-22T01:15:00Z",
+  "version": 1,
+  "statements": [
+    {
+      "vulnerability": {
+        "name": "GHSA-rr9w-vmjp-9cg9",
+        "@id": "https://osv.dev/vulnerability/GHSA-rr9w-vmjp-9cg9",
+        "aliases": [
+          "CVE-2026-137940"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/vmaf",
+          "subcomponents": [
+            {
+              "@id": "pkg:pypi/pillow@13.0.0"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:pypi/vmaf-train",
+          "subcomponents": [
+            {
+              "@id": "pkg:pypi/pillow@13.0.0"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:pypi/vmaf-tune",
+          "subcomponents": [
+            {
+              "@id": "pkg:pypi/pillow@13.0.0"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The upstream advisory (https://github.com/python-pillow/Pillow/security/advisories/GHSA-rr9w-vmjp-9cg9, also CVE-2026-137940) concerns PIL.ImageMath: dividing the smallest 32-bit integer by -1, or taking that modulo, crashes the process. No VMAFx source file imports or calls ImageMath: the code imports only PIL.Image and PIL.ImageFilter. In the 113 locked packages scanned as complete x86_64 or pure-Python wheels on 2026-12-22, and in the Python files of the torch, triton and cuda-bindings wheels, only pillow itself names ImageMath. The nvidia binary wheels and wheels for other platforms were not scanned. Pillow 13.0.0 was the newest release on that day; the upstream advisory names 13.1.0 as the patched version."
+    }
+  ]
+}

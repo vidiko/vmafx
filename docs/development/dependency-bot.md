@@ -195,6 +195,19 @@ cases:
 - the `github-actions` or `nodenv` rule is turned back on;
 - the group rule is removed.
 
+### Kubernetes modules held with controller-runtime
+
+A package rule holds the `k8s.io` modules below 0.38.0. controller-runtime
+0.25 is built against `structured-merge-diff` v6, and k8s.io 0.38 moved to v7,
+so the operator does not compile with both. The Go group merges by itself, and
+without the rule each run would propose the update that breaks it. Raise the
+limit together with the controller-runtime release that requires k8s.io 0.38.
+
+`KubernetesModuleHold` in `scripts/ci/tests/test_renovate_file_patterns.py`
+fails when `go.mod` names a released `k8s.io` module the rule does not list,
+when a module reaches the limit, and when `structured-merge-diff` v6 leaves
+`go.mod` while the rule is still there.
+
 ### Images pinned in Go source
 
 The controller store tests start PostgreSQL from two Go constants in
@@ -224,6 +237,59 @@ stops matching the oldest image.
 requests bumping these image digests qualify for the dependency-only
 deliverables checklist exemption without admitting other Go files under `cmd/`.
 
+### Python floors and their locks
+
+Renovate reads the dependencies in a `pyproject.toml` with its
+[`poetry` manager](https://docs.renovatebot.com/modules/manager/poetry/) and the
+`.in` inputs of the locks with `pip_requirements`. The rules `Python (patch)`,
+`Python (minor)` and `numpy (all managers)` name both, so the floor in a
+`pyproject.toml` and the pin in the lock move in one pull request. When a rule
+names only one of them, the floor goes to `Other dependencies (minor + patch)`
+without its lock, and the lock job fails with "No solution found".
+
+Patch updates in `Python (patch)` merge by themselves once their checks pass.
+This now includes the floors of a `pyproject.toml`, such as `torch` or
+`onnxruntime`. Minor updates and every numpy update need a review.
+
+`python/requirements.txt` repeats the floors of `python/pyproject.toml`, and
+`scripts/ci/check-python-requirements-single-source.sh` fails when only one of
+them moves. Renovate therefore reads both files, and the same groups move them
+together.
+
+`tools/rc1-tester` still supports Python 3.10, but newer black releases need
+3.11. The marker on its black pin limits black to Python 3.11 and later, so an
+update leaves the 3.10 floor resolvable.
+
+`test_python_floor_and_lock_share_a_group` in
+`scripts/ci/tests/test_renovate_file_patterns.py` checks the groups;
+`test_derived_requirements_move_with_their_owner` and
+`test_tester_black_keeps_the_python_floor` check the other two.
+
+### CUDA release
+
+A new `CUDA_VERSION` gets its own reviewed pull request, group
+`CUDA toolkit (coordinated pin)`. Its checks stay red until a maintainer moves
+the coupled pins, as [Base images](base-images.md) describes. In its own group it
+does not hold back other updates.
+
+### Image tags of the chart
+
+`deploy/helm/vmafx/values.yaml` leaves the tag of the project's own images empty,
+which means `v<Chart.AppVersion>`. A package rule turns Renovate off for these
+images, because it would pin a digest into the empty tag and break the image
+reference. When you add an image with an empty tag, add its name to that
+rule; `test_empty_chart_tags_are_left_alone` fails until you do.
+
+The OpenTelemetry collector has a tag of its own. `api/vmafx-platform.toml` owns
+that tag and generates the value in the chart, and
+`deploy/compose/observability/compose.yaml` runs the same image. A custom manager
+reads the TOML file, and the group `OpenTelemetry collector (all pins)` moves all
+three in one reviewed pull request. `test_collector_pins_move_together` checks
+the group. An image tag that you add to `api/vmafx-platform.toml` needs the same
+two parts: a manager and a group. The file is allowlisted by its exact path in
+`scripts/ci/classify-dependency-pr.sh` (ADR-1152), so the group qualifies for the
+dependency-only deliverables exemption; other files under `api/` do not.
+
 ### Helm subchart archives
 
 When Helm charts retain packaged subcharts in git (`deploy/helm/.../charts/*.tgz`),
@@ -235,19 +301,30 @@ dependencies change (#3045, #3047), preventing `helm lint` from rejecting a
 `scripts/ci/tests/test_renovate_file_patterns.py` enforces this option whenever
 packaged chart archives are tracked in git.
 
-### Reviewed updates carry hold
+### Reviewed updates carry manual-review
 
 Reviewed package rules (`automerge: false`) in
-[`renovate.json`](../../renovate.json) add the exact label `hold` through
-`addLabels` in the same rule object. Renovate measures
+[`renovate.json`](../../renovate.json) add the exact label `manual-review`
+through `addLabels` in the same rule object. The label tells a maintainer that
+the update needs a person's review; the rule's `description` says what to check.
+No landing tool reads it as a stop, so the pull request lands by the normal
+path: marked ready if Renovate opened it as a draft, a review of its exact head,
+green required checks, and the
 [`minimumReleaseAge`](https://docs.renovatebot.com/configuration-options/#minimumreleaseage)
-from the publication of the package version. Once that wait is over, the merge
-train can land the dependency pull request unless the
-[merge-train guard](merge-train.md#inspect-and-configure) refuses it for
-carrying `hold`.
+wait, which Renovate measures from the publication of the package version.
 
-Add `hold` by hand to an already open reviewed pull request if the label is
-missing. Renovate applies labels when it creates or updates a pull request.
+The label itself does not block a landing. `automerge: false` keeps Renovate
+from merging the pull request, and the maintainer who lands it answers for the
+review.
+
+No rule sets the label `hold`. The
+[merge-train guard](merge-train.md#inspect-and-configure) refuses a pull request
+that carries `hold`, so a rule that sets it parks every update of its group until
+a person takes the label off. To stop one pull request, add `hold` to that pull
+request by hand.
+
+Add `manual-review` by hand to an already open reviewed pull request if the label
+is missing. Renovate applies labels when it creates or updates a pull request.
 See Renovate's [label behavior](https://docs.renovatebot.com/configuration-options/#labels).
 
 Rule 0, `Other dependencies (minor + patch)`, is the exception. It also matches
@@ -255,29 +332,31 @@ updates that later rules automerge, including GitHub Actions minor and patch
 updates. Renovate evaluates matching rules in order, so later rules can
 override `automerge`, while
 [`addLabels` merges across all matching rules](https://docs.renovatebot.com/configuration-options/#addlabels).
-Putting `hold` on that catch-all would therefore block those automerged updates.
+Putting `manual-review` on that catch-all would therefore mark those automerged
+updates as well.
 
 [`test_renovate_review_hold.py`](../../scripts/ci/tests/test_renovate_review_hold.py)
 checks that every active named review group or ungrouped review rule is present
-and carries its own `addLabels: ["hold"]`. It traces `enabled` and `automerge`
-across matching rules in order, checks both `labels` and `addLabels` for
-misplaced holds, and flags a hold that can reach an enabled automerged update.
-When a review or automerge rule introduces a selector the test cannot model, or
-any package rule sets `overrideDatasource`, `overrideDepName` or
-`overridePackageName`, the diagnostic names the rule and key. Only the
-catch-all rule is exempt from carrying `hold`.
+and carries its own `addLabels: ["manual-review"]`, and that `hold` appears in
+no rule, at the top level or in `vulnerabilityAlerts`. It traces `enabled` and
+`automerge` across matching rules in order, checks both `labels` and
+`addLabels` for a misplaced `manual-review`, and flags one that can reach an
+enabled automerged update. When a review or automerge rule introduces a
+selector the test cannot model, or any package rule sets `overrideDatasource`,
+`overrideDepName` or `overridePackageName`, the diagnostic names the rule and
+key. Only the catch-all rule is exempt from carrying `manual-review`.
 
-The check covers `packageRules` only (plus top-level `labels`, `addLabels`,
-`enabled`, and `automerge`). Pull requests opened by the `vulnerabilityAlerts`
-block in [`renovate.json`](../../renovate.json) (`automerge: false` without
-`hold`) and updates that match no `packageRules` entry (which inherit the
-presets' settings) do not receive `hold`, and the checker does not inspect
-them.
+The `manual-review` check covers `packageRules` only (plus top-level `labels`,
+`addLabels`, `enabled`, and `automerge`). Pull requests opened by the
+`vulnerabilityAlerts` block in [`renovate.json`](../../renovate.json)
+(`automerge: false` without `manual-review`) and updates that match no
+`packageRules` entry (which inherit the presets' settings) do not receive
+`manual-review`, and the check does not report them.
 
 The numpy rule names its PyPI managers and datasource, the uv rule names the
 `pip_requirements` and `custom.regex` managers and the PyPI datasource, and the
 OpenSSF Scorecard action rule names its GitHub tag and digest datasources, so
-the hold test can prove them disjoint from the Go, Cargo and Docker automerge
+the test can prove them disjoint from the Go, Cargo and Docker automerge
 rules.
 
 ```sh

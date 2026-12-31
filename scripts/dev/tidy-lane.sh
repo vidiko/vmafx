@@ -65,6 +65,9 @@ CROSS_PACKAGES="gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libc6-dev-arm64-cros
 GSTREAMER_PACKAGES="libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev libxkbcommon-dev libxkbcommon-x11-dev libvulkan-dev libdrm-dev"
 # zimg's development files: a default core build stops without them (ADR-3396).
 ZIMG_PACKAGES="libzimg-dev"
+# The cpu lane also reads units no Linux build compiles: Windows-only files, the
+# eBPF program and a test of a CUDA-with-SYCL build. These are their headers.
+FOREIGN_UNIT_PACKAGES="gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix libbpf-dev libffmpeg-nvenc-dev"
 # The rust lane's toolchain: rustup from the image's own distribution, and the
 # toolchain build-config.env pins (RUST_VERSION) under this prefix.
 RUST_PREFIX=/opt/vmafx-rust
@@ -299,6 +302,23 @@ ensure_zimg_dev() {
   pkg-config --exists 'zimg >= 2.7' || die "zimg's development files did not install"
 }
 
+have_foreign_unit_headers() {
+  command -v x86_64-w64-mingw32-g++ >/dev/null && pkg-config --exists libbpf ffnvcodec
+}
+
+# The headers of the units gen-mex-compile-commands.py adds to the cpu lane. An
+# image that carries them skips the download.
+ensure_foreign_unit_headers() {
+  have_foreign_unit_headers && return 0
+  DEBIAN_FRONTEND=noninteractive apt-get --error-on=any -o Acquire::Retries=30 update -qq ||
+    die "mingw-w64 and libbpf package list refresh failed; refusing to install from stale package lists"
+  # shellcheck disable=SC2086  # a fixed list of package names
+  DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=30 install -y -qq --no-install-recommends \
+    $FOREIGN_UNIT_PACKAGES >/dev/null ||
+    die "the mingw-w64, libbpf and ffnvcodec headers did not install"
+  have_foreign_unit_headers || die "the mingw-w64, libbpf and ffnvcodec headers did not install"
+}
+
 # The Rust toolchain build-config.env pins, read from the copied checkout.
 pinned_rust_version() {
   sed -n 's/^RUST_VERSION="\([0-9.]*\)"$/\1/p' "$WORK/src/build-config.env"
@@ -333,10 +353,12 @@ ensure_rust_toolchain() {
 }
 
 # The sycl lane configures with icx / icpx, which need oneAPI's environment;
-# the arm64 lane needs its cross toolchain, the clang lane its compiler, the
+# the cpu lane needs the headers of its foreign units, the arm64 lane its cross
+# toolchain, the clang lane its compiler, the
 # integrations lane GStreamer's development files and the rust lane cargo.
 lane_environment() {
   if [ "$1" != arm64 ]; then ensure_zimg_dev || return 1; fi
+  if [ "$1" = cpu ]; then ensure_foreign_unit_headers || return 1; fi
   if [ "$1" = arm64 ]; then ensure_cross_toolchain || return 1; fi
   if [ "$1" = clang ]; then ensure_clang_compiler || return 1; fi
   if [ "$1" = integrations ]; then ensure_gstreamer_dev || return 1; fi

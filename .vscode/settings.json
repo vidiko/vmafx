@@ -7,14 +7,22 @@
     "editor.defaultFormatter": "llvm-vs-code-extensions.vscode-clangd",
     "editor.formatOnSave": true
   },
+  "antigravity.searchMaxWorkspaceFileCount": 50000,
   "clangd.arguments": [
     "--compile-commands-dir=core/build",
     "--header-insertion=never"
   ],
   "clangd.path": "clangd",
+  "files.watcherExclude": {
+    "**/.standards/worktrees/**": true,
+    "**/.workingdir/**": true,
+    "**/.workingdir2/**": true,
+    "**/bin/**": true,
+    "**/dist/**": true
+  },
+  "mesonbuild.selectRootDir": false,
   "standards.lsp.enabled": true,
   "standards.lsp.path": "${workspaceFolder}/bin/standards-lsp",
   "standards.lsp.trace.server": "messages",
-  "standards.sentinel.headroomMB": 1024,
-  "mesonbuild.selectRootDir": false
+  "standards.sentinel.headroomMB": 1024
 }

@@ -648,7 +648,7 @@ def pyproject_text(api: Api) -> str:
         'Documentation = "https://vmafx.dev/api/vmafx/bindings/"\n'
         'Issues = "https://github.com/vidiko/vmafx/issues"\n\n'
         "[tool.hatch.version]\n"
-        'path = "vmafx/_api.py"\n\n'
+        'path = "vmafx/_version.py"\n\n'
         "[tool.hatch.build.targets.wheel]\n"
         'packages = ["vmafx"]\n\n'
         "[tool.hatch.build.targets.wheel.hooks.custom]\n"
@@ -678,7 +678,7 @@ def pyproject_text(api: Api) -> str:
         "[tool.setuptools.package-data]\n"
         'vmafx = ["py.typed"]\n\n'
         "[tool.setuptools.dynamic]\n"
-        'version = { attr = "vmafx._api.__version__" }\n'
+        'version = { attr = "vmafx._version.__version__" }\n'
     )
 
 

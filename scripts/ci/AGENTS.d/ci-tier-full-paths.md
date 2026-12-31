@@ -1,11 +1,17 @@
 ---
 paths:
+  - scripts/docs/tests/test_state_ledger_readers.py
+  - scripts/ci/tests/test_python_dependency_locks.py
+  - scripts/ci/tests/test_markdownlint_fragment_scope.py
+  - scripts/githooks/tests/test_commit_msg_stage.py
   - scripts/ci/ci_tier.py
   - scripts/ci/tests/test_ci_tier.py
   - .github/ci-tier.json
   - .github/workflows/ci-tier.yml
   - .pre-commit-config.yaml
-  - scripts/ci/tests/test_required_release_legs.py
+  - scripts/ci/tests/test_check_*.py
+  - scripts/ci/test_git_fixture_isolation.py
+  - scripts/ci/tests/test_semgrep_new_session_leader_kill.py
 invariant: Path match, config change, unknown paths -> full; no glob drift.
 area: gates
 ---
@@ -25,6 +31,9 @@ area: gates
   File fetch cache shared between release exemption and path matching.
 - Release exemption + config change -> `full` before cut-label check; shared
   helper `_tier_config_decision`.
+- Release exemption + changed `.github/workflows/` file -> `full`
+  (`_release_config_decision`): Tooling Tests hold workflow policy tests
+  (ADR-3666), `release-light` skips them.
 - Every glob matches tracked file. Drift hook `check-ci-tier-full-paths`:
   `.pre-commit-config.yaml`; always run at pre-commit and pre-push.
   `ci_tier.py --check-full-paths`: unmatched glob -> non-zero + named pattern.

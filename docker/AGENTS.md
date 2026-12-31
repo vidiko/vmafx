@@ -112,7 +112,7 @@ stays alias stage; publish tags digest `-oneapi2026` and `-oneapi2025`
 
 ## FFmpeg stable-release mirror
 
-`build-config.env` owns `FFMPEG_TAG`; `docker/Dockerfile.node` carries generated default mirror and must not choose release independently. current baseline is `n9.0.2`, and every update must replay all entries in
+`build-config.env` owns `FFMPEG_TAG`; `docker/Dockerfile.node` carries generated default mirror and must not choose release independently. current baseline is `n9.1`, and every update must replay all entries in
 `ffmpeg-patches/series.txt` cumulatively before mirror changes. Run
 `python3 scripts/ci/ffmpeg_patch_stack.py --check` after refresh; per-patch
 `git apply --check` does not model stack's cumulative context.
@@ -123,7 +123,7 @@ complete compiler log for `warning:`. same contract is mirrored by root CUDA ima
 four. Fix new diagnostics in source without warning suppressions or component
 removal. Shared FFmpeg fix series (vidiko/ffmpeg-patches, pinned in
 `build-config.env`, applied first by `scripts/ci/ffmpeg-shared-series.sh`,
-ADR-3143) owns 126-diagnostic GCC 14/16 hardening for n9.0.2 baseline. Use `scripts/ci/checkout-annotated-tag.sh` for FFmpeg checkout;
+ADR-3143) carries GCC 14/16 diagnostics fixes in patch `0002` for n9.1. Use `scripts/ci/checkout-annotated-tag.sh` for FFmpeg checkout;
 direct shallow clones emit warning for annotated release tag and violate
 same zero-diagnostic image contract.
 
@@ -142,6 +142,37 @@ stage Meson's generated `meson-private/libvmaf.pc`; never synthesize it from
 (`3.0.0`), not release-please product tag (`dev` in local build).
 `scripts/ci/test_e2e_runtime_contract.py` pins these invariants for both
 Dockerfiles.
+
+## Debian zimg record per copying builder (issue #3242)
+
+`libzimg.so*` copied from `/usr/lib/*-linux-gnu*` = Debian `libzimg2`, never
+upstream 3.0.6 archive. So `zimg` component of `production-cli-image` reads
+`debian_source_file: usr/share/doc/libzimg2/SOURCE` and takes package copyright
+file as licence text, same as tester entry.
+
+- Every copying builder (`Dockerfile.go-server`, `docker/Dockerfile.controller`,
+  `.node`, `.production`, `.production-gpu`) and shared
+  `scripts/ci/build-oneapi-libvmaf.sh` (both oneAPI images) stage `copyright` +
+  `dpkg-query` `SOURCE` line under `/dist/doc/libzimg2`. New copying builder: same.
+- Every runtime stage publishing `libzimg.so*` installs that directory at
+  `/usr/share/doc/libzimg2`.
+- Missing record -> image `licensing.py sources` fails (source offer names no
+  Debian package without record); notice names version absent from image.
+- Copy sites discovered, not listed: `COPY_LINE` reads `cp -a` / `cp -d` from
+  `/usr/lib/*-linux-gnu*/` in `COPY_SOURCES` files; site missing from
+  `KNOWN_COPY_SITES` fails by name.
+- Discovery gaps, recorded in test: file outside `COPY_SOURCES`, concrete-arch
+  path, `install` copy. New copying file -> add to `COPY_SOURCES`; new copy
+  form -> extend `COPY_LINE` and form test together.
+- One audited build-only exception: `docker/Dockerfile.tester` `vmaf-build`.
+  `runtime` overwrites `/opt/vmafx/lib` from `python-venv` (carries record) before
+  install; test proves order.
+- macOS bundle, Windows zips build zimg from source; keep 3.0.6 archive entry.
+- `release-native` ships the loader-resolved `libzimg.so*` from `release-build`
+  (unpinned `dnf` `zimg-devel`). `stage_zimg` refuses a library whose `SOURCERPM`
+  differs from `tools/rc1-tester/image/zimg-source-rpm.txt` (#3396). For a new
+  EPEL build, update that file and the `release-native` zimg entry in
+  `tools/rc1-tester/image/licensing.json` together.
 
 ## Fedora optional SYCL repository
 

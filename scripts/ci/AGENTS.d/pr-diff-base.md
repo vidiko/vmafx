@@ -1,5 +1,7 @@
 ---
 paths:
+  - scripts/ci/test-classify-dependency-pr.sh
+  - scripts/ci/tests/test-release-pr-exempt.sh
   - scripts/ci/pr-diff-base.sh
   - scripts/ci/classify-dependency-pr.sh
   - scripts/ci/release-pr-exempt.sh
@@ -22,8 +24,7 @@ master added.
   meaning). Callers: `deliverables-check.sh` (rendered files, small-PR
   counter, ticked-file check), `state-md-touch-check.sh`,
   `ffmpeg-patches-surface-check.sh`, `classify-dependency-pr.sh`,
-  `release-pr-exempt.sh`, plus the Doc-Substance Gate and ADR-Backfill
-  Advisory steps of `rule-enforcement.yml` (they source it inline).
+  `release-pr-exempt.sh`.
 - No merge base (shallow checkout, missing commit, unrelated histories) ->
   stderr names caller, gates exit 2; `classify-dependency-pr.sh` exit 2 (not
   exempt); `release-pr-exempt.sh` lists no path -> `exempt=false`. Never

@@ -167,14 +167,17 @@ has the recorded sha256.
 
 ## Licence
 
-`rclone_bypass.bpf.c` is EUPL-1.2 like the rest of the node. The program
+`rclone_bypass.bpf.c` is the one file of the node that is dual-licensed:
+`EUPL-1.2 OR GPL-2.0-only`. Everything else in the node is EUPL-1.2. The program
 declares `"GPL"` to the kernel (its `SEC("license")` string): the kernel
 links it against GPL-2.0 code at load time, and it calls helpers the kernel
 offers only to GPL-compatible programs (`bpf_probe_read_user_str`,
-`bpf_probe_read_kernel`). EUPL-1.2's compatibility clause (Article 5, with
-the GPL v. 2 and v. 3 in its Appendix) allows that combination to be
-distributed under the GPL. [ADR-1559](../adr/1559-ebpf-kernel-licence-string.md)
-records the reasoning; `TestEmbeddedObjectLicence` fails when the object
+`bpf_probe_read_kernel`). The `GPL-2.0-only` arm grants exactly that.
+[ADR-3662](../adr/3662-bpf-source-dual-licence.md) records the decision and
+replaces the licence part of
+[ADR-1559](../adr/1559-ebpf-kernel-licence-string.md);
+`praetorctl audit` fails when the header names another licence, and
+`TestEmbeddedObjectLicence` fails when the object
 declares anything else. A string the kernel does not count as GPL-compatible
 stops the program from loading:
 

@@ -26,5 +26,8 @@ matrix value.
 - `HISS-10.toml` empty. New lane spells switch; `praetorctl audit` fails lane
   lacking switch. Fix warning at source (no `-Wno-*`, no pragma); exception only
   for lane not yet gateable: one workflow, reason, expiry.
+- Netflix parity-pin build (`ffmpeg-integration.yml`): `-Dwerror=true` plus
+  `-Wno-error=` for `maybe-uninitialized`, `discarded-qualifiers`: that tree is
+  reference, never patched. Two classes only, that step only.
 - Release and tester image builds stay off werror (ADR-2170); tester bundle
   Level Zero build = gate lane, gated.

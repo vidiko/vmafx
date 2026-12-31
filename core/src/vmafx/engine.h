@@ -104,6 +104,9 @@ int vmaf_engine_try_score_at_index_model_collection(VmafContext *vmaf,
 /* The context's worker threads (0: none) and its subsampling (1: every
  * frame is scored); 0 and 1 for NULL. */
 unsigned vmaf_engine_thread_count(const VmafContext *vmaf);
+/* The frame queue belongs to the context and is fixed from init to close.
+ * Its own mutex protects admission independently of the engine lock. */
+struct VmafThreadPool *vmaf_engine_frame_pool(const VmafContext *vmaf);
 /* The most pictures of each input the context holds when
  * vmaf_engine_read_pictures() returns (vmafx_context_max_in_flight()); 0 for
  * NULL. */

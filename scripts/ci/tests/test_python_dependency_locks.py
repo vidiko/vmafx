@@ -9,6 +9,7 @@ import ast
 import importlib.util
 import io
 import json
+import os
 import re
 import stat
 import subprocess
@@ -23,6 +24,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
+from scripts.ci.tests import symlink_test_support as links
 from scripts.lib.safe_subprocess import (
     BinaryCommandResult,
     CommandOutputLimitExceeded,
@@ -2299,11 +2301,14 @@ class UvVersionEchoTests(unittest.TestCase):
             "docs/rebase-notes.d/x.md",
             "docs/research/1305-x.md",
             "docs/state.md",
+            "docs/state.d/x.md",
             "a.py",
         ):
             with self.subTest(name=name):
                 self.assertEqual(self.checker.scan_uv_version_echo(Path(name), text), [])
-        self.assertEqual(len(self.checker.scan_uv_version_echo(Path("docs/adr.md"), text)), 1)
+        for live in ("docs/adr.md", "docs/state.d/_README.md"):
+            with self.subTest(live=live):
+                self.assertEqual(len(self.checker.scan_uv_version_echo(Path(live), text)), 1)
         self.assertEqual(
             len(self.checker.scan_uv_version_echo(Path("CHANGELOG.md-foo.md"), text)), 1
         )
@@ -2505,6 +2510,316 @@ class FingerprintTests(unittest.TestCase):
                 self.assertNotEqual(before, self.checker.entry_digest(root, entry))
 
 
+class BoundedReadTests(unittest.TestCase):
+    """Every lock and consumer read is bounded before the bytes are loaded."""
+
+    def setUp(self) -> None:
+        self.checker = load_checker()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def write(self, relative: str, size: int) -> Path:
+        path = self.root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x" * size)
+        return path
+
+    def test_reader_accepts_exactly_the_cap_and_refuses_one_byte_over(self) -> None:
+        path = self.write("data.txt", 10)
+        self.assertEqual(self.checker.read_bounded(path, "data.txt", max_bytes=10), b"x" * 10)
+        self.write("data.txt", 11)
+        with self.assertRaisesRegex(
+            self.checker.BoundedReadError, "data.txt: exceeds maximum read limit of 10 bytes"
+        ):
+            self.checker.read_bounded(path, "data.txt", max_bytes=10)
+
+    def test_reader_refuses_a_file_whose_stat_lies_about_its_size(self) -> None:
+        # Regression for issue 3681: the cap must come from what is
+        # actually read, not from a stat result a swapped or grown file betrays.
+        path = self.write("data.txt", 100)
+        real_stat = Path.stat
+
+        def lying_stat(path_obj: Path, *args: Any, **kwargs: Any) -> Any:
+            if path_obj == path:
+                return os.stat_result(
+                    (stat.S_IFREG | 0o644, 0, 0, 1, 0, 0, 5, 0, 0, 0),
+                )
+            return real_stat(path_obj, *args, **kwargs)
+
+        with mock.patch.object(Path, "stat", lying_stat):
+            with self.assertRaisesRegex(
+                self.checker.BoundedReadError,
+                "data.txt: exceeds maximum read limit of 10 bytes",
+            ):
+                self.checker.read_bounded(path, "data.txt", max_bytes=10)
+
+    def test_reader_reads_exactly_one_byte_past_the_cap(self) -> None:
+        # Pins the bounded read itself (issue 3681): the handle is read
+        # once with limit + 1, and never to EOF.
+        path = self.write("data.txt", 10)
+        real_open = Path.open
+        read_sizes: list[int | None] = []
+
+        class Recording(io.BytesIO):
+            def read(self, size: int | None = -1) -> bytes:
+                read_sizes.append(size)
+                return super().read(size)
+
+        def recording_open(path_obj: Path, *args: Any, **kwargs: Any) -> Any:
+            if path_obj == path and args and "b" in str(args[0]):
+                return Recording(path_obj.read_bytes())
+            return real_open(path_obj, *args, **kwargs)
+
+        with mock.patch.object(Path, "open", recording_open):
+            self.assertEqual(self.checker.read_bounded(path, "data.txt", max_bytes=10), b"x" * 10)
+        self.assertEqual(read_sizes, [11])
+
+    def test_reader_refuses_a_path_that_is_not_a_regular_file(self) -> None:
+        directory = self.root / "data.d"
+        directory.mkdir()
+        with self.assertRaisesRegex(self.checker.BoundedReadError, "data.d: not a regular file"):
+            self.checker.read_bounded(directory, "data.d")
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "os.mkfifo is POSIX-only")
+    def test_reader_refuses_a_fifo(self) -> None:
+        fifo = self.root / "data.fifo"
+        os.mkfifo(fifo)
+        with self.assertRaisesRegex(self.checker.BoundedReadError, "data.fifo: not a regular file"):
+            self.checker.read_bounded(fifo, "data.fifo")
+
+    def test_text_reader_wraps_invalid_utf8_as_a_bounded_read_error(self) -> None:
+        path = self.root / "data.bin"
+        path.write_bytes(b"ok\n\xff\xfe\n")
+        with self.assertRaisesRegex(
+            self.checker.BoundedReadError, r"data\.bin: 'utf-8' codec can't decode"
+        ):
+            self.checker.read_bounded_text(path, "data.bin")
+
+    def test_manifest_over_the_cap_is_not_read(self) -> None:
+        manifest = self.root / "requirements/locks/manifest.json"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text('{"uv_version": "0.12.18", "locks": []}', encoding="utf-8")
+        with (
+            mock.patch.object(self.checker, "MAX_READ_SIZE_BYTES", 8),
+            self.assertRaisesRegex(
+                self.checker.ContractError,
+                r"manifest\.json: exceeds maximum read limit of 8 bytes",
+            ),
+        ):
+            self.checker.load_manifest(self.root)
+
+    def test_input_pin_over_the_cap_is_not_read(self) -> None:
+        write_uv_pin_fixture(self.root, {"tooling.in": "uv==0.12.18\n"}, "0.12.18")
+        manifest = self.checker.load_manifest(self.root)
+        with (
+            mock.patch.object(self.checker, "MAX_READ_SIZE_BYTES", 8),
+            self.assertRaisesRegex(
+                self.checker.BoundedReadError,
+                "tooling.in: exceeds maximum read limit of 8 bytes",
+            ),
+        ):
+            self.checker.check_uv_input_pins(self.root, manifest)
+
+    def test_entry_digest_over_the_cap_is_not_read(self) -> None:
+        self.write("dummy.in", 11)
+        entry = {"output": "dummy.txt", "inputs": ["dummy.in"], "compile_args": ["dummy.in"]}
+        with (
+            mock.patch.object(self.checker, "MAX_READ_SIZE_BYTES", 10),
+            self.assertRaisesRegex(
+                self.checker.BoundedReadError,
+                "dummy.in: exceeds maximum read limit of 10 bytes",
+            ),
+        ):
+            self.checker.entry_digest(self.root, entry)
+
+    def test_lock_outside_the_cap_is_reported_without_reading(self) -> None:
+        self.write("dummy.in", 5)
+        self.write("dummy.txt", 11)
+        entry = {"output": "dummy.txt", "inputs": ["dummy.in"], "compile_args": ["dummy.in"]}
+        with mock.patch.object(self.checker, "MAX_LOCK_BYTES", 10):
+            problems = self.checker.validate_lock(self.root, {"uv_version": "0.12.18"}, entry)
+        self.assertEqual(problems, ["dummy.txt: lock exceeds 10 bytes"])
+
+    def test_validate_lock_reports_an_oversized_input_through_the_digest(self) -> None:
+        self.write("dummy.in", 11)
+        self.write("dummy.txt", 5)
+        entry = {"output": "dummy.txt", "inputs": ["dummy.in"], "compile_args": ["dummy.in"]}
+        with mock.patch.object(self.checker, "MAX_READ_SIZE_BYTES", 10):
+            problems = self.checker.validate_lock(self.root, {"uv_version": "0.12.18"}, entry)
+        self.assertEqual(problems, ["dummy.in: exceeds maximum read limit of 10 bytes"])
+
+    def test_validate_lock_reports_an_undecodable_input_through_the_digest(self) -> None:
+        pyproject = self.root / "pkg/pyproject.toml"
+        pyproject.parent.mkdir(parents=True)
+        pyproject.write_bytes(b"\xff\xfe\n")
+        self.write("dummy.txt", 5)
+        entry = {
+            "output": "dummy.txt",
+            "inputs": ["pkg/pyproject.toml"],
+            "compile_args": ["pkg/pyproject.toml"],
+        }
+        problems = self.checker.validate_lock(self.root, {"uv_version": "0.12.18"}, entry)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertRegex(
+            problems[0], r"^pkg[/\\]pyproject\.toml: 'utf-8' codec can't decode byte 0xff"
+        )
+
+    def test_alias_consumer_over_the_cap_is_reported_without_reading(self) -> None:
+        self.write("scripts/setup.sh", 11)
+        entry = {
+            "output": "dummy.txt",
+            "inputs": ["dummy.in"],
+            "compile_args": ["dummy.in"],
+            "install_aliases": [
+                {
+                    "alias": "requirements/locks/dummy.txt",
+                    "consumer": "scripts/setup.sh",
+                    "context": "scripts/setup",
+                }
+            ],
+        }
+        with mock.patch.object(self.checker, "MAX_READ_SIZE_BYTES", 10):
+            problems = self.checker._check_alias_liveness(self.root, [entry])
+        self.assertEqual(problems, ["scripts/setup.sh: exceeds maximum read limit of 10 bytes"])
+
+    def test_consumer_scan_reports_the_oversized_file_and_continues(self) -> None:
+        manifest = self.root / "requirements/locks/manifest.json"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text('{"uv_version": "0.12.18", "locks": []}', encoding="utf-8")
+        self.write("scripts/setup.sh", 101)
+        # Sorted after scripts/setup.sh: the finding must appear only if the
+        # scan really continues past the oversized file.
+        (self.root / "scripts/zz-other.sh").write_text(
+            "pip install --break-system-packages somepkg\n", encoding="utf-8"
+        )
+        with (
+            mock.patch.object(self.checker, "MAX_INSTALL_SURFACE_BYTES", 100),
+            # Pins that the rejected file stays out of the aggregate: with the
+            # aggregate cap at 100 too, adding the 101-byte file's bytes before
+            # the `continue` would cross the cap and stop the scan before
+            # zz-other.sh is reached (issue 3681).
+            mock.patch.object(self.checker, "MAX_AGGREGATE_CONSUMER_BYTES", 100),
+            redirect_stderr(stderr := io.StringIO()),
+        ):
+            self.assertEqual(self.checker.check(self.root), 1)
+        stderr_text = stderr.getvalue()
+        self.assertIn("setup.sh: install surface exceeds 100 bytes", stderr_text)
+        self.assertIn("zz-other.sh", stderr_text)
+        self.assertIn("--break-system-packages", stderr_text)
+
+    def test_consumer_scan_stops_at_the_aggregate_cap(self) -> None:
+        manifest = self.root / "requirements/locks/manifest.json"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text('{"uv_version": "0.12.18", "locks": []}', encoding="utf-8")
+        self.write("scripts/a.sh", 30)
+        self.write("scripts/b.sh", 30)
+        # A third consumer after the crossing point, with a finding the scan
+        # would report: it must stay unreported because the scan stopped.
+        (self.root / "scripts/c.sh").write_text(
+            "pip install --break-system-packages somepkg\n", encoding="utf-8"
+        )
+        with (
+            mock.patch.object(self.checker, "MAX_INSTALL_SURFACE_BYTES", 100),
+            mock.patch.object(self.checker, "MAX_AGGREGATE_CONSUMER_BYTES", 50),
+            redirect_stderr(stderr := io.StringIO()),
+        ):
+            self.assertEqual(self.checker.check(self.root), 1)
+        stderr_text = stderr.getvalue()
+        self.assertIn("aggregate consumer size 60 exceeds limit of 50 bytes", stderr_text)
+        self.assertRegex(stderr_text, r"the consumer that crossed it is scripts[/\\]b\.sh")
+        self.assertIn("2 consumers, including this one, left unscanned", stderr_text)
+        self.assertNotIn("c.sh", stderr_text)
+        self.assertNotIn("--break-system-packages", stderr_text)
+
+    def test_consumer_scan_accepts_an_aggregate_exactly_at_the_cap(self) -> None:
+        manifest = self.root / "requirements/locks/manifest.json"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text('{"uv_version": "0.12.18", "locks": []}', encoding="utf-8")
+        self.write("scripts/a.sh", 25)
+        self.write("scripts/b.sh", 25)
+        with (
+            mock.patch.object(self.checker, "MAX_INSTALL_SURFACE_BYTES", 100),
+            mock.patch.object(self.checker, "MAX_AGGREGATE_CONSUMER_BYTES", 50),
+            redirect_stderr(stderr := io.StringIO()),
+        ):
+            self.assertEqual(self.checker.check(self.root), 0)
+        self.assertEqual(stderr.getvalue(), "")
+
+    def test_file_that_grows_after_the_size_check_is_still_refused(self) -> None:
+        path = self.write("dummy.txt", 11)
+        small = os.stat_result((stat.S_IFREG, 0, 0, 1, 0, 0, 5, 0, 0, 0))
+        with (
+            mock.patch.object(Path, "stat", return_value=small),
+            self.assertRaisesRegex(
+                self.checker.BoundedReadError, "dummy.txt: exceeds maximum read limit of 10 bytes"
+            ),
+        ):
+            self.checker._read_capped(path, "dummy.txt", 10, "refused by size")
+
+    def test_consumer_text_has_lf_line_ends_only(self) -> None:
+        self.write("scripts/setup.sh", 1).write_bytes(b"a\r\nb\rc\nd")
+        relative = Path("scripts/setup.sh")
+        raw = self.checker._read_consumer_bytes(self.root, relative)
+        self.assertEqual(raw, b"a\r\nb\rc\nd")
+        text = self.checker._consumer_text(relative, raw)
+        self.assertEqual(text, "a\nb\nc\nd")
+
+    def test_undecodable_consumer_is_one_finding(self) -> None:
+        with self.assertRaisesRegex(
+            self.checker.ContractError, r"^scripts/setup\.sh: 'utf-8' codec can't decode"
+        ):
+            self.checker._consumer_text(Path("scripts/setup.sh"), b"\xff\n")
+
+    def scan_two_consumers(self, first: bytes, second: bytes, aggregate: int) -> list[str]:
+        self.write("scripts/a.sh", 1).write_bytes(first)
+        self.write("scripts/b.sh", 1).write_bytes(second)
+        consumers = [Path("scripts/a.sh"), Path("scripts/b.sh")]
+        with mock.patch.object(self.checker, "MAX_AGGREGATE_CONSUMER_BYTES", aggregate):
+            found: list[str] = self.checker._scan_consumers(
+                self.root, {"uv_version": "0.12.18", "locks": []}, consumers
+            )
+        return found
+
+    def test_aggregate_counts_crlf_bytes_as_stored(self) -> None:
+        lf, crlf = b"true\n" * 4, b"true\r\n" * 4
+        self.assertEqual(self.scan_two_consumers(lf, lf, 47), [])
+        self.assertEqual(self.scan_two_consumers(crlf, crlf, 48), [])
+        problems = self.scan_two_consumers(crlf, crlf, 47)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("aggregate consumer size 48 exceeds limit of 47 bytes", problems[0])
+
+    def test_aggregate_counts_a_consumer_that_does_not_decode(self) -> None:
+        problems = self.scan_two_consumers(b"\xff" * 30, b"#" * 30, 59)
+        self.assertEqual(len(problems), 2, problems)
+        self.assertIn("codec can't decode", problems[0])
+        self.assertIn("aggregate consumer size 60 exceeds limit of 59 bytes", problems[1])
+
+    def test_consumer_that_grows_after_the_size_check_is_refused(self) -> None:
+        self.write("scripts/setup.sh", 11)
+        small = os.stat_result((stat.S_IFREG, 0, 0, 1, 0, 0, 5, 0, 0, 0))
+        with (
+            mock.patch.object(self.checker, "MAX_INSTALL_SURFACE_BYTES", 10),
+            mock.patch.object(Path, "stat", return_value=small),
+            self.assertRaisesRegex(
+                self.checker.BoundedReadError, "exceeds maximum read limit of 10 bytes"
+            ),
+        ):
+            self.checker._read_consumer_bytes(self.root, Path("scripts/setup.sh"))
+
+    def test_stamp_lock_refuses_an_oversized_generated_lock(self) -> None:
+        generated = self.write("generated.txt", 11)
+        entry = {"output": "dummy.txt", "inputs": ["dummy.in"], "compile_args": ["dummy.in"]}
+        with (
+            mock.patch.object(self.checker, "MAX_LOCK_BYTES", 10),
+            self.assertRaisesRegex(
+                self.checker.ContractError,
+                "generated.txt: lock exceeds 10 bytes",
+            ),
+        ):
+            self.checker.stamp_lock(self.root, {"uv_version": "0.12.18"}, entry, generated)
+
+
 class UvInputPinTests(unittest.TestCase):
     """The checker and writer enforce the manifest version across lock inputs."""
 
@@ -2696,6 +3011,23 @@ class UvBootstrapTests(unittest.TestCase):
         )
         self.assertEqual(self.output.read_text(encoding="utf-8"), self.compiled)
         self.assertFalse((self.root / "tooling-lock.txt").exists())
+
+    def test_bootstrap_starts_from_the_committed_lock(self) -> None:
+        """The job installs this lock, so uv sees the committed pins, not a leftover file."""
+        committed = f"uv=={self.old} {self.digest}\nother==1 {self.digest}\n"
+        (self.root / "tooling-lock.txt").write_text(committed, encoding="utf-8")
+        self.output.write_text("leftover==1\n", encoding="utf-8")
+        seeds: list[str] = []
+
+        def record_seed(
+            binary: str, args: list[str], *, cwd: Path
+        ) -> subprocess.CompletedProcess[str]:
+            seeds.append(Path(args[args.index("-o") + 1]).read_text(encoding="utf-8"))
+            return self.compile(binary, args, cwd=cwd)
+
+        self.run_uv.side_effect = record_seed
+        self.assertEqual(self.bootstrap(), 0)
+        self.assertEqual(seeds, [committed])
 
     def test_stale_tooling_lock_regenerates_after_bootstrap(self) -> None:
         """A manifest bump can refresh the tooling lock that supplied the old uv."""
@@ -3413,7 +3745,7 @@ class UpgradePackageTests(unittest.TestCase):
         self.calls.append((command, seeded))
         return subprocess.CompletedProcess(command, 0, "", "")
 
-    def run_write(self, upgrade: list[str]) -> int:
+    def run_write(self, upgrade: list[str], *, keep_pins: bool = False) -> int:
         with (
             mock.patch.object(self.checker, "resolve_executable", return_value="uv"),
             mock.patch.object(self.checker, "load_manifest", return_value=self.manifest),
@@ -3423,9 +3755,9 @@ class UpgradePackageTests(unittest.TestCase):
             mock.patch.object(self.checker, "render_stamped_lock", return_value=b"# stamped\n"),
             mock.patch.object(self.checker, "check", return_value=0),
             redirect_stderr(io.StringIO()),
-            mock.patch("sys.stdout", new_callable=io.StringIO),
+            mock.patch("sys.stdout", new_callable=io.StringIO) as self.stdout,
         ):
-            return cast(int, self.checker.write(self.root, "uv", upgrade))
+            return cast(int, self.checker.write(self.root, "uv", upgrade, keep_pins=keep_pins))
 
     def test_pins_any_matches_normalised_exact_pins_only(self) -> None:
         lock = self.root / "names.txt"
@@ -3494,6 +3826,68 @@ class UpgradePackageTests(unittest.TestCase):
             self.assertNotIn("--upgrade-package", command)
             self.assertIsNone(seeded)
 
+    def test_keep_pins_compiles_every_lock_from_its_current_content(self) -> None:
+        """Positive: every lock is rebuilt, each starting as the lock it replaces."""
+        self.assertEqual(self.run_write([], keep_pins=True), 0)
+        self.assertEqual([command[2] for command, _ in self.calls], ["a.in", "b.in"])
+        self.assertEqual(
+            [seeded for _, seeded in self.calls], [self.vulnerable, "nox==2026.4.10\n"]
+        )
+        for command, _ in self.calls:
+            self.assertNotIn("--upgrade-package", command)
+        self.assertNotIn("has no current lock", self.stdout.getvalue())
+
+    def test_keep_pins_compiles_a_new_lock_from_scratch(self) -> None:
+        """Boundary: a manifest entry without a lock yet has no pins to keep, and says so."""
+        (self.root / "b-lock.txt").unlink()
+        self.assertEqual(self.run_write([], keep_pins=True), 0)
+        self.assertEqual([seeded for _, seeded in self.calls], [self.vulnerable, None])
+        self.assertIn("b-lock.txt has no current lock", self.stdout.getvalue())
+        self.assertNotIn("a-lock.txt has no current lock", self.stdout.getvalue())
+
+    def test_keep_pins_names_a_lock_without_pins(self) -> None:
+        """Boundary: an empty or comment-only lock keeps nothing, and says so."""
+        for text in ("", "# every pin was removed\n"):
+            with self.subTest(text=text):
+                self.calls.clear()
+                (self.root / "a-lock.txt").write_text(self.vulnerable, encoding="utf-8")
+                (self.root / "b-lock.txt").write_text(text, encoding="utf-8", newline="\n")
+                self.assertEqual(self.run_write([], keep_pins=True), 0)
+                self.assertEqual([seeded for _, seeded in self.calls], [self.vulnerable, text])
+                self.assertIn("b-lock.txt has no pin to keep", self.stdout.getvalue())
+                self.assertNotIn("a-lock.txt has no pin", self.stdout.getvalue())
+
+    def test_keep_pins_refuses_a_symlinked_lock(self) -> None:
+        """Negative: a broken or working symlink never turns into a full refresh."""
+        links.skip_without_symlinks(self.root)
+        lock = self.root / "b-lock.txt"
+        for target in ("absent.txt", "a-lock.txt"):
+            with self.subTest(target=target):
+                lock.unlink()
+                lock.symlink_to(target)
+                with self.assertRaisesRegex(self.checker.ContractError, "is a symbolic link"):
+                    self.run_write([], keep_pins=True)
+
+    def test_cli_refuses_keep_pins_with_upgrade_package(self) -> None:
+        """Negative: the two modes select different locks, so naming both is an error."""
+        argv = ["check_python_dependency_locks.py", "write", "--keep-pins"]
+        argv += ["--upgrade-package", "nox"]
+        stderr = io.StringIO()
+        with mock.patch.object(sys, "argv", argv), redirect_stderr(stderr):
+            with self.assertRaises(SystemExit):
+                self.checker.main()
+        self.assertIn("not allowed with argument --keep-pins", stderr.getvalue())
+
+    def test_cli_passes_keep_pins(self) -> None:
+        argv = ["check_python_dependency_locks.py", "--root", str(self.root), "write"]
+        argv += ["--uv", "uv", "--keep-pins"]
+        with (
+            mock.patch.object(sys, "argv", argv),
+            mock.patch.object(self.checker, "write", return_value=0) as write,
+        ):
+            self.assertEqual(self.checker.main(), 0)
+        write.assert_called_once_with(self.root.resolve(), "uv", [], keep_pins=True)
+
     def test_cli_passes_every_upgrade_package(self) -> None:
         argv = ["check_python_dependency_locks.py", "--root", str(self.root), "write"]
         argv += ["--uv", "uv", "--upgrade-package", "filelock", "--upgrade-package", "nox"]
@@ -3502,7 +3896,9 @@ class UpgradePackageTests(unittest.TestCase):
             mock.patch.object(self.checker, "write", return_value=0) as write,
         ):
             self.assertEqual(self.checker.main(), 0)
-        write.assert_called_once_with(self.root.resolve(), "uv", ["filelock", "nox"])
+        write.assert_called_once_with(
+            self.root.resolve(), "uv", ["filelock", "nox"], keep_pins=False
+        )
 
     def _seed_real_locks(self) -> tuple[Path, Path, str, str]:
         """Populate a.in, b.in and hashed initial contents for both locks."""

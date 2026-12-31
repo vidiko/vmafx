@@ -6,12 +6,12 @@
 # every container base in this repository. These defaults are mirrors kept in
 # sync by scripts/ci/check-base-image-single-source.sh; edit the config, not
 # these lines, then run that script with --write.
-ARG CUDA_BUILDER="ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db"
+ARG CUDA_BUILDER="ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd"
 
 FROM ${CUDA_BUILDER}
 
 ARG NV_CODEC_TAG="n13.1.15.0"
-ARG FFMPEG_TAG=n9.0.2
+ARG FFMPEG_TAG=n9.1
 ARG FFMPEG_REMOTE=https://github.com/FFmpeg/FFmpeg.git
 # Broadened gencode: Turing baseline (sm_75) + Ampere (sm_80) + Hopper (sm_90) +
 # Blackwell consumer (sm_120). CUDA 13 dropped sm_50/60/70.
@@ -153,7 +153,7 @@ RUN set -e; \
     done < /tmp/ffmpeg-patches/series.txt
 
 # --enable-libvmafx builds the vmafx and vmafx_tune filters on libvmafx.
-# `--enable-libnpp` is omitted: FFmpeg n9.0.2 removed libnpp and retains the
+# `--enable-libnpp` is omitted: FFmpeg n9.1 has no libnpp support and retains the
 # option only as a warning-producing compatibility no-op. The npp_* filter set
 # is unrelated to VMAF; cuvid + nvdec + nvenc + vmafx are the surfaces
 # this image uses. Re-add the option only if a future FFmpeg release restores

@@ -1,8 +1,11 @@
 ---
 paths:
+  - scripts/ci/test_e2e_runtime_contract.py
   - .github/workflows/build.yml
   - .github/workflows/helm-chart.yml
   - .github/workflows/e2e-k8s.yml
+  - core/test/test_meson_secret_env_sanitization.py
+  - scripts/ci/tests/test_ci_impact.py
 invariant: ORT/Helm version+SHA together; E2E targets; kuttl outcome checked; downloads bounded; diagnostics not silenced.
 ---
 <!-- markdownlint-disable MD013 -->

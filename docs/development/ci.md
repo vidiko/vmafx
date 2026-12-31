@@ -35,14 +35,20 @@ and the required Standards job therefore invoke `standardsctl dedupe scan .`
 explicitly. A finding is a hard failure; there is no origin, generated-code or
 historical-debt exemption.
 
-The scan reads Go production sources only. On the pinned engine,
-`standardsctl dedupe scan --json .` reports `"partial": true` and counts the
-files it skipped per language under `unscanned`, so a duplicate in any other
-language, C, C++, CUDA, Python, Rust and shell included, does not fail the
-gate. Files ending in `_test.go` and every file inside a directory named
-`testdata`, at any depth and in any language, are neither scanned nor counted
-under `unscanned` (the engine's `IsGoTestSurface` rule), so a duplicate there
-does not fail the gate and does not set `"partial"`. With an identical
+The engine reads Go production sources itself and hands every other language to
+`jscpd`. It reports the clones `jscpd` finds in C, C++, CUDA, Python, Rust,
+shell and the rest, but only a Go duplicate fails the gate. The scan also fails
+when `jscpd` is missing or has another version than the engine expects.
+`tools/jscpd/` pins that version: a copy of the engine's own two files, moved
+together with the engine pin. The Standards job installs it.
+`scripts/git-hooks/dedupe-scan.sh` provides it to the hooks and to
+`make dedupe-check`: it takes a matching `jscpd` from `PATH`, or installs the
+locked one with npm. On Windows the script skips the scan and says so, because
+the engine passes all files in one command line, which Windows cuts off at
+32,767 characters. Files ending in `_test.go` and every file inside a directory
+named `testdata`, at any depth and in any language, are neither scanned nor
+counted under `unscanned` (the engine's `IsGoTestSurface` rule), so a duplicate
+there does not fail the gate and does not set `"partial"`. With an identical
 function in `a.go` and `a_test.go` (or `testdata/b.go`),
 `standardsctl dedupe scan --json .` scans one file and reports
 `"partial": false`. A planted pair of identical functions fails the scan when
@@ -72,23 +78,25 @@ required and which ADR owns it, see
 | File | Purpose |
 | --- | --- |
 | [`required-aggregator.yml`](../../.github/workflows/required-aggregator.yml) | Single required-check aggregator (ADR-0313). |
+| [`aggregator-restart.yml`](../../.github/workflows/aggregator-restart.yml) | Starts the aggregator of a pull request again when its other workflows have completed, and once an hour for lost events ([ADR-3669](../adr/3669-aggregator-one-pass.md)). |
 | [`ci-tier.yml`](../../.github/workflows/ci-tier.yml) | Reusable workflow every pull-request workflow calls first: decides the tier ([ADR-2169](../adr/2169-ci-fewer-runs.md)); no trigger of its own. |
 | [`ci-escalate.yml`](../../.github/workflows/ci-escalate.yml) | Re-runs the suite at the full tier when `ci: full` or `autorelease: cut` is applied (called from `pr-label-lanes.yml`); cancels every running run first and awaits them together within one 180-second bound, then re-runs them; names every run it could not re-run and then fails ([ADR-3279](../adr/3279-msvc-sycl-leg-on-light-tier.md)). |
 | [`lint-and-format.yml`](../../.github/workflows/lint-and-format.yml) `Trivy` | Trivy config + fs scans ([ADR-3330](../adr/3330-ci-trivy-config-fs.md)). |
 | [`lint-and-format.yml`](../../.github/workflows/lint-and-format.yml) | Pre-commit, clang-tidy (changed files plus the whole-tree ratchet, ADR-1142), cppcheck, mypy, registry validate, twin-drift gate (ADR-1135), `buf lint` + `buf breaking` on `proto/` ([API generation](api-generation.md)). |
 | [`lint-and-format.yml`](../../.github/workflows/lint-and-format.yml) `Spectral OpenAPI Lint` | Spectral (`spectral:oas`) on `api/openapi/` ([API generation](api-generation.md), [ADR-3331](../adr/3331-ci-spectral-openapi-lint.md)). |
-| [`standards-gate.yml`](../../.github/workflows/standards-gate.yml) | Required HISS and context verification and the fail-closed duplicate-implementation scan. |
+| [`standards-gate.yml`](../../.github/workflows/standards-gate.yml) | Required HISS and context verification and the fail-closed duplicate-implementation scan. The advisory `Verify All` job checks out `github.event.pull_request.head.sha` on `ubuntu-26.04`, runs `make verify-all`, and publishes the log and a sha256 receipt as the `verify-all-<run id>-<run attempt>` artifact (issue #3645); every step has its own time limit and their sum stays below the job limit, so a `make verify-all` cut off after 25 minutes still leaves the partial log and a receipt with `exit_code=none`; macOS/Windows HISS replay remains in the Standards matrix. |
 | [`rule-enforcement.yml`](../../.github/workflows/rule-enforcement.yml) | ADR-0100, 0106, 0108 and 0165 process gates. |
 | [`tests-and-quality-gates.yml`](../../.github/workflows/tests-and-quality-gates.yml) | Netflix golden, sanitizers, tiny-AI, MCP, coverage, assertion density, the test-suite registry and tooling suite (`Tooling Tests`) and the Python package suites (`Python Package Tests (<suite>)`); which job runs which test suite: [test suites](test-suites.md). |
 | [`security-scans.yml`](../../.github/workflows/security-scans.yml) | Semgrep, CodeQL, Gitleaks, Dependency Review and the OpenSSF Scorecard PR policy (`Scorecard PR Gate`, ADR-1247). |
 | [`libvmaf-build-matrix.yml`](../../.github/workflows/libvmaf-build-matrix.yml) | Cross-platform, cross-backend libvmaf build matrix: 17 lanes, six of them required. |
+| [`mingw-clang-cross.yml`](../../.github/workflows/mingw-clang-cross.yml) | Linux clang/lld → Windows MinGW shared CPU-only DLL build, import-thunk checks and Windows `vmafx.exe` smoke test. On PRs, `libvmaf-build-matrix.yml` calls this lane when the `mingw_clang_cross` impact selector matches its source, build-tool or workflow inputs, including on the light tier; the `MinGW clang cross` gate requires the selected work to succeed. Master pushes and manual dispatch still run the cross workflow directly. |
 | [`build.yml`](../../.github/workflows/build.yml) | One all-backend build per OS (`Linux Intel LLVM`, `macOS Clang+Metal`, `Windows MSVC+CUDA (full)`), alongside the matrix; required since ADR-1297. |
 | [`go-ci.yml`](../../.github/workflows/go-ci.yml) | Required Go modernization, vet, security scan, runner smoke and tests (ADRs 1238 and 1338). |
 | [`ffmpeg-integration.yml`](../../.github/workflows/ffmpeg-integration.yml) | FFmpeg plus libvmaf build (Linux GCC, macOS Clang, SYCL). |
 | [`ffmpeg-patch-stack.yml`](../../.github/workflows/ffmpeg-patch-stack.yml) | Replays the cumulative FFmpeg patch series (see [FFmpeg patch automation](ffmpeg-patch-automation.md)). |
 | [`ffmpeg-integration.yml`](../../.github/workflows/ffmpeg-integration.yml) job `consumers` | Unpatched upstream FFmpeg and GStreamer against the installed compat `libvmaf.so.3`, scores compared with the CLI and the base commit (full tier; see [upstream consumers](upstream-consumers.md)). |
 | [`sycl-parity.yml`](../../.github/workflows/sycl-parity.yml) | SYCL parity on the self-hosted Intel Arc A380 runner (ADR-1177; see the [runbook](ci-self-hosted-sycl.md)). |
-| [`docs.yml`](../../.github/workflows/docs.yml) | Docs build, and the Doxygen build of the public C API (required since ADR-1297). |
+| [`docs.yml`](../../.github/workflows/docs.yml) | Docs build, the Doxygen build of the public C API (required since ADR-1297), and the path-selected Windows PowerShell 5.1 check of the two attestation owner-ID blocks in [`docs/usage/tester-image.md`](../usage/tester-image.md) (issue 3636). |
 | [`docker-image.yml`](../../.github/workflows/docker-image.yml) | Docker image build. |
 | [`release-dry-run.yml`](../../.github/workflows/release-dry-run.yml) | Builds the release images and the `vmaf-mcp` distribution and SBOM without publishing (ADR-1595); required context `Release Dry Run` on pull requests ([ADR-1687](../adr/1687-required-release-dry-run-legs.md)). |
 | [`windows-tester-bundle.yml`](../../.github/workflows/windows-tester-bundle.yml) | The Windows tester zips: the x64 zip on a pull request, all four on a push, published on dispatch; required context `Windows Tester Zip` (ADR-1687). |
@@ -115,6 +123,7 @@ required and which ADR owns it, see
 | [`dev-container-publish.yml`](../../.github/workflows/dev-container-publish.yml) | Builds, pushes and signs the canonical dev container image to GHCR, only into a private package ([ADR-1564](../adr/1564-dev-image-private-guard.md)). |
 | [`docker-publish-production.yml`](../../.github/workflows/docker-publish-production.yml) | Builds, pushes, signs and SBOMs the production image on release publication. |
 | [`docker-publish-operator-node.yml`](../../.github/workflows/docker-publish-operator-node.yml) | The same for the VMAFX Go service images. |
+| [`release-image.yml`](../../.github/workflows/release-image.yml) | Called by the row above, once per multi-platform image: builds, signs and attests it ([notes](ci-workflow-notes/release-image.md)). |
 | [`published-rc-licence-companions.yml`](../../.github/workflows/published-rc-licence-companions.yml) | Manual: notices, `<tag>-source` companions and SBOMs for the images and release files published for 1.0.0-rc.1 and rc.2 ([ADR-1578](../adr/1578-published-rc-licence-companions.md)). |
 | [`docker-publish-tester.yml`](../../.github/workflows/docker-publish-tester.yml) | Builds, tests, signs and attests the tester image; its pull-request run (the amd64 image) is the required context `Tester Image` (ADR-1687). |
 | [`macos-tester-bundle.yml`](../../.github/workflows/macos-tester-bundle.yml) | Builds, tests, attests and publishes the macOS arm64 tester bundle. |
@@ -190,6 +199,7 @@ defines the tiers, and the workflows and the aggregator both read it.
 | Own pull request with the label `ci: full` | full | everything |
 | Release pull request (`release-please--` branch, bot author or the maintainer account with a release-only diff) | release-light | `Release Script Contract` |
 | Release pull request with the label `autorelease: cut` | full | everything |
+| Release pull request that changes `.github/ci-tier.json` or a file under `.github/workflows/` | full | everything |
 | Draft pull request | none | nothing, but the aggregator, which fails it |
 | Push to `master`, dispatch, schedule | full | everything |
 | Push to another branch, push of a tag | none | nothing |
@@ -387,7 +397,7 @@ for a merge group) and maps the changed paths onto the selectors declared in
 
 | Selector | Owns | Gates |
 | --- | --- | --- |
-| `c_core` | `core/`, `ffmpeg-patches/`, `model/`, `testdata/`, golden fixtures | Build legs, sanitizers, cppcheck, assertion density, Tidy Ratchet |
+| `c_core` | `core/`, `ffmpeg-patches/`, `model/`, `testdata/`, golden fixtures, the eBPF sources in `cmd/vmafx-node/bpf/`, the C files in `pkg/libvmaf/testdata/`, `compat/python-vmaf/matlab/` and `scripts/dev/` | Build legs, sanitizers, cppcheck, assertion density, Tidy Ratchet |
 | `python` | `python/`, `compat/`, `mcp-server/`, `tools/`, `dev-llm/`, `scripts/**/*.py`, `requirements/` | Inherited by the composite selectors below |
 | `ai` | `ai/`, `model/` | Inherited by `tiny_ai` |
 | `go` | `cmd/`, `pkg/`, `internal/`, `api/`, `proto/`, `gen/`, `*.go`, `go.mod` | Inherited by `go_checks` |
@@ -402,7 +412,6 @@ for a merge group) and maps the changed paths onto the selectors declared in
 | `doxygen` | `core/include/libvmaf/`, the public-API Doxyfile | Doxygen public API |
 | `helm` | `deploy/helm/` | Helm chart |
 | `tester_image` | `docker/Dockerfile.tester`, `tools/rc1-tester/`, the toolkit install scripts, `build-config.env`, the licence inputs; own paths only ([ADR-1700](../adr/1700-tester-selectors-own-paths-only.md)) | `Tester Image` on full-tier and light-tier pull requests ([ADR-1687](../adr/1687-required-release-dry-run-legs.md), [ADR-3554](../adr/3554-tester-image-own-input-lane.md)) |
-| `release_dry_run_wheels` | The vmafx wheel inputs: `bindings/python/`, the `core/` Meson files and `core/include/`, `build-wheel-libvmafx.py`, `score-wheel-fixture.py`, the wheel fixtures and lock files, `supply-chain.yml`, `release-dry-run.yml` and `release-dry-run-plan.sh`; own paths only | The `wheels` group of `Release Dry Run` on a light-tier pull request |
 | `windows_tester_zip` | The Windows zip build scripts, its lock file and the Windows inputs under `tools/rc1-tester/image/`; own paths only ([ADR-1700](../adr/1700-tester-selectors-own-paths-only.md)) | `Windows Tester Zip` ([ADR-1687](../adr/1687-required-release-dry-run-legs.md)) |
 | `windows_tester_zip_sycl` | Everything `windows_tester_zip` owns, plus `sycl-rows.json`, `prepare_build.py`, `build-config.env` and the SYCL scratch ratchet list; own paths only ([ADR-1700](../adr/1700-tester-selectors-own-paths-only.md)) | The x64 SYCL zip of `Windows Tester Zip` ([ADR-2198](../adr/2198-windows-sycl-leg-and-cut-check.md)) |
 | `windows_msvc_sycl` | C, C++ and header files under `core/` (`*.c`, `*.h`, `*.cpp`, `*.inc`, `*.h.in`), the Meson files under `core/`, `libvmaf-build-matrix.yml`, `werror-args.sh`, `check_msvc_library_names.py`, `run_meson_test.py` and the build lock file; own paths only ([ADR-1700](../adr/1700-tester-selectors-own-paths-only.md)) | `Windows MSVC+SYCL` on a light-tier pull request ([ADR-3279](../adr/3279-msvc-sycl-leg-on-light-tier.md)) |
@@ -536,12 +545,10 @@ commit ever gets a complete verdict ([ADR-1673](../adr/1673-master-runs-not-canc
 - The Required Checks Aggregator follows the same SHA group rule on master, and
   on a PR ref cancels only on `synchronize`
   ([ADR-3557](../adr/3557-aggregator-same-head-queue.md)). Re-running the
-  aggregator of an old master head no longer cancels the newest one. On a PR
-  ref, re-running an older head's `synchronize` run still cancels the current
-  head's run, while re-running an `edited` twin waits as pending. Every head of
-  a pull request shares that ref group, so re-run a cancelled aggregator only
-  when no aggregator run of the same pull request, on any head, is running or
-  pending.
+  aggregator of an old master head no longer cancels the newest one. A re-run
+  (attempt 2 and later) has a group of its own, so on a PR ref it neither
+  cancels nor replaces another aggregator run
+  ([ADR-3669](../adr/3669-aggregator-one-pass.md)).
 - Blocks that must serialise keep their group and are listed with a reason in
   `scripts/ci/tests/test_master_concurrency_contract.py`: `dev-container-publish.yml`
   (registry publish), `release-please.yml` (one release PR per push),
@@ -677,7 +684,11 @@ report from a current-edit run whose `display_title` starts with
 `"[<pull_request.updated_at>] "` (set via top-level `run-name:`): other `Rules`
 check suites on the same head SHA are excluded, and the aggregator fails closed
 when `pull_request.updated_at` is missing or when the `Rules` workflow does not
-start for the edit within the 2-minute registration grace. If two edits land in
+start for the edit within the 2-minute registration grace. When the edit's `Rules`
+run exists but waits on fork approval, the aggregator still fails closed and
+names that approval-gated run so a maintainer can approve or re-run it; only an
+unstamped run created at or after the edit time is treated as that current-edit
+run. If two edits land in
 the same second and an aggregator run lists multiple `Rules` runs sharing the
 edit-stamp prefix (in any status), it fails closed at once and asks for another
 pull-request edit or a commit push. To catch a second same-second `Rules` run
@@ -744,6 +755,49 @@ absent or skipped, never failed: the names the run's CI tier does not owe, the
 operator switch is off. `scripts/ci/tests/test_aggregator_absent_fails.py`
 runs the embedded script against both rules.
 
+### One pass on pull requests
+
+On a pull request the aggregator holds no runner while other workflows are
+queued or running ([ADR-3669](../adr/3669-aggregator-one-pass.md)). It looks once:
+
+| State of the head | Result |
+| --- | --- |
+| A required check is missing or running, and a workflow is still active | Red, "Not decided yet", with the names of the active workflows and of the checks that failed so far |
+| Every required check has reported | The verdict, by the rules above |
+| Every workflow has ended, an owed check is not registered yet | Two minutes for it to appear, in every attempt, then red; the hourly sweep looks again |
+| Every workflow has ended, the checks do not settle | Up to 15 more looks, at most 60 seconds apart, then red |
+
+A workflow counts as active by its newest run on the head; an older `Rules` run
+that an edit has replaced holds nothing up. While a required check still runs,
+the older run counts too, because the check may be its own.
+
+So a red aggregator on a pull request with running checks is normal. You do not
+have to re-run it: `aggregator-restart.yml` does that when the last workflow
+completes. It leaves these alone and prints the reason:
+
+- a commit that is the head of no open pull request, or of drafts only;
+- a run that waits for the approval of a fork's workflows;
+- a verdict that no later workflow result can have changed;
+- a run with 45 attempts or older than 29 days. Push a commit or edit the pull
+  request to get a new run.
+
+The newest aggregator run of a commit decides, by the time it was created. A
+re-run of an older one does not replace its result, so re-run the newest. Two pull
+requests can have the same commit: if a draft created the newest run, its red
+result stands, and an edit of the ready pull request creates a newer run.
+
+In case GitHub lost an event, an hourly sweep reads the open pull requests in
+shares of at most about 40. The number of shares is 1, 2, 4 and so on: with 110
+open pull requests it is 4, and each one is read every fourth hour.
+The sweep also starts a run that broke off before it gave a verdict. It fails,
+rather than leaving some out, when there are more than 3000 open pull requests.
+A new workflow with a `pull_request` trigger must be added to the list in
+`aggregator-restart.yml`; `scripts/ci/tests/test_aggregator_restart.py` fails
+until it is.
+
+Merge-queue entries, master pushes and manual runs wait for their checks as
+before. The next paragraph describes that polling.
+
 The aggregator's GitHub API calls retry HTTP 5xx answers for 15 minutes; an
 exhausted retry fails as `Transient GitHub API failure:` and judges no check.
 Rate-limit responses wait for `retry-after`, the reset time, or exponential
@@ -765,7 +819,7 @@ must report `success`; a missing or skipped one fails the aggregator.
 | --- | --- | --- | --- |
 | `Tester Image` | `docker-publish-tester.yml` | the planner selects `tester_image` | pull requests and master pushes |
 | `Windows Tester Zip` | `windows-tester-bundle.yml` | the planner selects `windows_tester_zip` | pull requests and master pushes |
-| `Release Dry Run` | `release-dry-run.yml` | always; `scripts/ci/release-dry-run-plan.sh` picks the groups (a light-tier pull request owes the wheels group only, when the planner selects `release_dry_run_wheels`) | pull requests only (the workflow has no push trigger; on other runs the aggregator list `pullRequestOnly` lets it be absent or skipped) |
+| `Release Dry Run` | `release-dry-run.yml` | always; `scripts/ci/release-dry-run-plan.sh` picks the groups | pull requests only (the workflow has no push trigger; on other runs the aggregator list `pullRequestOnly` lets it be absent or skipped) |
 
 `Windows MSVC+SYCL` of `libvmaf-build-matrix.yml` is the second own-input lane
 ([ADR-3279](../adr/3279-msvc-sycl-leg-on-light-tier.md)): a light-tier pull
@@ -803,29 +857,12 @@ Required Checks Aggregator also waits while any non-skipped
 tier, so a fast light-tier run cannot pass before a selected `Tester Image`
 build registers its gate check.
 
-`Release Dry Run` of `release-dry-run.yml` is the fifth own-input lane. A
-pull request from this repository (no `ci: full` label) used to run no dry run,
-so a change to the wheel inputs built no wheel and the v0.1.0 release lost its
-wheels. On the light tier its `impact` planner reads the `own_paths_only`
-selector `release_dry_run_wheels`, which lists the paths of the wheels group of
-`scripts/ci/release-dry-run-plan.sh` (`bindings/python/`, the `core/` Meson
-files and public headers, the wheel build and fixture scripts, the lock files
-and the three workflows); `test_required_release_legs.py` holds the selector and
-the script's list equal. When selected, `plan` runs with `--wheels-only` and
-the `wheels` job builds, installs and scores the wheel before merging; a
-selected run whose plan says `wheels=false` fails the gate, since the two lists
-then disagree. Otherwise the `Release Dry Run` gate reports `success` with a
-skip notice. The
-image, GPU and MCP groups stay on the full tier (`ci: full`), the weekly run and
-a dispatch.
-
-These three release-leg contexts live in `full_only`, with three declared
+These three release-leg contexts live in `full_only`, with two declared
 own-input-lane exceptions (`own_input_lanes` of `.github/ci-tier.json`):
-`Windows Tester Zip` ([ADR-2198](../adr/2198-windows-sycl-leg-and-cut-check.md)),
-`Tester Image` ([ADR-3554](../adr/3554-tester-image-own-input-lane.md)) and
-`Release Dry Run` (wheels group), so a pull request from this repository also
-runs all three, while each planner builds only what the diff touches.
-Selector `windows_tester_zip` builds the x64 zip;
+`Windows Tester Zip` ([ADR-2198](../adr/2198-windows-sycl-leg-and-cut-check.md))
+and `Tester Image` ([ADR-3554](../adr/3554-tester-image-own-input-lane.md)), so
+a pull request from this repository also runs both, while each planner builds
+only what the diff touches. Selector `windows_tester_zip` builds the x64 zip;
 selector `windows_tester_zip_sycl` (everything the x64 zip reads, plus
 `sycl-rows.json`, `prepare_build.py`, `build-config.env` and the SYCL scratch
 ratchet list) adds the x64 SYCL zip. The arm64 and CUDA zips, `Tester Image`'s
@@ -844,6 +881,20 @@ chain, so when the push touches their inputs the master aggregator waits for bot
 image architectures and all four Windows zips, and a red push leg turns it red.
 That is intended (ADR-1687, confirmed in ADR-1700): a broken tester package on
 `master` is visible in the same place as every other red check.
+
+Job `owner-id-check` (`Owner-ID Check (PS 5.1)`) in
+[`docs.yml`](../../.github/workflows/docs.yml) runs
+[`check_tester_image_owner_id.ps1`](../../scripts/ci/check_tester_image_owner_id.ps1)
+on `windows-2025` under `shell: powershell` (Windows PowerShell 5.1) whenever
+[`docs/usage/tester-image.md`](../usage/tester-image.md), the script or
+`docs.yml` changes (selector `tester_image_owner_check`, issue 3636; folded into
+`docs.yml` to stay within the 27 pull-request workflow budget of ADR-3314). In Windows
+PowerShell 5.1, `ConvertFrom-Json` emits a JSON array as one object, so
+single-parenthesis `@(gh ... | ConvertFrom-Json)` wraps `[]` as `Count` 1 and
+silently passes when it must throw. Alongside four stubbed `gh` cases per
+extracted `@((...))` block, the script runs a planted
+`@(gh ... | ConvertFrom-Json)` variant on `[]` and requires it not to throw on
+5.1 (`Desktop`), proving the job sees the regression.
 
 ### Go checks
 
@@ -1135,10 +1186,18 @@ diagnostic that is a defect of the tool needs a declared exception (one file,
 one rule, a reason, an expiry). The `HISS-10` exception list is empty
 ([ADR-2828](../adr/2828-ci-werror-every-lane.md)).
 
+One lane compiles code the fork does not own: the FFmpeg integration workflow
+builds the pinned Netflix/vmaf commit to compare scores with it. That tree is
+the reference, so it is never patched. Its own two gcc warning classes,
+`maybe-uninitialized` and `discarded-qualifiers`, are printed but not fatal
+there (`-Wno-error=`, on that one `meson setup` only). Every other class fails
+the step.
+
 ### Lanes that are gated
 
-Every lane `praetorctl audit` reads: 50 in 16 workflows (Meson 35, Cargo 7,
-CMake 5, Go 2, one direct compile).
+Every lane `praetorctl audit` reads: 57 on 2026-12-23 (Meson 40, Cargo 8,
+CMake 5, Go 2, two direct compiles); its `Build warnings (HISS-10)` line prints
+the current count.
 
 | Workflow | Lanes | Toolchain family |
 | --- | --- | --- |
@@ -1149,7 +1208,7 @@ CMake 5, Go 2, one direct compile).
 | `lint-and-format.yml`, `tidy-metal.yml`, `security-scans.yml` | the builds behind Tidy Changed, Tidy SYCL, Cppcheck, Tidy Metal and CodeQL C/C++ | gcc 15, icx, Apple clang, gcc |
 | `nightly.yml`, `fuzz.yml`, `mini-retrain.yml`, `sycl-parity.yml` | TSan, Netflix benchmark, libFuzzer, retrain CLI, Arc A380 parity | gcc, clang 22, icx |
 | `go-ci.yml`, `rust-ci.yml` | the libvmaf build, the cgo package, every cargo step and the Rust-extractor build | gcc, rustc, Go |
-| `ffmpeg-integration.yml` | the libvmaf builds (Ubuntu, macOS, SYCL, Windows MSVC), the Level Zero build and the upstream consumers' libvmaf at this commit and at the base commit | gcc, clang, icpx, MSVC |
+| `ffmpeg-integration.yml` | the libvmaf builds (Ubuntu, macOS, SYCL, Windows MSVC), the Level Zero build and the upstream consumers' libvmaf at this commit, at the base commit and at the pinned Netflix commit | gcc, clang, icpx, MSVC |
 | `windows-tester-bundle.yml` | the Level Zero build | MSVC |
 
 ### Builds outside the gate
@@ -1340,6 +1399,219 @@ runs), and on 2026-10-23 a `Tidy Ratchet` install took 5.2 minutes and hit the
 5-minute limit it had then (job 120415869295). The jobs holding such a step
 (`Tidy Changed`, `Tidy Ratchet`, `Tidy SYCL`, `fuzz`, the three sanitizer jobs)
 gained the same 5 minutes; `clang-tidy-full` already had the headroom.
+
+## vcpkg install of zimg on Windows (2026-12-02)
+
+Every Windows job that builds the library installs zimg and pkgconf with
+`scripts/ci/setup-zimg-windows.ps1`
+([ADR-3396](../adr/3396-zimg-on-by-default.md)). On 2026-12-02 one such install
+hung: the `Build and test the zip (Windows x64-cuda)` job in the merge group of
+pull request 3728 printed `Downloading msys2-coreutils-8.32-5` at 12:24:22Z and
+nothing more until GitHub cancelled it at its 120-minute limit (job
+143457007517).
+
+The script runs each `vcpkg install` attempt as a child process. An attempt
+that runs past `-AttemptSeconds` (default 900) or exits with an error or
+unreadable status goes through the same cleanup before the next attempt, up
+to `-Attempts` in all (default 4). The error for the last attempt gives its
+reason and any available exit code.
+
+A first attempt that hung is tried again once, at once; a later one that hung
+is not tried again. An attempt that exited with an error is tried again after a
+pause of `-RetryPauseSeconds` (default 30), and each further pause is three
+times as long: 30, 90 and 270 seconds. On 2026-12-25 a download server answered
+503 and both attempts of that time failed within seconds (workflow run
+51758540137); four attempts now cover an outage of about six and a half
+minutes. An error that no retry can cure therefore fails the job that much
+later. A third or fourth attempt starts only inside the time that one hung
+attempt and its stop may take (`-AttemptSeconds` plus `-StopSeconds`). The
+longest failure is therefore still two hung attempts: about 32 minutes, plus
+time to read the process table and issue the stops.
+
+The CI build legs (`build.yml`, `ffmpeg-integration.yml` and both MSVC jobs of
+`libvmaf-build-matrix.yml`) wrap the script in
+`.github/actions/zimg-windows/action.yml`. It restores and, after a cache miss
+whose install succeeded, saves `${{ runner.temp }}/vcpkg-cache` under the exact
+key `vmaf-zimg-vcpkg-v1-<triplet>-<vcpkg commit>-<zimg>-<pkgconf>` from
+`-PrintCacheKey` (no `restore-keys`). Passing `-CacheRoot` gives `vcpkg` a
+local binary cache (`binary`, `VCPKG_BINARY_SOURCES`) and asset cache
+(`assets`, `X_VCPKG_ASSET_SOURCES`, without `x-block-origin`), so a cache hit
+serves the stored downloads and packages, and a miss still fetches from upstream
+with the same retry limits. The key does not name the compiler: when the runner
+image brings a new one, vcpkg builds the packages again from the stored
+downloads. `windows-tester-bundle.yml` calls the script directly without a
+cache: it builds a bundle that is handed out, and such builds do not restore
+layers another workflow wrote
+([ADR-1346](../adr/1346-hosted-slim-container-release-build.md)).
+
+While an attempt runs, the script waits up to 2 seconds between reads of the
+process table. The time between observations also includes the time to read
+and walk the table. On Windows, the script holds a process handle before
+reading its parent ID and creation time. `NtQueryInformationProcess` reads
+the parent ID through that handle, which prevents PID reuse. On Linux, one
+`/proc/<pid>/stat` record supplies both the parent ID and the start tick. The
+walk rejects children older than their claimed parent. Polls expand only
+from live identities and retain observed descendants if their parent exits.
+
+The script reads the table once more at the stop and checks each identity
+again before killing the process and its descendants. If the launched root's
+first start-time read fails while it is running, the script still kills it
+and waits through the original launch object. Windows holds its handle from
+before resume. On Linux, the launch object's wait state tracks its own
+child. The identity error still prevents a retry.
+
+After the initial kills, the script makes up to 64 scans for newly visible
+descendants, killing them and holding them for the wait. Windows children
+retain their original parent ID after the parent exits, so held parent
+handles still anchor the scan. After all held Windows handles signal exit,
+the script scans again, kills and waits for any new members, and repeats
+until a post-exit scan finds no new members. Every cleanup scan and wait
+uses the same monotonic `-StopSeconds` allowance (default 60). The Windows CIM
+query uses the whole seconds left, with a minimum of one and a maximum of
+five. With less than one second left, the query still runs with a one-second
+timeout. On every platform, the script rejects scan results that return at
+or after the deadline.
+
+Windows runs the final process scan and cleanup even after vcpkg exits
+successfully, so a child created after the last poll cannot skip that scan.
+Windows keeps the ID of a parent that has exited and can reuse it. A system
+process from boot can then look like a child of a vcpkg process, deny its
+handle and stay for good. The script compares the creation time in the process
+table with that of the supposed parent. It skips a process that is more than
+1 ms older without opening it and names it once in the log (`Not a child of
+vcpkg`).
+
+After a verified zero exit and a cleanup without errors, the script checks up
+to 64 process IDs that polling or the final scan could not identify. A child
+that is still exiting denies its handle and can stay listed for a moment, so
+the script looks every 200 ms until all of them are gone or the `-StopSeconds`
+allowance ends. Windows keeps the ID of a vanished parent, so the script also
+waits for any process that names one of these IDs as its parent and started
+after vcpkg. It clears the earlier error only when every such ID and every such
+process is absent and every tracked child has exited. A root identity failure,
+an ID or process that is still there when the allowance ends, a lookup error, a
+stop error or more than 64 IDs still fails the step, and so does a nonzero
+vcpkg exit. These IDs have no recorded start time. The script therefore cannot
+notice an ID that another process took and gave up again during the wait.
+
+A failed poll or final read still triggers cleanup of known processes.
+Scan errors, unverified identities (including a failed first read of the
+launched root even after it exits), and processes still running after the
+allowance fail the step without retrying. On Linux, a missing stat record
+for the launched root counts as an exit if the original launch object
+confirms it. Every kill error prevents retry,
+even if the target later exits. An `AggregateException` can include a child
+the script never observed. The step reports kill errors with the process ID
+and the error message alongside the attempt's reason.
+
+`vcpkg` can finish on its own between the timed wait and the stop. After
+cleanup, exit code 0 counts as a complete install. A stopped process reports
+another code (-1 on Windows, where .NET stops it through `TerminateProcess`).
+vcpkg writes each download to a part file named after its process ID and renames
+it only once it is complete, so a stopped attempt leaves nothing that the next
+one reads.
+
+On Linux, .NET's tree kill requests a best-effort `SIGSTOP`, lists children,
+sends `SIGKILL`, and repeats for the listed children without waiting for
+exit. The parent can still run until `SIGSTOP` takes effect. The post-kill
+scan can find late children of members that are still live. Linux signals
+non-child processes by PID, which can be reused between the fresh identity
+check and the kill. The `pidfd_open` and
+`pidfd_send_signal` calls would require runtime native interop through
+`Add-Type`. Production runs on Windows, where the handle blocks reuse.
+Scan cost for the revised implementation is unmeasured on Windows.
+
+The default is 1.66 times the slowest healthy install measured, 541 seconds
+(`Windows MSVC+SYCL` in `libvmaf-build-matrix.yml`), over the 31 Windows jobs of
+the last eight successful runs of the four workflows that call the script. One
+stopped attempt adds about 16 minutes to a healthy retry, plus time to read
+the process table and issue the kills. The calling jobs have these limits:
+
+| Job | Slowest healthy run (min) | Limit (min) |
+| --- | --- | --- |
+| `Build and test the zip (Windows x64-sycl)` | 56.7 | 120 |
+| `FFmpeg Windows MSVC work` | 39.1 | 120 |
+| `Windows MSVC+SYCL` (`libvmaf-build-matrix.yml`) | 34.8 | 60 |
+| `Windows ARM64 MSVC` | 34.5 | 60 |
+| `Build and test the zip (Windows x64-cuda)` | 25.9 | 120 |
+| `Build and test the zip (Windows arm64)` | 15.7 | 120 |
+| `Windows MSVC+CUDA (full) work` (`build.yml`) | 14.0 | 80 |
+| `Windows MSVC+CUDA` (`libvmaf-build-matrix.yml`) | 12.9 | 60 |
+| `Build and test the zip (Windows x64)` | 11.0 | 120 |
+
+The step has no `timeout-minutes` of its own. A step limit stops the step
+without trying again, and under
+[ADR-3367](../adr/3367-job-timeout-covers-step-caps.md) it would count against
+the job's limit, where `build.yml`'s Windows job already caps 61 of its 80
+minutes. The job limits stay the outer bound.
+
+### When to use a Windows job object
+
+A descendant can escape if it starts and loses an unobserved parent between
+scans. On Linux, a child born after .NET lists its parent's children can
+escape if the kernel reparents it before the rescan can find it through its
+old parent ID. If a job log shows an escaped process, start each attempt
+in a Windows job object and stop the job. The job object tracks descendants
+from the start of the attempt.
+
+### Tests for the attempt limit
+
+`scripts/ci/tests/test_setup_zimg_windows.py` runs the script under `pwsh` on
+Linux with a stand-in `vcpkg` that hangs, fails or installs, call by call. It
+fails any call whose arguments are not
+`install zimg:<triplet> pkgconf:<triplet>`, and any call that finds a process
+of an earlier call still running, so a retry next to a live download fails.
+
+- A hung first attempt is stopped with its child process, and the second
+  succeeds.
+- A first attempt that fails and leaves a child process running is stopped
+  with that child, and the second succeeds.
+- A child whose parent exits between two reads of the process table is still
+  stopped.
+- Two hung attempts fail the step.
+- A healthy install runs once and exports `PKG_CONFIG` and `PKG_CONFIG_PATH`.
+- Bounds outside their range are refused by parameter name, and bounds at the
+  edge of their range are accepted.
+- A stop that raises any kill error fails the step even after the target
+  exits. A stand-in that spawns a child during the wait exercises the Windows
+  post-exit scan logic with simulated parent IDs.
+- The launch object stops the root even when its first start-time read fails.
+- A post-kill scan that overran the stop deadline prevents retry.
+- An install that finishes before the stop runs once and counts.
+
+Each of these mutants is caught:
+
+- an attempt without a time limit hangs;
+- an attempt that reads the processes only at the stop misses the child whose
+  parent exited;
+- a kill of `vcpkg` alone fails the step, naming its three child processes after
+  one shared wait, and one wait for each process takes three times as long;
+- a stop of `vcpkg` alone lets the retry meet its child still running;
+- a stop skipped after a failed attempt lets the retry meet the child that
+  attempt left running;
+- a stop that ignores the exit code tries a finished install again and fails;
+- an install without the triplet on `pkgconf` fails at the stand-in;
+- a recycled PID used to seed ancestry causes the stop to reach an unrelated child;
+- a split candidate read joins an old parent ID to a replacement's start tick;
+- dropping a parent lookup error lets the attempt retry;
+- dropping the early or post-exit scan leaves a late child running;
+- demoting a kill error to a warning lets the attempt retry;
+- requiring a start time to kill the launched root leaves it running after
+  its identity read fails;
+- accepting a scan that returns after the deadline lets the attempt retry;
+- ignoring the pkgconf version command status exports paths on failure;
+- a missing identity check before a kill allows it to reach a replacement process;
+- aborting on a process-table read error leaves the root and its children running;
+- forgetting an unidentified descendant allows a retry;
+- dropping the last attempt's reason leaves the terminal error without the
+  timeout or exit.
+
+The stand-in tests need Linux `/proc/<pid>/stat` and skip on other platforms.
+On Linux, missing `pwsh` fails the tests on GitHub Actions and skips them locally.
+
+```bash
+python3 -m pytest -q scripts/ci/tests/test_setup_zimg_windows.py
+```
 
 ## Downloads and timeouts in test jobs (2026-10-10)
 

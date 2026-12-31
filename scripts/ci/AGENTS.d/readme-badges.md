@@ -1,10 +1,12 @@
 ---
 paths:
+  - scripts/docs/tests/test_state_ledger_readers.py
   - scripts/ci/readme_badges.py
   - scripts/ci/tests/test_readme_badges.py
   - tools/badges/*
   - .github/workflows/readme-badges.yml
   - README.md
+  - scripts/ci/tests/test_check_old_org_refs.py
 invariant: README badge order = `BADGES`; README images pass `check-readme`; publish moves `refs/heads/badges` only, unforced.
 area: gates
 ---

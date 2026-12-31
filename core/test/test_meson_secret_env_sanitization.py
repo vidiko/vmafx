@@ -108,9 +108,12 @@ YAML_BLOCK_SCALAR = re.compile(r"^(?P<style>[>|])(?:[1-9][+-]?|[+-][1-9]?)?(?:\s
 
 EXPECTED_RUNNER_PATHS = {
     Path("Makefile"): ("scripts/ci/run_meson_test.py",) * 4,
-    Path(".github/workflows/build.yml"): ("scripts/ci/run_meson_test.py",) * 3,
+    # Issue 3896: the Linux legs run the timing suite in a step of its own.
+    Path(".github/workflows/build.yml"): ("scripts/ci/run_meson_test.py",) * 4,
     Path(".github/workflows/libvmaf-build-matrix.yml"): (
         "scripts/ci/run_meson_test.py",
+        "scripts/ci/run_meson_test.py",
+        # Issue 3896: the CPU legs run the timing suite in a step of its own.
         "scripts/ci/run_meson_test.py",
         # ADR-1495: the SYCL legs run test_icx_system_libm.
         "scripts/ci/run_meson_test.py",

@@ -308,6 +308,32 @@ static int wait_for_queue_capacity(VmafThreadPool *pool)
     return 0;
 }
 
+int vmaf_thread_pool_has_waiter_for_test(VmafThreadPool *pool)
+{
+    if (!pool)
+        return -EINVAL;
+    const int err = pthread_mutex_lock(&pool->queue.lock);
+    if (err)
+        return -err;
+    /* A signalled producer may still be reacquiring the mutex after a dequeue. */
+    const int waiting =
+        pool->queue.waiting_producers != 0u && pool->queue.depth >= pool->n_workers_created;
+    const int unlock = pthread_mutex_unlock(&pool->queue.lock);
+    return unlock ? -unlock : waiting;
+}
+
+int vmaf_thread_pool_wait_for_space(VmafThreadPool *pool)
+{
+    if (!pool)
+        return -EINVAL;
+    const int err = pthread_mutex_lock(&pool->queue.lock);
+    if (err)
+        return -err;
+    const int admission = wait_for_queue_capacity(pool);
+    const int unlock = pthread_mutex_unlock(&pool->queue.lock);
+    return admission ? admission : -unlock;
+}
+
 /* Publish a fully initialized job while queue.lock is held. */
 static void vmaf_thread_pool_publish_job(VmafThreadPool *pool, VmafThreadPoolJob *job)
 {

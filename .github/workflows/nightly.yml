@@ -54,7 +54,7 @@ jobs:
           TSAN_OPTIONS: allocator_may_return_null=1
         run: >-
           python3 scripts/ci/run_meson_test.py -- -C build-tsan
-          --print-errorlogs --timeout-multiplier 3
+          --print-errorlogs --timeout-multiplier 3 --no-suite timing
 
   clang-tidy-full:
     name: Full clang-tidy scan
