@@ -1,6 +1,6 @@
 # VMAFx hash lock; regenerate with: make python-locks-write
 # vmafx-uv-version: 0.14.0
-# vmafx-input-sha256: 10e838493607b2f324352b27bbae729b24f48d93cf13ae34357f599e5d292a38
+# vmafx-input-sha256: 7b80a3949fdada02c7c345aa436071a3c60dd990a40c38e7bf292dbeea9bd58c
 # vmafx-inputs: requirements/locks/nox.in
 argcomplete==3.8.0 \
     --hash=sha256:0114d634013e11ac92cc329b3a7d886c3506e98ddc7bb23c99b1782aacc8b8bd \
@@ -36,9 +36,9 @@ humanize==4.17.0 \
     --hash=sha256:02d0899527760efe18011944f882df4970943b4cdff7b5a0ba7fed43a576ef98 \
     --hash=sha256:1d6a36c453dbfbb3f0b34601d2e0b4ce5d48d780305cd45714843f0068fde6ac
     # via nox
-nox==2026.10.20 \
-    --hash=sha256:5da57c009c3dfdd762c068d9079b17966ec967a9eb02cd8ebcf016a946eaf67f \
-    --hash=sha256:7aff12bb01471f5b087ada34cf0dbe452b02d840593f2e2afecc4bf6e6d6cd3f
+nox==2026.12.24 \
+    --hash=sha256:814d2dd34c989368ceceaf27d08674e341dbbc5bfdc0835a8b782e51692749ef \
+    --hash=sha256:83f3ae4d2b0df02dd15a6c58a5cf205b9ec5a4fd5bb481e48b3e862ba5a9e4ae
     # via -r requirements/locks/nox.in
 packaging==26.4 \
     --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2 \
