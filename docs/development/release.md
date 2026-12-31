@@ -45,10 +45,10 @@ SONAME, not a fork release.
 
 release-please uses `versioning: default` with `prerelease: false`,
 `bump-minor-pre-major: true` and `bump-patch-for-minor-pre-major: false`
-(`release-please-config.json`). `.release-please-manifest.json` still holds
-the last candidate, `1.0.0-rc.3`; the one-shot `release-as: "0.1.0"` moves the
-next release off the candidate line in one step, and the cut of `0.1.0`
-removes it (see [Cutting a release from fragments](#cutting-a-release-from-fragments)).
+(`release-please-config.json`). `.release-please-manifest.json` holds
+the last published release. The cut of `0.1.0` moved it off the candidate line
+with a one-shot `release-as: "0.1.0"`
+(see [Cutting a release from fragments](#cutting-a-release-from-fragments)).
 [ADR-3292](../adr/3292-release-line-restart-0x.md) amends
 [ADR-1151](../adr/1151-vmafx-first-release-1-0-0.md) (first release),
 [ADR-1201](../adr/1201-release-candidates-before-1-0-0.md) and
@@ -160,7 +160,7 @@ These are two different numbers and only the first one moves at release time.
 
 | Number | Owner | Value today | Moves when |
 | --- | --- | --- | --- |
-| **Product version** | release-please | `1.0.0-rc.3` (the manifest value); `0.1.0` at the first release | Every release. Covers the `vX.Y.Z` tag, `core/meson.build`'s `project(version:)`, `compat/python-vmaf`, the three fork-local Python distributions (`ai/`, `dev-llm/`, `mcp-server/vmaf-mcp/`), and the Helm chart's `appVersion`. It does **not** reach `libvmaf.pc` — see ADR-1235. |
+| **Product version** | release-please | the value in `.release-please-manifest.json` | Every release. Covers the `vX.Y.Z` tag, `core/meson.build`'s `project(version:)`, `compat/python-vmaf`, the three fork-local Python distributions (`ai/`, `dev-llm/`, `mcp-server/vmaf-mcp/`), and the Helm chart's `appVersion`. It does **not** reach `libvmaf.pc` — see ADR-1235. |
 | **ABI SONAME / interface version** | hand-maintained | `vmaf_soname_version = '3.0.0'` at `core/meson.build:38`, shipping `libvmaf.so.3` **and advertised as `libvmaf.pc`'s `Version:`** | Only on a C API change. **No product release resets it.** |
 
 `libvmaf.so` keeps its 3.x SONAME while the product is at 0.x, and
@@ -874,8 +874,7 @@ For a release asset and its matching `FILE.bundle`, use the
 the signer's numeric owner ID.
 
 ```bash
-# The release tag to verify. v1.0.0-rc.1 and v1.0.0-rc.2 use the
-# slsa-verifier recipe further down.
+# The release tag to verify.
 tag=v0.1.0
 
 # Release blob, build provenance (ADR-1356). gh fetches the attestation from
@@ -952,7 +951,8 @@ gh attestation verify vmaf --repo vidiko/vmafx \
   | jq -e 'length > 0 and all(.[]; .verificationResult.signature.certificate.sourceRepositoryOwnerIdentifier == "340303765")'
 ```
 
-For release blobs from v1.0.0-rc.3 or earlier, the certificate names the
+For a saved copy of a release blob from v1.0.0-rc.3 or earlier (the releases
+themselves are deleted), the certificate names the
 original organisation instead of `vidiko`. In `--certificate-identity`, `--repo`
 and `--signer-workflow`, replace `vidiko` with the organisation name in the
 [recorded rc.3 certificate](../research/2985-signer-owner-id-binding.md#findings),
@@ -1101,37 +1101,25 @@ gh attestation verify vmaf \
   --repo vidiko/vmafx
 ```
 
-v1.0.0-rc.1 and v1.0.0-rc.2 predate ADR-1356. They carry
-`slsa-github-generator` provenance as `vmafx-build-provenance.intoto.jsonl` and
-`vmaf-mcp-provenance.intoto.jsonl` instead of the `.sigstore.json` bundles and
-have no GitHub attestation. Verify those with
-[`slsa-verifier`](https://github.com/slsa-framework/slsa-verifier):
-
-```bash
-slsa-verifier verify-artifact vmaf \
-  --provenance-path vmafx-build-provenance.intoto.jsonl \
-  --source-uri github.com/VMAFx/vmafx --source-tag v1.0.0-rc.2
-```
-
 An image rebuilt by a [recovery run](#recovering-a-releases-container-images)
 was signed by the workflow on `master`, not at the tag, so its identity ends
 in `@refs/heads/master`. Such an image carries the label
-`io.vmafx.build-recipe=<master commit>`; every v1.0.0-rc.1 image was built
-this way. Check the label, then verify with the `master` identity:
+`io.vmafx.build-recipe=<master commit>`. Check the label, then verify with the
+`master` identity:
 
 ```bash
-docker buildx imagetools inspect ghcr.io/vmafx/vmafx:v1.0.0-rc.1 \
+docker buildx imagetools inspect ghcr.io/vidiko/vmafx:TAG \
   --format '{{json .Image}}' | jq -r '.. | .Labels? // empty | ."io.vmafx.build-recipe"'
-cosign verify ghcr.io/vmafx/vmafx@sha256:DIGEST \
+cosign verify ghcr.io/vidiko/vmafx@sha256:DIGEST \
   --certificate-identity \
-    "https://github.com/VMAFx/vmafx/.github/workflows/docker-publish-production.yml@refs/heads/master" \
+    "https://github.com/vidiko/vmafx/.github/workflows/docker-publish-production.yml@refs/heads/master" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
 # vmafx-server, vmafx-operator and vmafx-node came from another workflow, which
 # signed them up to v0.1.2.
-cosign verify ghcr.io/vmafx/vmafx-node@sha256:DIGEST \
+cosign verify ghcr.io/vidiko/vmafx-node@sha256:DIGEST \
   --certificate-identity \
-    "https://github.com/VMAFx/vmafx/.github/workflows/docker-publish-operator-node.yml@refs/heads/master" \
+    "https://github.com/vidiko/vmafx/.github/workflows/docker-publish-operator-node.yml@refs/heads/master" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
@@ -1156,8 +1144,6 @@ GitHub build-provenance attestation records the run that built the image:
 `refs/heads/master` and the recipe commit. The built source is the tag's
 commit, which a recovery run also writes into
 `org.opencontainers.image.revision`.
-The v1.0.0-rc.1 images were recovered before that label was corrected, so
-theirs names the recipe commit `a919f3596` instead of the tag's `ce00cf245`.
 
 #### Post-push smoke jobs
 
@@ -1452,8 +1438,8 @@ policy=$(gh api -X POST \
   -f name=master -f type=branch --jq .id)
 
 # 2. Dispatch the recovery runs and approve their release-publish deployments.
-gh workflow run docker-publish-production.yml --ref master -f tag=v1.0.0-rc.1
-gh workflow run docker-publish-operator-node.yml --ref master -f tag=v1.0.0-rc.1
+gh workflow run docker-publish-production.yml --ref master -f tag=v0.1.2
+gh workflow run docker-publish-operator-node.yml --ref master -f tag=v0.1.2
 
 # 3. After both runs have finished (re-runs need the policy too), remove it.
 gh api -X DELETE \

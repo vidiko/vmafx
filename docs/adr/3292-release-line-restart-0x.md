@@ -170,12 +170,6 @@ forge write.
   v0.1.0, claim only the measured scope, and tell Go consumers to pin v0.1.0.
 - Related: epic #2567 (Rust core), milestone renumbering of 2026-10-12.
 
-### Status update 2026-12-14
-
-[ADR-3398](3398-delete-withdrawn-rc-releases.md) supersedes Decision 3 only:
-the withdrawn 1.0.0 candidate and tester releases are deleted after 0.1.0
-instead of kept. The other decisions of this record stand.
-
 ### Status update 2026-12-24
 
 The version rules above are unchanged. The release table of decision 6 is
@@ -196,3 +190,9 @@ Source: ledger ids `fleet-milestone-rebalance-20261224` and
 `vmafx-milestone-moves-20261224-go` (paraphrased): limit each release milestone
 to 30 open issues, move without closing any, and keep the order of the map
 otherwise.
+
+### Status update 2026-12-31
+
+[ADR-3398](3398-delete-withdrawn-rc-releases.md) supersedes Decision 3 only:
+the withdrawn 1.0.0 candidate and tester releases are deleted after 0.1.0
+instead of kept. The other decisions of this record stand.

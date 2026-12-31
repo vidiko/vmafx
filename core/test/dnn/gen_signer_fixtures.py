@@ -6,8 +6,8 @@
 Usage: python3 core/test/dnn/gen_signer_fixtures.py RELEASE_BUNDLE
 
 RELEASE_BUNDLE is a Sigstore bundle the supply-chain workflow wrote for a
-release, for example `vmaf.bundle` of v1.0.0-rc.3
-(`gh release download v1.0.0-rc.3 -R vidiko/vmafx -p vmaf.bundle`). That
+release. The committed header was written from `vmaf.bundle` of v1.0.0-rc.3.
+That release is deleted (ADR-3398), so keep the header's copy. The
 release was signed before the repository moved to vidiko, so its Fulcio
 certificate names the workflow under the previous owner and carries the
 previous owner ID: a refused case with a real Fulcio layout. The accepted
