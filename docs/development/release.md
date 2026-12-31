@@ -1331,15 +1331,16 @@ check fails.
 
 #### The one-shot `release-as` of 0.1.0
 
-`release-please-config.json` carries `"release-as": "0.1.0"` on the root
+`release-please-config.json` carried `"release-as": "0.1.0"` on the root
 package for the first release only
 ([ADR-3292](../adr/3292-release-line-restart-0x.md)). release-please applies
-it before it reads the commits, so it moves the manifest's `1.0.0-rc.3` to
-`0.1.0` in one step; without it, the default strategy would propose
-`1.1.0-rc.3`. The rollover of the `0.1.0` cut checks that `release-as`
-equals `--version` and deletes it, together with any `bootstrap-sha`, in the
-cut commit. That removal is required: left in place, `release-as` proposes
-`0.1.0` again on every later release and swallows every bump.
+it before it reads the commits, so it moved the manifest's `1.0.0-rc.3` to
+`0.1.0` in one step; without it, the default strategy would have proposed
+`1.1.0-rc.3`. The rollover of the `0.1.0` cut checked that `release-as`
+equals `--version` and deleted it, together with any `bootstrap-sha`, in the
+cut commit. That removal is required for any such field: left in place,
+`release-as` proposes `0.1.0` again on every later release and swallows every
+bump.
 
 Two checks hold it:
 

@@ -6,8 +6,8 @@ one or more explicitly requested VMAFx backend states initialize and produce a
 four-frame CPU-checked result, and writes one archive that a tester can send to a
 maintainer.
 
-It requires no third-party Python packages at runtime. Run it from an RC1 source
-checkout; there is no install step.
+It requires no third-party Python packages at runtime. Run it from a source
+checkout of the release under test; there is no install step.
 
 ## Quick start
 
@@ -56,7 +56,7 @@ filtered process. Run a separate bundle for each ordinal you want to cover.
 
 | Phase | Tester activity |
 | :--- | :--- |
-| RC1 and RC2 | Build and correctness readiness, device/toolchain discovery, bounded four-frame backend checks, shareable reports. RC2 (`v1.0.0-rc.2`) is a stabilisation candidate with the same scope. |
+| RC1 and RC2 | Build and correctness readiness, device/toolchain discovery, bounded four-frame backend checks, shareable reports. RC2 was a stabilisation candidate with the same scope; both candidates are withdrawn and deleted. |
 | RC7 | CPU capability table, per-function instruction audit and emulated bit-exactness matrix; the collector is unchanged, and a bundle from a Xeon or Apple Silicon machine is extra evidence. |
 | RC8 | Performance benchmarking and tuning with tools such as `vmaf_bench` and `vmaf-tune`. |
 | RC9 | Real corpus generation and model training under `ai/` and `tools/ensemble-training-kit/`. |
