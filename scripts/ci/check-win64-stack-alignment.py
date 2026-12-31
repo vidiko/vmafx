@@ -46,11 +46,17 @@ from scripts.lib.safe_subprocess import run as run_command
 # `0000000000004414 <ssim_accumulate_avx512>:`
 _FUNC_RE = re.compile(r"^[0-9a-f]+ <(?P<name>[^>]+)>:$")
 
-# gcc realigns either by masking %rsp directly, or by rounding a scratch
+# A compiler realigns either by masking %rsp directly, or by rounding a scratch
 # pointer up inside an oversized frame (`lea 0x3f(%rsp),%rax; and $-64,%rax`).
 # Either form means the function knows its alignment is not guaranteed and has
 # dealt with it, so anything it does afterwards is its own business.
-_REALIGN_RE = re.compile(r"and\s+\$0xffffffffffffff(?:c0|e0),%r|lea\s+0x(?:3f|1f)\(%rsp\),%r")
+#
+# The mask has two spellings for the same instruction. GNU objdump prints
+# `and    $0xffffffffffffffe0,%rsp`, llvm-objdump prints `andq $-0x20, %rsp` after a tab.
+_REALIGN_RE = re.compile(
+    r"\bandq?\s+\$(?:0xffffffffffffff(?:c0|e0)|-0x(?:40|20)),\s*%r"
+    r"|\bleaq?\s+0x(?:3f|1f)\(%rsp\),\s*%r"
+)
 
 # An ALIGNED wide vector move whose memory operand is frame-relative, in either
 # direction (store to the slot, reload from it).
