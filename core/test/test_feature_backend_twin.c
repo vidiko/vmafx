@@ -16,9 +16,13 @@
 
 #include "libvmaf/libvmaf.h"
 #include "libvmaf/picture.h"
+#ifdef HAVE_SYCL
+#include "libvmaf/libvmaf_sycl.h"
+#endif
 #include "dict.h"
 #include "feature/feature_extractor.h"
 #include "libvmaf_priv.h"
+#include "log.h"
 #include "vmafx/engine.h"
 #include "picture.h"
 #include "mu_table.h"
@@ -359,6 +363,14 @@ static char *alloc_qhd_pair(VmafPicture *ref, VmafPicture *dist, mu_message_t re
 }
 
 /* Verify a SYCL device pair is refused when the fallback extractor runs on CPU. */
+static void capture_fallback_error(enum VmafLogLevel level, const char *line, void *user)
+{
+    bool *seen = user;
+    if (level == VMAF_LOG_LEVEL_ERROR && strstr(line, "mock_twin_sycl") &&
+        strstr(line, "float_ssim") && strstr(line, "960x540") && strstr(line, "host"))
+        *seen = true;
+}
+
 static char *reject_device_pair(VmafContext *vmaf)
 {
     VmafPicture ref = {0};
@@ -367,7 +379,12 @@ static char *reject_device_pair(VmafContext *vmaf)
     ((VmafPicturePrivate *)ref.priv)->buf_type = VMAF_PICTURE_BUFFER_TYPE_SYCL_DEVICE;
     ((VmafPicturePrivate *)dist.priv)->buf_type = VMAF_PICTURE_BUFFER_TYPE_SYCL_DEVICE;
     bool accepted = true;
+    bool explained = false;
+    const VmafLogSink sink = {capture_fallback_error, &explained, VMAF_LOG_LEVEL_ERROR};
+    const VmafLogSink *previous = vmaf_log_swap_thread_sink(&sink);
     const int err = vmaf_engine_read_pair(vmaf, &ref, &dist, 0, &accepted);
+    (void)vmaf_log_swap_thread_sink(previous);
+    mu_assert("refused fallback explains the host copy", explained);
     const char *name = NULL;
     enum VmafBackend backend = VMAF_BACKEND_UNKNOWN;
     const int report = vmaf_registered_feature_extractor(vmaf, 0, &name, &backend);
@@ -427,8 +444,41 @@ static char *test_fallback_rejection_keeps_first_twin(void)
     return with_vmaf_context("init", "close", check_fallback_rejection_keeps_first_twin);
 }
 
+#ifdef HAVE_SYCL
+/* A rollback error closes admission before even a SYCL state can be attached. */
+static char *test_close_only_context_rejects_sycl(void)
+{
+    VmafContext *vmaf = NULL;
+    mu_assert("init", !vmaf_init(&vmaf, (VmafConfiguration){0}));
+    vmaf_context_fail_pool_rollback_for_test(vmaf);
+    VmafPicture pic = {0};
+    void *ref = NULL;
+    void *dist = NULL;
+    const int imported = vmaf_sycl_import_state(vmaf, NULL);
+    const int prealloc = vmaf_sycl_preallocate_pictures(vmaf, (VmafSyclPictureConfiguration){0});
+    const int fetch = vmaf_sycl_picture_fetch(vmaf, &pic);
+    const int release = !fetch ? vmaf_picture_unref(&pic) : 0;
+    const int init = vmaf_sycl_init_frame_buffers(vmaf, 64, 64, 8);
+    const int get = vmaf_sycl_get_frame_buffers(vmaf, &ref, &dist);
+    const int wait = vmaf_sycl_wait_compute(vmaf);
+    const int read = vmaf_read_pictures_sycl(vmaf, 0);
+    const int flush = vmaf_flush_sycl(vmaf);
+    const bool flushed = vmaf_context_is_flushed(vmaf);
+    const int closed = vmaf_close(vmaf);
+    mu_assert("import refused", imported == -EIO);
+    mu_assert("allocation refused", prealloc == -EIO && fetch == -EIO && !release);
+    mu_assert("frames inaccessible", init == -EIO && get == -EIO && wait == -EIO);
+    mu_assert("no read or flush", read == -EIO && flush == -EIO && !flushed);
+    mu_assert("close succeeds", !closed);
+    return NULL;
+}
+#endif
+
 char *run_tests(void)
 {
+#ifdef HAVE_SYCL
+    mu_run_test(test_close_only_context_rejects_sycl);
+#endif
     static const MuTest tests[] = {
         MU_TEST(test_verdict_honours_options),
         MU_TEST(test_verdict_checks_geometry),

@@ -974,10 +974,19 @@ int vmaf_fetch_preallocated_picture(VmafContext *vmaf, VmafPicture *pic)
 }
 
 #ifdef HAVE_SYCL
-int vmaf_sycl_import_state(VmafContext *vmaf, VmafSyclState *sycl_state)
+/* A rollback failure leaves backend storage partially destroyed. */
+static int sycl_context_status(const VmafContext *vmaf)
 {
     if (!vmaf)
         return -EINVAL;
+    return vmaf->pool_rollback_failed ? -EIO : 0;
+}
+
+int vmaf_sycl_import_state(VmafContext *vmaf, VmafSyclState *sycl_state)
+{
+    const int status = sycl_context_status(vmaf);
+    if (status)
+        return status;
     if (!sycl_state)
         return -EINVAL;
 
@@ -989,8 +998,9 @@ int vmaf_sycl_import_state(VmafContext *vmaf, VmafSyclState *sycl_state)
 
 int vmaf_sycl_preallocate_pictures(VmafContext *vmaf, VmafSyclPictureConfiguration cfg)
 {
-    if (!vmaf)
-        return -EINVAL;
+    const int status = sycl_context_status(vmaf);
+    if (status)
+        return status;
     if (!vmaf->sycl.state)
         return -EINVAL;
     if (vmaf->sycl.pool)
@@ -1023,8 +1033,9 @@ int vmaf_sycl_preallocate_pictures(VmafContext *vmaf, VmafSyclPictureConfigurati
 
 int vmaf_sycl_picture_fetch(VmafContext *vmaf, VmafPicture *pic)
 {
-    if (!vmaf)
-        return -EINVAL;
+    const int status = sycl_context_status(vmaf);
+    if (status)
+        return status;
     if (!pic)
         return -EINVAL;
 
@@ -1040,8 +1051,9 @@ int vmaf_sycl_picture_fetch(VmafContext *vmaf, VmafPicture *pic)
 
 int vmaf_sycl_init_frame_buffers(VmafContext *vmaf, unsigned w, unsigned h, unsigned bpc)
 {
-    if (!vmaf)
-        return -EINVAL;
+    const int status = sycl_context_status(vmaf);
+    if (status)
+        return status;
     if (!vmaf->sycl.state)
         return -EINVAL;
 
@@ -1055,7 +1067,10 @@ int vmaf_sycl_init_frame_buffers(VmafContext *vmaf, unsigned w, unsigned h, unsi
 
 int vmaf_sycl_get_frame_buffers(VmafContext *vmaf, void **ref, void **dis)
 {
-    if (!vmaf || !vmaf->sycl.state)
+    const int status = sycl_context_status(vmaf);
+    if (status)
+        return status;
+    if (!vmaf->sycl.state)
         return -EINVAL;
 
     return vmaf_sycl_shared_frame_get(vmaf->sycl.state, ref, dis);
@@ -1063,8 +1078,9 @@ int vmaf_sycl_get_frame_buffers(VmafContext *vmaf, void **ref, void **dis)
 
 int vmaf_sycl_wait_compute(VmafContext *vmaf)
 {
-    if (!vmaf)
-        return -EINVAL;
+    const int status = sycl_context_status(vmaf);
+    if (status)
+        return status;
     if (!vmaf->sycl.state)
         return -EINVAL;
 
@@ -2511,6 +2527,23 @@ static int finish_context_fallback(VmafContext *vmaf, VmafFeatureExtractorContex
     vmaf->rfe_hw_flags_dirty = true;
 #endif
     return 0;
+}
+
+static int reject_device_fallback(const VmafContext *vmaf)
+{
+    const RegisteredFeatureExtractors *rfe = &vmaf->registered_feature_extractors;
+    for (unsigned i = 0; i < rfe->cnt; i++) {
+        const VmafFeatureExtractorContext *ctx = rfe->fex_ctx[i];
+        if (!ctx->pending_fallback)
+            continue;
+        vmaf_log(VMAF_LOG_LEVEL_ERROR,
+                 "feature extractor '%s' cannot honour %ux%u; CPU fallback '%s' would "
+                 "require a host copy of a device frame\n",
+                 ctx->fex->name, vmaf->pic_params.w, vmaf->pic_params.h,
+                 ctx->pending_fallback->fex->name);
+        break;
+    }
+    return -ENOTSUP;
 }
 
 static int finish_context_fallbacks(VmafContext *vmaf, bool commit)
@@ -4152,7 +4185,7 @@ static int read_pictures_validate_and_prep(VmafContext *vmaf, VmafPicture *ref, 
     };
     err = resolve_context_fallbacks(vmaf);
     if (!err && vmaf->have_pending_fallbacks && (!can_read_on_cpu(ref) || !can_read_on_cpu(dist)))
-        err = -ENOTSUP;
+        err = reject_device_fallback(vmaf);
     if (!err)
         err = check_picture_pool(vmaf);
 #ifdef HAVE_CUDA
@@ -4780,8 +4813,9 @@ static int sycl_zero_copy_admit(const VmafContext *vmaf)
 
 int vmaf_read_pictures_sycl(VmafContext *vmaf, unsigned index)
 {
-    if (!vmaf)
-        return -EINVAL;
+    const int status = sycl_context_status(vmaf);
+    if (status)
+        return status;
     if (!vmaf->sycl.state)
         return -EINVAL;
     if (vmaf->flushed)
@@ -4837,8 +4871,9 @@ int vmaf_read_pictures_sycl(VmafContext *vmaf, unsigned index)
 
 int vmaf_flush_sycl(VmafContext *vmaf)
 {
-    if (!vmaf)
-        return -EINVAL;
+    const int status = sycl_context_status(vmaf);
+    if (status)
+        return status;
     if (vmaf->flushed)
         return -EINVAL;
 
@@ -5762,6 +5797,12 @@ double vmaf_output_fps_for_test(const VmafContext *vmaf)
 double vmaf_output_wall_fps_for_test(const VmafContext *vmaf)
 {
     return vmaf ? output_wall_fps(vmaf) : 0.0;
+}
+
+void vmaf_context_fail_pool_rollback_for_test(VmafContext *vmaf)
+{
+    if (vmaf)
+        vmaf->pool_rollback_failed = true;
 }
 
 void vmaf_context_set_pic_cnt_for_test(VmafContext *vmaf, unsigned pic_cnt)

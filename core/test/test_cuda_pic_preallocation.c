@@ -35,6 +35,29 @@
  * required Windows build compiles this TU with cl.exe, and this test mirrors
  * the C spelling of the surface it exercises. ADR-1138. */
 
+static bool cuda_unavailable(int err)
+{
+    return err == -ENOSYS || err == -ENODEV;
+}
+
+static char *test_cuda_skip_requires_missing_runtime_or_device(void)
+{
+    mu_assert("runtime absent", cuda_unavailable(-ENOSYS));
+    mu_assert("device absent", cuda_unavailable(-ENODEV));
+    mu_assert("allocation failure is not a skip", !cuda_unavailable(-ENOMEM));
+    mu_assert("runtime errors are not skips", !cuda_unavailable(-EIO) && !cuda_unavailable(0));
+    return NULL;
+}
+
+static char *close_cuda_context(VmafContext *vmaf, VmafCudaState *state)
+{
+    const int closed = vmaf_close(vmaf);
+    const int released = vmaf_cuda_state_free(state);
+    mu_assert("close", !closed);
+    mu_assert("release CUDA", !released);
+    return NULL;
+}
+
 static char *init_cuda_threads(VmafContext **out_vmaf, VmafCudaState **out_cu_state,
                                unsigned threads)
 {
@@ -50,12 +73,17 @@ static char *init_cuda_threads(VmafContext **out_vmaf, VmafCudaState **out_cu_st
     VmafCudaConfiguration cuda_cfg = {0};
     err = vmaf_cuda_state_init(&cu_state, cuda_cfg);
     if (err || !cu_state) {
-        (void)vmaf_close(vmaf);
-        (void)fprintf(stderr, "[skip: no CUDA device] ");
+        mu_assert("close after CUDA init failure", !vmaf_close(vmaf));
+        mu_assert("unexpected CUDA initialization failure", cuda_unavailable(err) && !cu_state);
+        mu_skipped = 1;
+        (void)fprintf(stderr, "[skip: no CUDA runtime or device] ");
         return NULL;
     }
     err = vmaf_cuda_import_state(vmaf, cu_state);
-    mu_assert("problem during vmaf_cuda_import_state", !err);
+    if (err) {
+        mu_assert_msg(close_cuda_context(vmaf, cu_state));
+        return "problem during vmaf_cuda_import_state";
+    }
 
     *out_vmaf = vmaf;
     *out_cu_state = cu_state;
@@ -410,8 +438,7 @@ static char *test_explicit_ring_failure_preserves_auto_allocation(void)
     vmafx_test_set_switches(0);
     const int submit = submit_small_pair(vmaf);
     const int replace = vmaf_cuda_preallocate_pictures(vmaf, cfg);
-    mu_assert("close", !vmaf_close(vmaf));
-    mu_assert("release CUDA", !vmaf_cuda_state_free(cu_state));
+    mu_assert_msg(close_cuda_context(vmaf, cu_state));
     mu_assert("explicit preallocation failed", err == -ENOMEM);
     mu_assert("failed ring cannot reserve geometry", !submit);
     mu_assert("retry built an automatic ring", replace == -EBUSY);
@@ -425,12 +452,14 @@ static char *test_ring_fetch_failure_stops_upload(void)
     mu_assert_msg(init_cuda_context(&vmaf, &cu_state));
     if (!vmaf)
         return NULL;
-    mu_assert("register CUDA PSNR", !vmaf_use_feature(vmaf, "psnr_cuda", NULL));
+    if (vmaf_use_feature(vmaf, "psnr_cuda", NULL)) {
+        mu_assert_msg(close_cuda_context(vmaf, cu_state));
+        return "register CUDA PSNR";
+    }
     vmafx_test_set_switches(VMAFX_TEST_FAIL_RING_FETCH);
     const int err = submit_small_pair(vmaf);
     vmafx_test_set_switches(0);
-    mu_assert("close", !vmaf_close(vmaf));
-    mu_assert("release CUDA", !vmaf_cuda_state_free(cu_state));
+    mu_assert_msg(close_cuda_context(vmaf, cu_state));
     mu_assert("failed fetch stops upload", err == -EIO);
     return NULL;
 }
@@ -447,8 +476,7 @@ static char *check_pinned_event_cleanup(unsigned failure)
     const bool retained = vmaf_context_has_pinned_events_for_test(vmaf);
     vmafx_test_set_switches(0);
     const int retry = submit_small_pair(vmaf);
-    mu_assert("close releases retained events", !vmaf_close(vmaf));
-    mu_assert("release CUDA", !vmaf_cuda_state_free(cu_state));
+    mu_assert_msg(close_cuda_context(vmaf, cu_state));
     mu_assert("event cleanup error propagated", err == -EIO);
     mu_assert("events retained for close", retained);
     mu_assert("damaged pool cannot be reused", retry == -EIO);
@@ -476,8 +504,7 @@ static char *test_failed_ring_cleanup_allows_only_close(void)
     const int fetch = vmaf_cuda_fetch_preallocated_picture(vmaf, &pic);
     if (!fetch)
         (void)vmaf_picture_unref(&pic);
-    mu_assert("close retained ring", !vmaf_close(vmaf));
-    mu_assert("release CUDA", !vmaf_cuda_state_free(cu_state));
+    mu_assert_msg(close_cuda_context(vmaf, cu_state));
     mu_assert("ring cleanup failed", err == -EBUSY);
     mu_assert("retry cannot reuse a damaged ring", retry == -EIO);
     mu_assert("cannot fetch from a damaged ring", fetch == -EIO);
@@ -501,8 +528,7 @@ static char *test_rollback_releases_only_a_new_ring(void)
         .pic_prealloc_method = VMAF_CUDA_PICTURE_PREALLOCATION_METHOD_HOST,
     };
     const int allocated = vmaf_cuda_preallocate_pictures(vmaf, cfg);
-    mu_assert("close", !vmaf_close(vmaf));
-    mu_assert("release CUDA", !vmaf_cuda_state_free(cu_state));
+    mu_assert_msg(close_cuda_context(vmaf, cu_state));
     mu_assert("later preparation failed", err == -EIO);
     mu_assert("rollback releases pinned events", !leaked);
     mu_assert("a new geometry can replace the rejected ring", !allocated);
@@ -526,14 +552,21 @@ static char *reject_oversized_pair(VmafContext *vmaf)
     return NULL;
 }
 
-static char *test_cuda_pool_rejects_a_larger_pair(void)
+static char *with_cuda_context(char *(*check)(VmafContext *))
 {
     VmafContext *vmaf = NULL;
     VmafCudaState *cu_state = NULL;
     mu_assert_msg(init_cuda_context(&vmaf, &cu_state));
     if (!vmaf)
         return NULL;
+    char *const msg = check(vmaf);
+    char *const closed = close_cuda_context(vmaf, cu_state);
+    mu_assert_msg(msg);
+    return closed;
+}
 
+static char *check_cuda_pool_rejects_a_larger_pair(VmafContext *vmaf)
+{
     VmafCudaPictureConfiguration pic_cfg = {
         .pic_params = {.w = 320, .h = 180, .bpc = 10, .pix_fmt = VMAF_PIX_FMT_YUV420P},
         .pic_prealloc_method = VMAF_CUDA_PICTURE_PREALLOCATION_METHOD_HOST,
@@ -545,23 +578,18 @@ static char *test_cuda_pool_rejects_a_larger_pair(void)
     mu_assert("explicit preallocation retained",
               vmaf_cuda_preallocate_pictures(vmaf, pic_cfg) == -EBUSY);
 
-    err = vmaf_close(vmaf);
-    mu_assert("problem during vmaf_close", !err);
-    err = vmaf_cuda_state_free(cu_state);
-    mu_assert("problem during vmaf_cuda_state_free", !err);
     return NULL;
+}
+
+static char *test_cuda_pool_rejects_a_larger_pair(void)
+{
+    return with_cuda_context(check_cuda_pool_rejects_a_larger_pair);
 }
 
 /* A pair smaller than the pool is rejected too: a copy of the pool extent would
  * read past the end of its planes. */
-static char *test_cuda_pool_rejects_picture_that_does_not_match(void)
+static char *check_cuda_pool_rejects_picture_that_does_not_match(VmafContext *vmaf)
 {
-    VmafContext *vmaf = NULL;
-    VmafCudaState *cu_state = NULL;
-    mu_assert_msg(init_cuda_context(&vmaf, &cu_state));
-    if (!vmaf)
-        return NULL;
-
     VmafCudaPictureConfiguration pic_cfg = {
         .pic_params =
             {
@@ -580,15 +608,26 @@ static char *test_cuda_pool_rejects_picture_that_does_not_match(void)
     err = vmaf_picture_alloc(&ref, VMAF_PIX_FMT_YUV420P, 8, 1920, 720);
     mu_assert("problem during vmaf_picture_alloc(ref)", !err);
     err = vmaf_picture_alloc(&dist, VMAF_PIX_FMT_YUV420P, 8, 1920, 720);
+    if (err)
+        mu_assert("release ref", !vmaf_picture_unref(&ref));
     mu_assert("problem during vmaf_picture_alloc(dist)", !err);
     err = vmaf_read_pictures(vmaf, &ref, &dist, 0);
     mu_assert("a picture that does not match the pool must be refused", err == -EINVAL);
 
-    err = vmaf_close(vmaf);
-    mu_assert("problem during vmaf_close", !err);
+    return NULL;
+}
 
-    err = vmaf_cuda_state_free(cu_state);
-    mu_assert("problem during vmaf_cuda_state_free", !err);
+static char *test_cuda_pool_rejects_picture_that_does_not_match(void)
+{
+    return with_cuda_context(check_cuda_pool_rejects_picture_that_does_not_match);
+}
+
+static char *run_pool_match_tests(void)
+{
+    mu_run_test(test_cuda_pool_rejects_picture_that_does_not_match);
+#ifdef HAVE_ZIMG
+    mu_run_test(test_cuda_pool_may_match_conversion_target);
+#endif
     return NULL;
 }
 
@@ -600,23 +639,19 @@ static char *run_pool_extent_tests(void)
     mu_run_test(test_explicit_ring_failure_preserves_auto_allocation);
     mu_run_test(test_ring_fetch_failure_stops_upload);
     mu_run_test(test_pinned_event_cleanup_retries_on_close);
-    mu_run_test(test_cuda_pool_rejects_picture_that_does_not_match);
-#ifdef HAVE_ZIMG
-    mu_run_test(test_cuda_pool_may_match_conversion_target);
-#endif
-    return NULL;
+    return run_pool_match_tests();
 }
 
 char *run_tests(void)
 {
+    mu_run_test(test_cuda_skip_requires_missing_runtime_or_device);
     mu_run_test(test_cuda_no_init);
     mu_run_test(test_cuda_picture_preallocation_method_none);
     mu_run_test(test_cuda_picture_preallocation_method_host);
     mu_run_test(test_cuda_picture_preallocation_method_host_pinned);
     mu_run_test(test_cuda_picture_preallocation_method_device);
     mu_run_test(test_cuda_cli_preallocate_pinned_pool);
-    mu_assert_msg(run_pool_extent_tests());
-    return NULL;
+    return run_pool_extent_tests();
 }
 
 /* NOLINTEND(modernize-use-nullptr) */
