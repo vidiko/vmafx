@@ -5,8 +5,9 @@
 # scripts/ci/pr-diff-base.sh — the commit a pull request's diff starts from.
 # Sourced, never executed, by the pull request gates that read the diff from
 # BASE_SHA / HEAD_SHA: deliverables-check.sh, state-md-touch-check.sh,
-# ffmpeg-patches-surface-check.sh, classify-dependency-pr.sh and
-# release-pr-exempt.sh.
+# ffmpeg-patches-surface-check.sh, classify-dependency-pr.sh,
+# release-pr-exempt.sh and, in .github/workflows/rule-enforcement.yml, the
+# steps of jobs Doc-Substance Gate and ADR-Backfill Advisory.
 #
 # GitHub's `pull_request.base.sha` is the base branch tip when the event fired,
 # not the commit the branch forked from. Once master moves, a two-dot diff from

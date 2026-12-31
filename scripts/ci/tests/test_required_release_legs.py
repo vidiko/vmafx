@@ -59,7 +59,7 @@ GATES = {
     "release-dry-run.yml": (
         "gate",
         "Release Dry Run",
-        ("tier", "plan", "images", "gpu", "mcp", "wheels"),
+        ("tier", "impact", "plan", "images", "gpu", "mcp", "wheels"),
     ),
 }
 PULL_REQUEST_ONLY = {"Release Dry Run"}
@@ -242,8 +242,8 @@ WORKFLOW_MUTATIONS = {
     ),
     "dry-run gate skips on failure": (
         "release-dry-run.yml",
-        "needs: [tier, plan, images, gpu, mcp, wheels]\n    if: always() && needs.tier.outputs.full == 'true'",
-        "needs: [tier, plan, images, gpu, mcp, wheels]\n    if: success()",
+        "needs: [tier, impact, plan, images, gpu, mcp, wheels]\n    if: always() && needs.tier.outputs.light == 'true'",
+        "needs: [tier, impact, plan, images, gpu, mcp, wheels]\n    if: success()",
     ),
 }
 
@@ -560,10 +560,23 @@ class WorkChains(unittest.TestCase):
 class DryRunGateScript(unittest.TestCase):
     """The gate passes only a successful plan with every group in a valid state."""
 
-    def _run(self, plan: str, states: dict[str, tuple[str, str]]) -> bool:
+    def _run(
+        self,
+        plan: str,
+        states: dict[str, tuple[str, str]],
+        *,
+        full: str = "true",
+        impact: tuple[str, str] = ("success", "true"),
+    ) -> bool:
         gate = yaml.safe_load((WORKFLOWS / "release-dry-run.yml").read_text())["jobs"]["gate"]
         script = gate["steps"][0]["run"]
-        env = {**os.environ, "PLAN_RESULT": plan}
+        env = {
+            **os.environ,
+            "PLAN_RESULT": plan,
+            "FULL_TIER": full,
+            "IMPACT_RESULT": impact[0],
+            "IMPACT_SELECTED": impact[1],
+        }
         for group, (selected, result) in states.items():
             env[f"{group}_SELECTED"] = selected
             env[f"{group}_RESULT"] = result
@@ -596,6 +609,114 @@ class DryRunGateScript(unittest.TestCase):
                         with self.subTest(plan=plan, group=group, state=(selected, result)):
                             states = {**idle, group: (selected, result)}
                             self.assertEqual(self._run(plan, states), expected)
+
+    def test_a_light_tier_run_owes_the_wheels_group_only_when_selected(self) -> None:
+        idle = dict.fromkeys(("IMAGES", "GPU", "MCP", "WHEELS"), ("false", "skipped"))
+        wheels = {**idle, "WHEELS": ("true", "success")}
+        failed = {**idle, "WHEELS": ("true", "failure")}
+        light = {"full": "false"}
+        # Not selected: the plan is skipped and the gate passes without work.
+        self.assertTrue(self._run("skipped", idle, impact=("success", "false"), **light))
+        # An unselected run whose plan ran anyway is a wiring defect.
+        self.assertFalse(self._run("success", idle, impact=("success", "false"), **light))
+        # Selected: the wheels group must pass.
+        self.assertTrue(self._run("success", wheels, impact=("success", "true"), **light))
+        self.assertFalse(self._run("success", failed, impact=("success", "true"), **light))
+        self.assertFalse(self._run("skipped", idle, impact=("success", "true"), **light))
+        # Planted: selected, but the plan turned the wheels group off (selector and
+        # plan script disagree), so no wheel was built.
+        self.assertFalse(self._run("success", idle, impact=("success", "true"), **light))
+        no_wheels = {**idle, "WHEELS": ("", "skipped")}
+        self.assertFalse(self._run("success", no_wheels, impact=("success", "true"), **light))
+        # The planner itself must succeed in every tier.
+        for impact in ("failure", "cancelled", "skipped"):
+            with self.subTest(impact=impact):
+                self.assertFalse(self._run("skipped", idle, impact=(impact, ""), **light))
+                self.assertFalse(self._run("success", wheels, impact=(impact, ""), full="true"))
+
+    def test_the_full_tier_ignores_the_light_selection(self) -> None:
+        idle = dict.fromkeys(("IMAGES", "GPU", "MCP", "WHEELS"), ("false", "skipped"))
+        self.assertTrue(self._run("success", idle, impact=("success", "false")))
+        self.assertFalse(self._run("skipped", idle, impact=("success", "false")))
+
+
+def _wheel_inputs_of_plan_script() -> set[str]:
+    """The `wheels` case arm of release-dry-run-plan.sh, as fnmatch patterns."""
+    text = DRY_RUN_PLAN.read_text(encoding="utf-8")
+    code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+    match = re.search(r"case \"\$path\" in\n([^)]*)\)\n\s+wheels=true", code)
+    if match is None:
+        raise AssertionError("no case arm sets wheels=true")
+    return {t for t in re.split(r"[\s|\\]+", match.group(1)) if t}
+
+
+class WheelsOnLightTier(unittest.TestCase):
+    """Release Dry Run is an own-input lane: wheel inputs run its wheels group on a light PR."""
+
+    SELECTOR = "release_dry_run_wheels"
+
+    def _groups(self, paths: list[str], *flags: str) -> dict[str, str]:
+        result = run_command(
+            [BASH, str(DRY_RUN_PLAN), *flags],
+            allowed_executables=(BASH,),
+            input_data="".join(f"{p}\n" for p in paths),
+            capture_output=True,
+            text=True,
+            timeout_seconds=60,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return dict(line.split("=", 1) for line in result.stdout.splitlines())
+
+    def test_the_lane_is_declared_for_the_selector(self) -> None:
+        lanes = json.loads((ROOT / ".github" / "ci-tier.json").read_text("utf-8"))[
+            "own_input_lanes"
+        ]
+        lane = next(x for x in lanes if x["context"] == "Release Dry Run")
+        self.assertEqual(lane["workflow"], "release-dry-run.yml")
+        self.assertEqual(lane["selectors"], [self.SELECTOR])
+
+    def test_the_selector_and_the_plan_script_list_the_same_wheel_inputs(self) -> None:
+        selector = json.loads(CONFIG.read_text("utf-8"))["selectors"][self.SELECTOR]
+        self.assertTrue(selector["own_paths_only"])
+        self.assertEqual(set(selector["patterns"]), _wheel_inputs_of_plan_script())
+
+    def test_each_wheel_input_selects_the_selector_and_the_wheels_group(self) -> None:
+        samples = [
+            "bindings/python/pyproject.toml",
+            "core/src/meson.build",
+            "core/include/libvmaf/libvmaf.h",
+            "scripts/ci/build-wheel-libvmafx.py",
+            "requirements/locks/twine.txt",
+            ".github/workflows/release-dry-run.yml",
+        ]
+        for path in samples:
+            with self.subTest(path=path):
+                self.assertTrue(_plan_for([path])[self.SELECTOR])
+                self.assertEqual(self._groups([path], "--wheels-only")["wheels"], "true")
+
+    def test_an_unrelated_path_selects_nothing(self) -> None:
+        for path in ("docs/development/ci.md", "core/src/libvmaf.c", "ai/src/x.py"):
+            with self.subTest(path=path):
+                self.assertFalse(_plan_for([path])[self.SELECTOR])
+                self.assertEqual(self._groups([path], "--wheels-only")["wheels"], "false")
+
+    def test_the_light_tier_never_turns_on_an_image_gpu_or_mcp_group(self) -> None:
+        paths = ["docker/Dockerfile.production", "mcp-server/vmaf-mcp/x.py", "build-config.env"]
+        full = self._groups(paths)
+        self.assertEqual({full["images"], full["gpu"], full["mcp"]}, {"true"})
+        light = self._groups(paths, "--wheels-only")
+        self.assertEqual(
+            light, {"images": "false", "gpu": "false", "mcp": "false", "wheels": "false"}
+        )
+
+    def test_a_fork_pull_request_and_the_full_tier_are_unchanged(self) -> None:
+        workflow = yaml.safe_load((WORKFLOWS / "release-dry-run.yml").read_text())["jobs"]
+        plan = workflow["plan"]
+        self.assertIn("needs.tier.outputs.full == 'true'", plan["if"])
+        run = next(s["run"] for s in plan["steps"] if s.get("id") == "plan")
+        self.assertIn('[[ "$FULL_TIER" == true ]] || args=(--wheels-only)', run)
+        self.assertIn("release-dry-run-plan.sh --all", run)
 
 
 if __name__ == "__main__":

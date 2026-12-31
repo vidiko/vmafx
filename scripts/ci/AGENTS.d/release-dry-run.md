@@ -2,6 +2,7 @@
 paths:
   - .github/workflows/release-dry-run.yml
   - scripts/ci/release-*.sh
+  - scripts/ci/tests/test_required_release_legs.py
 invariant: Mirrors release builds; publishes nothing.
 area: release
 ---
