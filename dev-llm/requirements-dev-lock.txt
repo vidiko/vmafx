@@ -1,6 +1,6 @@
 # VMAFx hash lock; regenerate with: make python-locks-write
 # vmafx-uv-version: 0.14.0
-# vmafx-input-sha256: c08b07ddf2feb8b852b8b15640d33e8b931fa6d2d69eff0a95436296315146ba
+# vmafx-input-sha256: 303bd5a00c50aeede31441ef146f4f12809ef00d2ceb0dcb034ba98dce27a62a
 # vmafx-inputs: dev-llm/pyproject.toml, requirements/locks/package-build.in
 annotated-doc==0.0.7 \
     --hash=sha256:0a30ef8f5322a4173720ae6712dc9a5e58f5a19868f3f167b4b5778db066c2b5 \

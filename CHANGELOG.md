@@ -21,7 +21,25 @@
   date and status cells their neighbours have.
 
 
+- **Windows PowerShell 5.1 CI check for tester attestation owner-ID blocks
+  (issue 3636).** Job `owner-id-check` (`Owner-ID Check (PS 5.1)`) in
+  [`.github/workflows/docs.yml`](.github/workflows/docs.yml) runs
+  [`scripts/ci/check_tester_image_owner_id.ps1`](scripts/ci/check_tester_image_owner_id.ps1)
+  on `windows-2025` under `shell: powershell` whenever
+  `docs/usage/tester-image.md`, the script or `docs.yml` changes. It extracts
+  both `$att = @((gh attestation verify ...))` blocks, checks four stubbed `gh`
+  cases (empty `[]`, valid `340303765`, legacy `288567244`, nonzero exit) and
+  proves on 5.1 `Desktop` that a planted single-parenthesis
+  `@(gh ... | ConvertFrom-Json)` variant fails to throw on `[]`.
+
+
 - CI: the advisory `Verify All` job in [`standards-gate.yml`](.github/workflows/standards-gate.yml) now runs `make verify-all` on every light- or full-tier pull request and uploads `verify-all.log` plus a sha256 receipt as the `verify-all-<run id>-<run attempt>` artifact (#3645). The job does not replace the required Standards gate.
+
+
+- **DCO check:** the author of an unsigned commit can add the sign-off with a
+  [remediation commit](docs/development/dco.md#add-a-missing-sign-off-without-rewriting-the-branch)
+  instead of rewriting a published branch. The pre-push check now runs before
+  the test suites, so a missing sign-off is reported at once.
 
 
 - **The RC5 run-result timeline has a schema skeleton.** `api/run-result-timeline.schema.json` defines the versioned document that will carry one run's provenance, per-frame scores, per-window statistics and events across the CLI, the C API and the server (#2452); it follows the closed-object model of ADR-3538 (a schema-owned member, required or optional, or a new event type takes a new `schema_version`), and the acceptance fixtures in `api/testdata/run-result-timeline/` pin the shape in [`scripts/ci/tests/test_run_result_timeline_schema.py`](scripts/ci/tests/test_run_result_timeline_schema.py). `scripts/ci/run_result_timeline_contract.py` combines the JSON Schema with the named OpenAPI components and the frame/window/event ordering rules the schema cannot state. The writer/reader C ABI and the byte-equal write-read-write identity check land in the follow-up PRs of the same issue.
@@ -101,13 +119,21 @@
   `ghcr.io/vidiko/`.
 
 
-- FFmpeg builds now use `n9.1` with shared fix series `v0.8.0-rc.2`.
+- FFmpeg builds now use `n9.1` with shared fix series `v0.8.0`.
   The nightly refresh passes again.
   [`Containerfile.vmafx`](Containerfile.vmafx) now follows the
   [FFmpeg pin](build-config.env) on every refresh.
   Known limitation, unchanged since 0.1.0: with `udu_sei=1`, `h264_nvenc`
   and `hevc_nvenc` can write user data SEI of mostly zero bytes that a
   decoder cannot read. The 0.1.0 notes say that such SEI is dropped; it is not.
+
+
+- [FFmpeg 9.1 builds](build-config.env) now use the stable [v0.8.0 shared patches](https://github.com/vidiko/ffmpeg-patches/releases/tag/v0.8.0).
+  `tonemap_opencl` rebuilds its program when colour properties or Dolby
+  Vision mode change mid-stream. Older libaom versions build again.
+  Only `-qpfile` on `libaom-av1` needs libaom 3.13.0 or newer.
+  The series supports Vulkan-Headers 1.4.370 and releases resources
+  when Vulkan execution pool setup fails.
 
 
 - **The figures on the documentation site are static for now.** The animated
@@ -255,6 +281,15 @@
   around explicit IDs.
 
 
+- **CI:** The ONNX Runtime container guard now refuses indirect helper calls
+  that could bypass its version-pin check. Container `RUN` instructions may
+  contain only the pinned helper call, an `ORT_VERSION` assignment, or
+  `ldconfig`; sourced files, `--print-pin`, and the module invocation form are
+  refused, and a shell script copied into the image remains outside the
+  guard's scope as documented in ADR-3561 ([guard](scripts/ci/check_ort_tarball_pins.py),
+  [tests](scripts/ci/tests/test_ort_tarball_single_source.py)).
+
+
 - **Workflow size checks now measure the LF bytes GitHub reads.** On a
   Windows checkout with `core.autocrlf=true`, CRLF line endings made every
   workflow line count one extra byte, so files just under the 64 KiB bound
@@ -263,6 +298,10 @@
   files to LF so the checkout and the blob agree. [A regression test](scripts/ci/tests/test_check_workflow_size.py) covers
   a CRLF fixture whose LF blob is under the bound and an over-bound fixture
   that still reports its LF size.
+
+
+- **CI:** the Python lock checker now reads manifests, inputs, locks, alias consumers and tracked consumers through one size-checked reader when it runs its check; files over the cap are reported as problems instead of loaded, and the tracked-consumer walk stops at a 32 MiB aggregate cap (issue 3681).
+  See [`test_python_dependency_locks.py`](scripts/ci/tests/test_python_dependency_locks.py).
 
 
 - **Tests:** the scratch-program source scan opens every tracked Python file
@@ -281,6 +320,12 @@
   refuses a raw `--src` with exit 2, because no flag gives its size.
 
 
+- **CI:** The deliverables gate now requires a changed research digest to be a surviving direct-child `docs/research/NNNN-*.md` file before it can satisfy the Research digest or Decision matrix checkbox. [`deliverables-check.sh`](scripts/ci/deliverables-check.sh) is covered by [`test_deliverables_matrix_record.py`](scripts/ci/tests/test_deliverables_matrix_record.py).
+
+
+- **`fetch-nv-codec-headers` names the step that failed (seen while reading issue [#3966](https://github.com/vidiko/vmafx/issues/3966)).** A failing `git init`, checkout or read-back of the commit used to end the script with git's own message and exit code only; each now also prints which step failed and exits 1. This does not explain the failure in that issue, where the script returned 0. Evidence: [`test_nv_codec_headers_single_source.py`](scripts/ci/tests/test_nv_codec_headers_single_source.py) makes each step fail and reads the message.
+
+
 - **Docs:** every `AGENTS.md` load path, from the repository root down to any directory, now stays within the 30,720-byte working target under the 32,768-byte chain cap, and [`agents_index.py`](scripts/docs/agents_index.py) `--check` fails when an edit pushes a path past the cap, while `--write` then changes no file ([`test_agents_index.py`](scripts/docs/tests/test_agents_index.py)). Oversized `core/`, `scripts/` and `cmd/` guides are split into `AGENTS.d/` topic pages and area sub-indexes (issue 3191).
 
 
@@ -291,6 +336,11 @@
 
 
 - A fresh worktree's virtual environment now holds the third-party imports of `make docs-fragments-check` (issue #3244): `make lint-tools` and the documented setup recipe install the hash-locked `requirements/locks/docs-check.txt` (`jsonschema`, `pyyaml`), and a stdlib-only first step of the target itself — `scripts/ci/check-docs-fragment-imports.py` — refuses any third-party import a script of the target makes that `requirements/locks/docs-check.in` does not declare ([planted-defect tests](scripts/ci/tests/test_check_docs_fragment_imports.py)).
+
+
+- **CI** now fails the [default model check](scripts/ci/check-default-model-single-source.sh)
+  if Git cannot list the API documentation or search tracked files. A failed
+  scan could previously report that all model defaults agreed.
 
 
 - **Keep a device pool frame's colour.** `vmafx_frame_pool_create()` now copies `VmafxFrameDesc.color` onto every CUDA/SYCL pool frame, not only CPU ones. A device frame that already matches a model's `conversion_target` is therefore scored in place without a host copy; a pool frame that would need a conversion is still refused with `VMAFX_E_NOTSUP`. Adds [`test_vmafx_frame_input_cuda`](core/test/test_vmafx_frame_input_cuda.c).
@@ -306,7 +356,18 @@
   `vmafx` first (upstream 1765 and 1766).
 
 
+- The [Helm workflow](.github/workflows/helm-chart.yml) retries transient Go module downloads before running the monitoring checks. The [retry tests](scripts/ci/tests/test_go_fetch_retry.py) verify that the renderer itself runs outside the retry loop.
+
+
 - The Homebrew formula declares `zimg`, without which it did not build, and installs next to Homebrew's `ffmpeg` and `libvmaf`: it links `vmafx`, `vmaf-perShot` and `vmaf_roi` and no longer `vmaf`, the library or the headers. Its build always embeds the VMAF models, and its test scores a clip with the default model ([`prove-homebrew-formula.sh`](scripts/release/prove-homebrew-formula.sh)).
+
+
+- **Homebrew tap pull requests** written by the release job now carry a
+  `chore(vmafx)` title, set in the
+  [publishing script](scripts/release/publish_homebrew_tap.py). The former
+  `feat(vmafx)` title made the lane check of the tap fail on every formula pull
+  request that the job opened. A repeated run corrects the title of a pull
+  request that is already open.
 
 
 - Let the [merge train](scripts/dev/merge_train_guard.py) inspect queues of 100 or more open PRs.
@@ -377,6 +438,18 @@
   [test](scripts/ci/test_fail_closed_ci.py)).
 
 
+- **Renovate no longer mixes coupled updates into the catch-all pull request.**
+  Python floors in `pyproject.toml` now move in the same pull request as their
+  lock, and patch updates of these floors merge by themselves once their checks
+  pass. `python/requirements.txt` moves with `python/pyproject.toml`, and a new
+  black release no longer breaks the Python 3.10 floor of the tester package.
+  A new CUDA release gets its own reviewed pull request, the OpenTelemetry
+  collector moves in all its files at once, and the empty image tags in the Helm
+  chart values are left alone. The Kubernetes Go modules stay below 0.38 until
+  controller-runtime supports it. See
+  [`docs/development/dependency-bot.md`](docs/development/dependency-bot.md).
+
+
 - Mark dependency updates that need a review with the label `manual-review`
   instead of `hold`. `hold` stops every landing tool, so each reviewed Renovate
   pull request stayed parked until a person removed the label. A test now fails
@@ -389,6 +462,9 @@
   red on master. A second line, another bot, a coding tool or another author stays refused
   ([ADR-3665](docs/adr/3665-landed-renovate-self-coauthor.md),
   [tests](scripts/ci/tests/test_check_dco_landed.py)).
+
+
+- **Ruleset policy.** `.github/repository-security-policy.json` now lists `release-0.1.x` beside `master`, as the live ruleset does, so the ruleset check in the Scorecard workflow passes again ([test_repository_security.py](scripts/dev/tests/test_repository_security.py)).
 
 
 - **The tiny-AI parity gate pins strict fp32 on the CUDA EP and names the `transnet_v2` provider gap** (#2947).
@@ -454,6 +530,33 @@
   package is used by the repository's documentation check only and ships in no
   release artifact
   ([`tools/markdownlint/package-lock.json`](tools/markdownlint/package-lock.json)).
+
+
+- **`--tiny-model-verify` accepts only the vidiko signer, by owner ID.** A
+  `sigstore_bundle` other than `<onnx file name>.sigstore.json` is now refused
+  with `-EINVAL`. The
+  identity expression libvmaf passed to `cosign verify-blob`
+  (`https://github.com/VMAFx/vmafx/.github/workflows/.+`) was not anchored:
+  cosign searches the identity for it, so an identity with text before or
+  after it passed, and its dots matched any character. libvmaf now confines the
+  registry's `sigstore_bundle` path to the registry directory (`-EINVAL`
+  otherwise), validates the bundle against the Sigstore v0.3 field allow-list
+  (accepting both `application/vnd.dev.sigstore.bundle.v0.3+json` and
+  `application/vnd.dev.sigstore.bundle+json;version=0.3`), reads the leaf
+  signing certificate at `verificationMaterial.certificate.rawBytes` and
+  refuses the bundle (`-EPROTO`) unless its identity is the supply-chain
+  workflow on a release tag or `master` and its Fulcio owner ID (extension
+  `1.3.6.1.4.1.57264.1.17`) is `340303765`, the `vidiko` organisation's, which
+  a later owner of the `vidiko` login cannot have. The owner before the move,
+  `288567244`, is refused too; no model ships a bundle yet. cosign then
+  verifies a private copy of those bytes
+  in a mode 0700 `mkdtemp(3)` directory under `TMPDIR` (or `/tmp`), rejecting a
+  base directory or ancestor up to `/` that is group- or other-writable without
+  the sticky bit (`-EACCES`), with the expression anchored at both ends. The
+  guides' identity expressions are anchored too, and
+  [the release guide](docs/development/release.md#check-the-signers-owner-id)
+  shows the owner-ID check with `gh attestation verify` and `jq`
+  ([ADR-2985](docs/adr/2985-signer-owner-id-binding.md)).
 
 ## [0.1.2] - 2026-12-22
 ### Fixed
