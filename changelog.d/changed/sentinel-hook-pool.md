@@ -1,0 +1,1 @@
+- The [Git fixture isolation hook](scripts/ci/test_git_fixture_isolation.py) now starts slow scripts alongside other checks in one four-worker pool. Each script still gets a separate repository. Targeted runs and CI shards remain independent.

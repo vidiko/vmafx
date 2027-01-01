@@ -1271,7 +1271,25 @@ def linked_hook_command(root: Path, old_command: bool) -> list[str]:
     ]
 
 
+# Only the unfiltered hook runs every shard in this process. Pytest and
+# explicit unittest selections retain their independent shard budgets.
+FULL_HOOK = __name__ == "__main__" and len(sys.argv) == 1
+
+
+def run_sentinels(scripts: list[str]) -> dict[str, list[str]]:
+    """Run independent scripts with one disposable repository per invocation."""
+
+    def damage(script: str) -> list[str]:
+        with tempfile.TemporaryDirectory(prefix="git-identity-sentinel-") as directory:
+            return sentinel_damage(script, Path(directory))
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        return dict(zip(scripts, pool.map(damage, scripts), strict=True))
+
+
 class GitFixtureIsolation(unittest.TestCase):
+    _hook_results: dict[str, list[str]] | None = None
+
     def exercise(self, helper: str, variables: tuple[str, ...]) -> None:
         with tempfile.TemporaryDirectory(prefix="git-fixture-isolation-") as directory:
             root = Path(directory)
@@ -1507,8 +1525,7 @@ class GitFixtureIsolation(unittest.TestCase):
 
     def test_sentinel_names_failure_and_error(self) -> None:
         damage = self.planted_unittest_damage(
-            "    def test_alpha(self): self.fail()\n"
-            "    def test_zulu(self): raise RuntimeError()\n"
+            "    def test_alpha(self): self.fail()\n    def test_zulu(self): raise RuntimeError()\n"
         )
         self.assertEqual(
             damage, ["exit 1: FAILED (failures=1, errors=1); failing: test_alpha, test_zulu"]
@@ -2234,21 +2251,76 @@ class GitFixtureIsolation(unittest.TestCase):
                 with self.subTest(name=name, text=text):
                     self.assertEqual(unisolated_git(name, text), "")
 
+    def test_sentinel_hook_shares_one_pool_across_shards(self) -> None:
+        """Only the full hook runs ahead, retaining results for each later shard."""
+        shards = {"first": ["slow"], "later": ["quick", "broken"]}
+        module = sys.modules[__name__]
+        with (
+            patch.object(module, "scratch_scripts", return_value=[]),
+            patch.object(module, "sentinel_shards", return_value=shards),
+            patch.object(module, "FULL_HOOK", True, create=True),
+            patch.object(GitFixtureIsolation, "_hook_results", None, create=True),
+            patch.object(module, "sentinel_damage", return_value=[]) as inspect,
+            patch.object(
+                concurrent.futures,
+                "ThreadPoolExecutor",
+                wraps=concurrent.futures.ThreadPoolExecutor,
+            ) as pool,
+        ):
+            self.sentinel_run("first")
+            self.assertCountEqual(
+                [c.args[0] for c in inspect.call_args_list], ["slow", "quick", "broken"]
+            )
+            self.sentinel_run("later")
+            self.assertEqual(inspect.call_count, 3)
+            pool.assert_called_once_with(max_workers=4)
+            self.assertEqual(len({c.args[1] for c in inspect.call_args_list}), 3)
+
+    def test_sentinel_hook_reports_damage_in_a_later_shard(self) -> None:
+        """A finding from a later shard still fails that shard without a second run."""
+        module = sys.modules[__name__]
+        with (
+            patch.object(module, "scratch_scripts", return_value=[]),
+            patch.object(module, "sentinel_shards", return_value={"rest_1": ["broken"]}),
+            patch.object(module, "FULL_HOOK", True),
+            patch.object(GitFixtureIsolation, "_hook_results", {"broken": ["index"]}),
+            patch.object(module, "sentinel_damage", return_value=[]) as inspect,
+        ):
+            result = unittest.TestResult()
+            GitFixtureIsolation("test_sentinel_shard_rest_1").run(result)
+            inspect.assert_not_called()
+            self.assertEqual(len(result.failures), 1)
+            self.assertIn("broken changed", result.failures[0][1])
+
+    def test_sentinel_selection_runs_only_the_requested_shard(self) -> None:
+        """A targeted invocation must never run the other shards or use a cached result."""
+        module = sys.modules[__name__]
+        with (
+            patch.object(module, "scratch_scripts", return_value=[]),
+            patch.object(module, "sentinel_shards", return_value={"a": ["one"], "b": ["two"]}),
+            patch.object(module, "FULL_HOOK", False, create=True),
+            patch.object(module, "sentinel_damage", return_value=[]) as inspect,
+        ):
+            self.sentinel_run("b")
+            self.assertEqual([c.args[0] for c in inspect.call_args_list], ["two"])
+
     def sentinel_run(self, shard: str) -> None:
-        """Run one shard's scripts the way a hook runs them; none may change the sentinel."""
-        scripts = sentinel_shards(scratch_scripts())[shard]
+        """Check this shard, sharing the full hook's four workers across all shards."""
+        shards = sentinel_shards(scratch_scripts())
+        scripts = shards[shard]
         self.assertTrue(scripts, f"shard {shard} holds no script")
-
-        def damage(script: str) -> list[str]:
-            with tempfile.TemporaryDirectory(prefix="git-identity-sentinel-") as directory:
-                return sentinel_damage(script, Path(directory))
-
-        # Four workers: the scripts are independent and each owns its sentinel.
-        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-            results = dict(zip(scripts, pool.map(damage, scripts), strict=True))
-        for script, changed in results.items():
+        if FULL_HOOK:
+            if GitFixtureIsolation._hook_results is None:
+                ordered = [name for group in shards.values() for name in group]
+                GitFixtureIsolation._hook_results = run_sentinels(ordered)
+            results = GitFixtureIsolation._hook_results
+        else:
+            results = run_sentinels(scripts)
+        for script in scripts:
             with self.subTest(script=script):
-                self.assertEqual(changed, [], f"{script} changed the hook's GIT_DIR repository")
+                self.assertEqual(
+                    results[script], [], f"{script} changed the hook's GIT_DIR repository"
+                )
 
     @per_test_timeout(DEFAULT_MODEL_SHARD_TIMEOUT_SECONDS)
     def test_sentinel_shard_default_model(self) -> None:
