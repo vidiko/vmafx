@@ -159,8 +159,10 @@ must be on the series that `PYTHON_VERSION` names.
 `tools/rc1-tester/image/licensing.json` needs a licence entry for each new Python
 series. A package rule therefore allows only `3.14` tags for the `python` image.
 Digest updates of the pinned tag continue. To move to 3.15, raise this bound in
-the same pull request as `PYTHON_VERSION`, `requires-python` and the bound of the
-CI interpreter. Renovate proposes no pull request for a new series, so revisit
+the same pull request as `PYTHON_VERSION`, the bound of the CI interpreter and the
+`<3.15` cap of each package that has one, for example `ai/pyproject.toml`. The
+root `pyproject.toml` has no cap: its `requires-python` stays at `>=3.14`, as
+described above. Renovate proposes no pull request for a new series, so revisit
 this hold when the CI interpreter moves, after 1.0.0.
 
 `ReleasePythonHold` in `scripts/ci/tests/test_renovate_file_patterns.py` fails
