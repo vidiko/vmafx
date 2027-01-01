@@ -31,6 +31,7 @@ import re
 import shutil
 import sys
 import tempfile
+import threading
 import unittest
 from collections.abc import Callable, Sequence
 from functools import partial
@@ -47,7 +48,7 @@ except ImportError:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from scripts.lib.safe_subprocess import CommandResult
+from scripts.lib.safe_subprocess import CommandResult, CommandTimedOut
 from scripts.lib.safe_subprocess import run as run_command
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -1277,11 +1278,18 @@ FULL_HOOK = __name__ == "__main__" and len(sys.argv) == 1
 
 
 def run_sentinels(scripts: list[str]) -> dict[str, list[str]]:
-    """Run independent scripts with one disposable repository per invocation."""
+    """Run independent scripts with one disposable repository per invocation.
+
+    A script that times out or cannot run is a finding of that script alone: raising
+    here would discard the results of every other script.
+    """
 
     def damage(script: str) -> list[str]:
-        with tempfile.TemporaryDirectory(prefix="git-identity-sentinel-") as directory:
-            return sentinel_damage(script, Path(directory))
+        try:
+            with tempfile.TemporaryDirectory(prefix="git-identity-sentinel-") as directory:
+                return sentinel_damage(script, Path(directory))
+        except Exception as error:
+            return [f"did not finish: {type(error).__name__}: {str(error)[:200]}"]
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         return dict(zip(scripts, pool.map(damage, scripts), strict=True))
@@ -2251,30 +2259,68 @@ class GitFixtureIsolation(unittest.TestCase):
                 with self.subTest(name=name, text=text):
                     self.assertEqual(unisolated_git(name, text), "")
 
-    def test_sentinel_hook_shares_one_pool_across_shards(self) -> None:
-        """Only the full hook runs ahead, retaining results for each later shard."""
-        shards = {"first": ["slow"], "later": ["quick", "broken"]}
+    def hook_shard_failures(
+        self, inspect: Callable[[str, Path], list[str]], shards: dict[str, list[str]]
+    ) -> tuple[dict[str, list[str]], list[str]]:
+        """Run the shards as the full hook does; return failures per shard and scripts run."""
         module = sys.modules[__name__]
+        failures: dict[str, list[str]] = {}
         with (
             patch.object(module, "scratch_scripts", return_value=[]),
             patch.object(module, "sentinel_shards", return_value=shards),
-            patch.object(module, "FULL_HOOK", True, create=True),
-            patch.object(GitFixtureIsolation, "_hook_results", None, create=True),
-            patch.object(module, "sentinel_damage", return_value=[]) as inspect,
-            patch.object(
-                concurrent.futures,
-                "ThreadPoolExecutor",
-                wraps=concurrent.futures.ThreadPoolExecutor,
-            ) as pool,
+            patch.object(module, "FULL_HOOK", True),
+            patch.object(GitFixtureIsolation, "_hook_results", None),
+            patch.object(module, "sentinel_damage", side_effect=inspect) as run,
         ):
-            self.sentinel_run("first")
-            self.assertCountEqual(
-                [c.args[0] for c in inspect.call_args_list], ["slow", "quick", "broken"]
-            )
-            self.sentinel_run("later")
-            self.assertEqual(inspect.call_count, 3)
-            pool.assert_called_once_with(max_workers=4)
-            self.assertEqual(len({c.args[1] for c in inspect.call_args_list}), 3)
+            for shard in shards:
+                result = unittest.TestResult()
+                GitFixtureIsolation(f"test_sentinel_shard_{shard}").run(result)
+                self.assertEqual(result.errors, [], f"shard {shard} raised")
+                failures[shard] = [text for _, text in result.failures]
+        directories = {call.args[1] for call in run.call_args_list}
+        self.assertEqual(len(directories), run.call_count, "scripts shared a repository")
+        return failures, [call.args[0] for call in run.call_args_list]
+
+    def test_sentinel_hook_shares_one_pool_across_shards(self) -> None:
+        """Four scripts of two shards overlap, run once, and keep their own findings."""
+        shards = {"rest_0": ["slow"], "rest_1": ["quick", "broken", "late"]}
+        together = threading.Barrier(4)
+
+        def inspect(script: str, _directory: Path) -> list[str]:
+            together.wait(timeout=30)  # a pool that runs them one by one never gets past this
+            return [] if script == "quick" else [f"finding of {script}"]
+
+        failures, ran = self.hook_shard_failures(inspect, shards)
+        self.assertCountEqual(ran, ["slow", "quick", "broken", "late"])
+        self.assertEqual([len(failures[shard]) for shard in shards], [1, 2])
+        for text, script in zip(
+            failures["rest_0"] + failures["rest_1"], ("slow", "broken", "late"), strict=True
+        ):
+            self.assertIn(f"['finding of {script}']", text)
+            self.assertIn(f"{script} changed", text)
+
+    def test_sentinel_hook_keeps_a_raising_script_in_its_own_shard(self) -> None:
+        """A script that cannot finish fails its shard only, and no shard runs again."""
+        raised = (
+            CommandTimedOut(("slow",), 600, None, None),
+            OSError("no space left"),
+            KeyError("gone"),
+        )
+        for error in raised:
+            with self.subTest(error=type(error).__name__):
+
+                def inspect(script: str, _directory: Path, error: Exception = error) -> list[str]:
+                    if script == "slow":
+                        raise error
+                    return []
+
+                failures, ran = self.hook_shard_failures(
+                    inspect, {"rest_0": ["slow"], "rest_1": ["quick", "broken"]}
+                )
+                self.assertCountEqual(ran, ["slow", "quick", "broken"])
+                self.assertEqual(len(failures["rest_0"]), 1)
+                self.assertIn(f"did not finish: {type(error).__name__}", failures["rest_0"][0])
+                self.assertEqual(failures["rest_1"], [])
 
     def test_sentinel_hook_reports_damage_in_a_later_shard(self) -> None:
         """A finding from a later shard still fails that shard without a second run."""
