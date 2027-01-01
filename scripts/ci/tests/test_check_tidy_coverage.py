@@ -169,6 +169,36 @@ class Coverage(unittest.TestCase):
                 self.assertEqual(result.returncode, 2)
                 self.assertIn("measured_sources", result.stderr)
 
+    def test_a_baseline_that_is_not_an_object_or_not_json_is_named(self) -> None:
+        for text, reason in (("[1]", "must be a JSON object"), ("{", "not valid JSON")):
+            with self.subTest(text=text):
+                fixture = Fixture(["a.c"], ["a.c"], [])
+                self.addCleanup(fixture.dir.cleanup)
+                (fixture.root / "scripts/ci/tidy-baseline-cpu.json").write_text(
+                    text, encoding="utf-8"
+                )
+                result = fixture.run()
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(reason, result.stderr)
+                self.assertIn("tidy-baseline-cpu.json", result.stderr)
+
+
+class SharedReaderTriggers(unittest.TestCase):
+    """A change of the shared reader starts every check that imports it."""
+
+    def test_each_hook_of_a_reader_lists_the_shared_reader(self) -> None:
+        text = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+        for hook in (
+            "check-tidy-coverage",
+            "test-tidy-changed-route",
+            "test-tidy-coverage",
+            "check-praetor-tidy-coverage",
+            "test-praetor-tidy-coverage",
+        ):
+            with self.subTest(hook=hook):
+                block = text.split(f"- id: {hook}\n", 1)[1].split("- id:", 1)[0]
+                self.assertIn(r"tidy_baseline\.py", block)
+
 
 class RealTree(unittest.TestCase):
     def test_the_repository_is_covered_today(self) -> None:

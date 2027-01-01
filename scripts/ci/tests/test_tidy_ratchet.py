@@ -411,6 +411,12 @@ class Compare(unittest.TestCase):
         with self.assertRaises(ValueError):
             ratchet.Measurement.from_json({"schema": 99})
 
+    def test_a_baseline_that_is_not_an_object_is_rejected(self) -> None:
+        for bad in ([1], "x", None, 3):
+            with self.subTest(baseline=bad):
+                with self.assertRaisesRegex(ValueError, "must be a JSON object"):
+                    ratchet.Measurement.from_json(bad)
+
     def test_tus_must_match_measured_sources(self) -> None:
         with self.assertRaisesRegex(ValueError, "measured_sources"):
             ratchet.Measurement.from_json(
@@ -933,6 +939,23 @@ class SyclMotionAddUvParityTidyContract(unittest.TestCase):
 
 
 @unittest.skipUnless(os.name == "posix", SKIP_WINDOWS_REASON)
+class ReaderRouting(unittest.TestCase):
+    """A change of the shared baseline reader starts every lane the ratchet starts."""
+
+    def test_reader_and_ratchet_select_the_same_lanes(self) -> None:
+        impact = json.loads((ROOT / ".github" / "ci-impact.json").read_text(encoding="utf-8"))
+        lanes: dict[str, set[str]] = {
+            path: {
+                name
+                for name, selector in impact["selectors"].items()
+                if path in selector.get("patterns", [])
+            }
+            for path in ("scripts/ci/tidy-ratchet.py", "scripts/ci/tidy_baseline.py")
+        }
+        self.assertGreaterEqual(len(lanes["scripts/ci/tidy-ratchet.py"]), 8)
+        self.assertEqual(lanes["scripts/ci/tidy_baseline.py"], lanes["scripts/ci/tidy-ratchet.py"])
+
+
 class SelfTestOutput(unittest.TestCase):
     """The self-test prints nothing of the ratchet's into the job log.
 

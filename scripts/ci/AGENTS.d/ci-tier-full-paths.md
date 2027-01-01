@@ -12,6 +12,7 @@ paths:
   - scripts/ci/tests/test_check_*.py
   - scripts/ci/test_git_fixture_isolation.py
   - scripts/ci/tests/test_semgrep_new_session_leader_kill.py
+  - scripts/ci/tests/test_ci_impact.py
 invariant: Path match, config change, unknown paths -> full; no glob drift.
 area: gates
 ---

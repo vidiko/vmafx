@@ -7,6 +7,7 @@ paths:
   - scripts/ci/tidy_changed_route.py
   - scripts/ci/praetor_tidy_coverage.py
   - scripts/ci/tests/test_tidy_ratchet.py
+  - scripts/ci/tests/test_ci_impact.py
   - scripts/ci/tests/test_tidy_scoped_write.py
   - scripts/ci/tests/test_check_tidy_coverage.py
   - scripts/ci/tests/test_tidy_changed_route.py
@@ -17,16 +18,19 @@ area: tidy
 <!-- markdownlint-disable MD013 MD060 -->
 # Tidy ratchet `tus` count invariant
 
-- A baseline's `tus` is always `len(measured_sources)`.
-- `Measurement.tus` is a derived property; full and scoped writers serialize the
-  source-list length, including source additions and deleted-source drops.
-- `Measurement.from_json` rejects a baseline that omits `measured_sources`,
-  whose list is not made of non-empty source-path strings, or whose stored
-  `tus` disagrees with its length; a scoped write therefore refuses an invalid
-  baseline instead of retaining a stale count.
-- Every baseline reader (coverage, changed-file routing and praetor rendering)
-  validates through `tidy_baseline.load_measured_sources`; it fails closed on a
-  missing or malformed list instead of treating it as empty.
+- Baseline `tus` = `len(measured_sources)`, always.
+- `Measurement.tus` = derived property. Full + scoped writers serialize
+  source-list length, source additions and deleted-source drops included.
+- `Measurement.from_json` rejects baseline that omits `measured_sources`,
+  has entries other than non-empty source-path strings, or stores `tus` that
+  disagrees with list length. Scoped write on such baseline: refused, stale
+  count never kept.
+- Every baseline reader (coverage, changed-file routing, praetor rendering)
+  validates through `tidy_baseline.load_measured_sources`; missing or malformed
+  list fails closed, never reads as empty.
+- `tidy_baseline.load_document` names file when content is not JSON; non-object
+  baseline fails every reader, compare path included.
+- New importer of `tidy_baseline.py` -> add it to hook `files:` patterns.
 - `test_every_checked_in_baseline_counts_its_measured_sources` checks every
-  committed `scripts/ci/tidy-baseline-*.json`; update counts only by
-  regenerating or via a guarded scoped write, never by hand-editing warnings.
+  committed `scripts/ci/tidy-baseline-*.json`. Update counts by regenerating or
+  via guarded scoped write; never hand-edit warnings.

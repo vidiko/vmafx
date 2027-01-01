@@ -163,6 +163,8 @@ class Measurement:
 
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> Measurement:
+        if not isinstance(data, dict):
+            raise ValueError("baseline must be a JSON object")
         if data.get("schema") != BASELINE_SCHEMA:
             raise ValueError(f"unsupported baseline schema {data.get('schema')!r}")
 
@@ -950,7 +952,7 @@ def finish_measurement(
         return 0
     if args.write:
         return write_full_baseline(baseline_path, measured, baseline_before)
-    baseline = Measurement.from_json(json.loads(baseline_path.read_text(encoding="utf-8")))
+    baseline = Measurement.from_json(tidy_baseline.load_document(baseline_path))
     return report(baseline, measured, args.allow_slack)
 
 
