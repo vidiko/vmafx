@@ -36,6 +36,10 @@
 typedef struct VmafConversionState {
     VmafPictureConvertContext *ref;
     VmafPictureConvertContext *dist;
+    /* the context belongs to a rejected pair and could not be closed yet: never
+     * convert with it, close it again */
+    bool ref_rejected;
+    bool dist_rejected;
     bool have_target;
     VmafPictureConvertTarget target;
     /* short side the models scale both inputs to; 0 keeps the source size */
@@ -96,10 +100,15 @@ int vmaf_conversion_state_refuse_zero_copy(const VmafConversionState *state,
 /**
  * Roll back any zimg context created since `(had_ref, had_dist)` was sampled,
  * so a rejected frame pair does not pin its geometry or colour on the context.
+ * A context that fails to close is kept and marked rejected; the next
+ * conversion, colour change or vmaf_conversion_state_close() closes it again.
  */
 void vmaf_conversion_state_restore(VmafConversionState *state, bool had_ref, bool had_dist);
 
-/** Release the zimg contexts. */
-void vmaf_conversion_state_close(VmafConversionState *state);
+/**
+ * Release the zimg contexts. 0, or the error of the first context that could
+ * not be closed; that context is kept, and a second call closes it again.
+ */
+int vmaf_conversion_state_close(VmafConversionState *state);
 
 #endif /* VMAF_SRC_CONVERSION_CONTEXT_H_ */

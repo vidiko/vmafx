@@ -75,6 +75,8 @@ void vmaf_context_set_gpumask_for_test(VmafContext *vmaf, unsigned gpumask);
 int vmaf_context_append_registered_feature_extractor_for_test(VmafContext *vmaf,
                                                               const VmafFeatureExtractor *fex,
                                                               bool allow_context_fallback);
+struct VmafFeatureExtractorContext *vmaf_context_extractor_for_test(VmafContext *vmaf,
+                                                                    unsigned index);
 int vmaf_context_resolve_context_fallbacks_for_test(VmafContext *vmaf,
                                                     const VmafPictureConfiguration *pic_cfg);
 int vmaf_context_pic_buf_type_for_test(const VmafContext *vmaf);

@@ -2281,8 +2281,9 @@ static int vmaf_commit_extractor_owners(VmafContext *vmaf)
 
 static int vmaf_commit_remaining_owners(VmafContext *vmaf)
 {
-    int err = 0;
-    vmaf_conversion_state_close(&vmaf->convert); /* ADR-2093; idempotent on a close retry */
+    int err = vmaf_conversion_state_close(&vmaf->convert); /* ADR-2093; a close retry resumes */
+    if (err)
+        return err;
     if (vmaf->prev_ref.ref) {
         err = vmaf_picture_unref(&vmaf->prev_ref);
         if (err)
@@ -2546,6 +2547,8 @@ static int reject_device_fallback(const VmafContext *vmaf)
     return -ENOTSUP;
 }
 
+/* Replace every rejected twin, or none: a twin that cannot be destroyed is found
+ * before the first one is gone. */
 static int finish_context_fallbacks(VmafContext *vmaf, bool commit)
 {
     if (!vmaf->have_pending_fallbacks)
@@ -2553,6 +2556,13 @@ static int finish_context_fallbacks(VmafContext *vmaf, bool commit)
     vmaf->have_pending_fallbacks = false;
     RegisteredFeatureExtractors *rfe = &vmaf->registered_feature_extractors;
     int err = 0;
+    for (unsigned i = 0; commit && i < rfe->cnt; i++) {
+        const VmafFeatureExtractorContext *ctx = rfe->fex_ctx[i];
+        if (ctx->pending_fallback && vmaf_feature_extractor_context_needs_close(ctx)) {
+            err = -EBUSY;
+            commit = false;
+        }
+    }
     for (unsigned i = 0; i < rfe->cnt; i++) {
         preserve_first_error(&err, finish_context_fallback(vmaf, &rfe->fex_ctx[i], commit));
     }
@@ -4669,8 +4679,9 @@ static int read_pictures_owned(VmafContext *vmaf, VmafPicture *ref, VmafPicture 
         return read_pictures_frame_cleanup(vmaf, &fr, err);
     /* Provenance names what the caller submitted before conversion replaces it. */
     const VmafFrameFormat submitted = {ref->w[0], ref->h[0], ref->bpc, ref->pix_fmt};
-    const bool had_ref_conv = vmaf->convert.ref != NULL;
-    const bool had_dist_conv = vmaf->convert.dist != NULL;
+    /* A rejected context is closed, not reused, so it does not count as present. */
+    const bool had_ref_conv = vmaf->convert.ref && !vmaf->convert.ref_rejected;
+    const bool had_dist_conv = vmaf->convert.dist && !vmaf->convert.dist_rejected;
     err = vmaf_conversion_state_convert(&vmaf->convert, ref, dist);
     if (err)
         return read_pictures_frame_cleanup(vmaf, &fr, err);
@@ -5882,6 +5893,13 @@ int vmaf_context_append_registered_feature_extractor_for_test(VmafContext *vmaf,
     vmaf->rfe_hw_flags_dirty = true;
 #endif
     return 0;
+}
+
+VmafFeatureExtractorContext *vmaf_context_extractor_for_test(VmafContext *vmaf, unsigned index)
+{
+    if (!vmaf || index >= vmaf->registered_feature_extractors.cnt)
+        return NULL;
+    return vmaf->registered_feature_extractors.fex_ctx[index];
 }
 
 int vmaf_context_resolve_context_fallbacks_for_test(VmafContext *vmaf,

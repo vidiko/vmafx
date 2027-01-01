@@ -112,16 +112,45 @@ static int resolve_input_colors(VmafConversionState *state, VmafColor *ref_color
     return 0;
 }
 
+/* Close one context. A failure keeps the handle, marked rejected, for a retry. */
+static int close_context(VmafPictureConvertContext **ctx, bool *rejected, const char *input)
+{
+    if (!*ctx)
+        return 0;
+    const int err = vmaf_picture_convert_context_close(*ctx);
+    *rejected = err != 0;
+    if (err) {
+        vmaf_log(VMAF_LOG_LEVEL_ERROR, "could not close the %s conversion context\n", input);
+    } else {
+        *ctx = NULL;
+    }
+    return err;
+}
+
+/* Close what an earlier rejected pair left open, so no later pair converts with it. */
+static int close_rejected(VmafConversionState *state)
+{
+    int err = 0;
+    if (state->ref_rejected)
+        err = close_context(&state->ref, &state->ref_rejected, "reference");
+    if (!err && state->dist_rejected)
+        err = close_context(&state->dist, &state->dist_rejected, "distorted");
+    return err;
+}
+
 /* Convert `ref` and `dist` into fresh pictures and swap them in atomically. */
 static int convert_pair(VmafConversionState *state, VmafPicture *ref, const VmafColor *ref_color,
                         const VmafPictureConvertTarget *ref_target, VmafPicture *dist,
                         const VmafColor *dist_color, const VmafPictureConvertTarget *dist_target)
 {
+    int err = close_rejected(state);
+    if (err)
+        return err;
     const bool had_ref = state->ref != NULL;
     const bool had_dist = state->dist != NULL;
     VmafPicture ref_converted = {0};
     VmafPicture dist_converted = {0};
-    int err = convert_picture(&state->ref, ref, ref_color, ref_target, &ref_converted);
+    err = convert_picture(&state->ref, ref, ref_color, ref_target, &ref_converted);
     if (err) {
         vmaf_conversion_state_restore(state, had_ref, had_dist);
         return err;
@@ -224,6 +253,9 @@ int vmaf_conversion_state_register_model(VmafConversionState *state, const VmafM
 int vmaf_conversion_state_set_input_color(VmafConversionState *state, const VmafColor *ref,
                                           const VmafColor *dist)
 {
+    const int err = close_rejected(state);
+    if (err)
+        return err;
     if (state->ref || state->dist)
         return -EBUSY;
     const VmafColor unset = {0};
@@ -259,22 +291,19 @@ void vmaf_conversion_state_restore(VmafConversionState *state, bool had_ref, boo
 {
     if (!state)
         return;
-    if (!had_ref && state->ref) {
-        if (vmaf_picture_convert_context_close(state->ref))
-            vmaf_log(VMAF_LOG_LEVEL_ERROR, "could not close the reference conversion context\n");
-        state->ref = NULL;
-    }
-    if (!had_dist && state->dist) {
-        if (vmaf_picture_convert_context_close(state->dist))
-            vmaf_log(VMAF_LOG_LEVEL_ERROR, "could not close the distorted conversion context\n");
-        state->dist = NULL;
-    }
+    /* close_context() logs a failure and keeps the handle for the next attempt. */
+    if (!had_ref)
+        (void)close_context(&state->ref, &state->ref_rejected, "reference");
+    if (!had_dist)
+        (void)close_context(&state->dist, &state->dist_rejected, "distorted");
 }
 
 /* Release both cached conversion contexts at teardown. */
-void vmaf_conversion_state_close(VmafConversionState *state)
+int vmaf_conversion_state_close(VmafConversionState *state)
 {
-    vmaf_conversion_state_restore(state, false, false);
+    const int ref_err = close_context(&state->ref, &state->ref_rejected, "reference");
+    const int dist_err = close_context(&state->dist, &state->dist_rejected, "distorted");
+    return ref_err ? ref_err : dist_err;
 }
 
 /* NOLINTEND(modernize-use-nullptr) */

@@ -444,6 +444,56 @@ static char *test_fallback_rejection_keeps_first_twin(void)
     return with_vmaf_context("init", "close", check_fallback_rejection_keeps_first_twin);
 }
 
+static VmafFeatureExtractorContext *busy_extractor;
+
+/* Passes, and makes an extractor resolved before it need a close. */
+static int require_close_check(VmafFeatureExtractor *fex, enum VmafPixelFormat pix_fmt,
+                               unsigned bpc, unsigned w, unsigned h)
+{
+    (void)fex;
+    (void)pix_fmt;
+    (void)bpc;
+    (void)w;
+    (void)h;
+    busy_extractor->close_required = true;
+    return 0;
+}
+
+static char *check_busy_twin_keeps_every_twin(VmafContext *vmaf)
+{
+    VmafFeatureExtractor twins[] = {mock_twin(true), mock_twin(true), mock_twin(true)};
+    twins[0].context_fallback_name = "float_ssim";
+    twins[1].name = "second_twin_sycl";
+    twins[1].context_fallback_name = "float_psnr";
+    twins[2].name = "third_twin_sycl";
+    twins[2].context_check = require_close_check;
+    for (unsigned i = 0; i < 3; i++) {
+        mu_assert("append", !vmaf_context_append_registered_feature_extractor_for_test(
+                                vmaf, &twins[i], true));
+    }
+    busy_extractor = vmaf_context_extractor_for_test(vmaf, 1);
+    mu_assert("second twin registered", busy_extractor);
+    const VmafPictureConfiguration cfg = geometry(960, 540);
+    const int err = vmaf_context_resolve_context_fallbacks_for_test(vmaf, &cfg);
+    enum VmafBackend backend[2] = {VMAF_BACKEND_UNKNOWN, VMAF_BACKEND_UNKNOWN};
+    int report = 0;
+    for (unsigned i = 0; i < 2; i++) {
+        const char *name = NULL;
+        report |= vmaf_registered_feature_extractor(vmaf, i, &name, &backend[i]);
+    }
+    vmaf_context_extractor_for_test(vmaf, 1)->close_required = false;
+    mu_assert("a twin that needs a close refuses the change", err == -EBUSY);
+    mu_assert("no twin is replaced",
+              !report && backend[0] == VMAF_BACKEND_SYCL && backend[1] == VMAF_BACKEND_SYCL);
+    return NULL;
+}
+
+/* The commit replaces all twins or none, also when a later one cannot go. */
+static char *test_busy_twin_keeps_every_twin(void)
+{
+    return with_vmaf_context("init", "close", check_busy_twin_keeps_every_twin);
+}
+
 #ifdef HAVE_SYCL
 /* A rollback error closes admission before even a SYCL state can be attached. */
 static char *test_close_only_context_rejects_sycl(void)
@@ -490,6 +540,7 @@ char *run_tests(void)
         MU_TEST(test_registered_extractors_empty),
         MU_TEST(test_report_follows_context_fallback),
         MU_TEST(test_fallback_rejection_keeps_first_twin),
+        MU_TEST(test_busy_twin_keeps_every_twin),
         MU_TEST(test_cpu_fallback_refuses_device_memory_before_acceptance),
     };
     return mu_run_table(tests, MU_TABLE_LEN(tests));

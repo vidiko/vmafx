@@ -4,7 +4,7 @@
   "generator": "scripts/ci/tidy-ratchet.py",
   "clang_tidy_version": "22.1.8",
   "cc_version": "gcc-15 (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
-  "tus": 561,
+  "tus": 562,
   "measured_sources": [
     "cmd/vmafx-node/bpf/rclone_bypass.bpf.c",
     "compat/python-vmaf/matlab/STMAD_2011_MatlabCode/ical_stat.c",
@@ -277,6 +277,7 @@
     "core/test/test_compat_conformance_api.c",
     "core/test/test_compat_conformance_scoring.c",
     "core/test/test_context.c",
+    "core/test/test_conversion_context_close.c",
     "core/test/test_conversion_policy.c",
     "core/test/test_convolution_edge_small.c",
     "core/test/test_convolution_horizontal.c",
@@ -593,6 +594,20 @@
         }
       },
       "previous_baseline_sha256": "5dd284d3f556709a4db48f906505a71ecc7ce8f1f6bd6975c5fb44b6985561b8"
+    },
+    {
+      "sources": [
+        "core/test/test_conversion_context_close.c"
+      ],
+      "clang_tidy_version": "22.1.8",
+      "changes": {
+        "measured_sources": {
+          "added": [
+            "core/test/test_conversion_context_close.c"
+          ]
+        }
+      },
+      "previous_baseline_sha256": "46b7998bf6ffb2369c4ccad471c47b2416c4a88d9c7cc93261ec57bf4b239941"
     }
   ]
 }

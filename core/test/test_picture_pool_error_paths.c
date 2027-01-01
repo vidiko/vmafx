@@ -336,6 +336,96 @@ static char *test_partial_pool_preserves_failed_release(void)
     return NULL;
 }
 
+/* The release callback of test_close_wakes_blocked_fetcher: counts releases and
+ * asks the pool for a picture, which fails at once only if the pool is closing
+ * and its lock is free while callbacks run. */
+typedef struct {
+    VmafPicturePool *pool;
+    unsigned releases;
+    int fetch_err;
+} ReentrantProbe;
+
+static int release_and_fetch(VmafPicture *pic, void *cookie)
+{
+    ReentrantProbe *probe = cookie;
+    VmafPicture other = {0};
+    probe->releases++;
+    probe->fetch_err = vmaf_picture_pool_fetch(probe->pool, &other);
+    aligned_free(pic->data[0]);
+    return 0;
+}
+
+typedef struct {
+    VmafPicturePool *pool;
+    int result;
+} CloserData;
+
+static void *closer_thread_func(void *arg)
+{
+    CloserData *d = arg;
+    d->result = vmaf_picture_pool_close(d->pool);
+    return NULL;
+}
+
+static void wait_ms(unsigned ms)
+{
+#ifdef _WIN32
+    Sleep(ms);
+#else
+    const struct timespec ts = {.tv_sec = 0, .tv_nsec = (long)ms * 1000000L};
+    (void)nanosleep(&ts, NULL);
+#endif
+}
+
+/* Close `pool` while a fetch waits for the picture that `holder` still holds. */
+static char *close_past_a_blocked_fetcher(VmafPicturePool *pool, VmafPicture *holder)
+{
+    WaiterData fetcher = {.pool = pool, .result = 0, .woke = false};
+    CloserData closer = {.pool = pool, .result = -1};
+    pthread_t fetch_thread;
+    pthread_t close_thread;
+    mu_assert("start the fetcher",
+              !pthread_create(&fetch_thread, NULL, waiter_thread_func, &fetcher));
+    wait_ms(50);
+    mu_assert("start the closer",
+              !pthread_create(&close_thread, NULL, closer_thread_func, &closer));
+
+    /* The fetcher must return while the picture is still out. */
+    pthread_join(fetch_thread, NULL);
+    mu_assert("the closing pool hands out no picture", !fetcher.woke && fetcher.result == -EIO);
+
+    mu_assert("return the picture", !vmaf_picture_unref(holder));
+    pthread_join(close_thread, NULL);
+    mu_assert("close succeeds", !closer.result);
+    return NULL;
+}
+
+/* A close that waits for the last picture turns blocked fetchers away instead of
+ * handing that picture out again, and it ends once the picture is back. The
+ * order holds without the pause too: a fetch that starts late is refused. */
+static char *test_close_wakes_blocked_fetcher(void)
+{
+    ReentrantProbe probe = {0};
+    const VmafPicturePoolConfig cfg = {
+        .pic_cnt = 1,
+        .w = 64,
+        .h = 64,
+        .bpc = 8,
+        .pix_fmt = VMAF_PIX_FMT_YUV420P,
+        .free_picture_callback = release_and_fetch,
+        .cookie = &probe,
+    };
+    VmafPicturePool *pool = NULL;
+    mu_assert("init", !vmaf_picture_pool_init(&pool, cfg));
+    probe.pool = pool;
+    VmafPicture holder;
+    mu_assert("take the only picture", !vmaf_picture_pool_fetch(pool, &holder));
+    mu_assert_msg(close_past_a_blocked_fetcher(pool, &holder));
+    mu_assert("release runs once, without the lock, on a closed pool",
+              probe.releases == 1 && probe.fetch_err == -EIO);
+    return NULL;
+}
+
 char *run_tests(void)
 {
     mu_run_test(test_partial_pool_preserves_failed_release);
@@ -343,6 +433,7 @@ char *run_tests(void)
     mu_run_test(test_pool_fetch_priv_not_null_on_success);
     mu_run_test(test_pool_fetch_unref_refetch);
     mu_run_test(test_pool_waiter_woken_on_unref);
+    mu_run_test(test_close_wakes_blocked_fetcher);
     return NULL;
 }
 

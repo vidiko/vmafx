@@ -1,10 +1,13 @@
 ---
 paths:
-  - core/test/test_cuda_buffer_alloc_oom.c
-  - core/test/test_cuda_pic_preallocation.c
-  - core/test/test_cuda_speed_chroma_smoke.c
-  - core/test/test_cuda_speed_temporal_smoke.c
-  - core/test/test_gpu_dispatch_runtime.c
+  - core/test/test_cuda_*.c
+  - core/test/test_gpu_*.c
+  - core/test/test_gpu_*.cpp
+  - core/test/test_hip_*.c
+  - core/test/test_metal_*.c
+  - core/test/test_metal_*.cpp
+  - core/test/test_sycl_*.c
+  - core/test/test_sycl_*.cpp
 invariant: GPU tests must skip gracefully when no device present; GPU-only extractors get smoke gate, not parity gate.
 ---
 <!-- markdownlint-disable MD013 -->

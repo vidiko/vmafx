@@ -1270,6 +1270,22 @@ test_picture_convert_log = executable('test_picture_convert_log',
 )
 test('test_picture_convert_log', test_picture_convert_log, suite : ['fast'])
 
+# A converter that fails to close stays owned until a retry closes it. The test
+# defines the three converter functions itself and does not link
+# picture_convert_lib, so it runs with and without zimg.
+test_conversion_context_close = executable('test_conversion_context_close',
+    ['test.c', 'test_conversion_context_close.c'],
+    objects : [log_cpp23_test_objects,
+               libvmafx.extract_objects(src_dir + 'conversion_context.c',
+                                        src_dir + 'conversion_policy.c',
+                                        src_dir + 'picture_sample_range.c')],
+    include_directories : [libvmaf_inc, test_inc, include_directories('../src/')],
+    link_with : test_picture_lib,
+    dependencies : [stdatomic_dependency, pthread_dependency, thread_lib, gpu_all_deps],
+    kwargs : test_link_kwargs,
+)
+test('test_conversion_context_close', test_conversion_context_close, suite : ['fast'])
+
 # ADR-1822 status 2026-10-15 (Netflix/vmaf 0b94628): upstream's VmafPicture
 # ends in `VmafColor color`; ours has no colour member, so a caller that sets
 # one does not compile (a binary built on upstream's header cannot be detected).

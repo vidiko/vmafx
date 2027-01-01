@@ -465,6 +465,7 @@ core/test/test_compat_conformance.c
 core/test/test_compat_conformance_api.c
 core/test/test_compat_conformance_scoring.c
 core/test/test_context.c
+core/test/test_conversion_context_close.c
 core/test/test_conversion_policy.c
 core/test/test_convolution_edge_small.c
 core/test/test_convolution_horizontal.c

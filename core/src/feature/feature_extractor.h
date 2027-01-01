@@ -485,6 +485,9 @@ int vmaf_feature_extractor_context_close(VmafFeatureExtractorContext *fex_ctx);
 
 int vmaf_feature_extractor_context_delete(VmafFeatureExtractorContext *fex_ctx);
 
+/** True while `fex_ctx` must be closed before vmaf_feature_extractor_context_destroy(). */
+bool vmaf_feature_extractor_context_needs_close(const VmafFeatureExtractorContext *fex_ctx);
+
 int vmaf_feature_extractor_context_destroy(VmafFeatureExtractorContext *fex_ctx);
 
 /* Hoisted out of VmafFeatureExtractorContextPool so that C++ TUs
