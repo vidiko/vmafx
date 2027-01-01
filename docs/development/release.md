@@ -958,6 +958,20 @@ and `--signer-workflow`, replace `vidiko` with the organisation name in the
 [recorded rc.3 certificate](../research/2985-signer-owner-id-binding.md#findings),
 and use `288567244` in both the attestation and blob certificate owner checks.
 
+v1.0.0-rc.1 and v1.0.0-rc.2 have no GitHub attestation, so
+`gh attestation verify` cannot check them. They carry `slsa-github-generator`
+provenance as `vmafx-build-provenance.intoto.jsonl` and
+`vmaf-mcp-provenance.intoto.jsonl`. Verify a saved copy with its saved
+provenance file and
+[`slsa-verifier`](https://github.com/slsa-framework/slsa-verifier), and replace
+`ORGANISATION` with the name from the same recorded certificate:
+
+```bash
+slsa-verifier verify-artifact vmaf \
+  --provenance-path vmafx-build-provenance.intoto.jsonl \
+  --source-uri github.com/ORGANISATION/vmafx --source-tag v1.0.0-rc.2
+```
+
 ##### Verify a release blob
 
 The cosign blob signature is separate from the build attestation.

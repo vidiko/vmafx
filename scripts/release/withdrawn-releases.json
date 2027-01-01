@@ -1266,7 +1266,82 @@
           ]
         }
       ],
-      "kept_tagged": 70
+      "kept_tagged": 70,
+      "joined_indexes": [
+        {
+          "id": 1766162843,
+          "digest": "sha256:77bff7760b91602421f2d52e18f3649d3e9ad49ad28c40912aee114e4e8d97d4",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1766148974,
+          "digest": "sha256:06f38931cc84cd29fae23f012b86d8162dfa50e29ada37d59e12ddbcd1fbcdb9",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1766132363,
+          "digest": "sha256:3b20810e116a19a5ac5e59d0788f417170d461d6e31b524509e1d12c1a7ef12d",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1766118103,
+          "digest": "sha256:5504b278fe4fc02ae004da4d56e2a762925297a6073653c7a2871a4b7d041eb8",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1762749374,
+          "digest": "sha256:3c0fcbc1e16e8c9ef47b2a7e5ec2452163db8e499f1c81f5637aacd1434c6cc9",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1762732449,
+          "digest": "sha256:527337b964a1761efa833922aee800f8178e15b445d6202e11d0a972ec0371a1",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1762684983,
+          "digest": "sha256:ff9d226386f3b1dad92722b4ac7a6edf1abdff97f258b567b7baec7affa58d22",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1762671895,
+          "digest": "sha256:6da722ec294a8ebfd0f0bf8615fd0de7dbc6b9d5b910ce30a4498ffb2957baf4",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1761524934,
+          "digest": "sha256:9a0aee4774b024357f322ac73fbbdc7de68f68764a4250a77a95307e44094e38",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1761513691,
+          "digest": "sha256:3972a0be2307559fe6ec1f8307ff0a0b0553053e081a037b2efac5d83f5fe809",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1761500588,
+          "digest": "sha256:300c4dbda89ed12ae6cec970a5dbf3a4de01d4305d298d9073bc58a5b9ebb384",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1761490170,
+          "digest": "sha256:a0127b5af94411ec8faa25a4f1b5886feede9c755e0a3e80a8815598b292e7aa",
+          "tags": [],
+          "outcome": "deleted"
+        }
+      ],
+      "index_signatures": []
     },
     {
       "owner": "vmafx",
@@ -1410,7 +1485,35 @@
           ]
         }
       ],
-      "kept_tagged": 0
+      "kept_tagged": 0,
+      "joined_indexes": [
+        {
+          "id": 1349019809,
+          "digest": "sha256:3646f18d10b969b0d5a0ae547f296a4ae52e8a2fba46d994a34973db44d8e0d4",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1349010028,
+          "digest": "sha256:e43166e52bb53ae9f262a591f03f678041713cb4616c2d23fced9dac23db5ba9",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1349008585,
+          "digest": "sha256:9bfb967622d1c9152a8ff7016098474bf8850691bc730cd7e36695fe140dba67",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1348998808,
+          "digest": "sha256:3bba38d890e9c281162d2e36bfa5ce9850de80cfc7e65ef1ceaf59c581e52e08",
+          "tags": [],
+          "outcome": "kept",
+          "reason": "GHCR refuses to delete a public version with more than 5000 downloads"
+        }
+      ],
+      "index_signatures": []
     },
     {
       "owner": "vmafx",
@@ -1554,7 +1657,35 @@
           ]
         }
       ],
-      "kept_tagged": 0
+      "kept_tagged": 0,
+      "joined_indexes": [
+        {
+          "id": 1349127906,
+          "digest": "sha256:e2661bcc9a587e3c7a5b2345bf0468c7dce22336e0cbe9d834b26f4b0db78df0",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1349091975,
+          "digest": "sha256:2148b59ccb47aa75e013baa0307b9dcaccc153ef6f9c35240c70277156518c48",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1349077500,
+          "digest": "sha256:707b64420abac272fa717eec43ac934106a83b64feddf439fac79e5837eb77f6",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1349029722,
+          "digest": "sha256:fdd446ffbb7538d0aaffc966cd30418088b2cb6de6cd30baa6d416345bc208a2",
+          "tags": [],
+          "outcome": "kept",
+          "reason": "last version of its package"
+        }
+      ],
+      "index_signatures": []
     },
     {
       "owner": "vmafx",
@@ -1962,7 +2093,58 @@
           ]
         }
       ],
-      "kept_tagged": 0
+      "kept_tagged": 0,
+      "joined_indexes": [
+        {
+          "id": 1349045745,
+          "digest": "sha256:c08ee3b0b40dddcb3121540c3ddbae64933dde1da9621d6942424afe102ba7c8",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1349037733,
+          "digest": "sha256:c8481d586053201b2f43e8f37be8e8a9f0a65073a079c0a47d59ed3b6baeee7d",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1349009372,
+          "digest": "sha256:50dfbd1510b3c180c6c94136573cc3fea82e7b8acf391e86f09d2bb1079e1af1",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1348999496,
+          "digest": "sha256:9cdd4c1975cab49b2fa96312cc430b2952a29f919c11f9a98a9f3019209123c5",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1307594330,
+          "digest": "sha256:19860602259020cb6166e4b93c7271de82189b6f83261762cbf33d0b08b24037",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1307591547,
+          "digest": "sha256:30f2e6a9c4269dd15c771bd5ac5f663c17b413ad0b0349c4004b484420585dfb",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1302805093,
+          "digest": "sha256:60b9a99cdb6b98998d6d3a42140b7d6224e0a66232f8f2842aeb29017aec7c09",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1302792619,
+          "digest": "sha256:50cc1ae932054a6d88b80267fad624f3fad523ba70d1ee40f08d2be6838a199c",
+          "tags": [],
+          "outcome": "deleted"
+        }
+      ],
+      "index_signatures": []
     },
     {
       "owner": "vmafx",
@@ -2370,7 +2552,58 @@
           ]
         }
       ],
-      "kept_tagged": 0
+      "kept_tagged": 0,
+      "joined_indexes": [
+        {
+          "id": 1349036487,
+          "digest": "sha256:8719f85fed3844958db6201b9658076f6b01cccedb342838db953318e8177111",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1349022679,
+          "digest": "sha256:f76c6535084771ce89bce1bd8fe69be5355a7252b93858108ce6e6b7263a3c7a",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1348996574,
+          "digest": "sha256:3cd4d7bc0a726c146936fa27d52675b6da9f41841910119a9bef516c5c39c587",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1348985968,
+          "digest": "sha256:bf3112a2d7777c3a53de4a6559a88accaec711064c594cbcdb3a88eb06bfce0f",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1307596377,
+          "digest": "sha256:9772e3b22826a63c3d6884c48717daf99a48119047106034c51abc0a97015cfb",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1307593998,
+          "digest": "sha256:785e9aff846e877408ca3deaf9e90cda05b78bcb64d1a5543c4c6b7285fa955f",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1302798703,
+          "digest": "sha256:c193027de96501a2875c7ed04cb763d6a30c1b8ee2a101511a20228883d395bc",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1302797323,
+          "digest": "sha256:95107c296a8b3a421cec27f21631288b372945999def2a91a5f512d3656d4a52",
+          "tags": [],
+          "outcome": "deleted"
+        }
+      ],
+      "index_signatures": []
     },
     {
       "owner": "vmafx",
@@ -5697,7 +5930,147 @@
           ]
         }
       ],
-      "kept_tagged": 0
+      "kept_tagged": 0,
+      "joined_indexes": [
+        {
+          "id": 1414634796,
+          "digest": "sha256:8d2d794131c5be240c0472ecc0aa0fa9a851625d55531a0b29d0c3566475977e",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1414623087,
+          "digest": "sha256:a2313baac7c050e838352c251a811278326bc2c7131d3fca1676788a7b72a9df",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1414597447,
+          "digest": "sha256:31ab9ac56e405bdefb9e29eb09fb4559cb710b2e1063ab58d450a7e40d3de81d",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1414588640,
+          "digest": "sha256:bc032a6d02ecb0d552522368d471e0be36b0615cb1b13cc147b70ce8041c8772",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1349191957,
+          "digest": "sha256:daa979396c08e7d59ad1791405f178d6c529a3f9666abcf3a992783802db5c20",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1349181862,
+          "digest": "sha256:7a7c42c1f1e25ef78e2bdd762e692d1ac42d4a469ff245558764ba1d81ea654a",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1349147250,
+          "digest": "sha256:6fcb767d4849b22973f5f40ca0571267f774daa76c31e8c740ae61c4e1071194",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1349136926,
+          "digest": "sha256:d2568cada61f047a3aa8a797cf1d55aa1b9dbe65c053f32520a0b4f3d59d39a4",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1341844362,
+          "digest": "sha256:619502afd9b78b1957179b57fc47733dd83bd72ad28ed8c44616153e96f51d06",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1341837867,
+          "digest": "sha256:0e313c868922c632b08d6ae701a66f31d59cedecff5cec9412e83d1b9aab816f",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1341836606,
+          "digest": "sha256:52deda248f0189ecac0f267d01a1c43c1560e3279f2943a5499e1d9aa620c622",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1341830763,
+          "digest": "sha256:6dd265a5cc6caf8ffcf774b652e6f064124a78b8b26cdda016b9c7bbbe79281d",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1336019439,
+          "digest": "sha256:cbeb3bc7f19c7434e210a7aa0d488cc8d2613a3479cc289e03e79718a5c0cd5f",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1336014700,
+          "digest": "sha256:6249c36c3462e4250ce530281a8060fe2609109aff44a4ec4f29bc57c84cb6b3",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1335933465,
+          "digest": "sha256:feaff5405e43eb97238957ef401cdc8440b2b930d53276d895063e34f3c01ad0",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1335929914,
+          "digest": "sha256:d17f5ad168c4aeb14b2f01f23caf07e220751999e416cab3f048d0b1b7c6ee38",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1332737073,
+          "digest": "sha256:f1e558fdf1eabe696baeaafc6d7780ab1209d8235c8035706a0f742c7794f579",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1332706623,
+          "digest": "sha256:95c8e7bb80d9bc42d23d49202517bb289dab09dab8b96ceeedc770865d135a80",
+          "tags": [],
+          "outcome": "deleted"
+        }
+      ],
+      "index_signatures": [
+        {
+          "id": 1332782924,
+          "digest": "sha256:c7eafc170490c7edaae56d2ebb5acfd91cf6ef478b1737be39acf9ce57e7278f",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1332782766,
+          "digest": "sha256:386d033737afcbe94769a4fdcf7b691f21ce2cede0ec839f7d19c6cfa77bd451",
+          "tags": [
+            "sha256-f1e558fdf1eabe696baeaafc6d7780ab1209d8235c8035706a0f742c7794f579"
+          ],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1332782756,
+          "digest": "sha256:407efe041dfa276cb5744d3b5097a8c564d9b998adfee8747b2e3c5eede42441",
+          "tags": [],
+          "outcome": "deleted"
+        },
+        {
+          "id": 1332782935,
+          "digest": "sha256:f5b1d3a49a826e612ddf851c15d4c3ddec004e7b01f0ab87741b75a48c5996e3",
+          "tags": [
+            "sha256-95c8e7bb80d9bc42d23d49202517bb289dab09dab8b96ceeedc770865d135a80"
+          ],
+          "outcome": "deleted"
+        }
+      ]
     }
   ],
   "adr": "docs/adr/3398-delete-withdrawn-rc-releases.md"
