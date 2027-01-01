@@ -119,6 +119,7 @@
     "lefthook.yml",
     "mkdocs.yml",
     "noxfile.py",
+    "exceptions.yaml",
     "osv-scanner.toml",
     "pyproject.toml",
     "release-please-config.json",
@@ -196,6 +197,7 @@
     "lefthook.yml",
     "lua/*",
     "lua/**",
+    "exceptions.yaml",
     "osv-scanner.toml",
     "standards.sublime-project",
     "build-config.env"

@@ -57,6 +57,7 @@ ROOT_REQUIRED = ("rule", "category", "entered", "expires", "reason")
 CATEGORY_DAYS = {"A": None, "B": 3, "C": 10, "D": 120}
 MAX_DAYS = 400
 MAX_ENTRIES = 4096
+YAML_MERGE_TAG = "tag:yaml.org,2002:merge"
 MAX_NODES = 65536  # YAML nodes read from the root exceptions.yaml
 CHECK_ARGC = 2  # lint_exceptions.py check
 FILTER_ARGC = 4  # lint_exceptions.py filter <rule> --
@@ -250,7 +251,7 @@ def _check_root_entry(raw: object, index: int, seen: set[str], now: dt.date) -> 
 
 
 def _repeated_keys(document: Any) -> list[str]:
-    """Keys a YAML mapping repeats; ``safe_load`` keeps the last value and drops the others."""
+    """Keys a YAML mapping repeats or merges; ``safe_load`` keeps one value and drops the others."""
     repeated: list[str] = []
     pending = [document]
     for _ in range(MAX_NODES):
@@ -260,7 +261,8 @@ def _repeated_keys(document: Any) -> list[str]:
         children = node.value if node is not None and isinstance(node.value, list) else []
         if node is not None and node.id == "mapping":
             keys = [str(key.value) for key, _value in children]
-            repeated += sorted({key for key in keys if keys.count(key) > 1})
+            merged = {str(key.value) for key, _value in children if key.tag == YAML_MERGE_TAG}
+            repeated += sorted(merged | {key for key in keys if keys.count(key) > 1})
             children = [value for _key, value in children]
         pending.extend(children)
     raise ValueError(f"more than {MAX_NODES} YAML nodes")
@@ -270,7 +272,8 @@ def root_findings(root: Path, now: dt.date) -> list[str]:
     """Findings for the root exceptions.yaml: bad fields, intervals or expired dates."""
     target = root / ROOT_FILE
     if not target.is_file():
-        return []
+        present = target.is_symlink() or target.exists()
+        return [f"{ROOT_FILE}: not a regular file"] if present else []
     # Here, not at the top: ``filter`` also runs in jobs that install no PyYAML.
     import yaml  # type: ignore[import-untyped]  # noqa: PLC0415 -- see above; no stubs
 
@@ -278,10 +281,18 @@ def root_findings(root: Path, now: dt.date) -> list[str]:
         text = target.read_text(encoding="utf-8")
         repeated = _repeated_keys(yaml.compose(text, Loader=yaml.SafeLoader))
         data = yaml.safe_load(text)
-    except (yaml.YAMLError, OSError, ValueError, RecursionError) as exc:
+    except (
+        yaml.YAMLError,
+        OSError,
+        ValueError,
+        RecursionError,
+        # PyYAML raises these two for ``!!bool abc`` and ``!!timestamp abc``.
+        KeyError,
+        AttributeError,
+    ) as exc:
         return [f"{ROOT_FILE}: unreadable: {exc}"]
     if repeated:
-        return [f"{ROOT_FILE}: repeated key {key!r}" for key in repeated]
+        return [f"{ROOT_FILE}: repeated or merged key {key!r}" for key in repeated]
     rows = data.get("exceptions") if isinstance(data, dict) else None
     if not isinstance(rows, list) or set(data) != {"exceptions"}:
         return [f"{ROOT_FILE}: needs one key, exceptions, with a list"]

@@ -20,6 +20,9 @@ from unittest import mock
 import yaml  # type: ignore[import-untyped]  # no PyYAML stubs in the hook environment
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT))
+from scripts.ci.tests import symlink_test_support as links  # noqa: E402
+
 _SPEC = importlib.util.spec_from_file_location(
     "lint_exceptions", ROOT / "scripts/ci/lint_exceptions.py"
 )
@@ -133,6 +136,15 @@ class LintExceptionsTests(unittest.TestCase):
         self.assertEqual(le.still_read("spdx", [], self.root, TODAY), [])
 
 
+def declared_rows() -> list[dict[str, object]]:
+    """The entries of the repository's own exceptions.yaml; none once the last one is removed."""
+    target = ROOT / le.ROOT_FILE
+    if not target.is_file():
+        return []
+    rows: list[dict[str, object]] = yaml.safe_load(target.read_text(encoding="utf-8"))["exceptions"]
+    return rows
+
+
 class RootExceptionsTests(unittest.TestCase):
     """Validate the root exceptions.yaml against a throw-away root."""
 
@@ -157,6 +169,28 @@ class RootExceptionsTests(unittest.TestCase):
         (self.root / le.ROOT_FILE).write_text(yaml.safe_dump(doc), encoding="utf-8")
         found: list[str] = le.root_findings(self.root, now)
         return found
+
+    def test_a_directory_is_refused(self) -> None:
+        (self.root / le.ROOT_FILE).mkdir()
+        self.assertIn("not a regular file", le.root_findings(self.root, TODAY)[0])
+
+    def test_a_dangling_link_is_refused(self) -> None:
+        links.skip_without_symlinks(self.root)
+        target = self.root / le.ROOT_FILE
+        target.symlink_to(self.root / "absent")
+        self.assertIn("not a regular file", le.root_findings(self.root, TODAY)[0])
+
+    def test_wrong_values_for_explicit_tags_are_refused(self) -> None:
+        for value in ("!!bool abc", "!!timestamp abc"):
+            with self.subTest(value=value):
+                text = f"exceptions:\n  - reason: {value}\n"
+                (self.root / le.ROOT_FILE).write_text(text, encoding="utf-8")
+                self.assertIn("unreadable", le.root_findings(self.root, TODAY)[0])
+
+    def test_merge_keys_are_refused(self) -> None:
+        text = 'exceptions:\n  - <<: {expires: "2027-01-01"}\n    expires: "2027-02-02"\n'
+        (self.root / le.ROOT_FILE).write_text(text, encoding="utf-8")
+        self.assertIn("merged key '<<'", le.root_findings(self.root, TODAY)[0])
 
     def test_absent_file_has_no_findings(self) -> None:
         self.assertEqual(le.root_findings(self.root, TODAY), [])
@@ -224,8 +258,8 @@ class RootExceptionsTests(unittest.TestCase):
     def test_repeated_keys_and_deep_nesting_are_refused(self) -> None:
         entry = "exceptions:\n  - rule: A\n    expires: 2026-01-01\n    expires: 2027-01-01\n"
         cases = {
-            entry: "repeated key 'expires'",
-            "exceptions: [1]\nexceptions: []\n": "repeated key 'exceptions'",
+            entry: "repeated or merged key 'expires'",
+            "exceptions: [1]\nexceptions: []\n": "repeated or merged key 'exceptions'",
             "exceptions: " + "[" * 20000: "unreadable",
         }
         for text, wanted in cases.items():
@@ -243,7 +277,9 @@ class RootExceptionsTests(unittest.TestCase):
         )
 
     def test_the_check_command_reports_an_expired_root_entry(self) -> None:
-        rows = yaml.safe_load((ROOT / le.ROOT_FILE).read_text(encoding="utf-8"))["exceptions"]
+        rows = declared_rows()
+        if not rows:
+            self.skipTest("the repository declares no root exception")
         last = max(dt.date.fromisoformat(str(row["expires"])) for row in rows)
         late = (last + dt.timedelta(days=1)).isoformat()
         with (
@@ -257,7 +293,9 @@ class RootExceptionsTests(unittest.TestCase):
             self.assertIn(f"exceptions.yaml {row['rule']}: expired on", err.getvalue())
 
     def test_every_entry_of_this_repository_expires(self) -> None:
-        rows = yaml.safe_load((ROOT / le.ROOT_FILE).read_text(encoding="utf-8"))["exceptions"]
+        rows = declared_rows()
+        if not rows:
+            self.skipTest("the repository declares no root exception")
         after = max(dt.date.fromisoformat(str(row["expires"])) for row in rows)
         late = le.root_findings(ROOT, after + dt.timedelta(days=1))
         self.assertEqual(len(late), len(rows))
