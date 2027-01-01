@@ -3,8 +3,8 @@
   "@id": "https://github.com/vidiko/vmafx/blob/master/security/vex/go.openvex.json",
   "author": "VMAFx maintainers",
   "role": "Project maintainer",
-  "timestamp": "2026-10-05T23:00:00Z",
-  "version": 1,
+  "timestamp": "2026-12-31T12:20:00Z",
+  "version": 2,
   "statements": [
     {
       "vulnerability": {
@@ -24,6 +24,28 @@
       "status": "not_affected",
       "justification": "vulnerable_code_not_present",
       "impact_statement": "GO-2026-5932 covers the golang.org/x/crypto/openpgp packages (openpgp, packet, armor, clearsign, errors, elgamal, s2k); it has no fixed version because the packages are deprecated. No vmafx binary compiles them: `go list -deps ./...` names no openpgp package (the x/crypto packages in the build are argon2, blake2b, md4 and sha3), `go mod why golang.org/x/crypto/openpgp` answers that the main module does not need the package, and govulncheck v1.8.0 at symbol level reports the advisory only at module level. scripts/ci/govulncheck-gate.py fails as soon as a package or symbol of the advisory becomes reachable without a new statement."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-fjhj-hvgg-j937",
+        "@id": "https://osv.dev/vulnerability/GHSA-fjhj-hvgg-j937",
+        "aliases": [
+          "CVE-2026-162186"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:golang/github.com/VMAFx/vmafx",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/go.opentelemetry.io/otel/exporters/otlp/otlptrace@v1.48.0"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The upstream advisory (https://github.com/open-telemetry/opentelemetry-go/security/advisories/GHSA-fjhj-hvgg-j937) names the otlptrace base module as affected from v1.0.0-RC1 through v1.2.0 only: the retry loop then moved into the exporter modules. The OSV record read on 2026-12-31 lists that module with an introduced version and no fixed one, so a scanner matches every later release. The source of otlptrace v1.48.0 in the Go module proxy names no retry, throttle or MaxElapsedTime. The exporter modules that hold the loop (otlptracehttp, otlptracegrpc, otlpmetrichttp, otlpmetricgrpc v1.48.0 and otlploggrpc v0.24.0 in go.mod) are at their fixed versions, and osv-scanner 2.7.0 reports none of them."
     }
   ]
 }
