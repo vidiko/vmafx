@@ -1,0 +1,1 @@
+- The [test of the pre-push PR check](scripts/git-hooks/test-pre-push-pr-body-lint.py) no longer fails on a busy machine. Its stand-in for GitHub CLI had one second to answer; only the test of a stalled lookup keeps that limit now.
