@@ -13,6 +13,9 @@ invariant: Mend Renovate GitHub App (ADR-0387) reads in-tree renovate.json; depe
 ---
 # Renovate dependency-update bot (ADR-0363)
 
+Keep Actions, Go and Cargo on the root schedule. See the
+[daily window and queue limits](../../docs/development/dependency-bot.md).
+
 ## Dependency-update bot: Renovate, not Dependabot (ADR-0363)
 
 Fork uses **Mend Renovate** as GitHub App (ADR-0387), not self-hosted.

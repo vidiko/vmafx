@@ -21,7 +21,8 @@ delimiter at each end; doubled delimiters silently select no files despite
 passing Renovate's schema validator. Keep base-image custom manager's
 config-plus-mirror set paired with built-in Docker manager exclusions.
 `test-renovate-file-patterns` pre-commit hook runs these fixtures whenever
-Renovate configuration or test changes.
+Renovate configuration or test changes. These fixtures also guard the daily
+window, the weekly Ubuntu archive exception and the queue limits.
 
 `classify-dependency-pr.sh` exempts bot PR only when **every** changed path
 matches its allowlist — one unmatched path fails whole PR; bot cannot

@@ -349,7 +349,7 @@ pull request against a master push.
 
 ### Renovate
 
-[`renovate.json`](../../renovate.json) runs in a weekly window (Monday before 6am,
+[`renovate.json`](../../renovate.json) sets a daily window (before 06:00,
 Europe/Vienna). A first catch-all rule puts every minor, patch, digest and pin
 update that no other rule groups into one pull request; the existing ecosystem
 rules keep their own groups, automerge and review settings; major updates stay
@@ -514,8 +514,9 @@ does not start rebase waves outside its schedule
   no `Rules` result, re-run the cancelled `Rules` run of that head; never
   re-run a `Rules` run of an older head.
 - `renovate.json` sets `updateNotScheduled: false`: Renovate opens and rebases
-  its branches only in its Monday schedule, at most two pull requests and three
-  branches at once. Ticking a pull request's rebase box on the dependency
+  ordinary branches during the daily window, with at most two pull requests
+  and three branches at once. The Ubuntu archive snapshot stays weekly.
+  Ticking a pull request's rebase box on the dependency
   dashboard still rebases it at once.
 - Check locally:
 
