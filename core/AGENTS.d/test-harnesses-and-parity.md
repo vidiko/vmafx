@@ -3,6 +3,8 @@ paths:
   - core/test/meson.build
   - core/test/test_win32_pthread_shim_contract.py
   - core/test/test_motion_avx512_parity.c
+  - scripts/ci/tests/test_ci_tier.py
+  - scripts/ci/tests/test_picture_layout_link.py
 invariant: Fuzz harnesses track coverage; required aggregator rejects removed float_ansnr; AVX-512 verifies parity.
 area: backends-metrics-and-tests
 ---

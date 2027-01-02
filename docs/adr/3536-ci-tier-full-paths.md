@@ -119,3 +119,12 @@ must run outside `ci-tier.yml`. Pull-request `Pre-Commit` runs diff-scoped via
 - [ADR-2169](2169-ci-fewer-runs.md) (CI tier routing).
 - Implementation and tests: `.github/ci-tier.json`, `scripts/ci/ci_tier.py`,
   `scripts/ci/ci_router.py`, and `scripts/ci/tests/test_ci_tier.py`.
+
+### Status update 2027-01-02
+
+`core/test/meson.build` joined `full_paths`. It is no platform-guarded launch
+file: it defines the C test targets, and some of them link differently when the
+library is built with CUDA or SYCL, which the light tier never does. One such
+test passed on its pull request and failed in the merge queue. The reason and
+the measured cost are in
+[Research-3536](../research/3536-ci-tier-full-paths.md#addition-the-c-test-definitions-2027-01-02).

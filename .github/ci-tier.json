@@ -18,7 +18,8 @@
     "tools/rc1-tester/tests/test_safe_subprocess_copy.py",
     "tools/rc1-tester/src/vmaf_rc1_tester/hw_facts.py",
     "tools/rc1-tester/src/vmaf_rc1_tester/probe.py",
-    "tools/rc1-tester/src/vmaf_rc1_tester/hw_sycl.py"
+    "tools/rc1-tester/src/vmaf_rc1_tester/hw_sycl.py",
+    "core/test/meson.build"
   ],
   "always": [
     "Release Script Contract",
