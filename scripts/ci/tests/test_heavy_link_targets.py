@@ -38,7 +38,9 @@ tokenize_setup = MODULE["tokenize_setup"]
 
 class HeavyLinkTargetsTest(unittest.TestCase):
     def setUp(self) -> None:
-        self.build = Path(tempfile.mkdtemp()).resolve()
+        temporary = tempfile.TemporaryDirectory(prefix="heavy-link-targets-")
+        self.addCleanup(temporary.cleanup)
+        self.build = Path(temporary.name).resolve()
 
     def sample_fixtures(self) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
         targets = [

@@ -15,8 +15,8 @@ one of its ``paths`` or ``source_paths``, or is a lock file or editable package
 of its install spec. Each affected suite runs in
 ``<cache>/<suite>-<sha256 of its lock files>`` (default cache
 ``~/.cache/vmafx-suite-venvs``): built once with ``--require-hashes``, rebuilt
-when a lock changes, with the editable packages re-pointed at this checkout on
-every run. A suite fails on a test failure, on a time-cap overrun, and on a
+when a lock changes, with the editable packages re-pointed when this checkout or
+its package metadata changes. A suite fails on a test failure, on a time-cap overrun, and on a
 skip whose reason is a missing dependency or a missing input the suite
 declares (``fail_on_skip``); skipping an input is how a Python regression
 slips through, so it is never a pass.
@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import contextlib
 import hashlib
 import math
 import os
@@ -40,6 +41,7 @@ import signal
 import sys
 import tempfile
 import time
+import tomllib
 import xml.etree.ElementTree as ET
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
@@ -64,8 +66,10 @@ HEAD_BLOB_HEADER_FIELDS = 3
 MAX_OUTPUT_BYTES = 256 * 1_048_576
 LOCK_POLL_SECONDS = 2.0
 READY_MARKER = ".vmafx-ready"
+EDITABLE_MARKER = ".vmafx-editable"
 # Part of the venv key: bump it when the way a venv is built changes (a rebuild follows).
-VENV_FORMAT = "2-compile-bytecode"
+VENV_FORMAT = "3-shared-editable-venv"
+MAX_VENV_LOCK_ATTEMPTS = 3
 # A skip for a missing Python package fails in every suite; each suite adds the
 # inputs CI provides (fail_on_skip in the registry).
 MISSING_DEPENDENCY_SKIP = r"could not import|No module named|[Nn]ot installed"
@@ -291,11 +295,12 @@ def venv_python(venv: Path) -> Path:
 
 
 class VenvLock:
-    """An exclusive per-venv lock, so two worktrees never install into one venv at once."""
+    """A per-venv lock: shared by test runs, exclusive for installs."""
 
-    def __init__(self, path: Path, wait_seconds: float) -> None:
-        self.path, self.wait_seconds = path, wait_seconds
+    def __init__(self, path: Path, wait_seconds: float, *, shared: bool = False) -> None:
+        self.path, self.wait_seconds, self.shared = path, wait_seconds, shared
         self._handle: IO[str] | None = None
+        self.waited = 0.0
 
     def __enter__(self) -> VenvLock:
         try:
@@ -304,13 +309,17 @@ class VenvLock:
             return self
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._handle = self.path.open("a")
-        deadline = time.monotonic() + self.wait_seconds
+        mode = fcntl.LOCK_SH if self.shared else fcntl.LOCK_EX
+        started = time.monotonic()
+        deadline = started + self.wait_seconds
         while time.monotonic() <= deadline:
             try:
-                fcntl.flock(self._handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(self._handle, mode | fcntl.LOCK_NB)
+                self.waited = time.monotonic() - started
                 return self
             except BlockingIOError:
                 time.sleep(LOCK_POLL_SECONDS)
+        self.waited = time.monotonic() - started
         self._handle.close()
         raise RunnerError(f"timed out waiting for {self.path}")
 
@@ -381,19 +390,77 @@ def _install(venv: Path, spec: Sequence[str], root: Path, cap: float, what: str)
         raise RunnerError(f"installing {what} failed:\n{result.stdout[-3000:]}")
 
 
+def venv_path(root: Path, owner: registry_lib.Suite, cache: Path) -> Path:
+    if owner.install is None:
+        raise RunnerError(f"suite {owner.name} has no install spec")
+    return cache / f"{owner.name}-{venv_key(root, owner)[:16]}"
+
+
+def _hatch_install_inputs(base: Path) -> list[Path]:
+    """Files an editable install copies or reads once: the version file, forced includes."""
+    try:
+        project = tomllib.loads((base / "pyproject.toml").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError) as exc:
+        raise RunnerError(f"cannot read {base / 'pyproject.toml'}: {exc}") from exc
+    hatch = project.get("tool", {}).get("hatch", {})
+    wheel = hatch.get("build", {}).get("targets", {}).get("wheel", {})
+    named = [hatch.get("version", {}).get("path"), *wheel.get("force-include", {})]
+    inputs: list[Path] = []
+    for name in filter(None, named):
+        path = base / name
+        inputs += sorted(path.rglob("*")) if path.is_dir() else [path]
+    return inputs
+
+
+def _editable_fingerprint(root: Path, owner: registry_lib.Suite) -> str:
+    """Identify the checkout and the package inputs the editable installs depend on."""
+    install = owner.install
+    if install is None:
+        raise RunnerError(f"suite {owner.name} has no install spec")
+    digest = hashlib.sha256()
+    if not install.editable:
+        digest.update(b"no-editable")
+        return digest.hexdigest()
+    digest.update(str(root.resolve()).encode())
+    for package in install.editable:
+        base = root / package
+        digest.update(b"\0" + package.encode() + b"\0")
+        metadata = [base / name for name in ("pyproject.toml", "setup.py", "setup.cfg")]
+        for path in metadata + _hatch_install_inputs(base):
+            digest.update(str(path.relative_to(base)).encode() + b"\0")
+            if path.is_file():
+                digest.update(path.read_bytes())
+            digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def finished_venv(root: Path, owner: registry_lib.Suite, cache: Path) -> Path | None:
+    """The owner's venv when it is built and its editable marker matches this checkout."""
+    venv = venv_path(root, owner, cache)
+    if not (venv / READY_MARKER).exists():
+        return None
+    try:
+        recorded = (venv / EDITABLE_MARKER).read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    return venv if recorded == _editable_fingerprint(root, owner) else None
+
+
 def ensure_venv(
     root: Path, owner: registry_lib.Suite, cache: Path, install_cap: float
 ) -> tuple[Path, float | None]:
     """The owner's venv, built if absent; the build time, or None when it was cached.
 
-    The caller holds the venv lock. Editable packages are re-installed on every
-    run (``--no-deps``, a second or two) because the cached venv is shared by
-    every checkout and must point at this one.
+    The caller holds the venv lock exclusively. Editable packages are re-pointed
+    only when this checkout, or its package metadata, differs from the marker
+    written by the last install.
     """
     install = owner.install
     if install is None:
         raise RunnerError(f"suite {owner.name} has no install spec")
-    venv = cache / f"{owner.name}-{venv_key(root, owner)[:16]}"
+    venv = venv_path(root, owner, cache)
     built: float | None = None
     if not (venv / READY_MARKER).exists():
         started = time.monotonic()
@@ -404,10 +471,24 @@ def ensure_venv(
             _install(venv, spec, root, install_cap, lock)
         (venv / READY_MARKER).write_text("ok\n", encoding="utf-8")
         built = time.monotonic() - started
-    for package in install.editable:
-        _install(
-            venv, ["--no-deps", "--no-build-isolation", "-e", package], root, install_cap, package
-        )
+    fingerprint = _editable_fingerprint(root, owner)
+    marker = venv / EDITABLE_MARKER
+    try:
+        current = marker.read_text(encoding="utf-8").strip()
+    except OSError:
+        current = None
+    if current != fingerprint:
+        with contextlib.suppress(FileNotFoundError):
+            marker.unlink()
+        for package in install.editable:
+            _install(
+                venv,
+                ["--no-deps", "--no-build-isolation", "-e", package],
+                root,
+                install_cap,
+                package,
+            )
+        marker.write_text(f"{fingerprint}\n", encoding="utf-8")
     return venv, built
 
 
@@ -817,6 +898,75 @@ def verify_clean_paths(root: Path, paths: Iterable[str]) -> None:
         raise RunnerError("working tree/index differs from HEAD: " + ", ".join(sorted(dirty)))
 
 
+class _LockBudget:
+    """Cumulative budget for actual lock waits; successful installs do not spend it."""
+
+    def __init__(self, seconds: float) -> None:
+        self.remaining = seconds
+
+    def wait_seconds(self, path: Path) -> float:
+        if self.remaining <= 0:
+            raise RunnerError(f"timed out waiting for {path}")
+        return self.remaining
+
+    def spend(self, waited: float) -> None:
+        self.remaining = max(0.0, self.remaining - waited)
+
+
+def _run_with_venv(
+    root: Path,
+    suite: registry_lib.Suite,
+    owner: registry_lib.Suite,
+    cache: Path,
+    env: dict[str, str],
+    files: Sequence[str],
+    options: argparse.Namespace,
+) -> tuple[SuiteResult, list[str], str]:
+    """Run under shared locks, or build/re-point under the writer gate and locks."""
+    lock_path = cache / f"{owner.name}-{VENV_FORMAT}.lock"
+    gate_path = cache / f"{owner.name}-{VENV_FORMAT}.writer.lock"
+    budget = _LockBudget(options.install_cap)
+    built: float | None = None
+    failures = 0
+    rounds = 0
+    while failures < MAX_VENV_LOCK_ATTEMPTS and rounds < 2 * MAX_VENV_LOCK_ATTEMPTS + 1:
+        rounds += 1
+        finished = finished_venv(root, owner, cache)
+        if finished is None:
+            with VenvLock(gate_path, budget.wait_seconds(gate_path)) as gate:
+                budget.spend(gate.waited)
+                if finished_venv(root, owner, cache) is None:
+                    with VenvLock(lock_path, budget.wait_seconds(lock_path)) as lock:
+                        budget.spend(lock.waited)
+                        _, build_time = ensure_venv(root, owner, cache, options.install_cap)
+                        if build_time is not None:
+                            built = build_time
+                    continue
+            finished = finished_venv(root, owner, cache)
+            if finished is None:
+                continue
+        with VenvLock(gate_path, budget.wait_seconds(gate_path)) as gate:
+            budget.spend(gate.waited)
+        with VenvLock(lock_path, budget.wait_seconds(lock_path), shared=True) as lock:
+            budget.spend(lock.waited)
+            if finished_venv(root, owner, cache) != finished:
+                failures += 1
+                continue
+            venv = finished
+            suite_env = dict(env)
+            suite_env["VIRTUAL_ENV"] = str(venv)
+            suite_env["PATH"] = f"{venv / 'bin'}{os.pathsep}{env.get('PATH', '')}"
+            result, details = _run_in(
+                root, suite, str(venv_python(venv)), files, options, suite_env
+            )
+        note = "venv cached" if built is None else f"venv built in {built:.0f}s"
+        return result, details, note
+    raise RunnerError(
+        f"{owner.name}: no stable test environment after {rounds} rounds, "
+        f"{failures} of them changed by another run before the tests started"
+    )
+
+
 def run_suite(
     root: Path,
     registry: registry_lib.Registry,
@@ -851,17 +1001,9 @@ def run_suite(
         suite_env["PATH"] = f"{Path(python).parent}{os.pathsep}{env.get('PATH', '')}"
         result, details = _run_in(root, suite, python, files, options, suite_env)
     else:
-        cache = Path(options.venv_root)
-        lock = VenvLock(cache / f"{owner.name}.lock", options.install_cap)
-        with lock:
-            venv, built = ensure_venv(root, owner, cache, options.install_cap)
-            venv_note = "venv cached" if built is None else f"venv built in {built:.0f}s"
-            suite_env = dict(env)
-            suite_env["VIRTUAL_ENV"] = str(venv)
-            suite_env["PATH"] = f"{venv / 'bin'}{os.pathsep}{env.get('PATH', '')}"
-            result, details = _run_in(
-                root, suite, str(venv_python(venv)), files, options, suite_env
-            )
+        result, details, venv_note = _run_with_venv(
+            root, suite, owner, Path(options.venv_root), env, files, options
+        )
     result.seconds = time.monotonic() - started
     result.venv = venv_note
     if result.status == "failed":

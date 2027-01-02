@@ -11,6 +11,7 @@ installer is involved.
 
 from __future__ import annotations
 
+import argparse
 import ast
 import contextlib
 import hashlib
@@ -22,10 +23,12 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -44,6 +47,25 @@ MAX_LINE_LENGTH = 100
 LOCK = "pkg/requirements-dev-lock.txt"
 ROCM_SCRIPT = "scripts/ci/" + "install-rocm-" + "from-image.sh"
 ROCM_NAME = Path(ROCM_SCRIPT).name
+HAS_FCNTL = importlib.util.find_spec("fcntl") is not None
+
+
+def _record_writer_flock(
+    real_flock: Callable[[int, int], None],
+    writer_gate: threading.Event,
+    second_blocked: threading.Event,
+) -> Callable[[int, int], None]:
+    def record(fd: int, operation: int) -> None:
+        try:
+            real_flock(fd, operation)
+        except BlockingIOError:
+            if threading.current_thread().name == "second":
+                second_blocked.set()
+            raise
+        if threading.current_thread().name == "writer":
+            writer_gate.set()
+
+    return record
 
 
 def _python_complexity(target: Callable[..., object]) -> int:
@@ -476,6 +498,7 @@ class VenvKeyTests(unittest.TestCase):
         self.assertEqual(runner.venv_owner(self.registry, train).name, "ai")
 
 
+@unittest.skipUnless(HAS_FCNTL, "VenvLock uses POSIX fcntl locks")
 class VenvLockTests(unittest.TestCase):
     def test_a_held_lock_times_out_the_second_taker(self) -> None:
         with tempfile.TemporaryDirectory(prefix="affected-lock-") as tmp:
@@ -491,6 +514,498 @@ class VenvLockTests(unittest.TestCase):
                 pass
             with runner.VenvLock(path, 0.5):
                 pass
+
+    def test_shared_locks_do_not_exclude_each_other(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="affected-lock-") as tmp:
+            path = Path(tmp) / "ai.lock"
+            with runner.VenvLock(path, 5, shared=True):
+                with runner.VenvLock(path, 0.5, shared=True):
+                    pass
+                with self.assertRaises(runner.RunnerError), runner.VenvLock(path, 0.5):
+                    self.fail("an exclusive installer must wait for a shared test run")
+
+
+class SharedVenvTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory(prefix="affected-shared-")
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name) / "checkout"
+        self.root.mkdir()
+        (self.root / ".github").mkdir()
+        (self.root / ".github" / "test-suites.json").write_text(
+            json.dumps(manifest()), encoding="utf-8"
+        )
+        (self.root / "ai").mkdir()
+        (self.root / "ai" / "lock.txt").write_text("torch==1 --hash=sha256:aa\n", encoding="utf-8")
+        (self.root / "ai" / "pyproject.toml").write_text(
+            "[project]\nname = 'ai'\n", encoding="utf-8"
+        )
+        self.cache = Path(self._tmp.name) / "cache"
+        self.registry = registry_lib.load_registry(self.root)
+        self.ai = next(s for s in self.registry.suites if s.name == "ai")
+        self.options = argparse.Namespace(
+            python_exe=None,
+            venv_root=str(self.cache),
+            install_cap=10.0,
+            vmaf_bin=None,
+            time_cap=10.0,
+            per_test_timeout=5.0,
+        )
+
+    def _prepare_finished_venv(self) -> tuple[Path, list[tuple[list[str], str]]]:
+        installed: list[tuple[list[str], str]] = []
+
+        def fake_create(venv: Path, python_spec: str, root: Path, cap: float) -> None:
+            del python_spec, root, cap
+            venv.mkdir(parents=True, exist_ok=True)
+
+        def fake_install(
+            venv: Path, spec: list[str] | tuple[str, ...], root: Path, cap: float, what: str
+        ) -> None:
+            del venv, root, cap
+            installed.append((list(spec), what))
+
+        with (
+            patch.object(runner, "_create_venv", fake_create),
+            patch.object(runner, "_install", fake_install),
+        ):
+            venv, built = runner.ensure_venv(self.root, self.ai, self.cache, 10.0)
+        self.assertIsNotNone(built)
+        self.assertTrue(any(what == "ai" for _spec, what in installed))
+        return venv, installed
+
+    def _other_checkout(self, name: str = "other") -> tuple[Path, registry_lib.Suite]:
+        other = Path(self._tmp.name) / name
+        other.mkdir()
+        (other / ".github").mkdir()
+        (other / ".github" / "test-suites.json").write_text(
+            json.dumps(manifest()), encoding="utf-8"
+        )
+        (other / "ai").mkdir()
+        (other / "ai" / "lock.txt").write_text("torch==1 --hash=sha256:aa\n", encoding="utf-8")
+        (other / "ai" / "pyproject.toml").write_text("[project]\nname = 'ai'\n", encoding="utf-8")
+        other_registry = registry_lib.load_registry(other)
+        other_ai = next(s for s in other_registry.suites if s.name == "ai")
+        return other, other_ai
+
+    def test_venv_format_separates_new_runners_from_older_shared_directories(self) -> None:
+        """The shared-lock/marker layout has its own venv format key."""
+        self.assertEqual(runner.VENV_FORMAT, "3-shared-editable-venv")
+
+    def test_a_finished_venv_is_not_reinstalled_for_the_same_checkout(self) -> None:
+        venv, _installed = self._prepare_finished_venv()
+        with (
+            patch.object(runner, "_create_venv", side_effect=AssertionError("rebuild")),
+            patch.object(runner, "_install", side_effect=AssertionError("install")),
+        ):
+            reused, built = runner.ensure_venv(self.root, self.ai, self.cache, 10.0)
+        self.assertEqual(reused, venv)
+        self.assertIsNone(built)
+
+    def test_a_different_checkout_repoints_the_editable_package(self) -> None:
+        venv, _ = self._prepare_finished_venv()
+        other = Path(self._tmp.name) / "other"
+        other.mkdir()
+        (other / ".github").mkdir()
+        (other / ".github" / "test-suites.json").write_text(
+            json.dumps(manifest()), encoding="utf-8"
+        )
+        (other / "ai").mkdir()
+        (other / "ai" / "lock.txt").write_text("torch==1 --hash=sha256:aa\n", encoding="utf-8")
+        (other / "ai" / "pyproject.toml").write_text("[project]\nname = 'ai'\n", encoding="utf-8")
+        other_registry = registry_lib.load_registry(other)
+        other_ai = next(s for s in other_registry.suites if s.name == "ai")
+        installed: list[str] = []
+
+        def fake_install(
+            venv: Path, spec: Sequence[str], root: Path, cap: float, what: str
+        ) -> None:
+            del venv, spec, root, cap
+            installed.append(what)
+
+        with patch.object(runner, "_install", fake_install):
+            repointed, built = runner.ensure_venv(other, other_ai, self.cache, 10.0)
+        self.assertEqual(repointed, venv)
+        self.assertIsNone(built)
+        self.assertEqual(installed, ["ai"])
+
+    def test_a_failed_repoint_removes_the_old_marker_before_installing(self) -> None:
+        """A half-finished editable install cannot leave a stale marker trusted."""
+        venv, _ = self._prepare_finished_venv()
+        other, other_ai = self._other_checkout()
+
+        def failing_install(
+            venv_arg: Path, spec: Sequence[str], root: Path, cap: float, what: str
+        ) -> None:
+            del venv_arg, spec, root, cap, what
+            raise runner.RunnerError("boom")
+
+        with patch.object(runner, "_install", failing_install):
+            with self.assertRaises(runner.RunnerError):
+                runner.ensure_venv(other, other_ai, self.cache, 10.0)
+        self.assertFalse((venv / runner.EDITABLE_MARKER).exists())
+        self.assertIsNone(runner.finished_venv(other, other_ai, self.cache))
+        self.assertIsNone(runner.finished_venv(self.root, self.ai, self.cache))
+        installed: list[str] = []
+
+        def recording_install(
+            venv_arg: Path, spec: Sequence[str], root: Path, cap: float, what: str
+        ) -> None:
+            del venv_arg, spec, root, cap
+            installed.append(what)
+
+        with patch.object(runner, "_install", recording_install):
+            retried, built = runner.ensure_venv(other, other_ai, self.cache, 10.0)
+        self.assertEqual(retried, venv)
+        self.assertIsNone(built)
+        self.assertEqual(installed, ["ai"])
+        self.assertEqual(runner.finished_venv(other, other_ai, self.cache), venv)
+
+    def test_repeated_marker_changes_stop_after_the_attempt_bound(self) -> None:
+        """Repeated marker mismatches raise RunnerError instead of retrying forever."""
+        counter = iter(range(100))
+
+        def changing_finished(root: Path, owner: registry_lib.Suite, cache: Path) -> Path:
+            del root, owner, cache
+            return Path(f"/fake/venv-{next(counter)}")
+
+        with patch.object(runner, "finished_venv", changing_finished):
+            with self.assertRaisesRegex(runner.RunnerError, "no stable test environment"):
+                runner._run_with_venv(
+                    self.root,
+                    self.ai,
+                    self.ai,
+                    self.cache,
+                    {},
+                    ["ai/tests/test_ok.py"],
+                    self.options,
+                )
+        self.assertEqual(next(counter), 2 * runner.MAX_VENV_LOCK_ATTEMPTS)
+
+    def test_final_preparation_is_rechecked_after_an_intervening_repoint(self) -> None:
+        """A successful final build still reaches the shared-lock check and runs."""
+        built = Path("/fake/venv-a")
+        other = Path("/fake/venv-b")
+        finished_calls = iter([None, None, built, other, None, None, built, built])
+        ensured: list[Path] = []
+        runs: list[Path] = []
+
+        def fake_finished(*_args: object) -> Path | None:
+            return next(finished_calls)
+
+        def fake_ensure(root: Path, *_args: object) -> tuple[Path, float]:
+            ensured.append(root)
+            return built, 1.0
+
+        def fake_run_in(
+            root: Path, *_args: object, **_kwargs: object
+        ) -> tuple[runner.SuiteResult, list[str]]:
+            runs.append(root)
+            return runner.SuiteResult("ai", "passed", passed=1), []
+
+        with (
+            patch.object(runner, "finished_venv", fake_finished),
+            patch.object(runner, "ensure_venv", fake_ensure),
+            patch.object(runner, "_run_in", fake_run_in),
+        ):
+            result, details, note = runner._run_with_venv(
+                self.root,
+                self.ai,
+                self.ai,
+                self.cache,
+                {},
+                ["ai/tests/test_ok.py"],
+                self.options,
+            )
+        self.assertEqual(result.status, "passed")
+        self.assertEqual(details, [])
+        self.assertEqual(note, "venv built in 1s")
+        self.assertEqual(ensured, [self.root, self.root])
+        self.assertEqual(runs, [self.root])
+
+    def test_a_marker_that_never_lasts_ends_the_run(self) -> None:
+        """Preparations are bounded too, and the error names both counts."""
+        ensured: list[Path] = []
+
+        def fake_ensure(root: Path, *_args: object) -> tuple[Path, float]:
+            ensured.append(root)
+            if len(ensured) > 3 * runner.MAX_VENV_LOCK_ATTEMPTS:
+                self.fail("the run never gives up")
+            return Path("/fake/venv"), 1.0
+
+        with (
+            patch.object(runner, "finished_venv", return_value=None),
+            patch.object(runner, "ensure_venv", fake_ensure),
+            self.assertRaisesRegex(runner.RunnerError, "after 7 rounds, 0 of them changed"),
+        ):
+            files = ["ai/tests/test_ok.py"]
+            runner._run_with_venv(self.root, self.ai, self.ai, self.cache, {}, files, self.options)
+        self.assertEqual(len(ensured), 2 * runner.MAX_VENV_LOCK_ATTEMPTS + 1)
+
+    def test_changed_package_inputs_ask_for_a_new_install(self) -> None:
+        """Metadata, the hatch version file and forced includes all reach the marker."""
+        package = self.root / "ai"
+        (package / "pyproject.toml").write_text(
+            "[project]\nname = 'ai'\n[tool.hatch.version]\npath = 'version.py'\n"
+            "[tool.hatch.build.targets.wheel.force-include]\nconfigs = 'ai/configs'\n",
+            encoding="utf-8",
+        )
+        (package / "configs").mkdir()
+        (package / "version.py").write_text("1\n", encoding="utf-8")
+        (package / "configs" / "a.yaml").write_text("1\n", encoding="utf-8")
+        names = ("setup.cfg", "setup.cfg", "version.py", "configs/a.yaml", "configs/b.yaml")
+        for number, name in enumerate(names, start=2):
+            with self.subTest(name=name, number=number):
+                before = runner._editable_fingerprint(self.root, self.ai)
+                self.assertEqual(runner._editable_fingerprint(self.root, self.ai), before)
+                (package / name).write_text(f"{number}\n", encoding="utf-8")
+                self.assertNotEqual(runner._editable_fingerprint(self.root, self.ai), before)
+
+    def test_unreadable_package_metadata_is_an_error(self) -> None:
+        (self.root / "ai" / "pyproject.toml").write_text("[project", encoding="utf-8")
+        with self.assertRaisesRegex(runner.RunnerError, "cannot read .*pyproject.toml"):
+            runner._editable_fingerprint(self.root, self.ai)
+
+    @unittest.skipUnless(HAS_FCNTL, "VenvLock uses POSIX fcntl locks")
+    def test_both_lock_waits_share_one_budget(self) -> None:
+        """Time spent at the gate is taken off the wait for the main lock."""
+        self._prepare_finished_venv()
+        self.options.install_cap = 1.0
+        stem = f"ai-{runner.VENV_FORMAT}"
+
+        def run() -> runner.SuiteResult:
+            files = ["ai/tests/test_ok.py"]
+            return runner.run_suite(self.root, self.registry, self.ai, self.options, files)
+
+        with (
+            patch.object(runner, "LOCK_POLL_SECONDS", 0.02),
+            patch.object(runner, "find_vmaf_bin", return_value=None),
+        ):
+            for name in (f"{stem}.writer.lock", f"{stem}.lock"):
+                with self.subTest(name=name), runner.VenvLock(self.cache / name, 5):
+                    with self.assertRaisesRegex(runner.RunnerError, f"waiting for .*{name}"):
+                        run()
+            gate = runner.VenvLock(self.cache / f"{stem}.writer.lock", 5)
+            with runner.VenvLock(self.cache / f"{stem}.lock", 5), gate:
+                timer = threading.Timer(0.6, gate.__exit__, (None, None, None))
+                timer.start()
+                started = time.monotonic()
+                with self.assertRaisesRegex(runner.RunnerError, f"waiting for .*{stem}.lock"):
+                    run()
+                waited = time.monotonic() - started
+                timer.join()
+        self.assertLess(waited, 1.5)
+
+    def test_install_time_does_not_consume_the_lock_wait_budget(self) -> None:
+        """A slow but successful install must not make the next lock look late."""
+        clock = [100.0]
+        built = Path("/fake/built-venv")
+        installed = False
+
+        def fake_finished(*_args: object) -> Path | None:
+            return built if installed else None
+
+        def fake_ensure(*_args: object) -> tuple[Path, float]:
+            nonlocal installed
+            installed = True
+            clock[0] += 16.0
+            return built, 16.0
+
+        def fake_run_in(*_args: object, **_kwargs: object) -> tuple[runner.SuiteResult, list[str]]:
+            return runner.SuiteResult("ai", "passed", passed=1), []
+
+        with (
+            patch.object(runner, "time", SimpleNamespace(monotonic=lambda: clock[0])),
+            patch.object(runner, "finished_venv", fake_finished),
+            patch.object(runner, "ensure_venv", fake_ensure),
+            patch.object(runner, "_run_in", fake_run_in),
+        ):
+            result, details, note = runner._run_with_venv(
+                self.root,
+                self.ai,
+                self.ai,
+                self.cache,
+                {},
+                ["ai/tests/test_ok.py"],
+                self.options,
+            )
+        self.assertEqual(result.status, "passed")
+        self.assertEqual(details, [])
+        self.assertEqual(note, "venv built in 16s")
+
+    @unittest.skipUnless(HAS_FCNTL, "shared flock is POSIX-only")
+    def test_two_fresh_runs_do_not_serialize_on_the_first_build(self) -> None:
+        """A second run checks finished_venv after waiting and joins the shared run."""
+        barrier = threading.Barrier(2, timeout=8)
+        errors: list[BaseException] = []
+        results: list[runner.SuiteResult] = []
+
+        def fake_create(venv: Path, python_spec: str, root: Path, cap: float) -> None:
+            del python_spec, root, cap
+            venv.mkdir(parents=True, exist_ok=True)
+
+        def fake_install(
+            venv: Path, spec: Sequence[str], root: Path, cap: float, what: str
+        ) -> None:
+            del venv, spec, root, cap, what
+
+        def fake_run_in(
+            root: Path,
+            suite: registry_lib.Suite,
+            python: str,
+            files: Sequence[str],
+            options: argparse.Namespace,
+            env: dict[str, str],
+        ) -> tuple[runner.SuiteResult, list[str]]:
+            del root, suite, python, files, options, env
+            barrier.wait()
+            return runner.SuiteResult("ai", "passed", passed=1), []
+
+        def worker() -> None:
+            try:
+                results.append(
+                    runner.run_suite(
+                        self.root,
+                        self.registry,
+                        self.ai,
+                        self.options,
+                        ["ai/tests/test_ok.py"],
+                    )
+                )
+            except BaseException as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker) for _ in range(2)]
+        with (
+            patch.object(runner, "LOCK_POLL_SECONDS", 0.02),
+            patch.object(runner, "_create_venv", fake_create),
+            patch.object(runner, "_install", fake_install),
+            patch.object(runner, "_run_in", fake_run_in),
+            patch.object(runner, "find_vmaf_bin", return_value=None),
+        ):
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=30)
+        self.assertFalse([thread for thread in threads if thread.is_alive()])
+        self.assertEqual(errors, [])
+        self.assertEqual([result.status for result in results], ["passed", "passed"])
+
+    def _run_collect(
+        self, root: Path, suite: registry_lib.Suite, errors: list[BaseException]
+    ) -> None:
+        try:
+            result = runner.run_suite(
+                root, self.registry, suite, self.options, ["ai/tests/test_ok.py"]
+            )
+            self.assertEqual(result.status, "passed")
+        except BaseException as exc:
+            errors.append(exc)
+
+    @unittest.skipUnless(HAS_FCNTL, "shared flock is POSIX-only")
+    def test_a_waiting_writer_blocks_new_readers_until_it_repoints(self) -> None:
+        """A waiting writer blocks new readers until its install completes."""
+        import fcntl  # noqa: PLC0415 - POSIX-only test
+
+        self._prepare_finished_venv()
+        other, other_ai = self._other_checkout()
+        events: list[str] = []
+        errors: list[BaseException] = []
+        first_entered, release_first = threading.Event(), threading.Event()
+        writer_gate, second_blocked = threading.Event(), threading.Event()
+        installed = threading.Event()
+        recording_flock = _record_writer_flock(fcntl.flock, writer_gate, second_blocked)
+
+        def fake_install(*_args: object) -> None:
+            events.append("install:" + threading.current_thread().name)
+            installed.set()
+
+        def fake_run_in(*_args: object, **_kwargs: object) -> tuple[runner.SuiteResult, list[str]]:
+            name = threading.current_thread().name
+            events.append("run:" + name)
+            if name == "reader":
+                first_entered.set()
+                self.assertTrue(release_first.wait(5))
+            return runner.SuiteResult("ai", "passed", passed=1), []
+
+        specs = (
+            ("reader", self.root, self.ai),
+            ("writer", other, other_ai),
+            ("second", self.root, self.ai),
+        )
+        threads = [
+            threading.Thread(target=self._run_collect, args=(root, suite, errors), name=name)
+            for name, root, suite in specs
+        ]
+        with (
+            patch.object(runner, "LOCK_POLL_SECONDS", 0.02),
+            patch.object(runner, "_install", fake_install),
+            patch.object(runner, "_run_in", fake_run_in),
+            patch.object(runner, "find_vmaf_bin", return_value=None),
+            patch.object(fcntl, "flock", recording_flock),
+        ):
+            threads[0].start()
+            self.assertTrue(first_entered.wait(5))
+            threads[1].start()
+            self.assertTrue(writer_gate.wait(5))
+            threads[2].start()
+            self.assertTrue(second_blocked.wait(5))
+            release_first.set()
+            for thread in threads:
+                thread.join(timeout=30)
+        self.assertFalse([thread for thread in threads if thread.is_alive()])
+        self.assertTrue(installed.is_set())
+        self.assertEqual(errors, [])
+        self.assertLess(events.index("install:writer"), events.index("run:second"))
+
+    @unittest.skipUnless(HAS_FCNTL, "shared flock is POSIX-only")
+    def test_two_runs_in_a_finished_venv_do_not_wait_for_each_other(self) -> None:
+        self._prepare_finished_venv()
+        barrier = threading.Barrier(2, timeout=8)
+        entered: list[str] = []
+        results: list[runner.SuiteResult] = []
+        errors: list[BaseException] = []
+
+        def fake_run_in(
+            root: Path,
+            suite: registry_lib.Suite,
+            python: str,
+            files: Sequence[str],
+            options: argparse.Namespace,
+            env: dict[str, str],
+        ) -> tuple[runner.SuiteResult, list[str]]:
+            del root, suite, python, files, options, env
+            entered.append("run")
+            barrier.wait()
+            return runner.SuiteResult("ai", "passed", passed=1), []
+
+        def worker() -> None:
+            try:
+                results.append(
+                    runner.run_suite(
+                        self.root,
+                        self.registry,
+                        self.ai,
+                        self.options,
+                        ["ai/tests/test_ok.py"],
+                    )
+                )
+            except BaseException as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker) for _ in range(2)]
+        with (
+            patch.object(runner, "_run_in", fake_run_in),
+            patch.object(runner, "find_vmaf_bin", return_value=None),
+        ):
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=30)
+        self.assertFalse([thread for thread in threads if thread.is_alive()])
+        self.assertEqual(errors, [])
+        self.assertEqual(len(entered), 2)
+        self.assertEqual([result.status for result in results], ["passed", "passed"])
 
 
 class LoadCapTests(unittest.TestCase):

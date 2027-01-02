@@ -303,9 +303,26 @@ For each affected suite the runner builds a virtual environment once in
 with `--require-hashes` and, with `uv`, byte-compiles the packages as pip does.
 A changed lock gives a new directory, so the next run rebuilds; delete the old
 ones by hand when disk matters (`ai` holds torch and is several GB). The
-editable packages are re-pointed at the checkout on every run, so one cache
-serves every worktree, and a per-venv file lock serialises two runs that share
-it. A suite with `venv_of` runs in another suite's venv, as in CI (no suite uses it
+editable packages are re-pointed at the checkout only when the checkout, a
+package's project metadata, its hatch version file or a file it force-includes
+in the wheel changes, so one cache serves every worktree. The lock files in the
+cache directory carry the cache format in their name
+(`<suite>-<format>.lock` and `<suite>-<format>.writer.lock`), so an older
+runner, which used `<suite>.lock`, does not wait for a newer one. Runs
+that share a finished environment take a brief writer-gate lock and then hold a
+shared lock, so they run at the same time. Building the environment or
+re-pointing editable packages takes the exclusive lock while holding the
+writer-gate lock; a queued writer makes new readers wait at the gate, and
+active tests in that environment still finish before the re-point starts.
+The marker is removed before an editable install begins and written again only
+after every install succeeds, so a failed install cannot leave a stale marker
+that another checkout trusts. A run whose marker changes while it waits
+re-checks the environment and is bounded to a fixed number of failed stability
+checks and one cumulative budget for actual lock waits, which installation time
+does not consume. Tests start only after the environment is rechecked under the
+shared lock. The number of rounds, preparations included, is bounded as well;
+exhausting any of these bounds reports an error rather than waiting forever.
+A suite with `venv_of` runs in another suite's venv, as in CI (no suite uses it
 since the predictor trainer moved into `ai`, ADR-1886). The tests
 run with `pytest -p no:cacheprovider -rs` and a 300 s per-test timeout
 (`--per-test-timeout`), unless the suite specifies its own. If its interpreter

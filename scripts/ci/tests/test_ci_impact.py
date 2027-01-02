@@ -519,7 +519,9 @@ class GitIntegration(unittest.TestCase):
 
     def _repo(self) -> tuple[str, GitCommand]:
         """Create an isolated temporary Git repository and return its path and command runner."""
-        tmp = tempfile.mkdtemp()
+        temporary = tempfile.TemporaryDirectory(prefix="ci-impact-")
+        self.addCleanup(temporary.cleanup)
+        tmp = temporary.name
         env = {
             **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
             "GIT_CONFIG_GLOBAL": os.devnull,
