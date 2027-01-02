@@ -53,12 +53,15 @@ _FUNC_RE = re.compile(r"^[0-9a-f]+ <(?P<name>[^>]+)>:$")
 #
 # The mask has two spellings for the same instruction. GNU objdump prints
 # `and    $0xffffffffffffffe0,%rsp`, llvm-objdump prints `andq $-0x20, %rsp` after a tab.
+# A mask aligns no more than its own width, so a 32-byte one leaves a zmm spill unsafe.
 _REALIGN_RE = re.compile(r"\bandq?\s+\$(?:0xf{14}(?:e0|c0|80|00)|-0x(?:20|40|80|100)),\s*%rsp\b")
+_REALIGN_32_RE = re.compile(r"\$(?:0xf{14}e0|-0x20),")
 
 # gcc also uses %rbp as an ordinary register: a pointer it rounded up earlier, often
 # reloaded from a stack slot. Such an access is not frame-relative. %rbp is the frame base
 # when it takes an address from %rsp and is not rounded up right after, and it may be the
-# caller's or the parent's frame base when the function never loads it (`name.cold` parts).
+# caller's or the parent's frame base until the function loads it (`name.cold` parts). The
+# listing stands in for the control flow here: an access above the first load counts.
 _RBP_LOAD_RE = re.compile(r"\b(?:mov|lea)\w*\s.*,\s*%[re]bp\b")
 _RBP_FROM_RSP_RE = re.compile(r"\b(?:movq?\s+%rsp|leaq?\s+[^,]*\(%rsp[^)]*\)),\s*%rbp\b")
 _RBP_ROUNDED_RE = re.compile(_REALIGN_RE.pattern.replace("%rsp", "%rbp"))
@@ -123,12 +126,15 @@ def _rbp_is_frame_base(body: list[str]) -> bool:
 
 def _unsafe_accesses(body: list[str]) -> list[str]:
     """Return the unsafe aligned accesses of one function."""
-    if any(_REALIGN_RE.search(line) for line in body):
-        return []
-    accesses = [line for line in body if _ALIGNED_VEC_RE.search(line)]
-    if any("(%rbp)" in line for line in accesses) and not _rbp_is_frame_base(body):
-        return [line for line in accesses if "(%rbp)" not in line]
-    return accesses
+    accesses = [(index, line) for index, line in enumerate(body) if _ALIGNED_VEC_RE.search(line)]
+    masks = [line for line in body if _REALIGN_RE.search(line)]
+    if masks:
+        narrow = any(_REALIGN_32_RE.search(line) for line in masks)
+        return [line for _, line in accesses if narrow and "%zmm" in line]
+    if _rbp_is_frame_base(body):
+        return [line for _, line in accesses]
+    first_load = next(index for index, line in enumerate(body) if _RBP_LOAD_RE.search(line))
+    return [line for index, line in accesses if index < first_load or "(%rbp)" not in line]
 
 
 def scan_disassembly(text: str) -> list[tuple[str, str]]:

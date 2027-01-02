@@ -174,6 +174,13 @@ RBP_NEVER_LOADED = """
    0:\tvmovaps -0x40(%rbp),%ymm6
    5:\tret
 """
+# The parent's frame base is used before the function loads %rbp with something else.
+RBP_LOADED_LATER = RBP_NEVER_LOADED.replace("   5:", "   5:\tmov    0x20(%rsp),%rbp\n   a:")
+
+
+def test_a_later_load_does_not_excuse_an_access_through_the_inherited_rbp() -> None:
+    findings = gate.scan_disassembly(RBP_LOADED_LATER)
+    assert [insn for _, insn in findings] == ["0:\tvmovaps -0x40(%rbp),%ymm6"]
 
 
 def test_accepts_a_rounded_pointer_held_in_rbp() -> None:
@@ -245,10 +252,16 @@ def test_a_mask_on_another_register_does_not_excuse_a_wide_spill() -> None:
         assert len(gate.scan_disassembly(text)) == unsafe, text
 
 
-def test_accepts_every_mask_of_32_bytes_or_more_in_both_spellings() -> None:
+def test_a_mask_excuses_accesses_up_to_its_own_width() -> None:
+    """In both spellings: 32 bytes are enough for ymm only, 64 and more also for zmm."""
     for gnu, llvm in (("e0", "20"), ("c0", "40"), ("80", "80"), ("00", "100")):
-        assert gate.scan_disassembly(REALIGNED.replace("c0,%rsp", f"{gnu},%rsp")) == []
-        assert gate.scan_disassembly(LLVM_REALIGNED_64.replace("$-0x40", f"$-0x{llvm}")) == []
+        narrow = llvm == "20"
+        zmm_gnu = REALIGNED.replace("c0,%rsp", f"{gnu},%rsp")
+        zmm_llvm = LLVM_REALIGNED_64.replace("$-0x40", f"$-0x{llvm}")
+        assert len(gate.scan_disassembly(zmm_gnu)) == (1 if narrow else 0), gnu
+        assert len(gate.scan_disassembly(zmm_llvm)) == (2 if narrow else 0), llvm
+        assert gate.scan_disassembly(zmm_gnu.replace("%zmm", "%ymm")) == [], gnu
+        assert gate.scan_disassembly(zmm_llvm.replace("%zmm", "%ymm")) == [], llvm
 
 
 def test_accepts_fixed_function() -> None:
