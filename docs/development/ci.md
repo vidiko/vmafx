@@ -412,7 +412,7 @@ for a merge group) and maps the changed paths onto the selectors declared in
 | `doxygen` | `core/include/libvmaf/`, the public-API Doxyfile | Doxygen public API |
 | `helm` | `deploy/helm/` | Helm chart |
 | `tester_image` | `docker/Dockerfile.tester`, `tools/rc1-tester/`, the toolkit install scripts, `build-config.env`, the licence inputs; own paths only ([ADR-1700](../adr/1700-tester-selectors-own-paths-only.md)) | `Tester Image` on full-tier and light-tier pull requests ([ADR-1687](../adr/1687-required-release-dry-run-legs.md), [ADR-3554](../adr/3554-tester-image-own-input-lane.md)) |
-| `release_dry_run_wheels` | The vmafx wheel inputs: `bindings/python/`, the `core/` Meson files and `core/include/`, `build-wheel-libvmafx.py`, `score-wheel-fixture.py`, the wheel fixtures and lock files, `supply-chain.yml`, `release-dry-run.yml` and `release-dry-run-plan.sh`; own paths only | The `wheels` group of `Release Dry Run` on a light-tier pull request |
+| `release_dry_run_wheels` | The vmafx wheel inputs: `bindings/python/`, the `core/` Meson files, `core/include/` and `core/src/vmafx.map`, the embedded models (`model/vmaf_*.json`, `model/hdr_vmaf_*/*.json`, `brisque_live.model`), `.release-please-manifest.json`, `build-wheel-libvmafx.py`, `score-wheel-fixture.py`, `check-dist-version.sh`, `pep440-version.sh`, the wheel fixtures and lock files, `supply-chain.yml`, `vmafx-wheels.yml`, `release-dry-run.yml` and `release-dry-run-plan.sh`; own paths only | The `wheels` group of `Release Dry Run` on a light-tier pull request |
 | `windows_tester_zip` | The Windows zip build scripts, its lock file and the Windows inputs under `tools/rc1-tester/image/`; own paths only ([ADR-1700](../adr/1700-tester-selectors-own-paths-only.md)) | `Windows Tester Zip` ([ADR-1687](../adr/1687-required-release-dry-run-legs.md)) |
 | `windows_tester_zip_sycl` | Everything `windows_tester_zip` owns, plus `sycl-rows.json`, `prepare_build.py`, `build-config.env` and the SYCL scratch ratchet list; own paths only ([ADR-1700](../adr/1700-tester-selectors-own-paths-only.md)) | The x64 SYCL zip of `Windows Tester Zip` ([ADR-2198](../adr/2198-windows-sycl-leg-and-cut-check.md)) |
 | `windows_msvc_sycl` | C, C++ and header files under `core/` (`*.c`, `*.h`, `*.cpp`, `*.inc`, `*.h.in`), the Meson files under `core/`, `libvmaf-build-matrix.yml`, `werror-args.sh`, `check_msvc_library_names.py`, `run_meson_test.py` and the build lock file; own paths only ([ADR-1700](../adr/1700-tester-selectors-own-paths-only.md)) | `Windows MSVC+SYCL` on a light-tier pull request ([ADR-3279](../adr/3279-msvc-sycl-leg-on-light-tier.md)) |
@@ -864,8 +864,9 @@ so a change to the wheel inputs built no wheel and the v0.1.0 release lost its
 wheels. On the light tier its `impact` planner reads the `own_paths_only`
 selector `release_dry_run_wheels`, which lists the paths of the wheels group of
 `scripts/ci/release-dry-run-plan.sh` (`bindings/python/`, the `core/` Meson
-files and public headers, the wheel build and fixture scripts, the lock files
-and the three workflows); `test_required_release_legs.py` holds the selector and
+files, public headers and export map, the embedded models, the release manifest,
+the wheel build, version and fixture scripts, the lock files and the three
+workflows); `test_required_release_legs.py` holds the selector and
 the script's list equal. When selected, `plan` runs with `--wheels-only` and
 the `wheels` job builds, installs and scores the wheel before merging; a
 selected run whose plan says `wheels=false` fails the gate, since the two lists

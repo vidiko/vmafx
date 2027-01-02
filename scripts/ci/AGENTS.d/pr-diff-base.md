@@ -6,7 +6,8 @@ paths:
   - scripts/ci/classify-dependency-pr.sh
   - scripts/ci/release-pr-exempt.sh
   - scripts/ci/tests/test_pr_gates_merge_base.py
-invariant: PR gates diff from merge base of BASE_SHA and HEAD_SHA, never from BASE_SHA; no merge base -> fail closed.
+  - scripts/ci/test_adr_collision_guard_workflow_contract.py
+invariant: PR gates diff from merge base of BASE_SHA, HEAD_SHA, never from BASE_SHA; no merge base -> fail closed.
 area: gates
 ---
 <!-- markdownlint-disable MD013 MD060 -->
@@ -24,8 +25,9 @@ master added.
   meaning). Callers: `deliverables-check.sh` (rendered files, small-PR
   counter, ticked-file check), `state-md-touch-check.sh`,
   `ffmpeg-patches-surface-check.sh`, `classify-dependency-pr.sh`,
-  `release-pr-exempt.sh`, plus the Doc-Substance Gate and ADR-Backfill
-  Advisory steps of `rule-enforcement.yml` (they source it inline).
+  `release-pr-exempt.sh`, plus the Doc-Substance Gate, ADR-Backfill
+  Advisory and both ADR Collision Guard steps of `rule-enforcement.yml` (they
+  source it inline). Collision base scan still reads `BASE_SHA` tree.
 - No merge base (shallow checkout, missing commit, unrelated histories) ->
   stderr names caller, gates exit 2; `classify-dependency-pr.sh` exit 2 (not
   exempt); `release-pr-exempt.sh` lists no path -> `exempt=false`. Never

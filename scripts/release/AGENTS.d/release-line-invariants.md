@@ -9,6 +9,7 @@ paths:
   - .github/workflows/release-please.yml
   - .github/workflows/rule-enforcement.yml
   - core/meson.build
+  - scripts/ci/test_adr_collision_guard_workflow_contract.py
 invariant: Fork starts at v0.1.0; release-as + bootstrap-sha one-shot; SONAME independent; 1 marker/file.
 ---
 <!-- markdownlint-disable MD013 MD060 -->

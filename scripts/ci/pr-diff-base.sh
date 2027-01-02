@@ -7,7 +7,8 @@
 # BASE_SHA / HEAD_SHA: deliverables-check.sh, state-md-touch-check.sh,
 # ffmpeg-patches-surface-check.sh, classify-dependency-pr.sh,
 # release-pr-exempt.sh and, in .github/workflows/rule-enforcement.yml, the
-# steps of jobs Doc-Substance Gate and ADR-Backfill Advisory.
+# steps of jobs Doc-Substance Gate, ADR-Backfill Advisory and ADR Collision
+# Guard.
 #
 # GitHub's `pull_request.base.sha` is the base branch tip when the event fired,
 # not the commit the branch forked from. Once master moves, a two-dot diff from

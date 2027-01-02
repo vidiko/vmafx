@@ -7,6 +7,7 @@ paths:
   - .github/ci-tier.json
   - .github/workflows/ci-*.yml
   - scripts/ci/ci_*.py
+  - scripts/ci/tests/test_hiss_replay_contract.py
 invariant: Planner fails closed to `mode=full`; planner/work/gate; one tier file.
 area: gates
 ---

@@ -289,6 +289,30 @@ class AggregatorRun(unittest.TestCase):
                 else:
                     self.assertIn("Release Dry Run: never reported", failures[0])
 
+    def test_waits_for_the_wheel_planner_of_the_light_tier(self) -> None:
+        """A light-tier pull request starts with the impact job; the gate job comes much later."""
+        later = [
+            {"name": name, "conclusion": "success", "check_suite": {"id": 1}}
+            for name in js_array(AGGREGATOR.read_text(encoding="utf-8"), "required")
+        ]
+        planner = {"name": "Plan release dry run impact", "status": "in_progress"}
+        failures = run_required_aggregator(
+            "Release Dry Run", None, extra_checks=[planner], later_checks=later
+        )
+        self.assertEqual(failures, [])
+
+    def test_every_own_input_lane_waits_for_its_planner(self) -> None:
+        """While the planner runs, a missing gate result does not mean that none is owed."""
+        waits_for = delayed_dependencies(AGGREGATOR.read_text(encoding="utf-8"))
+        lanes = json.loads((ROOT / ".github" / "ci-tier.json").read_text("utf-8"))[
+            "own_input_lanes"
+        ]
+        self.assertGreaterEqual(len(lanes), 5)
+        for lane in lanes:
+            with self.subTest(context=lane["context"]):
+                jobs = yaml.safe_load((WORKFLOWS / lane["workflow"]).read_text("utf-8"))["jobs"]
+                self.assertIn(jobs["impact"]["name"], waits_for.get(lane["context"], []))
+
     def test_a_pull_request_needs_every_gate_to_report_success(self) -> None:
         for context in sorted(c for _g, c, _n in GATES.values()):
             with self.subTest(context=context):
@@ -686,6 +710,12 @@ class WheelsOnLightTier(unittest.TestCase):
             "bindings/python/pyproject.toml",
             "core/src/meson.build",
             "core/include/libvmaf/libvmaf.h",
+            "core/src/vmafx.map",
+            "model/vmaf_v0.6.1.json",
+            "model/vmaf_v1.0.16/vmaf_v1.0.16_3d0h.json",
+            "model/hdr_vmaf_v1.1.8/hdr_vmaf_v1.1.8_3d0h.json",
+            "model/other_models/brisque_live.model",
+            ".release-please-manifest.json",
             "scripts/ci/build-wheel-libvmafx.py",
             "requirements/locks/twine.txt",
             ".github/workflows/release-dry-run.yml",
@@ -696,7 +726,12 @@ class WheelsOnLightTier(unittest.TestCase):
                 self.assertEqual(self._groups([path], "--wheels-only")["wheels"], "true")
 
     def test_an_unrelated_path_selects_nothing(self) -> None:
-        for path in ("docs/development/ci.md", "core/src/libvmaf.c", "ai/src/x.py"):
+        for path in (
+            "docs/development/ci.md",
+            "core/src/libvmaf.c",
+            "ai/src/x.py",
+            "model/tiny/registry.json",
+        ):
             with self.subTest(path=path):
                 self.assertFalse(_plan_for([path])[self.SELECTOR])
                 self.assertEqual(self._groups([path], "--wheels-only")["wheels"], "false")
@@ -714,6 +749,7 @@ class WheelsOnLightTier(unittest.TestCase):
         workflow = yaml.safe_load((WORKFLOWS / "release-dry-run.yml").read_text())["jobs"]
         plan = workflow["plan"]
         self.assertIn("needs.tier.outputs.full == 'true'", plan["if"])
+        self.assertIn("needs.impact.outputs.selected == 'true'", plan["if"])
         run = next(s["run"] for s in plan["steps"] if s.get("id") == "plan")
         self.assertIn('[[ "$FULL_TIER" == true ]] || args=(--wheels-only)', run)
         self.assertIn("release-dry-run-plan.sh --all", run)

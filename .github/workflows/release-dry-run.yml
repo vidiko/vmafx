@@ -118,7 +118,9 @@ jobs:
           args=()
           [[ "$FULL_TIER" == true ]] || args=(--wheels-only)
           if [[ "$EVENT_NAME" == pull_request ]]; then
-            git diff --name-only "$BASE_SHA...$HEAD_SHA" | bash scripts/ci/release-dry-run-plan.sh "${args[@]}"
+            # A rename lists its old path too, a non-ASCII name stays unquoted.
+            git -c core.quotePath=false diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA" \
+              | bash scripts/ci/release-dry-run-plan.sh "${args[@]}"
           else
             bash scripts/ci/release-dry-run-plan.sh --all
           fi | tee -a "$GITHUB_OUTPUT"

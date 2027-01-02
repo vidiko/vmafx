@@ -25,6 +25,10 @@ PHASE_ONE_STEP = "Check for ADR number collisions with origin/master"
 PHASE_TWO_STEP = "Check for ADR number collisions with open PRs (ADR-0628)"
 GIT = shutil.which("git") or "git"
 BASH = shutil.which("bash") or ""
+DIFF_BASE_LIB = "scripts/ci/pr-diff-base.sh"
+# The first diff end of both phases, and the base tip it replaced.
+MERGE_BASE_DIFF = '--diff-filter=AR "${diff_base}" "${HEAD_SHA}"'
+BASE_TIP_DIFF = '--diff-filter=AR "${BASE_SHA}" "${HEAD_SHA}"'
 CARRIED_ADR = "docs/adr/0900-carried.md"
 OTHER_ADR = "docs/adr/0900-other.md"
 REPLACEMENT_ADR = "docs/adr/0900-replacement.md"
@@ -305,6 +309,8 @@ class AdrCollisionGuardPhaseTwo(unittest.TestCase):
         self.git("init", "-q")
         self.git("remote", "add", "origin", str(self.repo))
         self.write("docs/adr/0001-base.md", "base\n")
+        # Both steps source it from the checkout.
+        self.write(DIFF_BASE_LIB, (ROOT / DIFF_BASE_LIB).read_text(encoding="utf-8"))
         self.base = self.commit("base")
         workflow = DEFAULT_WORKFLOW.read_text(encoding="utf-8")
         self.script = step_script(workflow, PHASE_TWO_STEP)
@@ -453,6 +459,18 @@ class AdrCollisionGuardPhaseTwo(unittest.TestCase):
         script = script or self.script
         self.assertEqual(script.count(skip), 1, skip)
         return script.replace(skip, "false")
+
+    def behind_a_deletion(self) -> tuple[str, str]:
+        """This PR, which adds no ADR, and a base tip that dropped an ADR after the fork."""
+        head = self.branch("this", {"notes.md": "this\n"})
+        self.git("checkout", "-q", "-b", "moved", self.base)
+        self.git("rm", "-q", "docs/adr/0001-base.md")
+        return head, self.commit("drop an ADR")
+
+    def from_base_tip(self, script: str) -> str:
+        """A step script that lists the added files from the base tip."""
+        self.assertEqual(script.count(MERGE_BASE_DIFF), 1, MERGE_BASE_DIFF)
+        return script.replace(MERGE_BASE_DIFF, BASE_TIP_DIFF)
 
     def carried_pair(self) -> tuple[str, str]:
         """A sibling PR and this PR that each add the same ADR file, same content."""
@@ -677,6 +695,37 @@ class AdrCollisionGuardPhaseTwo(unittest.TestCase):
             "but the PR base already has: docs/adr/0001-base.md",
             out,
         )
+
+    def test_adr_the_base_dropped_after_the_fork_is_not_ours_in_phase_one(self) -> None:
+        head, tip = self.behind_a_deletion()
+        code, out = self.run_step(self.phase_one, head, {"BASE_SHA": tip})
+        self.assertEqual(code, 0, out)
+        self.assertIn("no new ADR files in this PR", out)
+        code, out = self.run_step(self.from_base_tip(self.phase_one), head, {"BASE_SHA": tip})
+        self.assertNotIn("no new ADR files in this PR", out)
+
+    def test_adr_the_base_dropped_after_the_fork_is_not_ours_in_phase_two(self) -> None:
+        head, tip = self.behind_a_deletion()
+        code, out = self.scan(head, {}, env={"BASE_SHA": tip})
+        self.assertEqual(code, 0, out)
+        self.assertIn("no new ADR files, skipping open-PR scan", out)
+        code, out = self.scan(
+            head, {}, script=self.from_base_tip(self.script), env={"BASE_SHA": tip}
+        )
+        self.assertNotIn("no new ADR files, skipping open-PR scan", out)
+
+    def test_both_phases_fail_without_a_merge_base(self) -> None:
+        head = self.branch("this", {CARRIED_ADR: "ours\n"})
+        self.git("checkout", "-q", "--orphan", "unrelated")
+        tip = self.commit("unrelated root")
+        self.git("checkout", "-q", "this")
+        message = "adr-collision-check: no merge base of"
+        code, out = self.run_step(self.phase_one, head, {"BASE_SHA": tip})
+        self.assertNotEqual(code, 0, out)
+        self.assertIn(message, out)
+        code, out = self.scan(head, {}, env={"BASE_SHA": tip})
+        self.assertNotEqual(code, 0, out)
+        self.assertIn(message, out)
 
     def non_markdown_base(self) -> str:
         """A base with a non-Markdown file that carries our ADR number, and our head on it."""

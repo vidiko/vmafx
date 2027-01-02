@@ -4,12 +4,11 @@ paths:
   - scripts/ci/tests/test-check-aggregator-names.sh
   - scripts/ci/required_aggregator_harness.py
   - scripts/ci/aggregator_restart.py
-  - scripts/ci/tests/test_aggregator_restart.py
+  - scripts/ci/tests/test_aggregator_*.py
+  - scripts/ci/tests/test_hiss_replay_contract.py
   - scripts/ci/test_go_workflow_contract.py
   - scripts/ci/tests/test_required_release_legs.py
-  - scripts/ci/tests/test_aggregator_absent_fails.py
-  - scripts/ci/tests/test_aggregator_event_scope.py
-invariant: `required` list = `# required-aggregator` markers; one reporter per required name; contract suites share one harness.
+invariant: `required` list = `# required-aggregator` markers; one reporter per required name; suites share one harness.
 area: gates
 ---
 <!-- markdownlint-disable MD013 MD060 -->

@@ -667,9 +667,14 @@ jobs:
           adr_re='^docs/adr/[0-9]{4}-[^/]*\.md$'
 
           # Collect every ADR file ADDED (status A) or RENAMED to (status R)
-          # between the base and head tips of the event.
+          # by the pull request.
+          # From the merge base, never from BASE_SHA (the base tip): see
+          # scripts/ci/pr-diff-base.sh. No merge base fails the step.
+          # shellcheck source=scripts/ci/pr-diff-base.sh
+          . scripts/ci/pr-diff-base.sh
+          diff_base="$(pr_diff_base "${BASE_SHA}" "${HEAD_SHA}" adr-collision-check)"
           listing="$(mktemp)"
-          git diff -z -M --name-only --diff-filter=AR "${BASE_SHA}" "${HEAD_SHA}" \
+          git diff -z -M --name-only --diff-filter=AR "${diff_base}" "${HEAD_SHA}" \
             -- docs/adr/ > "${listing}"
           added_adrs=()
           while IFS= read -r -d '' f; do
@@ -769,8 +774,13 @@ jobs:
           adr_re='^docs/adr/[0-9]{4}-[^/]*\.md$'
 
           # Collect ADR files added by THIS PR (same listing as phase 1).
+          # From the merge base, never from BASE_SHA (the base tip): see
+          # scripts/ci/pr-diff-base.sh. No merge base fails the step.
+          # shellcheck source=scripts/ci/pr-diff-base.sh
+          . scripts/ci/pr-diff-base.sh
+          diff_base="$(pr_diff_base "${BASE_SHA}" "${HEAD_SHA}" adr-collision-check)"
           listing="$(mktemp)"
-          git diff -z -M --name-only --diff-filter=AR "${BASE_SHA}" "${HEAD_SHA}" \
+          git diff -z -M --name-only --diff-filter=AR "${diff_base}" "${HEAD_SHA}" \
             -- docs/adr/ > "${listing}"
           added_files=()
           while IFS= read -r -d '' f; do

@@ -7,6 +7,7 @@ paths:
   - scripts/ci/test_fail_closed_ci.py
   - scripts/ci/test-state-md-touch-check.sh
   - scripts/ci/tests/test_deliverables_render_only.py
+  - scripts/ci/test_adr_collision_guard_workflow_contract.py
 invariant: Only deep-dive-checklist blocks; opt-out regex and port exemption stay in sync; advisory paths mirror ADRs.
 ---
 # Automated rule enforcement workflow invariants (ADR-0124)

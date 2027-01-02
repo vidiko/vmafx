@@ -9,6 +9,7 @@ paths:
   - scripts/ci/tests/test_required_release_legs.py
   - scripts/ci/tests/test_intel_oneapi_lock.py
   - scripts/ci/tests/test_tidy_lane_container.py
+  - scripts/ci/tests/test_hiss_replay_contract.py
 invariant: Curl/wget retries consume options correctly; retried bodies saved before use; tidy-lane APT retries pinned.
 area: gates
 ---

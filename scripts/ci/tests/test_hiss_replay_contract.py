@@ -126,7 +126,9 @@ BUG_098_GATE_DEPENDENCIES = {
         "Verify the zip and write its SBOM (Windows x64-cuda)",
         "Verify the zip and write its SBOM (Windows x64-sycl)",
     ],
+    "Windows MSVC+SYCL": ["Plan MSVC leg impact"],
     "Release Dry Run": [
+        "Plan release dry run impact",
         "Plan release dry run",
         "Image dry run (CPU CLI)",
         "Image dry run (MCP server)",
