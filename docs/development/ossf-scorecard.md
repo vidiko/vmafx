@@ -26,6 +26,20 @@ settings,
 review history, release history and badge registration are checked by the full
 master scan, not inferred from the local PR subset.
 
+For **CI-Tests**, Scorecard `v5.7.0` inspects only `checkSuites(first: 30)` on
+each merged pull request's head commit. A head first pushed while the pull
+request was a draft creates roughly 31 skipped, failed or neutral check suites
+before `ready_for_review` runs the suite, placing the ready-round test runs
+beyond index 30 where Scorecard counts the pull request as untested. Two
+defences keep draft-opened pull requests covered
+([ADR-3659](../adr/3659-scorecard-ci-tests-draft-window.md)): **RC1 Tester
+Report** runs on draft heads in a separate `-draft` concurrency group so suites
+`0..29` usually hold a completed test pass (about 31 suites compete for the 30
+places), and Required Checks Aggregator runs
+`scripts/ci/scorecard_ci_tests_window.py` on ready pull requests to fail any
+head with zero test successes in that window (remedy: publish a new head while
+ready for review).
+
 ### Scan scope on master events
 
 The pinned action scans the **remote default HEAD** on master events and does

@@ -153,6 +153,12 @@
       "job": "reuse",
       "reason": "Written by praetor (ADR-2784) and kept in its hosted gate shape, edited only to pin the actions to commits: its first step fails closed on a draft and every later step is skipped, so a draft does no work, but the job itself still starts and reports a red check. A job-level skip would report success on a draft, which praetor's audit warns against. `test_praetor_managed_jobs_stop_on_a_draft_before_any_work` proves the step shape.",
       "expires": "2027-12-31"
+    },
+    {
+      "workflow": "tests-and-quality-gates.yml",
+      "job": "rc1-tester-report",
+      "reason": "The one unit-test job that runs on a draft pull request, so the draft head gets a passing test suite inside the first 30 check suites that OpenSSF Scorecard CI-Tests reads (ADR-3659); it runs the locked rc1-tester pytest suite, about 2 minutes, with no secrets.",
+      "expires": "2027-12-31"
     }
   ],
   "push_branch_exceptions": []

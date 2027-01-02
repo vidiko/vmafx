@@ -19,8 +19,9 @@ on:
 permissions:
   contents: read
 
+# ADR-3659: give draft pull-request runs their own '-draft' group so ready_for_review does not cancel the draft test job.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref == 'refs/heads/master' && github.sha || github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref == 'refs/heads/master' && github.sha || github.ref }}${{ github.event.pull_request.draft == true && '-draft' || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 env:
@@ -520,7 +521,9 @@ jobs:
 
   rc1-tester-report:
     needs: tier
-    if: needs.tier.outputs.light == 'true'
+    # ADR-3659: on a draft the tier is skipped, so !cancelled() lets this one
+    # unit-test job run and give the draft head a test success inside Scorecard's 30-suite window.
+    if: ${{ !cancelled() && (needs.tier.outputs.light == 'true' || (github.event_name == 'pull_request' && github.event.pull_request.draft == true)) }}
     # ADR-1342: this shipped tester surface has no path-filtered or optional
     # branch, so its regression lane must report to the required aggregator.
     # required-aggregator

@@ -67,3 +67,11 @@ PR object) intact.
 - [ADR-0317](0317-ci-doc-only-pr-flake-fix.md) — companion CI cost
   fix (path filters for Docker / FFmpeg integration); same theme,
   different mechanism.
+
+### Status update 2027-01-02: one unit-test job runs on drafts
+
+[ADR-3659](3659-scorecard-ci-tests-draft-window.md) amends this record: the
+`rc1-tester-report` job of `tests-and-quality-gates.yml` runs on draft pull
+requests, so a head first pushed as a draft still holds a passing test suite in
+the first 30 check suites that OpenSSF Scorecard CI-Tests reads. Every other
+job keeps the draft skip.
