@@ -2455,6 +2455,7 @@ def release_python_findings(config: dict[str, Any], build_config: str) -> list[s
         f"{series}.99-slim": True,
         f"{major}.{int(minor) + 1}-slim": False,
         f"{series}0-slim": False,
+        f"1{series}-slim": False,
         f"{int(major) + 1}.0-slim": False,
     }
     return [
