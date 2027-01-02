@@ -236,6 +236,21 @@ The output range is `[0, motion_max_val]`, in the same units as `motion`.
 | HIP | `motion_v2_hip` | `feature/hip/integer_motion_v2_hip.c` | Exact (ADR-1377, ADR-1437) | `motion_v2.hip`, `motion_v2_mffw.hip` |
 | Metal | `motion_v2_metal` | `feature/metal/integer_motion_v2_metal.mm` | Bit-exact on the cross-backend gate fixture | none |
 
+#### 16-bit-lane fast path (x86)
+
+On x86 the AVX2 and AVX-512 pipelines of `motion_v2` run a 16-bit-lane
+(`vpmaddwd`) fast path for rows whose arithmetic stays inside 16 bits. It
+applies when the input has at most 14 bits per pixel (`bpc <= 14`, so the
+pixel differences fit a signed 16-bit lane) and the picture is at least 64
+pixels wide, because the filtered row is stored as `int16` with mirrored
+columns around it. A row whose intermediate value leaves 16 bits — detected
+by an overflow check after the vertical pass — is recomputed with the plain
+64-bit code, and a fast-path row whose output adds nothing is skipped. The
+results are bit-exact with the scalar reference; the parity tests in
+`core/test/test_motion_avx512_parity.c` and `core/test/test_motion_v2_simd.c`
+pin this across widths that straddle the 64-pixel bound and across the
+`bpc <= 14` range.
+
 All four GPU twins emit `motion3_v2_score` and accept the `motion_blend_factor`,
 `motion_blend_offset`, `motion_max_val` and `motion_moving_average` options
 ([ADR-1108](../adr/1108-cuda-motion-v2-motion3-emission.md)):
