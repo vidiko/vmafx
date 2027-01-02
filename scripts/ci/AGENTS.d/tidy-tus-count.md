@@ -32,5 +32,5 @@ area: tidy
   baseline fails every reader, compare path included.
 - New importer of `tidy_baseline.py` -> add it to hook `files:` patterns.
 - `test_every_checked_in_baseline_counts_its_measured_sources` checks every
-  committed `scripts/ci/tidy-baseline-*.json`. Update counts by regenerating or
-  via guarded scoped write; never hand-edit warnings.
+  committed `scripts/ci/tidy-baseline-*.json`. Update counts only by regenerating
+  or via guarded scoped write; never hand-edit warnings.

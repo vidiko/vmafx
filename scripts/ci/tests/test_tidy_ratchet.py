@@ -956,6 +956,7 @@ class ReaderRouting(unittest.TestCase):
         self.assertEqual(lanes["scripts/ci/tidy_baseline.py"], lanes["scripts/ci/tidy-ratchet.py"])
 
 
+@unittest.skipUnless(os.name == "posix", SKIP_WINDOWS_REASON)
 class SelfTestOutput(unittest.TestCase):
     """The self-test prints nothing of the ratchet's into the job log.
 

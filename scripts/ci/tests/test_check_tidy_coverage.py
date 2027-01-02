@@ -192,6 +192,7 @@ class SharedReaderTriggers(unittest.TestCase):
             "check-tidy-coverage",
             "test-tidy-changed-route",
             "test-tidy-coverage",
+            "test-tidy-ratchet-lanes",
             "check-praetor-tidy-coverage",
             "test-praetor-tidy-coverage",
         ):

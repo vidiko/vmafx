@@ -169,7 +169,14 @@ class Measurement:
             raise ValueError(f"unsupported baseline schema {data.get('schema')!r}")
 
         def counts(key: str) -> dict[str, int]:
-            return {str(path): int(count) for path, count in data.get(key, {}).items()}
+            stored = data.get(key, {})
+            if not isinstance(stored, dict) or any(type(n) is not int for n in stored.values()):
+                raise ValueError(f"baseline {key} must map source paths to whole numbers")
+            return dict(stored)
+
+        failures = data.get("compile_failures", [])
+        if not isinstance(failures, list) or any(not isinstance(p, str) for p in failures):
+            raise ValueError("baseline compile_failures must be a list of source paths")
 
         sources = tidy_baseline.measured_sources(data)
         stored_tus = data.get("tus")
@@ -184,7 +191,7 @@ class Measurement:
         return cls(
             lane=str(data.get("lane", "")),
             sources=sources,
-            compile_failures=list(data.get("compile_failures", [])),
+            compile_failures=list(failures),
             warnings=counts("warnings"),
             nolint_uncited=counts("nolint_uncited"),
             clang_tidy_version=str(data.get("clang_tidy_version", "")),
@@ -839,7 +846,7 @@ def write_scoped_baseline(
             original_bytes = path.read_bytes()
             if expected is not None and original_bytes != expected:
                 raise ValueError("baseline changed during measurement; rerun measurement")
-            original = json.loads(original_bytes)
+            original = tidy_baseline.parse_document(original_bytes, source=str(path))
             result = merge_scoped_baseline(original, measured, requested, repo_root)
             if result != original:
                 atomic_write_baseline(path, result, original_bytes)
@@ -847,7 +854,7 @@ def write_scoped_baseline(
         annotate("error", str(exc))
         return 2
     except (OSError, ValueError, TypeError, AttributeError, RuntimeError) as exc:
-        annotate("error", f"cannot tighten scoped baseline: {exc}")
+        annotate("error", f"cannot tighten scoped baseline {path}: {exc}")
         return 5
     print(
         f"tidy-ratchet: scoped baseline tightened for {len(set(requested))} TUs; full metadata retained"
@@ -952,7 +959,11 @@ def finish_measurement(
         return 0
     if args.write:
         return write_full_baseline(baseline_path, measured, baseline_before)
-    baseline = Measurement.from_json(tidy_baseline.load_document(baseline_path))
+    document = tidy_baseline.load_document(baseline_path)
+    try:
+        baseline = Measurement.from_json(document)
+    except ValueError as exc:
+        raise ValueError(f"{baseline_path}: {exc}") from exc
     return report(baseline, measured, args.allow_slack)
 
 

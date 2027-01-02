@@ -234,6 +234,34 @@ class ScopedWriter(ScopedFixture):
                 )
                 self.assertEqual(self.baseline.read_text(), text)
 
+    def test_an_unreadable_baseline_is_named_by_both_modes(self) -> None:
+        listed = {"schema": 1, "tus": 1, "measured_sources": [self.key]}
+        shapes = (
+            b"",
+            b"{",
+            b"\xff\xfe",
+            b"[1]",
+            json.dumps({**listed, "warnings": []}).encode(),
+            json.dumps({**listed, "nolint_uncited": {self.key: None}}).encode(),
+            json.dumps({**listed, "compile_failures": 5}).encode(),
+        )
+        for raw in shapes:
+            with self.subTest(baseline=raw):
+                self.baseline.write_bytes(raw)
+                args = ratchet.parse_args(["--lane", "cpu", "--build-dir", str(self.root)])
+                with self.assertRaisesRegex(ValueError, "baseline") as caught:
+                    ratchet.finish_measurement(
+                        args, self.root, self.baseline, None, self.measurement()
+                    )
+                self.assertIn(str(self.baseline), str(caught.exception))
+                with patch.object(ratchet, "annotate") as annotate:
+                    code = ratchet.write_scoped_baseline(
+                        self.baseline, self.measurement(), [self.key]
+                    )
+                self.assertEqual(code, 5)
+                self.assertIn(str(self.baseline.resolve()), annotate.call_args.args[1])
+                self.assertEqual(self.baseline.read_bytes(), raw)
+
     def test_report_aliases_are_rejected_before_measurement_or_output(self) -> None:
         links.skip_without_symlinks(self.root)
         symlink = self.root / "symlink.json"
