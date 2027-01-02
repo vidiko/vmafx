@@ -69,10 +69,10 @@ int vmaf_picture_pool_init(VmafPicturePool **pool, VmafPicturePoolConfig cfg);
 /**
  * @brief Destroy a picture pool and free all picture memory.
  *
- * Blocks until every fetched picture is back. From the start of the close,
+ * Blocks until every fetched picture is back. While it blocks,
  * vmaf_picture_pool_fetch() hands out nothing: a blocked fetch wakes and a new
- * one returns at once, both with -EIO. Release callbacks run without the pool
- * lock.
+ * one returns at once, both with -EIO. After a successful return the pool is
+ * freed and no call may use it. Release callbacks run without the pool lock.
  *
  * @param pool  Pool to close. After a callback error, retry close on
  *              this handle. Successfully released slots are not freed twice.
