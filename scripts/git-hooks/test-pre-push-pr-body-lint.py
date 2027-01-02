@@ -20,12 +20,19 @@ import json
 import os
 import shutil
 import tempfile
+import time
 import unittest
 from dataclasses import dataclass
 from pathlib import Path
 
 SCRIPT = Path(__file__).with_name("pre-push-pr-body-lint.sh").resolve()
 HOOK_DEADLINE_SECONDS = 20
+# A stub that answers must never lose against the lookup timeout on a loaded
+# host, so only the test of a hung gh shortens it.
+LOOKUP_TIMEOUT_SECONDS = 15
+HUNG_LOOKUP_TIMEOUT_SECONDS = 1
+# Preparing the fixture repository is not under test.
+GIT_DEADLINE_SECONDS = 60
 EXEMPTION = SCRIPT.parents[2] / "scripts/ci/release-pr-exempt.sh"
 DEPENDENCY_CLASSIFIER = SCRIPT.parents[2] / "scripts/ci/classify-dependency-pr.sh"
 GIT = Path(shutil.which("git") or "/usr/bin/git")
@@ -64,7 +71,7 @@ async def execute(
     *,
     cwd: Path,
     environment: dict[str, str],
-    timeout: float = 10,
+    timeout: float,
 ) -> CommandResult:
     process = await asyncio.create_subprocess_exec(
         *command,
@@ -104,7 +111,7 @@ class HookFixture(unittest.TestCase):
             GIT_CONFIG_NOSYSTEM="1",
             GIT_CONFIG_GLOBAL=os.devnull,
             PATH=str(self.bin) + os.pathsep + self.environment["PATH"],
-            VMAFX_PR_LOOKUP_TIMEOUT_SECONDS="1",
+            VMAFX_PR_LOOKUP_TIMEOUT_SECONDS=str(LOOKUP_TIMEOUT_SECONDS),
             GIT_AUTHOR_NAME="Fixture",
             GIT_AUTHOR_EMAIL="fixture@example.invalid",
             GIT_COMMITTER_NAME="Fixture",
@@ -122,6 +129,7 @@ class HookFixture(unittest.TestCase):
                 [str(GIT), *arguments],
                 cwd=self.root,
                 environment=self.environment,
+                timeout=GIT_DEADLINE_SECONDS,
             )
         )
         self.assertEqual(
@@ -136,12 +144,13 @@ class HookFixture(unittest.TestCase):
         tool.chmod(0o700)
 
     def write_public_page_stub(
-        self, *, draft: bool = True, body: str = "## Body\n\n- [x] ok"
+        self, *, draft: bool = True, body: str = "## Body\n\n- [x] ok", before: str = ""
     ) -> None:
         status = '<span data-status="draft"></span>\n' if draft else ""
         value = html.escape(body, quote=True).replace("\n", "&#10;")
         self.write_tool(
             "curl",
+            f"{before}"
             'case "${*: -1}" in\n'
             "  */pulls) printf '%s\\n' '<a href=\"/vidiko/vmafx/pull/1514\">PR</a>' ;;\n"
             "  */pull/1514) cat <<'EOF'\n"
@@ -155,8 +164,8 @@ class HookFixture(unittest.TestCase):
         )
 
     def run_hook(self) -> CommandResult:
-        # The fixture's lookup timeout is 1 s and a hung gh stub sleeps 30 s:
-        # a bound below 30 s still fails a hook that ignores its own timeout,
+        # A hung gh stub sleeps 30 s and its test cuts the lookup to 1 s: a
+        # bound below 30 s still fails a hook that ignores its own timeout,
         # while 20 s leaves room for a loaded host (4 s timed out at load 40).
         return asyncio.run(
             execute(
@@ -182,8 +191,29 @@ class PullRequestLookup(HookFixture):
         self.assertIn("is a draft", result.stderr)
 
     def test_hung_gh_falls_back_to_public_page_for_draft(self) -> None:
+        self.environment["VMAFX_PR_LOOKUP_TIMEOUT_SECONDS"] = str(HUNG_LOOKUP_TIMEOUT_SECONDS)
+        fallback = self.root / "fallback-started"
         self.write_tool("gh", "exec sleep 30\n")
-        self.write_public_page_stub()
+        self.write_public_page_stub(before=f"[ -e '{fallback}' ] || : > '{fallback}'\n")
+
+        started = time.time()
+        result = self.run_hook()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("is a draft", result.stderr)
+        # The result alone also fits a hook that ignores the override and waits
+        # for its 15 s default: it can never reach the fallback sooner than that.
+        # No marker from gh, which a loaded host may start too late to write one.
+        self.assertLess(fallback.stat().st_mtime - started, LOOKUP_TIMEOUT_SECONDS)
+
+    def test_slow_gh_answer_is_not_a_timeout(self) -> None:
+        # A loaded host starts the stub late. That is an answer, not a hang.
+        self.write_tool(
+            "gh",
+            f"sleep {HUNG_LOOKUP_TIMEOUT_SECONDS + 0.5}\n"
+            """echo '{"state":"OPEN","isDraft":true,"body":""}'\n""",
+        )
+        self.write_tool("curl", "exit 22\n")
 
         result = self.run_hook()
 
