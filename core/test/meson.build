@@ -751,6 +751,15 @@ test('test_vmafx_rgb_math_contract',
 # the device-free half: the statistic takes each logarithm from the table,
 # no kernel source calls a math function, and init uploads
 # vif_log2_table_generate()'s values, size-checked, before it returns.
+# No CUDA source copies a table with a bare cuMemcpyHtoD, which may return
+# before the data is on the device (T-CUDA-INIT-UPLOAD-ORDER-2026-12-16).
+test('test_cuda_init_upload_contract',
+    import('python').find_installation(),
+    args : files('test_cuda_init_upload_contract.py'),
+    suite : ['fast'],
+    timeout : 30,
+)
+
 test('test_cuda_vif_log2_contract',
     import('python').find_installation(),
     args : files('test_cuda_vif_log2_contract.py'),
@@ -6486,6 +6495,25 @@ test_cuda_multi_instance = executable('test_cuda_multi_instance',
 )
 test('test_cuda_multi_instance', test_cuda_multi_instance,
     suite : ['fast', 'gpu'],
+    is_parallel : false)
+
+# Concurrent CUDA instances score frame 0 from finished init-time tables:
+# speed_chroma_cuda, speed_temporal_cuda and cambi_cuda uploaded theirs with
+# cuMemcpyHtoD from pageable memory, which may return before the DMA lands, on
+# the legacy stream the library's non-blocking streams do not wait for. Four
+# instances per round on one CUcontext, every score bit for bit against a
+# single instance; skips (77) with no CUDA device.
+test_cuda_init_upload_order = executable('test_cuda_init_upload_order',
+    ['test.c', 'test_cuda_init_upload_order.c'],
+    include_directories : [libvmaf_inc, test_inc, include_directories('../src/')],
+    link_with : vmaf_test_link,
+    dependencies: [pthread_dependency, cuda_dependency, math_lib],
+    c_args: ['-DHAVE_CUDA=1'],
+    kwargs : test_link_kwargs,
+)
+test('test_cuda_init_upload_order', test_cuda_init_upload_order,
+    suite : ['fast', 'gpu'],
+    timeout : 120,
     is_parallel : false)
 
 # ADR-1431 / Netflix#1420 — an out-of-memory while the first frame is read

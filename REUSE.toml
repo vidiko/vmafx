@@ -297,6 +297,15 @@ precedence = "closest"
 SPDX-FileCopyrightText = "2016-2020 Netflix, Inc."
 SPDX-License-Identifier = "BSD-2-Clause-Patent"
 
+# The CUDA init-upload stress test is contributor-authored (ADR-3401): the
+# fork-local EUPL-1.2 default applies, credited to its author. It follows the core/** annotation
+# because the last matching annotation applies.
+[[annotations]]
+path = ["core/test/test_cuda_init_upload_order.c"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Bernando Cribbenza"
+SPDX-License-Identifier = "EUPL-1.2"
+
 # The CLI golden transcripts (ADR-3543) are diff targets: no inline SPDX
 # header may precede the pinned bytes, so their terms are annotated here
 # (ADR-3401: outside contributors name themselves as holders). This table

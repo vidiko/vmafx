@@ -401,6 +401,33 @@ and the [kernel scaffolding template](../kernel-scaffolding.md).
       (`MOTION_BATCH_DEPTH=8`) that amortises `cuStreamSynchronize` over 8
       frames rather than 1.
 
+### Init-time table uploads finish before frame 0
+
+Extractors that upload constant tables when they initialise wait until the
+tables are on the device before any kernel reads them:
+
+- `speed_chroma` and `speed_temporal` (filter taps and lanczos4 weights) and
+  `cambi` (reciprocal, TVI, contrast-weight and resize-index tables) copy them
+  with `vmaf_cuda_buffer_upload()` (`core/src/cuda/common.c`), which queues the
+  copy on the extractor's own stream and waits for that stream.
+- `vif` queues its log2 table with `vmaf_cuda_buffer_upload_async()` on the
+  CUDA state's stream and waits for that stream itself before its
+  initialisation returns.
+
+A bare `cuMemcpyHtoD` from pageable memory can return before its DMA lands, and
+it is ordered only on the legacy stream, which the extractors' non-blocking
+streams do not wait for. With other work on the GPU, frame 0 then occasionally
+read an unfinished table: `speed_chroma` came out 0 or wrong on frame 0. Single
+runs score the same as before (docs/state.md
+`T-CUDA-INIT-UPLOAD-ORDER-2026-12-16`).
+
+Three tests cover this. `core/test/test_cuda_runtime_unwind.c` checks the
+helper against a fake driver, and `core/test/test_cuda_init_upload_contract.py`
+refuses a bare `cuMemcpyHtoD` in the sources; neither needs a GPU.
+`core/test/test_cuda_init_upload_order.c` compares scores on a real GPU under
+load; whether the race shows there depends on the machine, so a pass alone does
+not prove it absent.
+
 ### Error-path resource release (PR #1279)
 
 Every CUDA feature extractor releases what it has already acquired when `init`

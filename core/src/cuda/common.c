@@ -740,6 +740,68 @@ fail_after_pop:
     return _cuda_err;
 }
 
+/* Name a failed driver call of vmaf_cuda_buffer_upload() in the log and hand
+ * the result on. */
+static CUresult upload_step(CudaFunctions *cu_f, CUresult res, const char *call)
+{
+    if (res != CUDA_SUCCESS) {
+        const char *err_txt = "?";
+        (void)cu_f->cuGetErrorName(res, &err_txt);
+        vmaf_log(VMAF_LOG_LEVEL_ERROR, "CUDA error in vmaf_cuda_buffer_upload: %s (%d) in %s\n",
+                 err_txt, (int)res, call);
+    }
+    return res;
+}
+
+/* One context push, then the copy and the wait under it, then one pop: a push
+ * that fails returns before anything is queued, so the caller may free `src`
+ * on every return. The copy is queued on the stream the caller names and the
+ * host waits for that stream, so the data is on the device when this returns 0
+ * and any later work on any stream reads it. A plain cuMemcpyHtoD() gives no
+ * such guarantee: from pageable memory it may return before its DMA lands,
+ * ordered only on the legacy stream, which CU_STREAM_NON_BLOCKING streams do
+ * not wait for.
+ *
+ * A failed cuStreamSynchronize() reports an error of the context (sticky,
+ * such as an illegal address in earlier work): the copy's state is unknown
+ * and the context is unusable, so the error is returned and the caller fails
+ * its init. Once the sync has returned, no copy reads `src` any more. */
+int vmaf_cuda_buffer_upload(VmafCudaState *cu_state, VmafCudaBuffer *buf, const void *src,
+                            CUstream c_stream)
+{
+    if (is_cudastate_empty(cu_state))
+        return -EINVAL;
+    if (!buf)
+        return -EINVAL;
+    if (!src)
+        return -EINVAL;
+
+    CudaFunctions *const cu_f = cu_state->f;
+    CUstream stream = c_stream != 0 ? c_stream : cu_state->str;
+    const CUresult push_res =
+        upload_step(cu_f, cu_f->cuCtxPushCurrent(cu_state->ctx), "cuCtxPushCurrent");
+    if (push_res != CUDA_SUCCESS)
+        return vmaf_cuda_result_to_errno((int)push_res);
+    CUresult res = upload_step(cu_f, cu_f->cuMemcpyHtoDAsync(buf->data, src, buf->size, stream),
+                               "cuMemcpyHtoDAsync");
+    /* Waited for even when the copy was refused: cuMemcpyHtoDAsync may
+     * report an error of earlier work after queueing, and `src` must not be
+     * read once this returns. */
+    const CUresult sync_res =
+        upload_step(cu_f, cu_f->cuStreamSynchronize(stream), "cuStreamSynchronize");
+    if (res == CUDA_SUCCESS)
+        res = sync_res;
+    const CUresult pop_res = upload_step(cu_f, cu_f->cuCtxPopCurrent(NULL), "cuCtxPopCurrent");
+    if (pop_res != CUDA_SUCCESS) {
+        /* One more try, so that the caller gets its own context back; the
+         * first error is the one reported. */
+        (void)upload_step(cu_f, cu_f->cuCtxPopCurrent(NULL), "cuCtxPopCurrent (retry)");
+        if (res == CUDA_SUCCESS)
+            res = pop_res;
+    }
+    return vmaf_cuda_result_to_errno((int)res);
+}
+
 int vmaf_cuda_buffer_download_async(VmafCudaState *cu_state, VmafCudaBuffer *buf, void *dst,
                                     CUstream c_stream)
 {
