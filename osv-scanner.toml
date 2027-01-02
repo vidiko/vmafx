@@ -13,3 +13,8 @@ reason = "Unmaintained/deprecated subpackage golang.org/x/crypto/openpgp is an i
 id = "GHSA-rr9w-vmjp-9cg9"
 ignoreUntil = 2027-01-16
 reason = "No fixed release on 2026-12-22: the upstream advisory names 13.1.0 as patched, and Pillow's RELEASING.md schedules the next quarterly release for January 2nd. The crash needs PIL.ImageMath division or modulo, which no VMAFx source calls (evidence and scan limits: security/vex/pillow.openvex.json). Remove with the update to 13.1.0. Category A (stated interval: two weeks past the scheduled release)."
+
+[[IgnoredVulns]]
+id = "GHSA-fjhj-hvgg-j937"
+ignoreUntil = 2027-04-30
+reason = "The OSV record lists go.opentelemetry.io/otel/exporters/otlp/otlptrace without a fixed version; the upstream advisory ends that module's range at v1.2.0, and go.mod has v1.48.0. The exporter modules with the retry loop are at their fixed versions (evidence: security/vex/go.openvex.json). Remove when the record has the upper bound. Category D (120 days from 2026-12-31)."
