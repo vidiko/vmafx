@@ -5,6 +5,13 @@ search:
 ---
 
 <!-- markdownlint-disable MD013 MD037 MD038 MD041 MD060 -->
+_Updated: 2026-12-18 (`fix/mkdirp-unc-root-3741`, #3868): issue
+[#3741](https://github.com/vidiko/vmafx/issues/3741), the Windows `mkdirp` walk
+that tried to create the UNC server name, closes — the volume root
+(`\\server\share`, `\\?\C:\`, `\\?\UNC\server\share`) is parsed and skipped,
+incomplete UNC roots are rejected, and the parser is table-tested on every
+platform in `test_mkdirp_root`._
+
 _Updated: 2026-12-17 (`fix/ffmpeg-n9.1-series-pin`): `T-FFMPEG-PATCH-STACK-NIGHTLY-N91-2026-12-17` opened and closed — shared series `v0.8.0-rc.2` targets FFmpeg `n9.1` and restores the nightly refresh._
 
 _Updated: 2026-12-17 (`fix/dev-container-oneapi-lock`): `T-CI-DEV-CONTAINER-ONEAPI-2026-3-2026-12-17` opened and closed — the dev image locks all 79 Intel toolkit packages from run 49774502783._
