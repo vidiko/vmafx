@@ -45,6 +45,9 @@ back to public PR list and page. Only confirmed no-open-PR result skips
 validation. Indeterminate metadata fails closed. Preserve
 `test-pre-push-pr-body-lint.py` in both commit and push hooks so locked keyring
 cannot restore unbounded hang or authentication failure bypass.
+Only hung-`gh` test there shortens lookup timeout. Fixture default stays
+long: loaded host starts stub late, short bound turns answer into timeout and
+blocks unrelated pushes.
 
 hook skips machine-generated release PR only by calling
 `release-pr-exempt.sh` (ADR-1151), same predicate CI's Deliverables
