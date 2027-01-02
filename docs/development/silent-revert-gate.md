@@ -80,9 +80,45 @@ non-merge branch commit, and those are new authorship, not recovered text.
 Two more filters keep the set arithmetic honest. Rendered files (`CHANGELOG.md`,
 `docs/adr/README.md`, `docs/adr/by-tag/`, `mkdocs.yml`, the tidy and standards
 baselines) are skipped: a rewind there is a regeneration artefact, and the
-generator's input is what matters. Conflict markers are never evidence —
-`0c494cca0` once left three in `core/src/feature/cuda/integer_vif_cuda.c`, and
-the PR that deleted them must not read as a revert.
+generator's input is what matters. Two hand-written pages own generated
+islands: `docs/credits.md` (`<!-- credits:table ... -->` ...
+`<!-- credits:end -->` blocks) and `docs/usage/hardware-we-need.md`
+(`hardware-needs` blocks). Lines strictly between the markers are skipped,
+while the marker lines themselves and prose outside them stay checked. The
+branch's own commits are read the same way, so removing a generated row never
+excuses the loss of the same line in prose. Markers are
+found the way the page's renderer finds them; a look-alike encloses prose.
+
+An unterminated or nested block, or an end marker without a start, is malformed.
+In the merged page the gate fails closed (exit 2). In any older version (the
+target tip, a target commit in the 40-commit window, a branch commit) the gate
+reads on, so a pull request that repairs the page is judged by its merged
+result. There, the lines next to the lone marker that look rendered (one table,
+or the summary sentences of `docs/credits.md`) count as the block, and all other
+lines stay checked. Repair the page in an ordinary commit: a merge commit that
+brings back a marker line the target deleted is reported as `resurrected`.
+
+`reverse-hunk` reads these two pages both without and with their generated rows.
+Without them, regenerated rows cannot hide the undoing of a target commit's
+prose. With them, a commit whose prose alone is too little evidence
+(`MIN_EVIDENCE_LINES`, 2) is still found. A commit found only with its rows is
+reported when at least one prose line of it is undone; undoing nothing but rows
+is a regeneration. `rewind` does the same: an old page put back is reported when
+prose is lost or deleted prose returns, not when only rows go back.
+
+Three limits remain, all on a page whose markers are or were damaged:
+
+- when an end marker and the next start marker are both missing, two blocks read
+  as one, and `dropped` does not see prose lost between them;
+- a hand-written table or summary sentence directly below a lone start marker, or
+  directly above a lone end marker, counts as generated;
+- a branch that first puts markers around existing rows and then regenerates them
+  is reported as `dropped`. Do both in one commit.
+
+Conflict
+markers are never evidence — `0c494cca0` once left three in
+`core/src/feature/cuda/integer_vif_cuda.c`, and the PR that deleted them must
+not read as a revert.
 
 ## When the gate is right and the change is still correct
 

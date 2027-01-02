@@ -46,5 +46,14 @@ covers rendered files only; never widen it to source trees.
 `is_evidence()` drops conflict markers — `0c494cca0` committed three into
 `core/src/feature/cuda/integer_vif_cuda.c`, and PR deleting them reset file to
 pre-marker blob.
+`docs/credits.md` and `docs/usage/hardware-we-need.md` exclude lines inside
+their generator marker blocks (`credits`, `hardware-needs`); marker lines
+and prose outside them stay checked. Markers found as renderer finds them
+(`credits_lib.py`, `generate-hardware-reports.py`); change both together, same
+for `SUMMARY_LINE`. Malformed merged page fails closed; malformed older version
+uses `rendered_run`: same rule for effect, intent and history. Never filter one
+side only: unequal sides hide real reverts. `undone_prose()` reads both pages
+twice, without and with rows; second read keeps what filter alone hides (repair
+plus undo, one prose line plus rows). Rows alone never a finding.
 
-Regression: `python3 scripts/ci/tests/test_check_silent_revert.py` (22 tests).
+Regression: `python3 scripts/ci/tests/test_check_silent_revert.py` (61 tests).
