@@ -1,0 +1,1 @@
+- **CI:** The Silent-Revert Guard now decodes Git's quoted diff headers for file names containing spaces, quotes, backslashes or non-ASCII characters, and fails closed when a `---`/`+++` header cannot be read instead of silently skipping that path ([gate](scripts/ci/check-silent-revert.py), [regression](scripts/ci/tests/test_check_silent_revert.py)).

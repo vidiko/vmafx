@@ -19,7 +19,8 @@ python3 scripts/ci/check-silent-revert.py --base origin/master --head HEAD
 
 Exit codes: `0` clean (or declared), `1` findings, `2` the analysis could not be
 run — an unresolvable ref, unrelated histories, a merge that does not resolve
-cleanly, or a git older than 2.38. The gate never prints "clean" for a case it
+cleanly, or a git older than 2.42 (required by `cat-file -Z`; `merge-tree
+--write-tree` itself needs 2.38). The gate never prints "clean" for a case it
 could not analyse.
 
 ## What it reports
@@ -56,6 +57,18 @@ reported.
 intent and effect are the same diff, and only history can show that the content
 is old. That case is `rewind` and `reverse-hunk`'s job — and it is the case that
 produced the fork's worst instance, `92ea978a4`.
+
+Rename-aware comparison follows a branch's rename pairs (including swaps,
+chained renames and renames carried through a merge commit) when matching
+branch intent to the merge result, while keeping target-side merge parents out
+of branch intent. A merged path that came from a target path passes that source
+path to the history detectors, so renaming a file cannot hide an older target
+blob or a target commit the merge undid.
+
+The history detectors query the target at that current source path only; they do
+not follow an earlier rename made on the target itself. If the target fixes a
+file and later renames it, a branch that restores the pre-fix content and
+renames the file again can therefore read as clean.
 
 `dropped` and `resurrected` check the surviving tree before reporting: a line
 still present in the merged file (or already present in the target) was
