@@ -95,6 +95,68 @@ pub fn spatial_pooling(c_values: &mut [f32], topk: f64, width: usize, height: us
     average_topk(arr, topk_num_elements)
 }
 
+/// `spatial_pooling_sparse`: the mostly-zero fast path (Netflix/vmaf
+/// 8cbb4ade1ff6). If every c-value is non-negative and at most k of them are
+/// non-zero, the sum of the whole array divided by k is the top-k mean and no
+/// selection is needed. Returns `None` without touching the array when that
+/// does not hold (any negative or NaN value, or more than k non-zero values).
+/// Eight independent accumulators let the loop vectorize; the summation order
+/// differs from quick_select's partition order, which can change the last
+/// bits of the double.
+#[must_use]
+pub fn spatial_pooling_sparse(
+    c_values: &[f32],
+    topk: f64,
+    width: usize,
+    height: usize,
+) -> Option<f64> {
+    let num_elements = match (height as u32).checked_mul(width as u32) {
+        Some(n) => n as i32,
+        // C: int num_elements = height * width (unsigned product). A bad
+        // width/height pair must not index out of range: decline instead.
+        None => return None,
+    };
+    let raw = (topk * f64::from(num_elements)) as i32;
+    let topk_num_elements = if raw < 1 {
+        1
+    } else if raw > num_elements {
+        num_elements
+    } else {
+        raw
+    };
+
+    let n = num_elements as usize;
+    if c_values.len() < n {
+        return None;
+    }
+    let mut acc = [0.0_f64; 8];
+    let mut nz = [0_u32; 8];
+    let mut bad = false;
+    let mut i = 0;
+    while i + 8 <= n {
+        for (l, chunk) in (i..i + 8).enumerate() {
+            let v = c_values[chunk];
+            acc[l] += f64::from(v);
+            nz[l] += u32::from(v != 0.0_f32);
+            bad |= !(v >= 0.0_f32);
+        }
+        i += 8;
+    }
+    while i < n {
+        let v = c_values[i];
+        acc[0] += f64::from(v);
+        nz[0] += u32::from(v != 0.0_f32);
+        bad |= !(v >= 0.0_f32);
+        i += 1;
+    }
+    let nonzero: u32 = nz.iter().sum();
+    if bad || nonzero > topk_num_elements as u32 {
+        return None;
+    }
+    let sum = ((acc[0] + acc[1]) + (acc[2] + acc[3])) + ((acc[4] + acc[5]) + (acc[6] + acc[7]));
+    Some(sum / f64::from(topk_num_elements))
+}
+
 /// `get_pixels_in_window`: `(2 * (w >> 1) + 1)^2` in `uint16_t`.
 #[must_use]
 pub const fn pixels_in_window(window_length: u16) -> u16 {
@@ -137,5 +199,62 @@ mod tests {
         assert_eq!(pixels_in_window(9), 81);
         assert_eq!(pixels_in_window(65), 4225);
         assert_eq!(pixels_in_window(64), 4225);
+    }
+
+    /// The fixed array of `test_sparse_fixed_array` in `core/test/
+    /// test_cambi_pooling.c`: every sum is an exact binary fraction, so the
+    /// sparse path, the quick_select reference and the C test agree to the
+    /// last bit.
+    #[test]
+    fn sparse_matches_reference_on_a_fixed_array() {
+        let v = [0.0_f32, 3.0, 0.0, 1.5, 2.25, 0.0, 0.0, 0.0];
+        let got = spatial_pooling_sparse(&v, 0.5, 8, 1).unwrap();
+        assert_eq!(got.to_bits(), 1.6875_f64.to_bits());
+        let mut reference = v;
+        assert_eq!(
+            spatial_pooling(&mut reference, 0.5, 8, 1).to_bits(),
+            got.to_bits()
+        );
+    }
+
+    /// `topk = 0.4` of 10 elements: `k = 4`. Exactly 4 non-zero values
+    /// applies and pools to their mean; 5 does not.
+    #[test]
+    fn sparse_count_at_the_limit() {
+        let v = [0.0_f32, 1.0, 0.0, 2.0, 0.0, 4.0, 0.0, 8.0, 0.0, 0.0];
+        assert_eq!(
+            spatial_pooling_sparse(&v, 0.4, 10, 1).unwrap().to_bits(),
+            ((1.0_f64 + 2.0 + 4.0 + 8.0) / 4.0).to_bits()
+        );
+        let mut one_over = v;
+        one_over[0] = 0.5_f32;
+        assert!(spatial_pooling_sparse(&one_over, 0.4, 10, 1).is_none());
+    }
+
+    #[test]
+    fn sparse_declines_negative_and_nan() {
+        let mut v = [0.0_f32; 8];
+        v[3] = -1.0;
+        assert!(spatial_pooling_sparse(&v, 0.6, 8, 1).is_none());
+        v[3] = f32::NAN;
+        assert!(spatial_pooling_sparse(&v, 0.6, 8, 1).is_none());
+    }
+
+    #[test]
+    fn sparse_accepts_negative_zero() {
+        let v = [-0.0_f32; 8];
+        assert_eq!(
+            spatial_pooling_sparse(&v, 0.6, 8, 1).unwrap().to_bits(),
+            0.0_f64.to_bits()
+        );
+    }
+
+    #[test]
+    fn sparse_all_zero_is_zero() {
+        let v = [0.0_f32; 100];
+        assert_eq!(
+            spatial_pooling_sparse(&v, 0.6, 10, 10).unwrap().to_bits(),
+            0.0_f64.to_bits()
+        );
     }
 }

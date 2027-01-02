@@ -238,6 +238,7 @@
     "core/test/test_brisque.c",
     "core/test/test_cambi.c",
     "core/test/test_cambi_dispatch_invariance.c",
+    "core/test/test_cambi_pooling.c",
     "core/test/test_cambi_simd.c",
     "core/test/test_cambi_spatial_mask_simd.c",
     "core/test/test_cambi_stage_simd.c",
