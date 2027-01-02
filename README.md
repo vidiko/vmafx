@@ -7,7 +7,7 @@
 
   <img src="docs/assets/vmafx-readme-banner.svg" alt="VMAFx — perceptual video quality assessment, GPU-accelerated and SIMD-tuned" height="120" /> <!-- 1 release/version --> <!-- README-STANDARD badge block: one band, fixed group order (docs/README-STANDARD.md) -->
 
-  [![Release](https://img.shields.io/static/v1?label=release&message=v0.1.2&style=for-the-badge&color=3b82f6&labelColor=111a35)](https://github.com/vidiko/vmafx/releases) <!-- 2 CI/build --> <!-- x-release-please-version -->
+  [![Release](https://img.shields.io/static/v1?label=release&message=v0.2.0&style=for-the-badge&color=3b82f6&labelColor=111a35)](https://github.com/vidiko/vmafx/releases) <!-- 2 CI/build --> <!-- x-release-please-version -->
   [![Tests](https://raw.githubusercontent.com/vidiko/vmafx/badges/tests.svg)](https://github.com/vidiko/vmafx/actions/workflows/tests-and-quality-gates.yml)
   [![Builds](https://raw.githubusercontent.com/vidiko/vmafx/badges/builds.svg)](https://github.com/vidiko/vmafx/actions/workflows/libvmaf-build-matrix.yml)
   [![Lint](https://raw.githubusercontent.com/vidiko/vmafx/badges/lint.svg)](https://github.com/vidiko/vmafx/actions/workflows/lint-and-format.yml)
