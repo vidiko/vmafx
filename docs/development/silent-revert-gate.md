@@ -19,7 +19,7 @@ python3 scripts/ci/check-silent-revert.py --base origin/master --head HEAD
 
 Exit codes: `0` clean (or declared), `1` findings, `2` the analysis could not be
 run — an unresolvable ref, unrelated histories, a merge that does not resolve
-cleanly, or a git older than 2.38. The gate never prints "clean" for a case it
+cleanly, or a git older than 2.42. The gate never prints "clean" for a case it
 could not analyse.
 
 ## What it reports

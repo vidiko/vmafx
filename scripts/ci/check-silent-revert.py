@@ -67,7 +67,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 # Resolved once: an absolute path keeps the invocation independent of whatever
 # PATH the caller (a CI step, a Makefile recipe, a hook) happens to export.
@@ -122,35 +122,51 @@ class GitError(RuntimeError):
     """A git invocation the analysis cannot proceed without has failed."""
 
 
+class DiffHeaderError(RuntimeError):
+    """A file header in ``git diff`` output cannot be read unambiguously."""
+
+
+class GitOutput(NamedTuple):
+    """Exit status and decoded streams of one finished git call."""
+
+    returncode: int
+    stdout: str
+    stderr: str
+
+
 class Repo:
     """Read-only git accessor rooted at one working tree."""
 
     def __init__(self, root: Path) -> None:
         self.root = root
 
-    def run(self, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    def run(self, *args: str, check: bool = True) -> GitOutput:
         """Invoke git with a fixed argv (never a shell) and return the result."""
         try:
             proc = subprocess.run(  # noqa: S603 -- fixed argv list, no shell, no user string splicing
                 [GIT, "-C", str(self.root), *args],
+                # Bytes, not text: decoded below so a lone carriage return survives.
                 capture_output=True,
-                text=True,
-                # git content is bytes: a file auto-detected as text may hold any
-                # byte (a flat-grey raw frame is all 0x80). Strict UTF-8 decoding
-                # crashed the gate; surrogateescape keeps every byte and compares
-                # removed and added lines exactly.
-                encoding="utf-8",
-                errors="surrogateescape",
                 check=False,
                 timeout=GIT_TIMEOUT_S,
             )
         except subprocess.TimeoutExpired as exc:
             raise GitError(f"git {' '.join(args)} timed out after {GIT_TIMEOUT_S}s") from exc
-        if check and proc.returncode != 0:
+        # git content is bytes: a file auto-detected as text may hold any byte (a
+        # flat-grey raw frame is all 0x80). Strict UTF-8 decoding crashed the gate;
+        # surrogateescape keeps every byte and compares removed and added lines
+        # exactly. subprocess's text mode would also turn a carriage return inside a
+        # line into a line break and split that line in two.
+        result = GitOutput(
+            proc.returncode,
+            proc.stdout.decode("utf-8", "surrogateescape"),
+            proc.stderr.decode("utf-8", "surrogateescape"),
+        )
+        if check and result.returncode != 0:
             raise GitError(
-                f"git {' '.join(args)} failed ({proc.returncode}): {proc.stderr.strip()}"
+                f"git {' '.join(args)} failed ({result.returncode}): {result.stderr.strip()}"
             )
-        return proc
+        return result
 
     def out(self, *args: str) -> str:
         return self.run(*args).stdout
@@ -185,28 +201,189 @@ def is_evidence(line: str) -> bool:
     return len(stripped) >= MIN_EVIDENCE_LEN and any(ch.isalnum() for ch in stripped)
 
 
+_GIT_OCTAL_DIGITS = 3
+_GIT_MAX_BYTE = 0xFF
+_GIT_QUOTED_PATH_MIN_LEN = 2
+
+_GIT_ESCAPE_BYTES = {
+    "a": b"\a",
+    "b": b"\b",
+    "t": b"\t",
+    "n": b"\n",
+    "v": b"\v",
+    "f": b"\f",
+    "r": b"\r",
+    '"': b'"',
+    "\\": b"\\",
+}
+
+
+def _decode_git_escape(token: str, index: int) -> tuple[bytes, int]:
+    """Decode one backslash escape from a Git C-style quoted path."""
+    escape = token[index]
+    mapped = _GIT_ESCAPE_BYTES.get(escape)
+    if mapped is not None:
+        return mapped, index + 1
+    digits = token[index : index + 3]
+    if (
+        escape not in "01234567"
+        or len(digits) != _GIT_OCTAL_DIGITS
+        or any(ch not in "01234567" for ch in digits)
+    ):
+        raise DiffHeaderError(f"unreadable escape in quoted diff path: {token!r}")
+    value = int(digits, 8)
+    if value > _GIT_MAX_BYTE:
+        raise DiffHeaderError(f"octal escape out of range in quoted diff path: {token!r}")
+    return bytes([value]), index + 3
+
+
+def _unquote_git_path(token: str) -> str:
+    """Decode a Git C-style quoted path (including octal UTF-8 bytes)."""
+    if not token.startswith('"') or len(token) < _GIT_QUOTED_PATH_MIN_LEN:
+        raise DiffHeaderError(f"unreadable quoted diff path: {token!r}")
+    data = bytearray()
+    index = 1
+    while index < len(token):
+        char = token[index]
+        if char == '"':
+            if token[index + 1 :] not in ("", "\t"):
+                raise DiffHeaderError(f"unexpected text after quoted diff path: {token!r}")
+            return data.decode("utf-8", "surrogateescape")
+        if char != "\\":
+            data.extend(char.encode("utf-8", "surrogateescape"))
+            index += 1
+            continue
+        index += 1
+        if index >= len(token):
+            break
+        chunk, index = _decode_git_escape(token, index)
+        data.extend(chunk)
+    raise DiffHeaderError(f"unterminated quoted diff path: {token!r}")
+
+
+def _merge_header_paths(old_path: str | None, new_path: str | None) -> str | None:
+    """Return the path named by both sides of a ``---``/``+++`` header pair."""
+    if old_path is not None and new_path is not None and old_path != new_path:
+        raise DiffHeaderError(f"mismatched diff header paths: {old_path!r} != {new_path!r}")
+    return new_path if new_path is not None else old_path
+
+
+def _parse_header_path(line: str, marker: str) -> str | None:
+    """Extract the repo path from a ``---`` or ``+++`` diff header."""
+    rest = line[len(marker) :]
+    if rest == "/dev/null":
+        return None
+    if not rest:
+        raise DiffHeaderError(f"unreadable diff header: {line!r}")
+    raw = _unquote_git_path(rest) if rest.startswith('"') else rest.removesuffix("\t")
+    prefix = "a/" if marker == "--- " else "b/"
+    if not raw.startswith(prefix) or raw == prefix:
+        raise DiffHeaderError(f"unreadable diff header: {line!r}")
+    return raw[len(prefix) :]
+
+
+def require_git_version(repo: Repo) -> None:
+    """Fail clearly unless Git supports ``merge-tree --write-tree`` and ``cat-file -Z``."""
+    proc = repo.run("--version", check=False)
+    if proc.returncode != 0:
+        raise GitError(f"cannot determine git version: {proc.stderr.strip()}")
+    match = re.match(r"git version (\d+)\.(\d+)", proc.stdout)
+    if match is None:
+        raise GitError(f"cannot parse git version: {proc.stdout.strip()!r}")
+    if (int(match.group(1)), int(match.group(2))) < (2, 42):
+        raise GitError(
+            f"git >= 2.42 is required (found {match.group(1)}.{match.group(2)}); "
+            "the gate uses merge-tree --write-tree and NUL-delimited cat-file -Z"
+        )
+
+
+def _count_diff_line(added: FileLines, removed: FileLines, path: str, line: str) -> None:
+    if line.startswith("+"):
+        added[path][line[1:].rstrip()] += 1
+    elif line.startswith("-"):
+        removed[path][line[1:].rstrip()] += 1
+
+
+class _DiffHeader:
+    """Header state for one file section of a unified diff."""
+
+    __slots__ = ("in_hunk", "new_path", "old_path", "path", "renamed")
+
+    def __init__(self) -> None:
+        self.old_path: str | None = None
+        self.new_path: str | None = None
+        self.path: str | None = None
+        self.renamed = False
+        self.in_hunk = False
+
+    def consume(self, line: str) -> bool:
+        """Advance header state for *line*; return False when it is hunk body."""
+        if line.startswith("diff --git "):
+            self.old_path = self.new_path = self.path = None
+            self.in_hunk = self.renamed = False
+            return True
+        if self.in_hunk:
+            return False
+        return self._consume_header(line)
+
+    def _consume_header(self, line: str) -> bool:
+        if line.startswith("rename from "):
+            self.renamed = True
+            return True
+        if line.startswith("--- "):
+            self.old_path = _parse_header_path(line, "--- ")
+            self.path = _merge_header_paths(self.old_path, self.new_path)
+            return True
+        if line.startswith("+++ "):
+            self.new_path = _parse_header_path(line, "+++ ")
+            self.path = (
+                self.new_path
+                if self.renamed and self.new_path
+                else _merge_header_paths(self.old_path, self.new_path)
+            )
+            return True
+        if line.startswith("@@"):
+            if self.path is None:
+                raise DiffHeaderError(f"diff hunk has no readable file header: {line!r}")
+            self.in_hunk = True
+            return True
+        if line.startswith(("---", "+++")):
+            raise DiffHeaderError(f"unreadable diff header: {line!r}")
+        return False
+
+
 def parse_diff(diff: str) -> tuple[FileLines, FileLines]:
-    """Split a ``-U0`` unified diff into per-file added and removed line bags."""
+    """Split a ``-U0`` unified diff into per-file added and removed line bags.
+
+    Git may quote paths containing non-ASCII bytes, quotes or newlines and
+    appends a tab to unquoted paths containing spaces.  Every ``---``/``+++``
+    header must decode cleanly; a header that cannot be read aborts the run so
+    the affected file is never silently skipped.  A renamed file is keyed by its
+    new name; two different names without a ``rename from`` line are an error.
+    """
     added: FileLines = collections.defaultdict(Lines)
     removed: FileLines = collections.defaultdict(Lines)
-    path = None
+    header = _DiffHeader()
     for line in diff.split("\n"):
-        # `+++ b/<path>` names every file except a deletion, where it reads
-        # `+++ /dev/null` and only the `--- a/<path>` header carries the name.
-        if line.startswith("+++ b/") or (line.startswith("--- a/") and path is None):
-            path = line[6:]
-        elif line.startswith("diff --git "):
-            path = None
-        elif path is None or is_generated(path):
+        if header.consume(line):
             continue
-        elif line.startswith("+") and not line.startswith("+++"):
-            added[path][line[1:].rstrip()] += 1
-        elif line.startswith("-") and not line.startswith("---"):
-            removed[path][line[1:].rstrip()] += 1
+        if header.in_hunk and header.path is not None and not is_generated(header.path):
+            _count_diff_line(added, removed, header.path, line)
     return dict(added), dict(removed)
 
 
-DIFF_FLAGS = ("--no-color", "--no-renames", "--no-ext-diff", "-U0", "-M0")
+# The prefixes are fixed because ``diff.noprefix`` and ``diff.mnemonicPrefix`` would
+# otherwise change the headers and stop the gate.
+# Renames are followed on purpose: a rename that counts as "every old line removed"
+# would hide a line that a later merge commit loses from the renamed file.
+DIFF_FLAGS = (
+    "--no-color",
+    "--find-renames",
+    "--no-ext-diff",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    "-U0",
+)
 
 
 def diff_pair(repo: Repo, before: str, after: str) -> tuple[FileLines, FileLines]:
@@ -230,7 +407,7 @@ def merge_result_tree(repo: Repo, base: str, head: str) -> str:
             "  git reported:\n    " + "\n    ".join(conflicts[:12])
         )
     raise GitError(
-        "`git merge-tree --write-tree` is unavailable (git >= 2.38 required): "
+        "`git merge-tree --write-tree` failed: "
         + (proc.stderr.strip() or f"exit {proc.returncode}")
     )
 
@@ -254,34 +431,62 @@ def branch_intent(repo: Repo, merge_base: str, head: str) -> tuple[FileLines, Fi
     return dict(added), dict(removed)
 
 
+def _history_rows(requests: list[bytes], revs: list[str], stdout: bytes) -> dict[str, str]:
+    """Parse a NUL-delimited cat-file batch, rejecting unexpected responses."""
+    if not stdout:
+        rows: list[bytes] = []
+    elif not stdout.endswith(b"\0"):
+        raise GitError("git cat-file returned an unterminated history response")
+    else:
+        rows = stdout[:-1].split(b"\0")
+    if len(rows) != len(requests):
+        raise GitError(
+            f"git cat-file returned {len(rows)} rows for {len(requests)} history queries"
+        )
+    seen: dict[str, str] = {}
+    for request, rev, row in zip(requests, revs, rows, strict=True):
+        if row == request + b" missing":
+            continue
+        blob = row.removesuffix(b" submodule")
+        if not re.fullmatch(rb"[0-9a-f]{40,64}", blob):
+            raise GitError(f"git cat-file returned an unexpected response: {row!r}")
+        seen.setdefault(blob.decode("ascii"), rev)
+    return seen
+
+
 def history_blobs(repo: Repo, ref: str, path: str, window: int) -> dict[str, str]:
     """Map every blob *path* held over the last *window* commits to its commit."""
-    revs = repo.out("log", f"--max-count={window}", "--format=%H", ref, "--", path).split()
+    revs = repo.out(
+        "--literal-pathspecs", "log", f"--max-count={window}", "--format=%H", ref, "--", path
+    ).split()
     if not revs:
         return {}
-    query = "\n".join(f"{rev}:{path}" for rev in revs) + "\n"
+    encoded_path = path.encode("utf-8", "surrogateescape")
+    requests = [rev.encode("ascii") + b":" + encoded_path for rev in revs]
+    query = b"".join(request + b"\0" for request in requests)
     try:
         proc = subprocess.run(  # noqa: S603 -- fixed argv list, no shell; refs come from git itself
-            [GIT, "-C", str(repo.root), "cat-file", "--batch-check=%(objectname)"],
+            [GIT, "-C", str(repo.root), "cat-file", "--batch-check=%(objectname)", "-Z"],
             input=query,
             capture_output=True,
-            text=True,
+            text=False,
             check=False,
             timeout=GIT_TIMEOUT_S,
         )
     except subprocess.TimeoutExpired as exc:
         raise GitError(f"git cat-file timed out after {GIT_TIMEOUT_S}s") from exc
-    seen: dict[str, str] = {}
-    for rev, line in zip(revs, proc.stdout.split("\n"), strict=False):
-        blob = line.strip()
-        if blob and " " not in blob:
-            seen.setdefault(blob, rev)
-    return seen
+    if proc.returncode != 0:
+        raise GitError(
+            f"git cat-file --batch-check -Z failed ({proc.returncode}): "
+            + proc.stderr.decode("utf-8", "replace").strip()
+        )
+    return _history_rows(requests, revs, proc.stdout)
 
 
 def commit_diffs(repo: Repo, ref: str, path: str, window: int) -> list[tuple[str, Lines, Lines]]:
     """Per-commit (sha, added, removed) bags for *path* over the last *window* commits."""
     text = repo.out(
+        "--literal-pathspecs",
         "log",
         f"--max-count={window}",
         "--format=__commit__ %H",
@@ -591,6 +796,7 @@ def declared(title: str, body: str) -> str:
 
 def analyse(repo: Repo, base: str, head: str, window: int) -> list[Finding]:
     """Run every detector against the merge of *head* into *base*."""
+    require_git_version(repo)
     merge_base = repo.run("merge-base", base, head, check=False)
     if merge_base.returncode != 0 or not merge_base.stdout.strip():
         raise GitError(
@@ -624,6 +830,12 @@ def analyse(repo: Repo, base: str, head: str, window: int) -> list[Finding]:
     ]
 
 
+def printable(text: str) -> str:
+    """Escape surrogate bytes and line breaks so annotations cannot be injected."""
+    escaped = text.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
+    return escaped.replace("\r", "\\r").replace("\n", "\\n")
+
+
 def report(findings: list[Finding], note: str) -> None:
     """Print findings in GitHub-Actions annotation form."""
     by_kind: dict[str, list[Finding]] = collections.defaultdict(list)
@@ -631,9 +843,11 @@ def report(findings: list[Finding], note: str) -> None:
         by_kind[finding["kind"]].append(finding)
     for kind in ("rewind", "reverse-hunk", "dropped", "resurrected"):
         for finding in by_kind.get(kind, []):
-            print(f"{note}title=Silent revert ({kind})::{finding['path']}: {finding['detail']}")
+            path = printable(finding["path"])
+            detail = printable(finding["detail"])
+            print(f"{note}title=Silent revert ({kind})::{path}: {detail}")
             for line in finding["lines"]:
-                print(f"    {line[:160]}")
+                print(f"    {printable(line[:160])}")
 
 
 EXPLAIN = """
@@ -694,8 +908,8 @@ def report_declared(findings: list[Finding], allowlist: list[dict[str, Any]]) ->
             blocking.append(finding)
             continue
         print(
-            f"::notice title=Declared reversal ({finding['kind']})::{finding['path']}: "
-            f"{finding['detail']} — declared by {entry['adr']} in {ALLOWLIST_PATH}"
+            f"::notice title=Declared reversal ({finding['kind']})::{printable(finding['path'])}: "
+            f"{printable(finding['detail'])} — declared by {entry['adr']} in {ALLOWLIST_PATH}"
         )
     return blocking
 
@@ -713,8 +927,10 @@ def main(argv: list[str] | None = None) -> int:
         allowlist = load_allowlist(repo.root)
         base, head = resolve_endpoints(repo, args)
         findings = analyse(repo, base, head, max(1, args.history_window))
-    except (GitError, AllowlistError) as err:
-        print(f"::error title=Silent-revert gate could not run::{err}")
+    except (GitError, AllowlistError, DiffHeaderError) as err:
+        # %0A is the line break of a workflow annotation; the rest stays escaped.
+        message = "%0A".join(printable(line) for line in str(err).split("\n"))
+        print(f"::error title=Silent-revert gate could not run::{message}")
         return 2
 
     if args.json_out:

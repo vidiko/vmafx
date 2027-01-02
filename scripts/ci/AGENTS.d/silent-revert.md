@@ -30,8 +30,20 @@ Four load-bearing properties. Drop one, gate becomes decoration.
    `base.sha` records base branch at PR open, and defect class is target
    moving afterwards.
 4. **Fail closed.** Unresolvable ref, no merge base, merge that does not
-   resolve cleanly, git without `merge-tree --write-tree`: all exit non-zero.
-   Never print `clean` for case gate could not analyse.
+   resolve cleanly, git older than 2.42 (`merge-tree --write-tree` and
+   NUL-delimited `cat-file --batch-check -Z`), or an unreadable
+   `---`/`+++` diff header: all exit non-zero. Never print `clean` for case
+   gate could not analyse. Decode Git's quoted and tab-suffixed paths so files
+   with spaces, quotes, newlines or non-ASCII letters are never silently
+   skipped. Escape CR/LF in annotations so a filename cannot forge workflow
+   commands. Query history with NUL-delimited `cat-file -Z` and
+   `--literal-pathspecs` so newline paths and pathspec glob characters select
+   only the reported file.
+   Read git output as bytes, decode `surrogateescape`; never `text=True`: it
+   turns lone CR inside line into line break, tail then parses as diff header.
+   Keep `--find-renames` in `DIFF_FLAGS`, renamed file keyed by new name. With
+   `--no-renames` branch's own rename counts as intent to remove every line, so
+   loss in later merge commit reads `clean`, and sound rename pulls are refused.
 
 There are two declaration mechanisms. one-off deliberate revert declares
 whole PR with `revert:` title, `reverts: #N`, or
@@ -47,4 +59,4 @@ covers rendered files only; never widen it to source trees.
 `core/src/feature/cuda/integer_vif_cuda.c`, and PR deleting them reset file to
 pre-marker blob.
 
-Regression: `python3 scripts/ci/tests/test_check_silent_revert.py` (22 tests).
+Regression: `python3 scripts/ci/tests/test_check_silent_revert.py` (48 tests).
