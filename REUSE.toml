@@ -36,6 +36,15 @@ path = [
     "scripts/ci/run_result_timeline_contract.py",
     "scripts/ci/tests/test_run_result_timeline_schema.py",
 ]
+# The idle-window calibration data, report and generator are contributor-authored
+# (PR #3335); a Markdown notice alone would leave the JSON files on the catch-all.
+[[annotations]]
+path = ["testdata/perf/t0-idle-window/**"]
+
+# The idle-window calibration data, report and generator are contributor-authored
+# (PR #3335); a Markdown notice alone would leave the JSON files on the catch-all.
+[[annotations]]
+path = ["testdata/perf/t0-idle-window/**"]
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 luoye-cpu"
 SPDX-License-Identifier = "EUPL-1.2"
