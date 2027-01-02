@@ -164,6 +164,21 @@ change; see `T-HOOKS-WINDOWS-POSIX-FIXTURES-2026-09-30` in
 | `pre-push` | `framework-hooks.sh pre-push {1} {2}` plus governance checks | The DCO sign-off check first, then, if it passes, all other configured push checks | Same framework checks |
 | `pre-rebase` | Not declared (`make install-hooks` owns it) | Agent worktree drift guard | Same guard |
 
+The `merge-check` job of `lefthook.yml` refuses a push that contains a merge
+which dropped changes of its first parent, for example a branch update that
+took a conflicted file whole from `master`. The message names each file:
+
+```text
+[FAIL] merge <sha>: <file> dropped first-parent changes (parents <a>, <b>)
+Fix: resolve inside conflict markers, re-merge.
+```
+
+Redo the merge and resolve only inside the conflict markers. The job checks the
+range from the remote tip to the pushed tip. The first push of a new branch has
+no remote tip, so the job prints `skipping merge-check` there. To check such a
+branch yourself, run
+`sh .config/lefthook/engine.sh merge-check --range=origin/master..HEAD`.
+
 `framework-hooks.sh` (`pre-push`) and the ADR-1241 dispatcher forward Git's
 arguments and pushed-ref input to `pre-commit hook-impl`. The framework selects
 checks and changed files from `.pre-commit-config.yaml`.
