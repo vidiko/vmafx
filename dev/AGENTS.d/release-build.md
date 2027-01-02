@@ -8,6 +8,8 @@ paths:
   - scripts/ci/test_ffmpeg_series_pin.py
   - scripts/ci/tests/test_check_old_org_refs.py
   - scripts/ci/tests/test_prefetch_go_modules.py
+  - scripts/ci/tests/test_fetch_connect_retry.py
+  - scripts/ci/tests/test_level_zero_single_source.py
 invariant: Release bundle compiles in Debian 13 release-build; never base on Ubuntu; xxd and patchelf pinned.
 ---
 <!-- markdownlint-disable MD013 -->

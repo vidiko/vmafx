@@ -7,6 +7,7 @@ paths:
   - scripts/ci/tests/test_zimg_in_ci_jobs.py
   - scripts/ci/tests/test_ci_impact.py
   - docs/development/ci.md
+  - scripts/ci/tests/test_required_release_legs.py
 invariant: vcpkg attempt bounded; kill errors final; settle on exit on Windows; CI action caches binary+assets, bundle uncached.
 area: gates
 ---

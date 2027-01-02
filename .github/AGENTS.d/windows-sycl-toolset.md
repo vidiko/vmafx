@@ -10,6 +10,7 @@ paths:
   - scripts/ci/tests/test_check_old_org_refs.py
   - scripts/ci/tests/test_prefetch_go_modules.py
   - core/test/test_meson_secret_env_sanitization.py
+  - scripts/ci/tests/test_required_release_legs.py
 invariant: Shared Windows SYCL pin in build-config.env. Verify installer size and SHA-256. Probe AOT before configure.
 ---
 # Windows SYCL toolset (ADR-3568)

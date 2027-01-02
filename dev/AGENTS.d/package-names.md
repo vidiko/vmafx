@@ -12,6 +12,8 @@ paths:
   - scripts/ci/tests/test_check_old_org_refs.py
   - scripts/ci/tests/test_prefetch_go_modules.py
   - scripts/ci/tests/test_intel_oneapi_lock.py
+  - scripts/ci/tests/test_fetch_connect_retry.py
+  - scripts/ci/tests/test_level_zero_single_source.py
 invariant: Use the CUDA installer, lock every oneAPI package and install rocm-hip-runtime-dev without rccl.
 ---
 <!-- markdownlint-disable MD013 -->

@@ -1,5 +1,7 @@
 ---
 paths:
+  - scripts/ci/tests/test_fetch_connect_retry.py
+  - scripts/ci/tests/test_level_zero_single_source.py
   - scripts/release/build-native-release-artifacts.sh
   - scripts/release/tests/test-build-native-release-artifacts.sh
   - dev/Containerfile

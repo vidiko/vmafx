@@ -1,5 +1,7 @@
 ---
 paths:
+  - scripts/ci/tests/test_fetch_connect_retry.py
+  - scripts/ci/tests/test_level_zero_single_source.py
   - dev/scripts/dev-mcp-entrypoint.sh
   - dev/Containerfile
   - scripts/ci/tests/test_intel_oneapi_lock.py

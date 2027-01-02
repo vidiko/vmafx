@@ -8,6 +8,10 @@ paths:
   - docs/development/ci.md
   - scripts/ci/tests/test_intel_oneapi_lock.py
   - scripts/ci/tests/test_tidy_lane_container.py
+  - scripts/ci/tests/test_level_zero_single_source.py
+  - scripts/ci/git_clone_retry.py
+  - scripts/ci/tests/test_git_clone_retry.py
+  - scripts/ci/tests/test_required_release_legs.py
 invariant: Curl/wget retries consume options correctly; retried bodies saved before use; tidy-lane APT retries pinned.
 area: gates
 ---
@@ -36,5 +40,9 @@ area: gates
   retry appends partial bytes.
 - Tidy-lane APT `update`/`install`: `-o Acquire::Retries=30` literal; value =
   `APT_ACQUIRE_RETRIES` from `scripts/ci/test_fail_closed_ci.py` (ADR-3660).
-- Known gaps #3392: `git clone`, APT outside tidy lane; `Known gap (#3392):` fixtures.
+- Known gaps #3392: APT outside tidy lane; `Known gap (#3392):` fixtures.
+- Network clones must use `scripts/ci/git_clone_retry.py`; the fetch audit
+  rejects raw network `git clone` commands, including global Git options.
+- Clone helper preserves shell exit status (`128 + signal` for a signal
+  termination, ordinary statuses unchanged, timeout `124`).
 - Test: `scripts/ci/tests/test_fetch_connect_retry.py`; offline source reads only.

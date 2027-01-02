@@ -365,6 +365,7 @@ SYCL_ONLY_INPUTS = {
     "build-config.env",
     "scripts/ci/load-build-config.sh",
     "scripts/ci/ocloc_aot_targets.py",
+    "scripts/ci/git_clone_retry.py",
     "scripts/lib/safe_subprocess.py",
     "core/src/sycl/check_aot_image.py",
     "core/meson_options.txt",

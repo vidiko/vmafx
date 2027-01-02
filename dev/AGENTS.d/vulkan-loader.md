@@ -1,5 +1,7 @@
 ---
 paths:
+  - scripts/ci/tests/test_fetch_connect_retry.py
+  - scripts/ci/tests/test_level_zero_single_source.py
   - dev/Containerfile
   - .github/actions/tidy-lane/action.yml
   - scripts/ci/tests/test_intel_oneapi_lock.py
