@@ -210,6 +210,15 @@ jobs:
       - name: Free runner disk for the image build
         run: bash scripts/ci/free-runner-disk.sh
 
+      - name: Fetch the Netflix and checkerboard fixtures
+        uses: ./.github/actions/netflix-fixtures
+        with:
+          phase: get
+      - name: Finish provisioning Netflix fixtures
+        uses: ./.github/actions/netflix-fixtures
+        with:
+          phase: finish
+
       - name: Build dev container (up to libvmaf-build stage)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
