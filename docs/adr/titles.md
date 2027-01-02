@@ -10,7 +10,7 @@ hide:
 <!-- markdownlint-disable MD013 MD024 MD025 MD038 -->
 # ADR titles
 
-Every ADR, one heading each (1490), so the site search finds an ADR by its title; ADR bodies are not in the search index ([ADR-1512](1512-docs-search-user-pages-only.md)).
+Every ADR, one heading each (1491), so the site search finds an ADR by its title; ADR bodies are not in the search index ([ADR-1512](1512-docs-search-user-pages-only.md)).
 
 ## ADR-0001: Treat uncommitted benchmark result JSON as noise
 
@@ -5755,6 +5755,10 @@ Every ADR, one heading each (1490), so the site search finds an ADR by its title
 ## ADR-3397: MinGW GCC DLL builds turn LTO off
 
 [3397-mingw-gcc-dll-lto-off](3397-mingw-gcc-dll-lto-off.md)
+
+## ADR-3398: Delete the withdrawn 1.0.0 candidates and tester releases after 0.1.0
+
+[3398-delete-withdrawn-rc-releases](3398-delete-withdrawn-rc-releases.md)
 
 ## ADR-3399: Rust crates published from the release pipeline
 

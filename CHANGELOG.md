@@ -6,6 +6,29 @@
 ## [Unreleased]
 ### Added
 
+- **A concept guide, a metric chooser and a glossary explain what the score
+  means and which metric answers which question, and a docs check holds the
+  metric pages to the glossary (#2332).** [`docs/reference/concepts.md`](docs/reference/concepts.md) says
+  what the 0–100 score predicts, the viewing assumptions baked into it
+  (1080p at 3H), and the pitfalls that bend it — reversed FFmpeg pads
+  (83.782079 vs 76.667830, from Research-0730), model and generation
+  mismatch, HDR input with an SDR model, limited-vs-full range, frame
+  alignment, interlacing, the clipped-at-100 self-comparison, and
+  metric-implementation differences — with the recorded wrong/right numbers
+  where measured and a runnable HDR command shape on the fixture pair.
+  `docs/reference/chooser.md` is the decision
+  table from question to metric, model and pitfall (per-backend cost waits
+  for the RC8 numbers). `docs/reference/glossary.md` defines the terms the
+  metric pages use, each entry naming the flag that controls it. The new
+  `scripts/docs/check_glossary_links.py` (wired into
+  `make docs-fragments-check`) fails when a known term has no glossary
+  entry, when a metric page uses a term without linking its entry, and when
+  a metric page does not link the glossary; all 28 metric pages now carry
+  the link. It masks fenced blocks, inline code and HTML comments before
+  parsing, accepts full and reference-style links, and exits 2 on unreadable
+  input.
+
+
 - **Short guide: CPU evidence from a machine the project does not own (#2734).**
   [`docs/development/cpu-evidence-offsite.md`](docs/development/cpu-evidence-offsite.md) gives the contributor with a
   server-class x86 machine, a native Windows build or an Arm laptop the exact
@@ -61,6 +84,22 @@
 
 ### Changed
 
+- The hardware reports page now lists one row per measured or failing backend
+  (CPU, Metal, CUDA, HIP or SYCL) with its own exactness and result, filters
+  rows by device text, backend, exactness, result and operating system in the
+  browser when JavaScript is available, and keeps the newest report when the
+  same device and backend repeat on the same machine, linking the older report
+  from the newest row. A device's Exactness is its twin-measurement status, its
+  Result fails when the device or its state rows fail, a Metal row also fails
+  when the Metal gate or a Metal unit test fails, a failing backend without a
+  recorded device still gets a failing row, and a second card of the same model
+  in one report keeps its own row
+  ([page tests](tools/rc1-tester/tests/test_hw_reports_gate.py)).
+
+
+- Every cosign-installer input now derives from `COSIGN_VERSION` in [`build-config.env`](build-config.env); the version gate rejects literal inputs and workflow mirrors that drift from the owner file.
+
+
 - **The repeated MSVC C11-atomics flag has one meson-side owner.**
   [`core/meson.build`](core/meson.build) adds `/experimental:c11atomics` as an MSVC project
   argument (cl.exe only) instead of the four workflow steps and the Windows
@@ -100,6 +139,16 @@
 - **[`tests-and-quality-gates.yml`](.github/workflows/tests-and-quality-gates.yml) regains ~3.8 KiB of workflow-size headroom by deduplicating its two repeated step shapes.** The eight byte-identical `Plan CI impact` + `Not impacted` step pairs become one composite action (`.github/actions/plan-ci-impact`, parameterized by lane key and lane label — same planner command, same skip notice, outputs re-declared for the keys the workflow consumes), and the four Python coverage shard steps call one `scripts/ci/run-coverage-python-shard.sh` that holds the shared `run_pytest_shard.py` command line (same timeout wrapper, same selection). The file measures 60,197 bytes — 5,339 under the 65,536 bound, against 1,409 before; job names, step ids and every `steps.impact.outputs.*` consumer are unchanged.
 
 
+- **vmafx-node uses `core/retry.Do` for bounded report delivery.**
+  `controllerClient.report` (using the fx-injected `core/clock`), the
+  controller-HA driver RPC helper (`callWithClock`) and the observability smoke
+  test's `pollWithClock` (`tools/obssmoke`) now run on `core/retry.Do` with an
+  injected clock; the deliberately context-bounded RegisterNode, PullWork and
+  sidecar reconnect loops stay hand-written with the reason documented next to
+  them.
+  See [`backoff.go`](cmd/vmafx-node/backoff.go).
+
+
 - **The node's eBPF source is now `EUPL-1.2 OR GPL-2.0-only`.**
   [`rclone_bypass.bpf.c`](cmd/vmafx-node/bpf/rclone_bypass.bpf.c) is loaded into
   the Linux kernel, so it carries the kernel's licence as a second choice. The
@@ -117,6 +166,15 @@
   asks the old repository for a newer image. The getting-started,
   operator and gRPC server guides now run the published `v0.1.0` images from
   `ghcr.io/vidiko/`.
+
+
+- **The withdrawn 1.0.0 candidates and tester releases are deleted ([ADR-3398](docs/adr/3398-delete-withdrawn-rc-releases.md)).**
+  This covers the releases and tags `v1.0.0-rc.1`, `rc.2` and `rc.3`, six
+  `tester-*` prereleases, and the container images tagged `v1.0.0-rc.*` under
+  `ghcr.io/vidiko` and `ghcr.io/vmafx`. Use `v0.1.0` or later instead. The
+  `go.mod` retractions stay, and candidates for 1.0.0 will start at
+  `v1.0.0-rc.4`. This replaces decision 3 of
+  [ADR-3292](docs/adr/3292-release-line-restart-0x.md).
 
 
 - FFmpeg builds now use `n9.1` with shared fix series `v0.8.0`.
@@ -170,6 +228,11 @@
   exceptions are gone and the full CPU tidy ratchet measures it again.
 
 
+- [FFmpeg replay tests](scripts/ci/test_ffmpeg_patch_stack.py) now build the
+  example Git history once per test class. Each test gets a private copy
+  of both repositories, including the refs and index.
+
+
 - The `vmafx-operator`, `vmafx-server`, `vmafx-controller` and CPU `vmafx-node`
   images are now built, signed and attested in one reusable workflow,
   [`release-image.yml`](.github/workflows/release-image.yml), which meets the
@@ -198,6 +261,9 @@
 
 - Reuse one isolated Git checkout across the [default model regression cases](scripts/ci/tests/test-default-model-single-source.sh).
   Each case returns to the same snapshot and checks for leftover files before the next case runs.
+
+
+- The [Git fixture isolation hook](scripts/ci/test_git_fixture_isolation.py) now starts slow scripts alongside other checks in one four-worker pool. Each script still gets a separate repository. Targeted runs and CI shards remain independent.
 
 
 - **A bug-state change is a new file, not an edit of `docs/state.md`.** Add
@@ -300,6 +366,13 @@
   that still reports its LF size.
 
 
+- **Tests:** the vmaf-mcp suite now skips instead of raising `InvalidVmafBinary`
+  when no CLI under test is built. `conftest.py` resolves the binary before its
+  autouse fixture substitutes the missing `build/tools/vmaf` path, and the
+  ADR-1117 end-to-end guard consumes that resolved value (issue 3644)
+  ([`test_score_extras_adr1117.py`](mcp-server/vmaf-mcp/tests/test_score_extras_adr1117.py)).
+
+
 - **CI:** the Python lock checker now reads manifests, inputs, locks, alias consumers and tracked consumers through one size-checked reader when it runs its check; files over the cap are reported as problems instead of loaded, and the tracked-consumer walk stops at a 32 MiB aggregate cap (issue 3681).
   See [`test_python_dependency_locks.py`](scripts/ci/tests/test_python_dependency_locks.py).
 
@@ -326,7 +399,7 @@
 - **`fetch-nv-codec-headers` names the step that failed (seen while reading issue [#3966](https://github.com/vidiko/vmafx/issues/3966)).** A failing `git init`, checkout or read-back of the commit used to end the script with git's own message and exit code only; each now also prints which step failed and exits 1. This does not explain the failure in that issue, where the script returned 0. Evidence: [`test_nv_codec_headers_single_source.py`](scripts/ci/tests/test_nv_codec_headers_single_source.py) makes each step fail and reads the message.
 
 
-- **Tidy ratchet baseline source counts.** `tus` in `tidy-baseline-*.json` now always counts the `measured_sources` list: [tidy-ratchet.py](scripts/ci/tidy-ratchet.py) derives it on every write and rejects a baseline whose count disagrees, with [regression coverage](scripts/ci/tests/test_tidy_ratchet.py) for checked-in baselines.
+- **Tidy ratchet baseline source counts.** `tus` in `tidy-baseline-*.json` now always counts the `measured_sources` list: [tidy-ratchet.py](scripts/ci/tidy-ratchet.py) derives it on every write and rejects a baseline that omits the list, whose list is malformed, or whose count disagrees, with [regression coverage](scripts/ci/tests/test_tidy_ratchet.py) for checked-in baselines. All baseline readers (coverage, changed-file routing and praetor rendering) share the same fail-closed source-list validation. A baseline file that is not valid JSON, or not a JSON object, is refused with its reason instead of a traceback.
 
 
 - **Docs:** every `AGENTS.md` load path, from the repository root down to any directory, now stays within the 30,720-byte working target under the 32,768-byte chain cap, and [`agents_index.py`](scripts/docs/agents_index.py) `--check` fails when an edit pushes a path past the cap, while `--write` then changes no file ([`test_agents_index.py`](scripts/docs/tests/test_agents_index.py)). Oversized `core/`, `scripts/` and `cmd/` guides are split into `AGENTS.d/` topic pages and area sub-indexes (issue 3191).
@@ -453,6 +526,13 @@
   [`docs/development/dependency-bot.md`](docs/development/dependency-bot.md).
 
 
+- **Renovate no longer proposes two updates that cannot pass on their own.** The
+  Python image of the release containers stays on the 3.14 series that
+  `PYTHON_VERSION` names, and the Praetor engine pin moves only in its adoption
+  pull request. Both had blocked every other update in the catch-all pull request. See
+  [`docs/development/dependency-bot.md`](docs/development/dependency-bot.md).
+
+
 - Mark dependency updates that need a review with the label `manual-review`
   instead of `hold`. `hold` stops every landing tool, so each reviewed Renovate
   pull request stayed parked until a person removed the label. A test now fails
@@ -533,6 +613,14 @@
   package is used by the repository's documentation check only and ships in no
   release artifact
   ([`tools/markdownlint/package-lock.json`](tools/markdownlint/package-lock.json)).
+
+
+- **The open Scorecard finding `CI-Tests` has a dated exception.** The ruleset
+  requires the aggregated checks, but Scorecard reads only the first 30 check
+  suites of a head, and earlier skipped or cancelled runs can fill them.
+  The entry in [`exceptions.yaml`](exceptions.yaml) ends on 2027-04-24;
+  `scripts/ci/lint_exceptions.py check` now reads that file and fails once an
+  entry has expired.
 
 
 - **`--tiny-model-verify` accepts only the vidiko signer, by owner ID.** A
