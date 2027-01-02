@@ -75,6 +75,17 @@ static int wide_to_utf8(const wchar_t *src, char *dst, size_t dst_len)
     }
     return 0;
 }
+
+int vmaf_path_utf8_to_wide(const char *path, wchar_t *out, size_t out_len)
+{
+    /* MultiByteToWideChar() takes a zero capacity as a size query and writes
+     * nothing, so a zero capacity is refused before the conversion. */
+    if (!path || !out || out_len == 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    return utf8_to_wide(path, out, out_len);
+}
 #endif
 
 FILE *vmaf_fopen_utf8(const char *path, const char *mode)

@@ -179,6 +179,7 @@ static unsigned p010_value(unsigned plane, unsigned y, unsigned x)
 static char *biplanar_reads_back(const VmafMetalSurfaceFormat *fmt, unsigned w, unsigned h,
                                  SampleFn f)
 {
+    mu_assert("the format is known and bi-planar", fmt != NULL && fmt->planes == 2u);
     const unsigned bytes = (fmt->bpc > 8u) ? 2u : 1u;
     uint8_t y_plane[ROWS * SRC_STRIDE];
     uint8_t uv_plane[ROWS * SRC_STRIDE];

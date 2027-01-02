@@ -21,6 +21,8 @@ This script adds compile-database entries for translation units that meson never
    target against its own ``vmlinux.h``.
 8. ``core/test/test_sycl_cuda_serial_upload_lifetime.c``, which meson builds only with CUDA
    and SYCL together. ``core/src/picture.h`` then needs the ffnvcodec headers.
+9. The Windows-only tests ``core/test/test_mkdirp_unc.c`` and
+   ``core/test/test_mkdirp_root_lookups.c``, parsed for the mingw-w64 target as C23.
 
 Usage: gen-mex-compile-commands.py <build-dir>
 
@@ -49,6 +51,8 @@ WIN32_GETOPT_SOURCE = Path("core/tools/compat/win32/getopt.c")
 WIN32_ARGV_SOURCE = Path("core/tools/test/test_vmaf_windows_utf8_argv.cpp")
 BPF_SOURCE = Path("cmd/vmafx-node/bpf/rclone_bypass.bpf.c")
 SYCL_CUDA_SOURCE = Path("core/test/test_sycl_cuda_serial_upload_lifetime.c")
+MKDIRP_UNC_SOURCE = Path("core/test/test_mkdirp_unc.c")
+MKDIRP_ROOT_LOOKUPS_SOURCE = Path("core/test/test_mkdirp_root_lookups.c")
 MINGW_TARGET = "x86_64-w64-windows-gnu"
 EXPECTED_ARGC = 2  # the script and the build directory
 
@@ -132,6 +136,23 @@ def win32_argv(source: Path, build_dir: Path, repo_root: Path) -> list[str]:
     ]
 
 
+def win32_test_argv(source: Path, build_dir: Path, repo_root: Path) -> list[str]:
+    # The include directories meson gives the Windows mkdirp test executables.
+    return [
+        "clang",
+        f"--target={MINGW_TARGET}",
+        "-std=c23",
+        f"-I{build_dir / 'include'}",
+        f"-I{repo_root / 'core/include'}",
+        f"-I{repo_root / 'core/test'}",
+        f"-I{repo_root / 'core/src'}",
+        "-c",
+        str(repo_root / source),
+        "-o",
+        "/dev/null",
+    ]
+
+
 def bpf_argv(source: Path, build_dir: Path, repo_root: Path) -> list[str]:
     # The flags gen.go hands bpf2go; the target architecture picks bpf_tracing.h's
     # register names and any one of them parses the program.
@@ -177,6 +198,8 @@ STANDALONE_BUILDERS: dict[Path, Callable[[Path, Path, Path], list[str]]] = {
     WIN32_ARGV_SOURCE: win32_argv,
     BPF_SOURCE: bpf_argv,
     SYCL_CUDA_SOURCE: sycl_cuda_argv,
+    MKDIRP_UNC_SOURCE: win32_test_argv,
+    MKDIRP_ROOT_LOOKUPS_SOURCE: win32_test_argv,
 }
 STANDALONE_SOURCES = tuple(STANDALONE_BUILDERS)
 
