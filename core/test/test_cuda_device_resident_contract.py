@@ -42,6 +42,7 @@ CAMBI_HOST_RESIDUAL = tuple(
     for name in (
         "vmaf_cambi_calculate_c_values",
         "vmaf_cambi_spatial_pooling",
+        "vmaf_cambi_pool_scale",
         "vmaf_cambi_preprocessing",
         "vmaf_cambi_filter_mode",
         "vmaf_cambi_decimate",
@@ -314,10 +315,12 @@ class CudaKernelSourceContractTest(unittest.TestCase):
             "\nvmaf_cambi_calculate_c_values(&s->pics[0], &s->pics[1], s->buffers.c_values,"
             " NULL, 0, 0, NULL, 0, NULL, NULL, 0, 0, NULL, NULL);\n"
             "*score_out = vmaf_cambi_spatial_pooling(s->buffers.c_values, topk, w, h);\n"
+            "*score_out = vmaf_cambi_pool_scale(s->buffers.c_values, topk, w, h);\n"
         )
         failures = _contract_failures(sources)
         self.assertTrue(any("vmaf_cambi_calculate_c_values" in item for item in failures))
         self.assertTrue(any("vmaf_cambi_spatial_pooling" in item for item in failures))
+        self.assertTrue(any("vmaf_cambi_pool_scale" in item for item in failures))
 
     def test_cambi_per_scale_sync_is_detected(self) -> None:
         # The pre-ADR-1379 cambi_filter_and_readback() waited on every scale.

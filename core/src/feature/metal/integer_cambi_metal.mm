@@ -18,7 +18,7 @@
  *    Host CPU stages (exact CPU code via cambi_internal.h wrappers):
  *      - vmaf_cambi_preprocessing:  decimate/upcast to 10-bit.
  *      - vmaf_cambi_calculate_c_values: sliding-histogram c-value pass.
- *      - vmaf_cambi_spatial_pooling:    top-K pooling -> per-scale score.
+ *      - vmaf_cambi_pool_scale:         top-K pooling -> per-scale score.
  *      - vmaf_cambi_weight_scores_per_scale: inner-product scale weights.
  *
  *  Per picture (synchronous, mirrors the CUDA per-scale posture):
@@ -36,7 +36,7 @@
  *         b. GPU cambi_filter_mode_kernel H: d_image -> d_tmp.
  *         c. GPU cambi_filter_mode_kernel V: d_tmp   -> d_image.
  *         d. Buffer->pic copy: d_image -> pics[0], d_mask -> pics[1].
- *         e. Host vmaf_cambi_calculate_c_values + vmaf_cambi_spatial_pooling.
+ *         e. Host vmaf_cambi_calculate_c_values + vmaf_cambi_pool_scale.
  *    5. Host vmaf_cambi_weight_scores_per_scale -> final score (clamped).
  *    6. submit() stores the score; collect() emits
  *       "Cambi_feature_cambi_score" into the feature collector.
@@ -825,7 +825,7 @@ int cambi_metal_scale_host(IntegerCambiStateMetal *s, const CambiMetalPlanes *pl
                                                  s->buffers.diff_weights, (int)*heatmap_frame);
         if (err != 0) { return err; }
     }
-    *score = vmaf_cambi_spatial_pooling(s->buffers.c_values, topk, pl->width, pl->height);
+    *score = vmaf_cambi_pool_scale(s->buffers.c_values, topk, pl->width, pl->height);
     return 0;
 }
 

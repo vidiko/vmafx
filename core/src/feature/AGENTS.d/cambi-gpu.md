@@ -40,24 +40,28 @@ area: ssim-and-metrics
   added "textured" fixture (horizontal bands + vertical ramp + deterministic
   LCG dither + inverted border ring) fails at 2.11e-2 against pre-fix kernel.
   Keep both fixtures; new CAMBI twin needs to pass both.
-- **`cambi.c` GPU ports: CUDA / HIP / Metal hybrid host/GPU per
+- **`cambi.c` GPU ports: Metal hybrid host/GPU per
   [ADR-0205](../../../../docs/adr/0205-cambi-gpu-feasibility.md) +
-  [ADR-0210](../../../../docs/adr/0210-cambi-vulkan-integration.md); SYCL
-  fully on device per
-  [ADR-1357](../../../../docs/adr/1357-sycl-cambi-device-resident.md).**
-  Hybrid twins offload only embarrassingly-parallel phases (derivative +
-  7×7 spatial mask + 2× decimate + 3-tap mode filter) and call
-  `vmaf_cambi_calculate_c_values` + `vmaf_cambi_spatial_pooling` on host
+  [ADR-0210](../../../../docs/adr/0210-cambi-vulkan-integration.md); SYCL,
+  HIP, CUDA fully on device per
+  [ADR-1357](../../../../docs/adr/1357-sycl-cambi-device-resident.md),
+  [ADR-1378](../../../../docs/adr/1378-hip-cambi-device-resident.md),
+  [ADR-1379](../../../../docs/adr/1379-cuda-cambi-device-resident-pipeline.md).**
+  Metal twin offloads only embarrassingly-parallel phases (derivative +
+  7×7 spatial mask + 2× decimate + 3-tap mode filter), calls
+  `vmaf_cambi_calculate_c_values` + `vmaf_cambi_pool_scale` on host
   against GPU-produced image + mask; those call sites stay lock-step with
-  CPU `calculate_c_values` because they *are* CPU code. `cambi_sycl`
-  reimplements c-values (per-chunk column histograms) and top-K pooling
+  CPU `calculate_c_values` because they *are* CPU code. `cambi_sycl`,
+  `cambi_hip`, `cambi_cuda` reimplement c-values (per-chunk column histograms) and top-K pooling
   (radix select + exact 128-bit fixed-point sum) on device: any CPU-side
   change to `c_value_pixel`, histogram window walk,
-  `spatial_pooling`, `cambi_preprocessing` or `filter_mode` must be
-  mirrored into `sycl/integer_cambi_sycl.cpp` in same PR
-  (`test_sycl_cambi_parity` asserts bit-exact per frame). Open host-residual rows
-  `T-{CUDA,HIP,METAL}-CAMBI-HOST-RESIDUAL-2026-09-29` in
-  `docs/state.md` port SYCL design to other twins.
+  `spatial_pooling`, `spatial_pooling_sparse`, `cambi_preprocessing` or `filter_mode` must be
+  mirrored in same PR into `sycl/integer_cambi_sycl.cpp`,
+  `cuda/integer_cambi/cambi_score.cu`, `hip/integer_cambi/cambi_score.hip`,
+  `hip/integer_cambi/cambi_hip_device.h` (`test_{sycl,cuda}_cambi_parity`
+  assert bit-exact per frame; `test_hip_cambi_parity` allows 1e-3;
+  `test_hip_cambi_device_math` replays HIP header on host). Open row `T-METAL-CAMBI-HOST-RESIDUAL-2026-09-29` in
+  `docs/state.md` ports SYCL design to Metal.
   - **`cambi_internal.h` invariant**: this internal-only header
     exposes cambi.c's file-static helpers (`get_spatial_mask`,
     `decimate`, `filter_mode`, `calculate_c_values`,

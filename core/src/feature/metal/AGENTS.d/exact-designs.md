@@ -66,7 +66,7 @@ Apple device on lanes: arithmetic checked on host only; device = tester report
 - **cambi table**: = CPU's, `heatmaps_path` included. Heatmaps only through
   `vmaf_cambi_open_heatmaps()` / `_dump_c_values()` / `_close_heatmaps()`
   (`cambi.c`'s writers): dump in `cambi_metal_scale_host()` before
-  `vmaf_cambi_spatial_pooling()` (quick-select reorders c-values), distorted
+  `vmaf_cambi_pool_scale()` (quick-select reorders c-values), distorted
   pass only, adjusted encode window, frame = `index`. Helpers from
   `cambi_internal.h` only, no copies.
 - **Names before option slots (every twin)**: `init()` builds

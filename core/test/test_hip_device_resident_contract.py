@@ -59,6 +59,7 @@ CAMBI_HOST_STAGES = tuple(
         "vmaf_cambi_filter_mode",
         "vmaf_cambi_calculate_c_values",
         "vmaf_cambi_spatial_pooling",
+        "vmaf_cambi_pool_scale",
     )
 )
 SPEED_HOST_STAGES = tuple(
