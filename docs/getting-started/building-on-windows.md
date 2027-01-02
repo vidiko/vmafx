@@ -53,6 +53,14 @@ CI job also runs `scripts/ci/check-win64-stack-alignment.py`, because GCC's
 MinGW target can emit AVX-512 spills that the Windows x64 stack alignment does
 not allow ([ADR-1254](../adr/1254-win64-cannot-realign-the-stack.md)).
 
+The check reads the text of GNU `objdump` and of `llvm-objdump`; CI runs it on
+UCRT64. Clang realigns its frame on Win64, so its aligned spills are accepted.
+Only a mask on `%rsp` counts as realignment, and only for accesses up to its own
+width, so a frame without one is an error with either tool. An access through
+`%rbp` counts as frame-relative when the function takes `%rbp` from `%rsp`
+without rounding it up, or has not loaded it yet; GCC also keeps rounded-up
+pointers in `%rbp`, and those are aligned.
+
 Shared or `both` builds with MinGW GCC (`--default-library=shared` or the
 repository default `both`, when either the C or C++ compiler is GCC) configure
 with link-time optimisation turned off (`-fno-lto`), record `b_lto=false` in
