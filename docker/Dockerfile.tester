@@ -29,7 +29,7 @@ ARG RELEASE_BUILDER_BASE="debian:13-slim@sha256:faa19aad47c2bab02ff384beff2e98af
 ARG RELEASE_PYTHON_BASE="python:3.14-slim@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0"
 ARG ONEAPI_BUILDER="debian:13-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979"
 ARG ONEAPI_RUNTIME="debian:13-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979"
-ARG ROCM_BUILDER="rocm/dev-ubuntu-26.04:10.1.0-full@sha256:4f5ed1bf6532a4b9920400401b0ad0f706af356dae61e40afefbfd6c8073f0ce"
+ARG ROCM_BUILDER="rocm/dev-ubuntu-26.04:10.2.0-full@sha256:818e7a795c091e5b5334bd309566b0b70d6ef274d8133d081a75a7fbc1100fab"
 
 # ---------------------------------------------------------------------------
 # fixtures: Netflix test videos, fetched at a pinned commit and SHA-256 checked
