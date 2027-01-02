@@ -95,6 +95,13 @@ def setup_meson(root: Path, meson_bin: str) -> None:
         "-Denable_tools=false",
         "-Denable_zimg=false",
     ]
+    if sys.platform == "linux":
+        # The shared release hardening profile (docs/principles.md section 2.2,
+        # issue 2748), the same native file every Linux release build passes.
+        # Windows (MSVC) and macOS wheels are out of the issue's scope: the
+        # profile's flags are Linux toolchain flags.
+        cmd.append("--native-file")
+        cmd.append(str(root / "core" / "native" / "release-hardening.ini"))
     if sys.platform == "darwin":
         cmd.append("-Denable_metal=disabled")
     if not shutil.which("nasm"):
@@ -105,7 +112,10 @@ def setup_meson(root: Path, meson_bin: str) -> None:
         )
         cmd.append("-Denable_asm=false")
     if build_dir.exists():
-        cmd.append("--reconfigure")
+        # Meson keeps a previously configured native file on --reconfigure;
+        # wipe so a directory first configured without the release profile
+        # cannot silently rebuild without it.
+        cmd.append("--wipe")
     subprocess.run(  # noqa: S603 -- meson argv, no shell  # nosec B603
         cmd,
         check=True,

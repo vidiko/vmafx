@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import re
+import tempfile
 import tomllib
 import unittest
 from pathlib import Path
@@ -157,6 +158,27 @@ class BuildWheelLibvmafxTests(unittest.TestCase):
                 self.mod.setup_meson(ROOT, "meson")
 
         self.assertNotIn("-Denable_asm=false", captured_cmd)
+
+    def test_setup_meson_wipes_an_existing_build_directory(self) -> None:
+        """A directory configured without the profile must be recreated, not reconfigured."""
+        captured_cmd: list[str] = []
+
+        def fake_run(cmd: list[str], **kwargs: Any) -> MagicMock:
+            captured_cmd.extend(cmd)
+            return MagicMock(returncode=0)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "core" / "build-wheel").mkdir(parents=True)
+            with patch("shutil.which", return_value="/usr/bin/nasm"):
+                with patch("subprocess.run", side_effect=fake_run):
+                    self.mod.setup_meson(root, "meson")
+        self.assertIn("--wipe", captured_cmd)
+        self.assertNotIn("--reconfigure", captured_cmd)
+        if self.mod.sys.platform == "linux":
+            self.assertTrue(
+                any(arg.endswith("core/native/release-hardening.ini") for arg in captured_cmd)
+            )
 
 
 if __name__ == "__main__":

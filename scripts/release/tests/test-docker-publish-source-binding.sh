@@ -63,6 +63,9 @@ VALIDATED = "needs.validate-release.outputs"
 # runs, the composite actions that collect its licence artifacts and the script
 # that records the Debian libraries an image copies are recipe too. A source
 # tree (core/, model/, ...) never is: the image must package the tag's source.
+# The one file under core/ is the release hardening profile (issue 2748): the
+# overlaid recipes pass it to meson and an older tag does not carry it.
+HARDENING_PROFILE = "core/native/release-hardening.ini"
 RECIPE_BASE = ("docker/", "Dockerfile.go-server", "ffmpeg-patches/")
 RECIPE_PATHS = frozenset(
     RECIPE_BASE
@@ -72,8 +75,77 @@ RECIPE_PATHS = frozenset(
         "scripts/ci/record-copied-debian-libs.sh",
         # Builds the oneAPI libvmaf of the SYCL node image.
         "scripts/ci/build-oneapi-libvmaf.sh",
+        HARDENING_PROFILE,
     )
 )
+# Scripts a Dockerfile runs that call meson themselves.
+BUILD_SCRIPTS = ("scripts/ci/build-oneapi-libvmaf.sh",)
+
+
+def uses_profile(dockerfile: str) -> bool:
+    """Whether building dockerfile needs the profile, directly or through a script."""
+    text = (root / dockerfile).read_text(encoding="utf-8")
+    sources = [text] + [
+        (root / script).read_text(encoding="utf-8") for script in BUILD_SCRIPTS if script in text
+    ]
+    return any(f"--native-file {HARDENING_PROFILE}" in source for source in sources)
+
+
+def check_profile_overlays() -> None:
+    """Every job that overlays a recipe using the profile overlays the profile too."""
+    for name in ("production", "operator-node", "tester"):
+        relative_path = f".github/workflows/docker-publish-{name}.yml"
+        text = (root / relative_path).read_text(encoding="utf-8")
+        jobs_text = text.split("\njobs:\n", 1)[1]
+        checked = 0
+        for job in re.findall(r"(?m)^  ([a-z0-9-]+):$", jobs_text):
+            block = job_block(jobs_text, job)
+            found = overlays(block)
+            files = set(re.findall(r"(?m)^          file: (\S+)$", block))
+            if not found or not any(uses_profile(dockerfile) for dockerfile in files):
+                continue
+            checked += 1
+            if not any(HARDENING_PROFILE in paths for paths in found):
+                raise AssertionError(f"{relative_path}: {job} overlay lacks {HARDENING_PROFILE}")
+        if not checked:
+            raise AssertionError(f"{relative_path}: no overlay job builds with the profile")
+        print(f"PASS: {relative_path} overlays the hardening profile in {checked} jobs")
+
+
+
+def check_reusable_profile_overlay() -> None:
+    """The reusable build job overlays the profile when any caller's Dockerfile needs it."""
+    _, called = (root / IMAGE_WORKFLOW).read_text(encoding="utf-8").split("\njobs:\n", maxsplit=1)
+    build = job_block(called, "build")
+    if "          file: ${{ inputs.file }}\n" not in build:
+        raise AssertionError(f"{IMAGE_WORKFLOW}: build does not build the caller's file input")
+    needed = [
+        job
+        for job, (dockerfile, _stage, _source) in IMAGE_CALLERS.items()
+        if uses_profile(dockerfile)
+    ]
+    if not needed:
+        raise AssertionError(f"{IMAGE_WORKFLOW}: no caller Dockerfile uses {HARDENING_PROFILE}")
+    if not any(HARDENING_PROFILE in paths for paths in overlays(build)):
+        raise AssertionError(
+            f"{IMAGE_WORKFLOW}: build overlay lacks {HARDENING_PROFILE} "
+            f"(needed by {', '.join(needed)})"
+        )
+    print(f"PASS: {IMAGE_WORKFLOW} overlays the hardening profile for {len(needed)} callers")
+
+
+def check_oneapi_overlay() -> None:
+    """The oneAPI production job overlays the build script its Dockerfile runs."""
+    relative_path = ".github/workflows/docker-publish-production.yml"
+    text = (root / relative_path).read_text(encoding="utf-8")
+    _, jobs_text = text.split("\njobs:\n", maxsplit=1)
+    block = job_block(jobs_text, "build-oneapi")
+    if not any("scripts/ci/build-oneapi-libvmaf.sh" in paths for paths in overlays(block)):
+        raise AssertionError(
+            f"{relative_path}: build-oneapi recovery overlay lacks "
+            "scripts/ci/build-oneapi-libvmaf.sh"
+        )
+    print(f"PASS: {relative_path} overlays the oneAPI build script")
 
 
 def overlays(block: str) -> list[list[str]]:
@@ -126,6 +198,10 @@ def job_block(jobs_text: str, job_prefix: str) -> str:
         raise AssertionError(f"{job_prefix}* is ambiguous: matched {found}")
     return matches[0].group(2)
 
+
+check_profile_overlays()
+check_reusable_profile_overlay()
+check_oneapi_overlay()
 
 for relative_path, build_jobs in workflows.items():
     text = (root / relative_path).read_text(encoding="utf-8")

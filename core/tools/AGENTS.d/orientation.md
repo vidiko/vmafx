@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_release_hardening_recipes.py
   - core/tools/meson.build
   - core/tools/vmaf.cpp
 invariant: Upstream-mirror tools conform to fork lint profile; CliRunGuard invokes ordered cleanup after parsing.
