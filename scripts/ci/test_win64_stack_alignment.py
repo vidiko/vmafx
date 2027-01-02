@@ -139,6 +139,65 @@ LLVM_LOOP_BOUND_MASK = LLVM_UNREALIGNED.replace(
 LLVM_REALIGNED_16 = LLVM_REALIGNED_32.replace("$-0x20", "$-0x10")
 
 
+# ssimulacra2_picture_to_linear_rgb_avx2 from gcc 16.2.0 (-O3 -DNDEBUG), cut to the
+# instructions that carry the pointer: %rbp is reloaded with a pointer rounded up earlier.
+RBP_ROUNDED_POINTER = """
+0000000000003710 <ssimulacra2_picture_to_linear_rgb_avx2>:
+    3718:\tpush   %rbp
+    378a:\tlea    0x21f(%rsp),%rax
+    3792:\tand    $0xffffffffffffffe0,%rax
+    3b46:\tmov    %rax,0xd0(%rsp)
+    3d2a:\tmov    0xd0(%rsp),%rbp
+    3e1f:\tvmovss %xmm13,0x0(%rbp)
+    40da:\tvmovaps 0x0(%rbp),%ymm4
+    4aaa:\tpop    %rbp
+    4aab:\tret
+"""
+RBP_ROUNDED_IN_PLACE = """
+0000000000000000 <rounds_rbp>:
+   0:\tlea    0x3f(%rsp),%rbp
+   5:\tand    $0xffffffffffffffe0,%rbp
+   9:\tvmovaps %ymm0,0x20(%rbp)
+   e:\tret
+"""
+RBP_FRAME_BASE = """
+0000000000000000 <frame_pointer>:
+   0:\tpush   %rbp
+   1:\tmov    %rsp,%rbp
+   4:\tsub    $0x60,%rsp
+   8:\tvmovaps %ymm6,-0x40(%rbp)
+   d:\tvmovaps -0x40(%rbp),%ymm6
+  12:\tret
+"""
+RBP_NEVER_LOADED = """
+0000000000000000 <frame_pointer.cold>:
+   0:\tvmovaps -0x40(%rbp),%ymm6
+   5:\tret
+"""
+
+
+def test_accepts_a_rounded_pointer_held_in_rbp() -> None:
+    assert gate.scan_disassembly(RBP_ROUNDED_POINTER) == []
+    assert gate.scan_disassembly(RBP_ROUNDED_IN_PLACE) == []
+
+
+def test_an_rsp_spill_is_unsafe_beside_a_pointer_in_rbp() -> None:
+    spill = "    4aa0:\tvmovaps %ymm7,0x110(%rsp)\n    4aaa:"
+    findings = gate.scan_disassembly(RBP_ROUNDED_POINTER.replace("    4aaa:", spill))
+    assert [insn for _, insn in findings] == ["4aa0:\tvmovaps %ymm7,0x110(%rsp)"]
+
+
+def test_flags_wide_accesses_through_a_frame_base_in_rbp() -> None:
+    """Every form that leaves %rbp at a fixed offset from %rsp, and an unknown %rbp."""
+    sources = {"mov    %rsp,%rbp", "lea    0x80(%rsp),%rbp", "movq\t%rsp, %rbp"}
+    for source in sources | {"leaq\t0x80(%rsp), %rbp"}:
+        text = RBP_FRAME_BASE.replace("mov    %rsp,%rbp", source)
+        assert len(gate.scan_disassembly(text)) == len(["store", "reload"]), source
+    assert len(gate.scan_disassembly(RBP_NEVER_LOADED)) == 1
+    weak = RBP_ROUNDED_IN_PLACE.replace("ffe0,%rbp", "fff0,%rbp")
+    assert len(gate.scan_disassembly(weak)) == 1, "a 16-byte mask does not align 32 bytes"
+
+
 def test_flags_unrealigned_zmm_spill() -> None:
     findings = gate.scan_disassembly(BROKEN)
     assert len(findings) == EXPECTED_BROKEN_FINDINGS, findings

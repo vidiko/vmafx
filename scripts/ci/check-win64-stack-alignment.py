@@ -55,6 +55,14 @@ _FUNC_RE = re.compile(r"^[0-9a-f]+ <(?P<name>[^>]+)>:$")
 # `and    $0xffffffffffffffe0,%rsp`, llvm-objdump prints `andq $-0x20, %rsp` after a tab.
 _REALIGN_RE = re.compile(r"\bandq?\s+\$(?:0xf{14}(?:e0|c0|80|00)|-0x(?:20|40|80|100)),\s*%rsp\b")
 
+# gcc also uses %rbp as an ordinary register: a pointer it rounded up earlier, often
+# reloaded from a stack slot. Such an access is not frame-relative. %rbp is the frame base
+# when it takes an address from %rsp and is not rounded up right after, and it may be the
+# caller's or the parent's frame base when the function never loads it (`name.cold` parts).
+_RBP_LOAD_RE = re.compile(r"\b(?:mov|lea)\w*\s.*,\s*%[re]bp\b")
+_RBP_FROM_RSP_RE = re.compile(r"\b(?:movq?\s+%rsp|leaq?\s+[^,]*\(%rsp[^)]*\)),\s*%rbp\b")
+_RBP_ROUNDED_RE = re.compile(_REALIGN_RE.pattern.replace("%rsp", "%rbp"))
+
 # An ALIGNED wide vector move whose memory operand is frame-relative, in either
 # direction (store to the slot, reload from it).
 _ALIGNED_VEC_RE = re.compile(
@@ -99,36 +107,45 @@ def _disassemble(objdump: str, path: Path) -> str:
     return proc.stdout
 
 
+def _rbp_is_frame_base(body: list[str]) -> bool:
+    """Say whether %rbp can hold a fixed offset from %rsp in this function."""
+    loads = [index for index, line in enumerate(body) if _RBP_LOAD_RE.search(line)]
+    if not loads:
+        return True
+    for index in loads:
+        if not _RBP_FROM_RSP_RE.search(body[index]):
+            continue
+        following = next((line for line in body[index + 1 :] if "%rbp" in line), "")
+        if not _RBP_ROUNDED_RE.search(following):
+            return True
+    return False
+
+
+def _unsafe_accesses(body: list[str]) -> list[str]:
+    """Return the unsafe aligned accesses of one function."""
+    if any(_REALIGN_RE.search(line) for line in body):
+        return []
+    accesses = [line for line in body if _ALIGNED_VEC_RE.search(line)]
+    if any("(%rbp)" in line for line in accesses) and not _rbp_is_frame_base(body):
+        return [line for line in accesses if "(%rbp)" not in line]
+    return accesses
+
+
 def scan_disassembly(text: str) -> list[tuple[str, str]]:
     """Return ``(function, instruction)`` for every unsafe aligned access."""
     findings: list[tuple[str, str]] = []
     func = "<toplevel>"
-    realigned = False
-    pending: list[str] = []
-
-    def flush() -> None:
-        if pending and not realigned:
-            findings.extend((func, insn) for insn in pending)
-        pending.clear()
-
-    for raw in text.splitlines():
+    body: list[str] = []
+    for raw in [*text.splitlines(), ""]:
         line = raw.strip()
         match = _FUNC_RE.match(line)
+        if line and not match:
+            body.append(line)
+            continue
+        findings.extend((func, insn) for insn in _unsafe_accesses(body))
+        body = []
         if match:
-            flush()
             func = match.group("name")
-            realigned = False
-            continue
-        if not line:
-            flush()
-            realigned = False
-            continue
-        if _REALIGN_RE.search(line):
-            realigned = True
-            continue
-        if _ALIGNED_VEC_RE.search(line):
-            pending.append(line)
-    flush()
     return findings
 
 
