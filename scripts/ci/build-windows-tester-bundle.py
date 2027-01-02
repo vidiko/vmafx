@@ -63,6 +63,8 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
+import urllib.error
 import urllib.request
 import zlib
 from concurrent.futures import ThreadPoolExecutor
@@ -137,6 +139,9 @@ GOLDEN_NOT_APPLICABLE = (
     "the dispatch and reference checks"
 )
 TIMEOUT = 600
+# A refused request clears within seconds; a rate-limit window needs longer (issue #3965).
+ATTEMPTS = 3
+RETRY_DELAY = 10
 # The zip (ADR-1591, ADR-1594): Deflate (method 8), the strongest method Windows 10's tar,
 # Explorer's "Extract All" and PowerShell's Expand-Archive all read, encoded by zopfli at
 # its default 15 iterations (requirements/locks/windows-tester-zip.txt). zipfile cannot
@@ -202,19 +207,33 @@ def download(url: str, target: Path, expected: str) -> Path:
         raise BuildError(f"{url} is not an https URL")
     target.parent.mkdir(parents=True, exist_ok=True)
     headers = {"User-Agent": "vmafx-tester-build"}
-    request = urllib.request.Request(url, headers=headers)  # noqa: S310 (https only, above)
-    response = urllib.request.urlopen(request, timeout=TIMEOUT)  # noqa: S310
-    with response, target.open("wb") as out:
-        for _ in range(DOWNLOAD_LIMIT // 65536 + 1):
-            chunk = response.read(65536)
-            if not chunk:
-                break
-            out.write(chunk)
-        else:
-            raise BuildError(f"{url} is larger than {DOWNLOAD_LIMIT} bytes")
-    if sha256(target) != expected:
-        raise BuildError(f"{url}: SHA-256 {sha256(target)} is not the pinned {expected}")
-    return target
+    last: Exception | None = None
+    for attempt in range(1, ATTEMPTS + 1):
+        try:
+            request = urllib.request.Request(url, headers=headers)  # noqa: S310 (https only, above)
+            response = urllib.request.urlopen(request, timeout=TIMEOUT)  # noqa: S310
+            with response, target.open("wb") as out:
+                for _ in range(DOWNLOAD_LIMIT // 65536 + 1):
+                    chunk = response.read(65536)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                else:
+                    raise BuildError(f"{url} is larger than {DOWNLOAD_LIMIT} bytes")
+            if sha256(target) != expected:
+                raise BuildError(f"{url}: SHA-256 {sha256(target)} is not the pinned {expected}")
+            return target
+        except urllib.error.HTTPError as error:
+            last = error
+            # 429 is a rate limit that clears; 5xx mirrors fail over. The other
+            # codes are permanent: fail fast instead of burning the retries.
+            if error.code not in (429,) and not 500 <= error.code < 600:
+                raise BuildError(f"{url}: HTTP {error.code}") from error
+        except urllib.error.URLError as error:
+            last = error
+        if attempt < ATTEMPTS:
+            time.sleep(RETRY_DELAY * attempt)
+    raise BuildError(f"{url}: all {ATTEMPTS} attempts failed ({last})")
 
 
 def prepare_build(*args: str, capture: bool = False) -> str:

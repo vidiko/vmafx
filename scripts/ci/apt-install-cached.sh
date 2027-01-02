@@ -216,7 +216,21 @@ install_list() {
   if compgen -G "$cache/*.deb" >/dev/null; then
     "${privilege[@]}" cp -f "$cache"/*.deb "$archives/"
   fi
-  grep -v '^#' "$list" | xargs "${privilege[@]}" apt-get install -y "$@"
+  # A slow mirror keeps bytes flowing, so apt's own timeouts never fire
+  # (#3965). Bound each attempt with a hard timeout and retry: the next
+  # attempt re-resolves the mirror instead of crawling on a slow one.
+  local attempt
+  for attempt in 1 2 3; do
+    if timeout 600 "${privilege[@]}" apt-get install -y $(grep -v '^#' "$list") "$@"; then
+      break
+    fi
+    if [ "$attempt" -lt 3 ]; then
+      printf 'apt-install-cached: install attempt %d of 3 failed; retrying\n' "$attempt" >&2
+    else
+      printf 'apt-install-cached: install failed after 3 attempts\n' >&2
+      exit 65
+    fi
+  done
   if compgen -G "$archives/*.deb" >/dev/null; then
     "${privilege[@]}" cp -f "$archives"/*.deb "$cache/"
     "${privilege[@]}" chown -R "$(id -u):$(id -g)" "$cache"

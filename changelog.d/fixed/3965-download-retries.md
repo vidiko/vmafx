@@ -1,0 +1,1 @@
+**The CI's fragile downloads now retry (issue [#3965](https://github.com/vidiko/vmafx/issues/3965)).** The Windows tester bundle fetches its Netflix fixture with three attempts and backoff, and the apt install steps bound each attempt with a hard 600 s timeout and retry twice, so a single 429 or a slow mirror no longer fails or stalls a job.
