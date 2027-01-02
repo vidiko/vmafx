@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext, redirect_stdout
 from io import StringIO
 from pathlib import Path
+from typing import Any
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -324,7 +325,13 @@ class SourceCacheReset(unittest.TestCase):
 
 
 class RealReplay(unittest.TestCase):
-    def git(self, path: Path, *args: str) -> str:
+    seed: Path
+    seed_upstream: Path
+    pin: str
+    head: str
+
+    @staticmethod
+    def git(path: Path, *args: str) -> str:
         # Fixed Git executable and fixture-owned arguments; no shell.
         # Fixture setup needs isolation too: -C does not override hook GIT_*.
         environment = {
@@ -332,7 +339,6 @@ class RealReplay(unittest.TestCase):
         }
         environment.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
         git = shutil.which("git")
-        self.assertIsNotNone(git)
         assert git is not None
         result = run_command(
             [
@@ -341,6 +347,9 @@ class RealReplay(unittest.TestCase):
                 "core.hooksPath=/dev/null",
                 "-c",
                 "commit.gpgsign=false",
+                # A detached "git maintenance" drops its lock file while the seed is copied.
+                "-c",
+                "maintenance.auto=false",
                 "-c",
                 "user.name=Test",
                 "-c",
@@ -359,31 +368,41 @@ class RealReplay(unittest.TestCase):
         assert isinstance(result.stdout, str)
         return result.stdout
 
+    @classmethod
+    def setUpClass(cls) -> None:
+        """Build real Git history once. Each test owns a full copy, including refs and index."""
+        super().setUpClass()
+        temporary = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temporary.cleanup)
+        cls.seed = Path(temporary.name)
+        cls.seed_upstream = cls.seed / "upstream"
+        cls.seed_upstream.mkdir()
+        cls.git(cls.seed_upstream, "init", "-q")
+        (cls.seed_upstream / "sample").write_text("before\n")
+        cls.git(cls.seed_upstream, "add", "sample")
+        cls.git(cls.seed_upstream, "commit", "-qm", "base")
+        cls.git(cls.seed_upstream, "tag", "n9.0.1")
+        (cls.seed_upstream / "sample").write_text("patched\n")
+        cls.git(cls.seed_upstream, "commit", "-qam", "add integration")
+        series_patch = cls.git(cls.seed_upstream, "format-patch", "-1", "--stdout")
+        cls.pin = cls.git(cls.seed_upstream, "rev-parse", "n9.0.1^{commit}").strip()
+        cls.head = cls.git(cls.seed_upstream, "rev-parse", "HEAD").strip()
+        repo = cls.seed / "repo"
+        (repo / "ffmpeg-patches").mkdir(parents=True)
+        # The refresh lock and journal live in the checkout's Git directory.
+        cls.git(repo, "init", "-q")
+        patch_path = repo / "ffmpeg-patches/0001-integration.patch"
+        patch_path.write_text(series_patch)
+        (repo / "ffmpeg-patches/series.txt").write_text("# Full stack\n0001-integration.patch\n")
+
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name)
+        self.root = Path(self.temporary.name) / "case"
+        shutil.copytree(self.seed, self.root)
         self.upstream = self.root / "upstream"
-        self.upstream.mkdir()
-        self.git(self.upstream, "init", "-q")
-        (self.upstream / "sample").write_text("before\n")
-        self.git(self.upstream, "add", "sample")
-        self.git(self.upstream, "commit", "-qm", "base")
-        self.git(self.upstream, "tag", "n9.0.1")
-        (self.upstream / "sample").write_text("patched\n")
-        self.git(self.upstream, "commit", "-qam", "add integration")
-        series_patch = self.git(self.upstream, "format-patch", "-1", "--stdout")
         self.repo = self.root / "repo"
-        (self.repo / "ffmpeg-patches").mkdir(parents=True)
-        # The refresh lock and journal live in the checkout's Git directory.
-        self.git(self.repo, "init", "-q")
         self.patch = self.repo / "ffmpeg-patches/0001-integration.patch"
-        self.patch.write_text(series_patch)
-        (self.repo / "ffmpeg-patches/series.txt").write_text(
-            "# Full stack\n0001-integration.patch\n"
-        )
-        self.pin = self.git(self.upstream, "rev-parse", "n9.0.1^{commit}").strip()
-        self.head = self.git(self.upstream, "rev-parse", "HEAD").strip()
         (self.repo / "build-config.env").write_text(
             f'FFMPEG_REMOTE="{self.upstream}"\nFFMPEG_TAG="n9.0.1"\nFFMPEG_COMMIT="{self.pin}"\n'
         )
@@ -406,6 +425,35 @@ class RealReplay(unittest.TestCase):
             "> `0000000000000000000000000000000000000000`\n"
         )
         self.output = self.root / "report"
+
+    def test_seed_files_are_private_to_each_replay(self) -> None:
+        """Neither checkout, its refs nor the input patch may alias another case."""
+        for path in (
+            self.upstream / "sample",
+            self.upstream / ".git/HEAD",
+            self.repo / ".git/HEAD",
+            self.patch,
+        ):
+            source = self.seed / path.relative_to(self.root)
+            self.assertEqual(path.read_bytes(), source.read_bytes())
+            self.assertFalse(path.samefile(source), path)
+        self.git(self.upstream, "tag", "-d", "n9.0.1")
+        self.assertEqual(self.git(self.seed_upstream, "rev-parse", "n9.0.1").strip(), self.pin)
+
+    def test_seed_commits_start_no_background_maintenance(self) -> None:
+        """A detached process may still change .git while the seed is being copied."""
+        trace = self.root / "trace"
+        run = run_command
+
+        def traced(*args: Any, **kwargs: Any) -> Any:
+            environment = {**kwargs.pop("env"), "GIT_TRACE": str(trace)}
+            return run(*args, env=environment, **kwargs)
+
+        with patch(f"{__name__}.run_command", traced):
+            self.git(self.upstream, "commit", "--allow-empty", "-qm", "next")
+        commands = trace.read_text()
+        self.assertIn("commit --allow-empty", commands)
+        self.assertNotIn("maintenance run", commands)
 
     def cache_repos(self) -> list[Path]:
         return sorted(self.cache_home.glob("vmafx/ffmpeg-patch-stack/*/source.git"))
@@ -1144,14 +1192,20 @@ class RealReplay(unittest.TestCase):
 class SharedSeriesReplay(RealReplay):
     """The shared FFmpeg fix series is verified and applied before ours (ADR-3143)."""
 
+    shared_patch: str
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        cls.git(cls.seed_upstream, "switch", "-q", "--detach", "n9.0.1")
+        (cls.seed_upstream / "shared-fix").write_text("fixed upstream of the series\n")
+        cls.git(cls.seed_upstream, "add", "shared-fix")
+        cls.git(cls.seed_upstream, "commit", "-qm", "shared fix")
+        cls.shared_patch = cls.git(cls.seed_upstream, "format-patch", "-1", "--stdout")
+        cls.git(cls.seed_upstream, "switch", "-q", "--detach", cls.head)
+
     def setUp(self) -> None:
         super().setUp()
-        self.git(self.upstream, "switch", "-q", "--detach", "n9.0.1")
-        (self.upstream / "shared-fix").write_text("fixed upstream of the series\n")
-        self.git(self.upstream, "add", "shared-fix")
-        self.git(self.upstream, "commit", "-qm", "shared fix")
-        self.shared_patch = self.git(self.upstream, "format-patch", "-1", "--stdout")
-        self.git(self.upstream, "switch", "-q", "--detach", self.head)
         self.base_config = (self.repo / "build-config.env").read_text()
         self.pin_series("n9.0.1", self.pin)
 

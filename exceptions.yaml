@@ -1,0 +1,23 @@
+---
+# Copyright 2026 Lusoris
+# SPDX-License-Identifier: EUPL-1.2
+#
+# Dated exceptions for repository-level code-scanning findings that have no
+# file. The engine list in .standards.yaml refuses their rule names, and
+# .config/lint-exceptions.d/ needs a file path. One entry names one rule, its
+# category, entry date, reason and end date.
+exceptions:
+  - rule: CITestsID
+    category: D
+    entered: "2026-12-25"
+    expires: "2027-04-24"
+    reason: >-
+      Category D, 120-day interval. OpenSSF Scorecard CI-Tests, code-scanning
+      alert #7: the ruleset of master requires the aggregated checks, but
+      Scorecard looks for a successful run in the first 30 check suites of a
+      head only. An earlier set of runs on the same head, skipped for a draft
+      or cancelled, fills those, so the later successful runs are not counted.
+      On 2026-12-29 it counted 23 of the last 30 merged pull requests: 3974,
+      3977, 4000, 4004 and 4007 began with skipped runs, 3944 with cancelled
+      ones, and the head of 3523 had no workflow run. Remove the entry once
+      the alert closes.

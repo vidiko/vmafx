@@ -2,6 +2,7 @@
 paths:
   - scripts/ci/check-workflow-versions.py
   - scripts/ci/tests/test_rust_toolchain_single_source.py
+  - scripts/ci/tests/test_cosign_version_single_source.py
   - Cargo.toml
   - core/src/rust/Cargo.toml
 invariant: Both Rust workspaces set the same `[profile.release]` `opt-level`, `lto`, `codegen-units`, `panic`.

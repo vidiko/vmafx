@@ -39,4 +39,8 @@ of every static function same in both: put difference in
 file-scope constant, not in `#if` inside function. CodeQL keys static
 function by its body, so `#if` gives two variants two functions of one
 name, and it reports one merged `run_tests()` does not call as
-unreachable (`cpp/unused-static-function`, alert 1367).
+unreachable (`cpp/unused-static-function`, alert 1367). Same rule for
+production source compiled into several test targets: no `-D` rename in
+`c_args` of target that compiles it (alert 1619, `model_loader.c`). Rename
+symbol in own copy of dependency instead, link that copy, define symbol in
+test (`pdjson_interposed_impl` in [meson.build](../meson.build)).

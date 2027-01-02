@@ -22,6 +22,7 @@ site_dir: build-docs/site
 exclude_docs: |
   adr/_index_fragments/*
   rebase-notes.d/*
+  state.d/*
   /changelog.d/
   /figures/
 
@@ -168,6 +169,8 @@ extra_css:
 # chart (ADR-1508, scripts/docs/generate-charts.py).
 extra_javascript:
   - javascripts/charts.js
+  # Filters the hardware report table (issue #2325); no other page uses it.
+  - javascripts/hardware-reports.js
   # Formulas (ADR-2705): the pinned KaTeX release in docs/javascripts/vendor/katex/,
   # served from the site, never from a CDN. katex.js runs after the two libraries.
   - javascripts/vendor/katex/katex.min.js
@@ -303,6 +306,7 @@ nav:
       - Perceptual pooling weighting: api/perceptual-weight.md
       - Sample range: api/sample-range.md
       - Stream metadata field list: api/stream-metadata-fields.md
+      - Run-result timeline: api/run-result-timeline.md
       - vmaftune.ladder: api/ladder.md
       - vmaftune.predictor: api/predictor.md
       - VMAFx API (preview): api/vmafx/index.md
@@ -496,6 +500,7 @@ nav:
       - Release: development/release.md
       - Inherited Netflix tags: development/inherited-tags.md
       - Tester image (maintainers): development/tester-image.md
+      - CPU evidence from outside machines: development/cpu-evidence-offsite.md
       - CI: development/ci.md
       - Test suites: development/test-suites.md
       - Whole-tree lint ratchet: development/tidy-ratchet.md
@@ -568,6 +573,7 @@ nav:
           - Docker publish (operator, node): development/ci-workflow-notes/docker-publish-operator-node.md
           - libvmaf build matrix: development/ci-workflow-notes/libvmaf-build-matrix.md
           - Lint and format: development/ci-workflow-notes/lint-and-format.md
+          - Release image: development/ci-workflow-notes/release-image.md
           - Tests and quality gates: development/ci-workflow-notes/tests-and-quality-gates.md
       - Self-hosted SYCL runner (Arc): development/ci-self-hosted-sycl.md
       - Publishing artifacts: development/publishing.md
@@ -601,6 +607,9 @@ nav:
       - By tag: adr/by-tag/index.md
   - Reference:
       - FAQ: reference/faq.md
+      - What a VMAF number means: reference/concepts.md
+      - Metric and model chooser: reference/chooser.md
+      - Glossary: reference/glossary.md
       - References: reference/references.md
       - Benchmarks: benchmarks.md
   - Records:

@@ -72,6 +72,10 @@ releases of the repository are `v1.0.0-rc.1`, `v1.0.0-rc.2` and three
 
 ## What stayed
 
+As of the deletion of the inherited tags (the two `v1.0.0-rc` tags and the
+`tester-*` tags were deleted later, see
+[ADR-3398](../adr/3398-delete-withdrawn-rc-releases.md)):
+
 Fork tags: `v1.0.0-rc.1`, `v1.0.0-rc.2`, `tester-20261004-4d3792b3`,
 `tester-20261004-860050c3`, `tester-windows-20261004-2889f963`,
 `archive/eupl-relicense-v1` and `tiny-blobs-v1`.

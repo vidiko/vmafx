@@ -15,16 +15,14 @@ images hosted at `ghcr.io/vidiko/vmafx`.
 ## Quick start
 
 Name the release you want. `latest` points at the newest final release only;
-release candidates (`vX.Y.Z-rc.N`) are never tagged `latest`, so until 1.0.0
-is out, `latest` does not exist. The examples use `v1.0.0-rc.2`; substitute the
-newest release listed on the GitHub releases page.
+release candidates (`vX.Y.Z-rc.N`) are never tagged `latest`. The examples use
+`v0.1.2`; substitute the newest release listed on the GitHub releases page.
 
-Images published after `v1.0.0-rc.2` have zstd layers and need Docker Engine 23.0 or
-later, Docker Desktop 4.19 or later, Podman or containerd 1.5 or later ([what can pull
+The images have zstd layers and need Docker Engine 23.0 or later, Docker Desktop 4.19 or later, Podman or containerd 1.5 or later ([what can pull
 them](../usage/docker.md#what-can-pull-the-images)).
 
 ```bash
-tag=v1.0.0-rc.2
+tag=v0.1.2
 
 # Pull and run the vmaf CLI (CPU, smallest image)
 docker pull ghcr.io/vidiko/vmafx:$tag
@@ -71,8 +69,7 @@ Intel runtime tree under `/opt/intel/oneapi`
 
 ### oneAPI tag names
 
-Releases up to v1.0.0-rc.2 published the oneAPI image only as `-oneapi2025`.
-Later releases publish the same image under both `-oneapi2026` and
+Each release publishes the oneAPI image under both `-oneapi2026` and
 `-oneapi2025`, so scripts that name the old suffix keep working. Use
 `-oneapi2026` in new scripts: the older suffix is kept for compatibility and
 will be retired only by a release that announces a breaking change.
@@ -330,11 +327,12 @@ attestation. Verify before deploying in a security-sensitive context:
 ```bash
 tag=vX.Y.Z
 # The signing identity is the workflow at the ref it ran on: refs/tags/$tag for
-# a normal publish, refs/heads/master for a recovered image (every
-# v1.0.0-rc.1 image; see release.md). Pin the one that applies.
-identity="https://github.com/vidiko/vmafx/.github/workflows/docker-publish-production.yml@refs/heads/master"
+# a normal publish, refs/heads/master for a recovered image (see release.md).
+# Pin the one that applies.
+identity="https://github.com/vidiko/vmafx/.github/workflows/docker-publish-production.yml@refs/tags/$tag"
 
 # Verify the cosign signature
+set -o pipefail
 cosign verify \
   --certificate-identity "$identity" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
@@ -454,39 +452,11 @@ The node image adds:
 
 ### Images published before these rules
 
-The images of 1.0.0-rc.1 and rc.2 were published without notices or source
-([ADR-1578](../adr/1578-published-rc-licence-companions.md)). The images that
-stay are listed under `keep` in
-`tools/rc1-tester/image/published-rc/artifacts.json`, each with its digest and
-licence record (`published-rc-*` in `licensing.json`). The manual workflow
-`.github/workflows/published-rc-licence-companions.yml` completes them:
-
-1. It refuses an image whose tag no longer names the recorded digest.
-2. It unpacks every platform of that digest (`docker export`) and writes its
-   notices with `licensing.py notices`. The licence scan of the release tag's
-   build is recorded in `published-rc/scans/<release>/<build>.json`, so the
-   workflow compiles nothing.
-3. It fetches the source of every installed package at its installed version.
-   Debian packages come from the archive or snapshot.debian.org, Ubuntu
-   packages from Launchpad. It also fetches the recorded archives of the
-   grafted GCC runtimes and the copyleft Go modules.
-4. With `publish` set, it pushes the sources as `<tag>-source` through
-   `.github/actions/image-licence-artifacts`, which also attests an SPDX SBOM on
-   the published digest. It attaches the notices to the release page and
-   writes the release page's licence section.
-
-Without `publish`, the workflow keeps the notices and source lists as a workflow
-artifact, for review. Run a step locally:
-
-```bash
-python3 scripts/release/published_rc_companion.py export --release v1.0.0-rc.2 --artifact operator --work /tmp/op
-python3 scripts/release/published_rc_companion.py licence --release v1.0.0-rc.2 --artifact operator \
-  --work /tmp/op --source-tree <checkout of v1.0.0-rc.2>
-```
-
-Regenerating a scan builds the tag's configuration and needs its toolchain
-(`nvcc` for `cuda`, `icx` / `icpx` for `sycl`, `go` for the Go images):
-`python3 scripts/release/published_rc_companion.py scan --release v1.0.0-rc.2 --build cuda`.
+The images of 1.0.0-rc.1 and rc.2 were published without notices or source and
+completed afterwards by `.github/workflows/published-rc-licence-companions.yml`
+([ADR-1578](../adr/1578-published-rc-licence-companions.md)). Those images are
+deleted ([ADR-3398](../adr/3398-delete-withdrawn-rc-releases.md)), so the
+workflow has nothing left to work on. Do not run it.
 
 ## Building locally
 

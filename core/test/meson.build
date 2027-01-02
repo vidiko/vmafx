@@ -69,6 +69,16 @@ test('test_setup_scripts_configure_hint',
     timeout : 30,
 )
 
+# ADR-2985: every Sigstore identity expression libvmaf passes to cosign or the
+# guides document is anchored, and the library's refuses prefixed, suffixed and
+# look-alike identities.
+test('test_signer_identity_regexp_contract',
+    import('python').find_installation(),
+    args : files('test_signer_identity_regexp_contract.py'),
+    suite : ['fast'],
+    timeout : 30,
+)
+
 # Execute the compiler-ID policy that selects strict floating-point flags in
 # src/meson.build. The fixture catches GCC-style flags leaking into MSVC-style
 # drivers without requiring a Windows SDK or Intel compiler on this host.
@@ -2191,6 +2201,24 @@ pdjson_default_impl = static_library('test_pdjson_impl',
     include_directories : include_directories('../src'),
     c_args : pdjson_default_impl_args,
 )
+
+# The same parser with its initializer renamed: test_tiny_model_verify defines
+# json_open_buffer() itself, forwards to this copy and injects allocator failures.
+# The rename belongs here and not in the c_args of the code under test: a second
+# spelling of model_loader.c gives CodeQL two bodies for one static function, and it
+# reports the helper that only one of them calls unreachable (alert 1619).
+pdjson_interposed_impl_args = ['-Djson_open_buffer=vmafx_test_real_json_open_buffer']
+foreach symbol : pdjson_static_symbols
+    pdjson_interposed_impl_args += ['-D' + symbol + '=vmafx_test_pdjson_interposed_' + symbol]
+endforeach
+pdjson_interposed_impl = static_library('test_pdjson_interposed_impl',
+    '../src/pdjson.c',
+    include_directories : include_directories('../src'),
+    c_args : pdjson_interposed_impl_args,
+)
+
+# Targets compiling dnn_sources directly need the parser for registry entry lookup.
+dnn_deps += [declare_dependency(link_with : pdjson_default_impl)]
 
 test_pdjson = executable('test_pdjson',
     ['test.c', 'test_pdjson.c'],
@@ -5761,7 +5789,7 @@ test_gpu_picture_pool = executable('test_gpu_picture_pool',
 
 test_cuda_pic_preallocation = executable('test_cuda_pic_preallocation',
     ['test.c', 'test_cuda_pic_preallocation.c'],
-    include_directories : [libvmaf_inc, test_inc],
+    include_directories : [libvmaf_inc, test_inc, include_directories('../src/')],
     link_with : vmaf_test_link,
     dependencies: [pthread_dependency, cuda_dependency],
     c_args: ['-DHAVE_CUDA=1', '-DJSON_MODEL_PATH="'+join_paths(meson.project_source_root(), '../model/')+'"'] + zimg_defines,

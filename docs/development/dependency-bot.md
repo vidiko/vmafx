@@ -131,8 +131,8 @@ turns the `github-actions` manager off for the `python` input. A second rule
 groups the interpreter as "CI Python interpreter", so one pull request raises
 every pin together. That rule also holds the interpreter below 3.15.0
 (`allowedVersions: "<3.15.0"`) until 1.0.0 is released. To move to 3.15 after
-that, raise the bound in the same pull request as `PYTHON_VERSION` and
-`requires-python`. The decision is
+that, raise the bound in the same pull request as `PYTHON_VERSION` and the
+`<3.15` cap of each package that has one. The decision is
 [ADR-3312](../adr/3312-renovate-python-ci-version-group.md).
 
 `PythonCiVersionGroup` in `scripts/ci/tests/test_renovate_file_patterns.py`
@@ -150,6 +150,37 @@ fixtures:
 ```bash
 python3 -m pytest scripts/ci/tests/test_renovate_file_patterns.py -k PythonCiVersionGroup
 ```
+
+### Release Python image
+
+`RELEASE_PYTHON_BASE` in `build-config.env` and its copies in the Dockerfiles
+must be on the series that `PYTHON_VERSION` names.
+`scripts/ci/check-base-image-single-source.sh` fails otherwise, and
+`tools/rc1-tester/image/licensing.json` needs a licence entry for each new Python
+version, patch releases included. A package rule therefore allows only `3.14` tags
+for the `python` image. Digest updates of the pinned tag continue; one that brings
+a new patch release needs its licence entry too. To move to 3.15, raise this bound
+in the same pull request as `PYTHON_VERSION`, the bound of the CI interpreter and
+the `<3.15` cap of each package that has one, for example `ai/pyproject.toml`. The
+root `pyproject.toml` has no cap: its `requires-python` stays at `>=3.14`, as
+described above. Renovate proposes no pull request for a new series, so revisit
+this hold when the CI interpreter moves, after 1.0.0.
+
+`ReleasePythonHold` in `scripts/ci/tests/test_renovate_file_patterns.py` fails
+when the bound is missing, or when it does not match `PYTHON_VERSION`.
+
+### Praetor engine pin
+
+`PRAETOR_REF` in `.github/workflows/standards-gate.yml` moves only together with
+the files the engine writes
+([ADR-1351](../adr/1351-praetor-engine-pin-move.md)). Adoption also adds a
+Renovate manager that proposes a newer commit for this pin alone. A pull request
+with only that change fails the standards gate, so a package rule turns the
+dependency `praetor-workflow-engine-pin` off. The manager itself stays: the next
+adoption would write it again. Renovate therefore announces no newer engine: move
+the pin by hand as ADR-1351 describes.
+
+`EnginePinHold` in the same test file fails when the pin is no longer covered.
 
 ### CI Node.js
 
@@ -195,6 +226,19 @@ cases:
 - the `github-actions` or `nodenv` rule is turned back on;
 - the group rule is removed.
 
+### Kubernetes modules held with controller-runtime
+
+A package rule holds the `k8s.io` modules below 0.38.0. controller-runtime
+0.25 is built against `structured-merge-diff` v6, and k8s.io 0.38 moved to v7,
+so the operator does not compile with both. The Go group merges by itself, and
+without the rule each run would propose the update that breaks it. Raise the
+limit together with the controller-runtime release that requires k8s.io 0.38.
+
+`KubernetesModuleHold` in `scripts/ci/tests/test_renovate_file_patterns.py`
+fails when `go.mod` names a released `k8s.io` module the rule does not list,
+when a module reaches the limit, and when `structured-merge-diff` v6 leaves
+`go.mod` while the rule is still there.
+
 ### Images pinned in Go source
 
 The controller store tests start PostgreSQL from two Go constants in
@@ -223,6 +267,59 @@ stops matching the oldest image.
 `scripts/ci/classify-dependency-pr.sh` (ADR-1152), so automated Renovate pull
 requests bumping these image digests qualify for the dependency-only
 deliverables checklist exemption without admitting other Go files under `cmd/`.
+
+### Python floors and their locks
+
+Renovate reads the dependencies in a `pyproject.toml` with its
+[`poetry` manager](https://docs.renovatebot.com/modules/manager/poetry/) and the
+`.in` inputs of the locks with `pip_requirements`. The rules `Python (patch)`,
+`Python (minor)` and `numpy (all managers)` name both, so the floor in a
+`pyproject.toml` and the pin in the lock move in one pull request. When a rule
+names only one of them, the floor goes to `Other dependencies (minor + patch)`
+without its lock, and the lock job fails with "No solution found".
+
+Patch updates in `Python (patch)` merge by themselves once their checks pass.
+This now includes the floors of a `pyproject.toml`, such as `torch` or
+`onnxruntime`. Minor updates and every numpy update need a review.
+
+`python/requirements.txt` repeats the floors of `python/pyproject.toml`, and
+`scripts/ci/check-python-requirements-single-source.sh` fails when only one of
+them moves. Renovate therefore reads both files, and the same groups move them
+together.
+
+`tools/rc1-tester` still supports Python 3.10, but newer black releases need
+3.11. The marker on its black pin limits black to Python 3.11 and later, so an
+update leaves the 3.10 floor resolvable.
+
+`test_python_floor_and_lock_share_a_group` in
+`scripts/ci/tests/test_renovate_file_patterns.py` checks the groups;
+`test_derived_requirements_move_with_their_owner` and
+`test_tester_black_keeps_the_python_floor` check the other two.
+
+### CUDA release
+
+A new `CUDA_VERSION` gets its own reviewed pull request, group
+`CUDA toolkit (coordinated pin)`. Its checks stay red until a maintainer moves
+the coupled pins, as [Base images](base-images.md) describes. In its own group it
+does not hold back other updates.
+
+### Image tags of the chart
+
+`deploy/helm/vmafx/values.yaml` leaves the tag of the project's own images empty,
+which means `v<Chart.AppVersion>`. A package rule turns Renovate off for these
+images, because it would pin a digest into the empty tag and break the image
+reference. When you add an image with an empty tag, add its name to that
+rule; `test_empty_chart_tags_are_left_alone` fails until you do.
+
+The OpenTelemetry collector has a tag of its own. `api/vmafx-platform.toml` owns
+that tag and generates the value in the chart, and
+`deploy/compose/observability/compose.yaml` runs the same image. A custom manager
+reads the TOML file, and the group `OpenTelemetry collector (all pins)` moves all
+three in one reviewed pull request. `test_collector_pins_move_together` checks
+the group. An image tag that you add to `api/vmafx-platform.toml` needs the same
+two parts: a manager and a group. The file is allowlisted by its exact path in
+`scripts/ci/classify-dependency-pr.sh` (ADR-1152), so the group qualifies for the
+dependency-only deliverables exemption; other files under `api/` do not.
 
 ### Helm subchart archives
 

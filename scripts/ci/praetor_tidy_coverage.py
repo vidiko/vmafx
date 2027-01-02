@@ -11,7 +11,7 @@ declared exceptions (``.config/lint-exceptions.d/clang-tidy-coverage.toml``, che
 is one list and two renderings (HISS-19), and ``--check`` fails when a rendering is stale.
 
 The same block carries the repository list's entries for the praetor rules in ``PRAETOR_RULES``
-(``.config/lint-exceptions.d/HISS-11.toml``: a supply-chain gap the audit measures;
+(``.config/lint-exceptions.d/HISS-11.toml``: a supply-chain gap the audit measures, none now;
 ``HISS-10.toml``: CI lanes the build-warnings gate reads as compiling without warnings as errors),
 with the same expiry cap, because praetor reads one ``exceptions`` key.
 
@@ -31,13 +31,13 @@ from __future__ import annotations
 
 import argparse
 import datetime
-import json
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import lint_exceptions  # noqa: E402 -- the shared exception list reader
+import tidy_baseline  # noqa: E402 -- the shared baseline source-list reader
 
 LANE_FILE = Path(".config/clang-tidy/measured-sources.txt")
 MANIFEST = Path(".standards.yaml")
@@ -110,7 +110,7 @@ def measured(root: Path) -> list[str]:
     """Sorted union of measured_sources across all lane tidy baselines."""
     seen: set[str] = set()
     for path in sorted((root / "scripts/ci").glob("tidy-baseline-*.json")):
-        seen.update(json.loads(path.read_text(encoding="utf-8")).get("measured_sources", []))
+        seen.update(tidy_baseline.load_measured_sources(path))
     return sorted(seen)
 
 
