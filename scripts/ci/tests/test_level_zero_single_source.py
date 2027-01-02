@@ -19,12 +19,12 @@ from typing import Protocol, cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
+from scripts.ci.tests import bash_test_support as shells
 from scripts.ci.tests import symlink_test_support as links
 from scripts.lib.renovate_regex import to_python
 from scripts.lib.safe_subprocess import run as run_command
 
 ROOT = Path(__file__).resolve().parents[3]
-BASH = shutil.which("bash") or "/bin/bash"
 GIT = shutil.which("git") or "/usr/bin/git"
 SPEC = importlib.util.spec_from_file_location(
     "workflow_versions", ROOT / "scripts/ci/check-workflow-versions.py"
@@ -136,7 +136,9 @@ class LevelZeroSingleSource(unittest.TestCase):
         assert mkdir_match is not None
         scratch_prefix = f"{Path(mkdir_match.group(1)).parent.as_posix()}/"
         command = command.replace(scratch_prefix, f"{scratch.as_posix()}/")
-        command = re.sub(r"\bcd\s+/(?=\s|$)", f"cd {shlex.quote(str(scratch))}", command)
+        command = re.sub(
+            r"\bcd\s+/(?=\s|$)", lambda _match: f"cd {shlex.quote(str(scratch))}", command
+        )
         command = command.replace(GATE.LEVEL_ZERO_CONFIG, shlex.quote(str(config)))
         tools = self.repo / "bin"
         tools.mkdir()
@@ -157,9 +159,10 @@ class LevelZeroSingleSource(unittest.TestCase):
                     f'INTEL_NEO_VERSION="26.35.39758.10"\nLEVEL_ZERO_VERSION="{version}"\n'
                 )
                 log.write_text("")
+                bash = shells.usable_bash_or_skip()
                 result = run_command(
-                    [BASH, "-c", command],
-                    allowed_executables=(BASH,),
+                    [bash, "-c", command],
+                    allowed_executables=(bash,),
                     cwd=self.repo,
                     env={"PATH": str(tools), "PROBE_LOG": str(log), "LEVEL_ZERO_VERSION": "0.0.0"},
                     capture_output=True,

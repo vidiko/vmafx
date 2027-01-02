@@ -7,6 +7,7 @@ paths:
   - scripts/ci/tests/test_rust_toolchain_single_source.py
   - scripts/ci/tests/test_cosign_version_single_source.py
   - rust-toolchain.toml
+  - scripts/ci/test_git_fixture_isolation.py
 invariant: Level Zero, ruff / black, mypy `python_version`, Rust toolchain, cosign: one owner each plus checked mirrors.
 area: release
 ---

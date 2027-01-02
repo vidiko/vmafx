@@ -34,6 +34,8 @@ sys.path.insert(0, str(ROOT))
 # Hook runs keep the staged index for this checkout; fixtures drop caller GIT_* (issue #3324).
 from scripts.ci.check_agent_copyright_rule import git_environment  # noqa: E402
 from scripts.ci.check_job_timeout_budget import APT_ACQUIRE_RETRIES  # noqa: E402
+from scripts.ci.tests import bash_test_support as shells  # noqa: E402
+from scripts.ci.tests import symlink_test_support as links  # noqa: E402
 from scripts.lib.renovate_regex import to_python  # noqa: E402
 from scripts.lib.safe_subprocess import CommandFailed, TextCommandResult  # noqa: E402
 from scripts.lib.safe_subprocess import run as run_command  # noqa: E402
@@ -255,7 +257,9 @@ def ci_text_paths(root: Path) -> list[Path]:
     ]
     if len(paths) > MAX_CI_TEXT_FILES:
         raise AssertionError(f"CI text exceeds {MAX_CI_TEXT_FILES} files")
-    return sorted(paths)
+    # Sort by the POSIX spelling: Windows Path sorting is case-insensitive and
+    # would reorder the report across platforms.
+    return sorted(paths, key=lambda path: path.as_posix())
 
 
 def _logical_ci_lines(text: str) -> list[tuple[int, str, bool]]:
@@ -2394,9 +2398,7 @@ class FailClosedCIContract(unittest.TestCase):
             with self.subTest(step=step_id):
                 self.assertIn(f"        id: {step_id}\n", coverage)
         self.assertIn("steps.coverage_meson_suite.outcome", assertion)
-        bash = shutil.which("bash")
-        if bash is None:
-            self.skipTest("bash not on PATH; the workflow step runs on ubuntu")
+        bash = shells.usable_bash_or_skip()
         script = step_script(assertion)
         earlier = "Build-with-gcov=success Meson-unit-suite=failure Prepare-Python-suite=skipped"
 
@@ -2658,15 +2660,15 @@ class InstallStepContract(unittest.TestCase):
 
     def installer_tools(self) -> tuple[str, str]:
         """Locate the host tools needed to build the installer fixture."""
-        bash = shutil.which("bash")
+        bash = shells.usable_bash_or_skip()
         checksum = shutil.which("sha256sum")
-        if bash is None or checksum is None:
-            self.skipTest("bash and sha256sum required for the Ubuntu installer")
+        if checksum is None:
+            self.skipTest("Ubuntu installer fixture requires sha256sum")
         return bash, checksum
 
     def write_installer_stubs(self, stubs: Path, bash: str, checksum: str) -> Path:
         """Write the installer tool stubs and return the path to their call log."""
-        calls = stubs / "calls"
+        links.skip_without_symlinks(stubs)
         # A caller's rm wrapper can find this same stub again on the isolated PATH.
         rm = shutil.which("rm", path=os.defpath) or "/bin/rm"
         py = shlex.quote(str(Path(sys.executable).resolve()))
@@ -2723,7 +2725,7 @@ class InstallStepContract(unittest.TestCase):
         for tool in ("awk", "dirname", "grep"):
             (stubs / tool).symlink_to(shutil.which(tool) or f"/usr/bin/{tool}")
         shutil.copy(ROOT / "scripts/ci/apt-install-cached.sh", stubs)
-        return calls
+        return stubs / "calls"
 
     def write_source_stubs(self, stubs: Path, source_files: bool) -> Path:
         """Create the controlled APT source files."""
@@ -2850,6 +2852,7 @@ class InstallStepContract(unittest.TestCase):
         bash, checksum = self.installer_tools()
         with tempfile.TemporaryDirectory() as directory:
             tools = Path(directory)
+            links.skip_without_symlinks(tools)
             (tools / "rm").symlink_to(shutil.which("rm", path=os.defpath) or "/bin/rm")
             realpath = tools / "realpath"
             realpath.write_text(
@@ -3412,9 +3415,7 @@ class UbuntuDevImageLockContract(unittest.TestCase):
     def run_ubuntu_setup_with_exit99_apt(
         self, extra_env: dict[str, str]
     ) -> subprocess.CompletedProcess[str]:
-        bash = shutil.which("bash")
-        if bash is None:
-            self.skipTest("bash required for ubuntu.sh check")
+        bash = shells.usable_bash_or_skip()
         with tempfile.TemporaryDirectory() as directory:
             stubs = Path(directory) / "stubs"
             stubs.mkdir()
