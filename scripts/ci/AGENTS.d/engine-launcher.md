@@ -9,13 +9,14 @@ paths:
   - .config/lint-exceptions.d/shfmt.toml
   - scripts/ci/tests/test_shfmt_scope.py
   - scripts/ci/tests/test-dedupe-gate.sh
+  - scripts/ci/tests/test_lefthook_merge_check.py
 invariant: Governance hooks reach engine only through `sh .config/lefthook/engine.sh`; launcher stays praetor's unedited text.
 area: gates
 ---
 <!-- markdownlint-disable MD013 MD060 -->
 # Engine launcher in governance hooks
 
-ADR-3272. Seven governance jobs of `lefthook.yml`,
+ADR-3272. Governance jobs of `lefthook.yml`,
 `scripts/git-hooks/hiss-audit.sh`, `scripts/githooks/state-sync.sh` call
 `sh .config/lefthook/engine.sh <arguments>`. Never bare `praetorctl` /
 `standardsctl` there: bare call runs `PATH` engine, not pinned one.

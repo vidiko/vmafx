@@ -98,6 +98,17 @@ pre-push:
       # Windows execution and quote-free invocation: ADR-2012.
       use_stdin: true
       run: bash scripts/git-hooks/framework-hooks.sh pre-push {1} {2}
+    merge-check:
+      # Refuses a pushed merge that dropped work of its first parent, for example a
+      # conflicted file taken whole from master. Praetor writes this job; after the
+      # first command the run line is its text at the pin. A new branch has no remote
+      # tip, so its first push is not checked here. Lefthook skips a pre-push command
+      # when HEAD has no file that differs from origin/HEAD, which is what a merge that
+      # dropped the whole branch looks like; naming one file through {files} keeps the
+      # job running.
+      use_stdin: true
+      files: git ls-files lefthook.yml
+      run: ': {files}; count=0; ran=0; while read -r _ loid _ roid; do count=$((count + 1)); if [ $count -gt 64 ]; then echo merge-check: pushed refs exceed limit 64 >&2; exit 1; fi; if [ x$(echo $loid | tr -d 0) != x ] && [ x$(echo $roid | tr -d 0) != x ]; then ran=1; sh .config/lefthook/engine.sh merge-check --range=$roid..$loid || exit $?; fi; done; if [ $ran = 0 ]; then echo no pushed commit range on stdin, skipping merge-check >&2; fi'
     security:
       run: if command -v govulncheck >/dev/null 2>&1; then govulncheck ./...; else echo govulncheck is not installed, skipping >&2; fi
     flavor-audit:

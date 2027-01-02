@@ -4,6 +4,7 @@ paths:
   - scripts/git-hooks/*
   - scripts/githooks/**
   - lefthook.yml
+  - scripts/ci/tests/test_lefthook_merge_check.py
   - scripts/ci/tests/test-dedupe-gate.sh
 invariant: Regular-file hook copies; quote-free lefthook; worktree state sync; merge-base mypy.
 ---
@@ -43,6 +44,11 @@ logic in `git-hooks/framework-hooks.sh` or sibling script. Bridge prefers
 `lefthook install`, then `make install-hooks`. `.claude/settings.json` +
 `.codex/hooks.json` stay sorted-key JSON (`lefthook uninstall` output).
 `githooks/tests/test_install.py` `LefthookBridgeTests` guards all four.
+
+`merge-check`: praetor's emitted `run:` text plus leading `: {files};`. Keep
+that lead: lefthook skips pre-push command when `origin/HEAD...HEAD` lists no
+file, exactly state after merge that took master whole. Guard:
+`ci/tests/test_lefthook_merge_check.py`.
 
 ### Post-commit state sync preserves worktree identity
 
