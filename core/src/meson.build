@@ -855,6 +855,9 @@ cdata.set10('VMAF_BRISQUE_BUILT_IN_MODEL', false)
 
 if built_in_models_enabled
     xxd = find_program('xxd', required: false)
+    if not xxd.found()
+        warning('built_in_models=true but xxd was not found: this build embeds no VMAF model, so version= and the default model do not work. Install xxd, or set -Dbuilt_in_models=false.')
+    endif
 
     if xxd.found()
         xdd_supports_n = run_command(xxd, '-n', 'test', check: false).returncode() == 0
