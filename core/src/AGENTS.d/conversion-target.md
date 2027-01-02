@@ -48,9 +48,9 @@ area: engine
 - `conversion_target` is parsed in `read_json_model.cpp` (built) and
   `read_json_model.c` (fuzz harness). Change both together; block needs all
   four colour attributes and rejects `unknown` values.
-- `resolution.display` (Netflix/vmaf `ca2a2a111d`): 1080 or 2160 only;
+- `resolution.display` (Netflix/vmaf `ca2a2a111d`, `3e3ccd9c690d`): 480, 720, 1080 or 2160;
   `vmaf_conversion_policy_scale()` sets the target size (short side = display,
-  long side rounded to even, bicubic up / Lanczos down, -EINVAL above 4:1).
+  long side rounded to even, bicubic up / Lanczos down, -EINVAL above 4:1, also for a source already at the display size).
 - Different input sizes (Netflix/vmaf `cf9a6ec51b`): the policy fills a
   separate `dist_target` with the reference's scaled size and its own filter;
   orientation must match and the scaled long sides may differ by 2 pixels
