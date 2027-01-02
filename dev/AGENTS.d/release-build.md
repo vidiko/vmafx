@@ -2,7 +2,8 @@
 paths:
   - scripts/docs/tests/test_state_ledger_readers.py
   - scripts/ci/tests/test_ci_impact.py
-  - scripts/ci/tests/test_intel_oneapi_lock.py
+
+  - scripts/ci/tests/test_shfmt_setup_pin.py  - scripts/ci/tests/test_intel_oneapi_lock.py
   - dev/Containerfile
   - build-config.env
   - scripts/ci/test_ffmpeg_series_pin.py

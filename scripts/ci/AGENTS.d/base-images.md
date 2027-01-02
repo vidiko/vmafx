@@ -1,5 +1,6 @@
 ---
 paths:
+  - scripts/ci/tests/test_ci_impact.py
   - scripts/ci/check-base-image-single-source.sh
   - scripts/ci/check-container-image-references.py
   - scripts/ci/tests/test_base_image_single_source.py
