@@ -158,10 +158,13 @@ CONSUMER_SELECTORS = {"upstream_consumers"}
 GSTREAMER_SELECTORS = {"gstreamer_element"}
 # ADR-3338 / ADR-3545: dev-container and docker/dev Ubuntu image own-input lanes.
 DEV_CONTAINER_LANE_SELECTORS = {"dev_container_inputs", "ubuntu_dev_images"}
+# The wheels group of Release Dry Run: an own-input lane of the light tier.
+RELEASE_DRY_RUN_SELECTORS = {"release_dry_run_wheels"}
 # Issue 3636: the Windows PowerShell 5.1 check of docs/usage/tester-image.md folded into docs.yml.
 TESTER_OWNER_CHECK_SELECTORS = {"tester_image_owner_check"}
 OWN_PATHS_ONLY = (
     TESTER_SELECTORS
+    | RELEASE_DRY_RUN_SELECTORS
     | MSVC_LEG_SELECTORS
     | MINGW_CROSS_SELECTORS
     | TIDY_SELECTORS

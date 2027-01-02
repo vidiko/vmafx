@@ -7,10 +7,18 @@
 #   gpu     the CUDA, ROCm and oneAPI release images build recipe
 #   mcp     the vmaf-mcp distribution, its SBOM and the supply-chain workflow
 #   wheels  the vmafx Python wheels distribution and fixture scoring
-#           (core build files and public headers only: core sources already
-#           compile in the build matrix, so a source edit runs no wheel build)
+#           (core build files, public headers, the export map and the models
+#           Meson embeds: core sources already compile in the build matrix, so a
+#           source edit runs no wheel build)
 # Usage: release-dry-run-plan.sh < changed-paths
 #        release-dry-run-plan.sh --all     (a scheduled or dispatched run)
+#        release-dry-run-plan.sh --wheels-only < changed-paths
+#            (a light-tier pull request, ADR-2198 own-input lane of Release
+#            Dry Run: only the wheels group can be on, the image, GPU and MCP
+#            groups stay with the full tier)
+# The wheels case arm below and selector `release_dry_run_wheels` of
+# .github/ci-impact.json list the same paths; test_required_release_legs.py holds
+# them equal.
 #
 # A path counts for a group when it is one of that group's build inputs, the
 # workflow that publishes the group, or this dry run's own files. Anything else
@@ -23,8 +31,8 @@
 
 set -euo pipefail
 
-if [[ $# -gt 1 || ($# -eq 1 && "$1" != "--all") ]]; then
-  printf 'Usage: release-dry-run-plan.sh [--all] < changed-paths\n' >&2
+if [[ $# -gt 1 || ($# -eq 1 && "$1" != "--all" && "$1" != "--wheels-only") ]]; then
+  printf 'Usage: release-dry-run-plan.sh [--all | --wheels-only] < changed-paths\n' >&2
   exit 64
 fi
 
@@ -73,6 +81,8 @@ else
     esac
     case "$path" in
       bindings/python/* | core/*meson.build | core/meson_options.txt | core/include/* | \
+        core/src/vmafx.map | model/vmaf_*.json | model/hdr_vmaf_*/*.json | \
+        model/other_models/brisque_live.model | .release-please-manifest.json | \
         .github/workflows/vmafx-wheels.yml | scripts/ci/build-wheel-libvmafx.py | \
         scripts/ci/score-wheel-fixture.py | scripts/release/check-dist-version.sh | \
         scripts/release/pep440-version.sh | testdata/ref_576x324_48f.yuv | \
@@ -84,6 +94,12 @@ else
         ;;
     esac
   done
+fi
+
+if [[ "${1:-}" == "--wheels-only" ]]; then
+  images=false
+  gpu=false
+  mcp=false
 fi
 
 printf 'images=%s\ngpu=%s\nmcp=%s\nwheels=%s\n' "$images" "$gpu" "$mcp" "$wheels"

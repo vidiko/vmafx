@@ -3,9 +3,11 @@ paths:
   - scripts/ci/plan-ci-impact.py
   - .github/ci-impact.json
   - scripts/ci/tests/test_ci_*.py
+  - scripts/ci/tests/test_required_release_legs.py
   - .github/ci-tier.json
   - .github/workflows/ci-*.yml
   - scripts/ci/ci_*.py
+  - scripts/ci/tests/test_hiss_replay_contract.py
 invariant: Planner fails closed to `mode=full`; planner/work/gate; one tier file.
 area: gates
 ---

@@ -97,6 +97,14 @@
         "tester_image"
       ],
       "reason": "A full-only context whose amd64 build and licence check also run on a light-tier pull request, but only when the diff touches an input of the tester image (selector tester_image of .github/ci-impact.json, ADR-3554): Renovate pull request #3476 moved RELEASE_PYTHON_BASE in build-config.env and docker/Dockerfile.tester to Python 3.14.10 on the light tier, built no tester image, and master e36e898c5 went red on the missing cpython_license_rst entry. The arm64 and GPU tester images stay on the master push and dispatch."
+    },
+    {
+      "workflow": "release-dry-run.yml",
+      "context": "Release Dry Run",
+      "selectors": [
+        "release_dry_run_wheels"
+      ],
+      "reason": "A full-only context whose wheels group also runs on a light-tier pull request, but only when the diff touches a wheel input (selector release_dry_run_wheels of .github/ci-impact.json, the same paths as the wheels group of scripts/ci/release-dry-run-plan.sh): a pull request that changed the vmafx wheel inputs built no wheel on the light tier, and the v0.1.0 release lost its wheels. The image, GPU and MCP groups stay on the full tier, the master schedule and a dispatch."
     }
   ],
   "untiered_jobs": [

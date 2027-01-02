@@ -5,8 +5,10 @@
 # scripts/ci/pr-diff-base.sh — the commit a pull request's diff starts from.
 # Sourced, never executed, by the pull request gates that read the diff from
 # BASE_SHA / HEAD_SHA: deliverables-check.sh, state-md-touch-check.sh,
-# ffmpeg-patches-surface-check.sh, classify-dependency-pr.sh and
-# release-pr-exempt.sh.
+# ffmpeg-patches-surface-check.sh, classify-dependency-pr.sh,
+# release-pr-exempt.sh and, in .github/workflows/rule-enforcement.yml, the
+# steps of jobs Doc-Substance Gate, ADR-Backfill Advisory and ADR Collision
+# Guard.
 #
 # GitHub's `pull_request.base.sha` is the base branch tip when the event fired,
 # not the commit the branch forked from. Once master moves, a two-dot diff from
@@ -31,4 +33,16 @@ pr_diff_base() {
   printf '%s: no merge base of %s and %s; the checkout needs both commits and the history between them (actions/checkout fetch-depth: 0). The diff is not taken from the base tip instead.\n' \
     "$caller" "$base" "$head" >&2
   return 1
+}
+
+# pr_same_entry BASE HEAD PATH — succeed when PATH is the same file, mode and
+# content, in both trees. A stacked pull request keeps its parent's files after
+# the parent was squash-merged: they count as added since the merge base although
+# the base tip has them already. A failing git command reports a difference, so
+# the caller goes on checking the file.
+pr_same_entry() {
+  local base_entry="" head_entry=""
+  base_entry="$(git ls-tree "$1" -- "$3")" || return 1
+  head_entry="$(git ls-tree "$2" -- "$3")" || return 1
+  [ -n "$base_entry" ] && [ "$base_entry" = "$head_entry" ]
 }
