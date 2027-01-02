@@ -95,7 +95,7 @@ under [Option details](#option-details).
 | `enable_tests` | bool | `true` | Build the `core/test/` unit tests; the credential-safe Meson runner needs them. |
 | `enable_docs` | bool | `true` | Build the Doxygen C-API HTML under `build/core/doc/`. |
 | `enable_tools` | bool | `true` | Build the `vmaf` and `vmaf_bench` CLI binaries. |
-| `built_in_models` | bool | `true` | Compile the default `.json` VMAF models into the library, so `version=vmaf_v0.6.1` and the like resolve without disk I/O. |
+| `built_in_models` | bool | `true` | Compile the default `.json` VMAF models into the library, so `version=vmaf_v0.6.1` and the like resolve without disk I/O. Needs `xxd` on the build host. Without it, configure prints a warning and the library holds no model: pass one with `path=`. |
 | `enable_float` | bool | `true` | Compile the `float_*` extractors; see [`enable_float`](#enable_float). |
 | `fuzz` | bool | `false` | Build the libFuzzer harnesses under `core/test/fuzz/`; see [`fuzz`](#fuzz). |
 | `enable_rust_features` | bool | `false` | Build the Rust extractors (Rust twins, TAD); see [`enable_rust_features`](#enable_rust_features). |

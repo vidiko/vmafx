@@ -172,7 +172,7 @@ RUN pip3 install --no-cache-dir --break-system-packages --ignore-installed \
 
 # `xxd` — REQUIRED for the default built-in VMAF models. core/src/meson.build's
 # `built_in_models` embed does `find_program('xxd', required: false)` and
-# SILENTLY skips the JSON-model `xxd -i` custom_target when xxd is absent, so
+# only warns when xxd is absent: the JSON-model `xxd -i` custom_target is skipped, so
 # `VMAF_BUILT_IN_MODELS` stays 0 and `vmaf` without `-m` errors "at least one
 # model is required" (breaking the golden gate's use_default_built_in_model
 # test). Not pulled in by intel-basekit / build-essential on ubuntu:26.04.

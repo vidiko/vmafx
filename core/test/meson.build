@@ -60,6 +60,16 @@ if build_machine.system() != 'windows'
     )
 endif
 
+# A build host without xxd embeds no model; configure must say so.
+if build_machine.system() != 'windows'
+    test('test_builtin_models_xxd_warning',
+        import('python').find_installation(),
+        args : files('test_builtin_models_xxd_warning.py'),
+        suite : ['fast'],
+        timeout : 90,
+    )
+endif
+
 # The configure command scripts/setup/* print at the end must name Meson's
 # core/ source directory; the repository root has no meson.build.
 test('test_setup_scripts_configure_hint',

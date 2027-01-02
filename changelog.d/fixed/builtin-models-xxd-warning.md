@@ -1,0 +1,1 @@
+- **Built-in models without `xxd`.** Configuring with the default `built_in_models=true` on a host without `xxd` now prints a warning. Before, the library was built without any built-in model and nothing said so. The [configure test](core/test/test_builtin_models_xxd_warning.py) covers both cases.
