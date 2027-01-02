@@ -1,6 +1,6 @@
 # VMAFx hash lock; regenerate with: make python-locks-write
 # vmafx-uv-version: 0.14.0
-# vmafx-input-sha256: 08d907aa49060b900041b4c1dae580c35737233d52d341394d8cce496cad0000
+# vmafx-input-sha256: ed4b05129b9ac5ed54e69fb93962231ef639be26f192b428efff47c45501d28a
 # vmafx-inputs: python/pyproject.toml, python/requirements.txt, python/test/requirements.txt, python/requirements-coverage.in
 cloudpickle==3.1.3 \
     --hash=sha256:1654f4f18e416447210a63c5c25a135d65a292156aa5fa519dfa4baf7726dddb \
@@ -1237,9 +1237,9 @@ python-dateutil==4.0.0 \
     # via
     #   matplotlib
     #   pandas
-python-slugify==9.2.0 \
-    --hash=sha256:7298dcfc65e9ccdf834b3c398f163af0d09a9a8fc1ee6a7b2dffd8d38bfb756e \
-    --hash=sha256:cee32948083476013804de1667724fb1362dacb71e47b1d5d92adf8db6ee3298
+python-slugify==10.0.1 \
+    --hash=sha256:2a6163ef8d3e0b2c9b7d5da446fdf52bfddcc330833ef9e1c69fd6813d65bfa7 \
+    --hash=sha256:b69543fb9bc065b751a7daf34936b3dcfb876627d45f75e20ff857ef5c25b6f3
     # via -r python/requirements.txt
 pywavelets==1.10.0 \
     --hash=sha256:0699c4c095f4a3121fcedfdb2696d8b173bd7bd47346e2ab7f49f4fc21e71263 \
