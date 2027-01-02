@@ -8,6 +8,7 @@ paths:
   - scripts/ci/tests/test_run_affected_suites.py
   - scripts/lib/push_head.py
   - .pre-commit-config.yaml
+  - scripts/ci/tests/test_suite_registry.py
   - scripts/ci/tests/test_check_*.py
   - scripts/ci/test_git_fixture_isolation.py
   - scripts/ci/tests/test_semgrep_new_session_leader_kill.py

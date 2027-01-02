@@ -15,10 +15,10 @@ paths:
   - Dockerfile*
   - Containerfile.vmafx
   - dev/Containerfile
-  - docker/Dockerfile.*
-  - docker/dev/ubuntu-*.Dockerfile
+  - docker/**/*Dockerfile*
   - mcp-server/vmaf-mcp/Dockerfile
   - .pre-commit-config.yaml
+  - scripts/ci/tests/test_*suite*.py
   - scripts/ci/tests/test_check_*.py
   - scripts/ci/tests/test_*_lock*.py
   - scripts/ci/test_git_fixture_isolation.py

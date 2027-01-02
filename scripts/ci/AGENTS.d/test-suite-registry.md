@@ -7,6 +7,7 @@ paths:
   - scripts/ci/suite_registry.py
   - .pre-commit-config.yaml
   - scripts/ci/tests/test_suite_registry.py
+  - scripts/ci/tests/test_run_affected_suites.py
   - .github/test-suites.json
   - requirements/locks/tooling-tests.in
   - scripts/ci/tests/test_check_*.py

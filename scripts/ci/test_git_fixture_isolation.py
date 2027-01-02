@@ -933,9 +933,9 @@ def declared_failure_report(stderr: str, returncode: int, declared: frozenset[st
 
 # What the scratch scripts import when the sentinel runs them with the hook's
 # interpreter: flawfinder, identify and PyYAML directly; pre-commit for the hook
-# installer tests; pytest with its timeout plugin for the suite runners.
+# installer tests; pytest with its timeout and xdist plugins for the suite runners.
 SENTINEL_HOOK_ROOTS = frozenset(
-    {"flawfinder", "identify", "pyyaml", "pre-commit", "pytest-timeout"}
+    {"flawfinder", "identify", "pyyaml", "pre-commit", "pytest-timeout", "pytest-xdist"}
 )
 LOCK_PIN = re.compile(r"^([A-Za-z0-9_.-]+)==([^ \\;]+)")
 LOCK_VIA = re.compile(r"^\s+#\s+(?:via\s+)?([A-Za-z0-9_.-]+)\s*$")

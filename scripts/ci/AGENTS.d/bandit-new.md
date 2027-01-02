@@ -13,6 +13,7 @@ paths:
   - scripts/lib/new_scanner_findings.py
   - bandit.yml
   - .pre-commit-config.yaml
+  - scripts/ci/tests/test_*suite*.py
   - scripts/ci/tests/test_check_*.py
   - scripts/ci/test_git_fixture_isolation.py
   - scripts/ci/tests/test_semgrep_new_session_leader_kill.py

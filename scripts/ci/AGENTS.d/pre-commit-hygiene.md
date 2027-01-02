@@ -5,6 +5,7 @@ paths:
   - scripts/ci/tests/test_markdownlint_fragment_scope.py
   - scripts/githooks/tests/test_commit_msg_stage.py
   - .pre-commit-config.yaml
+  - scripts/ci/tests/test_*suite*.py
   - scripts/ci/tests/test_check_*.py
   - scripts/ci/test_git_fixture_isolation.py
   - scripts/ci/tests/test_semgrep_new_session_leader_kill.py

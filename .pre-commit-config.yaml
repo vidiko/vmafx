@@ -727,6 +727,7 @@ repos:
           - cfgv==3.5.0
           - colorama==0.4.6
           - distlib==0.4.4
+          - execnet==2.1.2
           - filelock==4.3.3
           - flawfinder==2.0.20
           - identify==2.6.20
@@ -739,6 +740,7 @@ repos:
           - pygments==2.21.0
           - pytest==9.2.0
           - pytest-timeout==2.4.0
+          - pytest-xdist==3.8.0
           - python-discovery==1.9.10
           - pyyaml==6.0.5
           - virtualenv==21.16.0
