@@ -34,3 +34,15 @@ pr_diff_base() {
     "$caller" "$base" "$head" >&2
   return 1
 }
+
+# pr_same_entry BASE HEAD PATH — succeed when PATH is the same file, mode and
+# content, in both trees. A stacked pull request keeps its parent's files after
+# the parent was squash-merged: they count as added since the merge base although
+# the base tip has them already. A failing git command reports a difference, so
+# the caller goes on checking the file.
+pr_same_entry() {
+  local base_entry="" head_entry=""
+  base_entry="$(git ls-tree "$1" -- "$3")" || return 1
+  head_entry="$(git ls-tree "$2" -- "$3")" || return 1
+  [ -n "$base_entry" ] && [ "$base_entry" = "$head_entry" ]
+}

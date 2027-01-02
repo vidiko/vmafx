@@ -28,9 +28,12 @@ master added.
   `release-pr-exempt.sh`, plus the Doc-Substance Gate, ADR-Backfill
   Advisory and both ADR Collision Guard steps of `rule-enforcement.yml` (they
   source it inline). Collision base scan still reads `BASE_SHA` tree.
+- Collision Guard lists skip file that `BASE_SHA` holds with same mode, blob
+  (`pr_same_entry`): stacked PR keeps parent's ADR after parent's squash merge.
+  git failure -> file stays checked.
 - No merge base (shallow checkout, missing commit, unrelated histories) ->
-  stderr names caller, gates exit 2; `classify-dependency-pr.sh` exit 2 (not
-  exempt); `release-pr-exempt.sh` lists no path -> `exempt=false`. Never
+  stderr names caller, gate scripts exit 2; inline workflow steps exit 1;
+  `classify-dependency-pr.sh` exit 2 (not exempt); `release-pr-exempt.sh` lists no path -> `exempt=false`. Never
   fall back to diff from `BASE_SHA`.
 - Workflow jobs that pass `BASE_SHA` check out with `fetch-depth: 0`
   (`rule-enforcement.yml`). Tier workflows run `release-pr-exempt.sh` from

@@ -670,6 +670,7 @@ jobs:
           # by the pull request.
           # From the merge base, never from BASE_SHA (the base tip): see
           # scripts/ci/pr-diff-base.sh. No merge base fails the step.
+          # A file the base tip already has unchanged is not ours either.
           # shellcheck source=scripts/ci/pr-diff-base.sh
           . scripts/ci/pr-diff-base.sh
           diff_base="$(pr_diff_base "${BASE_SHA}" "${HEAD_SHA}" adr-collision-check)"
@@ -678,7 +679,8 @@ jobs:
             -- docs/adr/ > "${listing}"
           added_adrs=()
           while IFS= read -r -d '' f; do
-            if [[ "${f}" =~ ${adr_re} ]]; then
+            if [[ "${f}" =~ ${adr_re} ]] \
+              && ! pr_same_entry "${BASE_SHA}" "${HEAD_SHA}" "${f}"; then
               added_adrs+=("${f}")
             fi
           done < "${listing}"
@@ -776,6 +778,7 @@ jobs:
           # Collect ADR files added by THIS PR (same listing as phase 1).
           # From the merge base, never from BASE_SHA (the base tip): see
           # scripts/ci/pr-diff-base.sh. No merge base fails the step.
+          # A file the base tip already has unchanged is not ours either.
           # shellcheck source=scripts/ci/pr-diff-base.sh
           . scripts/ci/pr-diff-base.sh
           diff_base="$(pr_diff_base "${BASE_SHA}" "${HEAD_SHA}" adr-collision-check)"
@@ -784,7 +787,8 @@ jobs:
             -- docs/adr/ > "${listing}"
           added_files=()
           while IFS= read -r -d '' f; do
-            if [[ "${f}" =~ ${adr_re} ]]; then
+            if [[ "${f}" =~ ${adr_re} ]] \
+              && ! pr_same_entry "${BASE_SHA}" "${HEAD_SHA}" "${f}"; then
               added_files+=("${f}")
             fi
           done < "${listing}"

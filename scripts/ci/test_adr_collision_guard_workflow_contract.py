@@ -28,6 +28,7 @@ BASH = shutil.which("bash") or ""
 DIFF_BASE_LIB = "scripts/ci/pr-diff-base.sh"
 # The first diff end of both phases, and the base tip it replaced.
 MERGE_BASE_DIFF = '--diff-filter=AR "${diff_base}" "${HEAD_SHA}"'
+SAME_ENTRY = 'pr_same_entry "${BASE_SHA}" "${HEAD_SHA}" "${f}"'
 BASE_TIP_DIFF = '--diff-filter=AR "${BASE_SHA}" "${HEAD_SHA}"'
 CARRIED_ADR = "docs/adr/0900-carried.md"
 OTHER_ADR = "docs/adr/0900-other.md"
@@ -726,6 +727,47 @@ class AdrCollisionGuardPhaseTwo(unittest.TestCase):
         code, out = self.scan(head, {}, env={"BASE_SHA": tip})
         self.assertNotEqual(code, 0, out)
         self.assertIn(message, out)
+
+    def landed_parent(self, landed: str, mode: str = "") -> tuple[str, str]:
+        """A stacked PR that carries its parent's ADR, and a base tip with the parent squashed."""
+        head = self.branch("this", {CARRIED_ADR: "carried\n", "notes.md": "this\n"})
+        self.git("checkout", "-q", "-b", "moved", self.base)
+        self.write(CARRIED_ADR, landed)
+        self.git("add", CARRIED_ADR)
+        if mode:
+            self.git("update-index", f"--chmod={mode}", CARRIED_ADR)
+        self.git("commit", "-q", "-m", "squash the parent")
+        return head, self.git("rev-parse", "HEAD").strip()
+
+    def test_parents_adr_on_the_base_is_not_ours_in_phase_one(self) -> None:
+        head, tip = self.landed_parent("carried\n")
+        code, out = self.run_step(self.phase_one, head, {"BASE_SHA": tip})
+        self.assertEqual(code, 0, out)
+        self.assertIn("no new ADR files in this PR", out)
+        code, out = self.run_step(self.mutated(SAME_ENTRY, self.phase_one), head, {"BASE_SHA": tip})
+        self.assertEqual(code, 1, out)
+        self.assertIn("ADR number collision", out)
+
+    def test_parents_adr_on_the_base_is_not_ours_in_phase_two(self) -> None:
+        head, tip = self.landed_parent("carried\n")
+        code, out = self.scan(head, {}, env={"BASE_SHA": tip})
+        self.assertEqual(code, 0, out)
+        self.assertIn("no new ADR files, skipping open-PR scan", out)
+        code, out = self.scan(head, {}, script=self.mutated(SAME_ENTRY), env={"BASE_SHA": tip})
+        self.assertNotIn("no new ADR files, skipping open-PR scan", out)
+
+    def assert_still_collides(self, landed: str, mode: str = "") -> None:
+        """Phase 1 refuses our ADR when the base holds another file at its path."""
+        head, tip = self.landed_parent(landed, mode)
+        code, out = self.run_step(self.phase_one, head, {"BASE_SHA": tip})
+        self.assertEqual(code, 1, out)
+        self.assertIn("ADR number collision", out)
+
+    def test_adr_the_base_holds_with_other_content_fails_in_phase_one(self) -> None:
+        self.assert_still_collides("other\n")
+
+    def test_adr_the_base_holds_with_another_mode_fails_in_phase_one(self) -> None:
+        self.assert_still_collides("carried\n", "+x")
 
     def non_markdown_base(self) -> str:
         """A base with a non-Markdown file that carries our ADR number, and our head on it."""
