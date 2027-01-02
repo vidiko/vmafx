@@ -398,18 +398,46 @@ class Compare(unittest.TestCase):
         self.assertNotIn("::", printed)
 
     def test_baseline_round_trip(self) -> None:
-        m = self._m({"b.c": 1, "a.c": 2}, {"a.c": 1})
-        m.tus = 2
+        m = self._m({"b.c": 1, "a.c": 2}, {"a.c": 1}, sources=["a.c", "b.c"])
         data = json.loads(json.dumps(m.to_json()))
         back = ratchet.Measurement.from_json(data)
         self.assertEqual(back.warnings, {"a.c": 2, "b.c": 1})
         self.assertEqual(back.nolint_uncited, {"a.c": 1})
+        self.assertEqual(data["tus"], 2)
         self.assertEqual(back.tus, 2)
         self.assertEqual(list(data["warnings"]), ["a.c", "b.c"])
 
     def test_schema_mismatch_rejected(self) -> None:
         with self.assertRaises(ValueError):
             ratchet.Measurement.from_json({"schema": 99})
+
+    def test_a_baseline_that_is_not_an_object_is_rejected(self) -> None:
+        for bad in ([1], "x", None, 3):
+            with self.subTest(baseline=bad):
+                with self.assertRaisesRegex(ValueError, "must be a JSON object"):
+                    ratchet.Measurement.from_json(bad)
+
+    def test_tus_must_match_measured_sources(self) -> None:
+        with self.assertRaisesRegex(ValueError, "measured_sources"):
+            ratchet.Measurement.from_json(
+                {"schema": 1, "lane": "cpu", "tus": 2, "measured_sources": ["a.c"]}
+            )
+        with self.assertRaisesRegex(ValueError, "measured_sources"):
+            ratchet.Measurement.from_json({"schema": 1, "lane": "cpu", "tus": 2})
+        for bad in ("a.c", ["a.c", 1], ["a.c", None], [""], [{"path": "a.c"}]):
+            with self.subTest(measured_sources=bad):
+                with self.assertRaisesRegex(ValueError, "measured_sources"):
+                    ratchet.Measurement.from_json(
+                        {"schema": 1, "lane": "cpu", "tus": len(bad), "measured_sources": bad}
+                    )
+
+    def test_every_checked_in_baseline_counts_its_measured_sources(self) -> None:
+        baselines = sorted((HERE.parent).glob("tidy-baseline-*.json"))
+        self.assertGreaterEqual(len(baselines), 4)
+        for path in baselines:
+            baseline = json.loads(path.read_text(encoding="utf-8"))
+            with self.subTest(baseline=path.name):
+                self.assertEqual(baseline["tus"], len(baseline["measured_sources"]))
 
 
 @unittest.skipUnless(os.name == "posix", SKIP_WINDOWS_REASON)
@@ -894,7 +922,7 @@ class SyclMotionAddUvParityTidyContract(unittest.TestCase):
         self.assertFalse(failed)
         self.assertEqual(len(diags), 2)
 
-        measured = ratchet.Measurement(lane="sycl", tus=self.baseline.tus)
+        measured = ratchet.Measurement(lane="sycl", sources=list(self.baseline.sources))
         for path, _line, _col, _check in diags:
             measured.warnings[path] = measured.warnings.get(path, 0) + 1
 
@@ -908,6 +936,24 @@ class SyclMotionAddUvParityTidyContract(unittest.TestCase):
     def test_motion3_checkerboard_also_measured_in_sycl_lane(self) -> None:
         """core/test/test_sycl_motion3_parity.c is in measured_sources."""
         self.assertIn("core/test/test_sycl_motion3_parity.c", self.data["measured_sources"])
+
+
+@unittest.skipUnless(os.name == "posix", SKIP_WINDOWS_REASON)
+class ReaderRouting(unittest.TestCase):
+    """A change of the shared baseline reader starts every lane the ratchet starts."""
+
+    def test_reader_and_ratchet_select_the_same_lanes(self) -> None:
+        impact = json.loads((ROOT / ".github" / "ci-impact.json").read_text(encoding="utf-8"))
+        lanes: dict[str, set[str]] = {
+            path: {
+                name
+                for name, selector in impact["selectors"].items()
+                if path in selector.get("patterns", [])
+            }
+            for path in ("scripts/ci/tidy-ratchet.py", "scripts/ci/tidy_baseline.py")
+        }
+        self.assertGreaterEqual(len(lanes["scripts/ci/tidy-ratchet.py"]), 8)
+        self.assertEqual(lanes["scripts/ci/tidy_baseline.py"], lanes["scripts/ci/tidy-ratchet.py"])
 
 
 @unittest.skipUnless(os.name == "posix", SKIP_WINDOWS_REASON)

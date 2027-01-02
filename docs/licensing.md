@@ -246,6 +246,11 @@ model the selection in the script rather than guessing.
 
 ## Releases 1.0.0-rc.1 and 1.0.0-rc.2
 
+All images, tags and release files of the 1.0.0 candidates are deleted from
+the forge and the registries
+([ADR-3398](adr/3398-delete-withdrawn-rc-releases.md)). This section records
+what applied to copies that were pulled before.
+
 The images and release files of the first two release candidates were
 published before these rules
 ([Research-2140](research/2140-production-artifact-licence-audit.md)). The
@@ -266,15 +271,15 @@ project withdrew two kinds of image and completed the rest
     `vmafx-node` package, and a new package starts private until it is made
     public.
 
-  Use 1.0.0-rc.3 or later for a ROCm or node image.
+  Use `v0.1.0` or later for a ROCm or node image.
 - **Yanked** on 2026-10-04: `vmaf-mcp` 1.0.0rc1 and 1.0.0rc2 on PyPI, all four
   files, with the reason "Wrong licence metadata: the files are EUPL-1.2, the
   metadata says BSD-2-Clause-Patent." A yanked release still installs when it
   is pinned exactly (`vmaf-mcp==1.0.0rc2`); the files' own SPDX headers are what
   applies to it.
-- **Kept, unchanged**: the CPU, server, CUDA and oneAPI images, `vmafx-server`
-  and `vmafx-operator` of both releases, and the release files (`libvmaf.so*`,
-  `vmaf`, `models.tar.gz`). Each kept image now has:
+- **Kept until the deletion, unchanged**: the CPU, server, CUDA and oneAPI
+  images, `vmafx-server` and `vmafx-operator` of both releases, and the release
+  files (`libvmaf.so*`, `vmaf`, `models.tar.gz`). Each kept image had:
   - its notices on the release page, as
     `THIRD_PARTY_NOTICES-<image>-<platform>.txt`, with its licence texts in
     `licenses-<image>.tar.gz`;
@@ -282,18 +287,11 @@ project withdrew two kinds of image and completed the rest
     in the same registry package;
   - an SPDX SBOM attested on its digest.
 
-  The release files have `THIRD_PARTY_NOTICES-native.txt`,
+  The release files had `THIRD_PARTY_NOTICES-native.txt`,
   `THIRD_PARTY_NOTICES-models.txt` and `licenses-native.tar.gz` on the same page.
-  The images and files themselves are not changed, and their digests stay valid.
-  For example:
+  The images and files themselves were not changed. The source and notices were
+  offered next to the binaries and went together with them.
 
-  ```bash
-  docker pull ghcr.io/vmafx/vmafx:v1.0.0-rc.2-source
-  gh release download v1.0.0-rc.2 --repo vidiko/vmafx -p 'THIRD_PARTY_NOTICES-*'
-  ```
-
-The licence section of each release page lists the withdrawn images, the
-yanked PyPI release, and every kept image with its digest and its source image.
 The registry also lost 34 untagged images built from `master` after the release
 candidates; no tag referred to them.
 
@@ -312,7 +310,8 @@ Copies of it remain where those trees were published
 ([Research-2143](research/2143-root-licence-files-and-package-manifests.md)):
 
 - GitHub's source archives of `v1.0.0-rc.1`, `v1.0.0-rc.2` and the other tags
-  made between 2026-05-28 and 2026-10-05. The tags stay.
+  made between 2026-05-28 and 2026-10-05, for as long as those tags exist. The
+  two candidate tags are deleted.
 - The Go module proxy's zips of `github.com/VMAFx/vmafx@v1.0.0-rc.1` and
   `@v1.0.0-rc.2`. The root `go.mod` retracts both versions (its `retract`
   block also withdraws `v1.0.0-rc.3`, see

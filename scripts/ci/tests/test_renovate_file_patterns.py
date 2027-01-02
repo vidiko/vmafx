@@ -2443,6 +2443,129 @@ class KubernetesModuleHold(unittest.TestCase):
         )
 
 
+def release_python_findings(config: dict[str, Any], build_config: str) -> list[str]:
+    """Check that one rule holds the release Python image on the PYTHON_VERSION series."""
+    values = dict(CONFIG_LINE.findall(build_config))
+    major, minor = values["PYTHON_VERSION"].split(".")
+    name, _, tag = values["RELEASE_PYTHON_BASE"].partition("@")[0].partition(":")
+    dependency = {
+        "matchManagers": "custom.regex",
+        "matchDatasources": "docker",
+        "matchDepNames": name,
+        "matchPackageNames": name,
+        "matchUpdateTypes": "minor",
+    }
+    bounds = [
+        config["packageRules"][index]["allowedVersions"]
+        for index in matching_package_rules(config, dependency)
+        if "allowedVersions" in config["packageRules"][index]
+    ]
+    if len(bounds) != 1:
+        return [f"{name} has {len(bounds)} version bounds instead of one"]
+    allowed = re.compile(to_python(bounds[0][1:-1]))
+    series = f"{major}.{minor}"
+    expected = {
+        tag: True,
+        f"{series}-slim": True,
+        f"{series}.99-slim": True,
+        f"{major}.{int(minor) + 1}-slim": False,
+        f"{series}0-slim": False,
+        f"1{series}-slim": False,
+        f"{int(major) + 1}.0-slim": False,
+    }
+    return [
+        f"{name}:{candidate} is {'refused' if wanted else 'allowed'}"
+        for candidate, wanted in expected.items()
+        if bool(allowed.search(candidate)) != wanted
+    ]
+
+
+class ReleasePythonHold(unittest.TestCase):
+    """The release Python image and PYTHON_VERSION move in one pull request."""
+
+    def setUp(self) -> None:
+        RenovateFilePatterns.setUpClass()
+        self.config = json.loads(json.dumps(RenovateFilePatterns.config))
+        self.build_config = (ROOT / CONFIG).read_text(encoding="utf-8")
+
+    def rule(self) -> dict[str, Any]:
+        rules: list[dict[str, Any]] = [
+            rule
+            for rule in self.config["packageRules"]
+            if rule.get("matchPackageNames") == ["python"]
+            and rule.get("matchDatasources") == ["docker"]
+        ]
+        self.assertEqual(len(rules), 1)
+        return rules[0]
+
+    def test_checked_in_bound_follows_python_version(self) -> None:
+        self.assertEqual(release_python_findings(self.config, self.build_config), [])
+
+    def test_missing_bound_fails(self) -> None:
+        del self.rule()["allowedVersions"]
+        self.assertEqual(
+            release_python_findings(self.config, self.build_config),
+            ["python has 0 version bounds instead of one"],
+        )
+
+    def test_bound_without_a_series_end_fails(self) -> None:
+        self.rule()["allowedVersions"] = r"/^3\.14/"
+        self.assertEqual(
+            release_python_findings(self.config, self.build_config),
+            ["python:3.140-slim is allowed"],
+        )
+
+    def test_python_version_moved_alone_fails(self) -> None:
+        moved = re.sub(r'(?m)^PYTHON_VERSION="[^"]*"', 'PYTHON_VERSION="3.15"', self.build_config)
+        findings = release_python_findings(self.config, moved)
+        self.assertIn("python:3.15-slim is refused", findings)
+
+
+def engine_pin_enabled(config: dict[str, Any]) -> list[bool]:
+    """For every manager that reads PRAETOR_REF: whether the package rules leave it on."""
+    states: list[bool] = []
+    for manager in config["customManagers"]:
+        if not any("PRAETOR_REF" in match for match in manager["matchStrings"]):
+            continue
+        dependency = {
+            "matchManagers": "custom.regex",
+            "matchDatasources": manager["datasourceTemplate"],
+            "matchDepNames": manager["depNameTemplate"],
+            "matchPackageNames": manager["packageNameTemplate"],
+            "matchUpdateTypes": "digest",
+        }
+        enabled = True
+        for index in matching_package_rules(config, dependency):
+            enabled = config["packageRules"][index].get("enabled", enabled)
+        states.append(enabled)
+    return states
+
+
+class EnginePinHold(unittest.TestCase):
+    """PRAETOR_REF moves only in an adoption pull request (ADR-1351)."""
+
+    def setUp(self) -> None:
+        RenovateFilePatterns.setUpClass()
+        self.config = json.loads(json.dumps(RenovateFilePatterns.config))
+
+    def test_the_workflow_pin_is_left_alone(self) -> None:
+        self.assertEqual(engine_pin_enabled(self.config), [False])
+
+    def test_the_engine_package_rule_does_not_cover_the_pin(self) -> None:
+        self.config["packageRules"] = [
+            rule
+            for rule in self.config["packageRules"]
+            if rule.get("matchDepNames") != ["praetor-workflow-engine-pin"]
+        ]
+        self.assertEqual(engine_pin_enabled(self.config), [True])
+
+    def test_a_later_rule_that_turns_it_on_fails(self) -> None:
+        self.config["packageRules"].append(
+            {"matchDepNames": ["praetor-workflow-engine-pin"], "enabled": True}
+        )
+        self.assertEqual(engine_pin_enabled(self.config), [True])
+
+
 class ShellCheckPreCommitPin(unittest.TestCase):
     """Positive: the checked-in config disables pre-commit and pip_requirements
     updates on the shellcheck-py hook rev, additional_dependencies pins, and

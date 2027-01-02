@@ -2202,6 +2202,21 @@ pdjson_default_impl = static_library('test_pdjson_impl',
     c_args : pdjson_default_impl_args,
 )
 
+# The same parser with its initializer renamed: test_tiny_model_verify defines
+# json_open_buffer() itself, forwards to this copy and injects allocator failures.
+# The rename belongs here and not in the c_args of the code under test: a second
+# spelling of model_loader.c gives CodeQL two bodies for one static function, and it
+# reports the helper that only one of them calls unreachable (alert 1619).
+pdjson_interposed_impl_args = ['-Djson_open_buffer=vmafx_test_real_json_open_buffer']
+foreach symbol : pdjson_static_symbols
+    pdjson_interposed_impl_args += ['-D' + symbol + '=vmafx_test_pdjson_interposed_' + symbol]
+endforeach
+pdjson_interposed_impl = static_library('test_pdjson_interposed_impl',
+    '../src/pdjson.c',
+    include_directories : include_directories('../src'),
+    c_args : pdjson_interposed_impl_args,
+)
+
 # Targets compiling dnn_sources directly need the parser for registry entry lookup.
 dnn_deps += [declare_dependency(link_with : pdjson_default_impl)]
 

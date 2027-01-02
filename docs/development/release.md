@@ -29,9 +29,11 @@ the point from which the rules above hold in full.
 The fork's first release is `v0.1.0`
 ([ADR-3292](../adr/3292-release-line-restart-0x.md)). The candidates
 `v1.0.0-rc.1` to `v1.0.0-rc.3` were published before the release line was
-restarted; their tags stay, and their releases are marked withdrawn. The
-first stable release, `v1.0.0`, will again be preceded by candidates, starting
-at `v1.0.0-rc.4`; the `0.x` minor releases have none.
+restarted; they were withdrawn (ADR-3292) and deleted from GitHub releases, git
+tags and GHCR after `v0.1.0` was published and signed
+([ADR-3398](../adr/3398-delete-withdrawn-rc-releases.md)). The first stable
+release, `v1.0.0`, will again be preceded by candidates, starting at
+`v1.0.0-rc.4`; the `0.x` minor releases have none.
 
 Netflix's tags (`v1.0.2` to `v3.2.1`) are not tags of this repository: the 26
 that had been copied into it were deleted on 2026-10-05 ([the record](inherited-tags.md),
@@ -43,10 +45,10 @@ SONAME, not a fork release.
 
 release-please uses `versioning: default` with `prerelease: false`,
 `bump-minor-pre-major: true` and `bump-patch-for-minor-pre-major: false`
-(`release-please-config.json`). `.release-please-manifest.json` still holds
-the last candidate, `1.0.0-rc.3`; the one-shot `release-as: "0.1.0"` moves the
-next release off the candidate line in one step, and the cut of `0.1.0`
-removes it (see [Cutting a release from fragments](#cutting-a-release-from-fragments)).
+(`release-please-config.json`). `.release-please-manifest.json` holds
+the last published release. The cut of `0.1.0` moved it off the candidate line
+with a one-shot `release-as: "0.1.0"`
+(see [Cutting a release from fragments](#cutting-a-release-from-fragments)).
 [ADR-3292](../adr/3292-release-line-restart-0x.md) amends
 [ADR-1151](../adr/1151-vmafx-first-release-1-0-0.md) (first release),
 [ADR-1201](../adr/1201-release-candidates-before-1-0-0.md) and
@@ -99,8 +101,9 @@ go to the Code health milestone. The user-facing version of this map is
 
 The candidates `v1.0.0-rc.1` (release-blocking correctness and the tester
 report path), `v1.0.0-rc.2` (stabilisation) and `v1.0.0-rc.3` (twin
-exactness) were published under the earlier map and are withdrawn; what they
-proved stays recorded in their release notes and in the records above.
+exactness) were published under the earlier map, withdrawn (ADR-3292), and
+deleted after `v0.1.0` ([ADR-3398](../adr/3398-delete-withdrawn-rc-releases.md));
+what they proved stays recorded in their changelog archives and in the records above.
 
 ### After 1.0.0
 
@@ -157,7 +160,7 @@ These are two different numbers and only the first one moves at release time.
 
 | Number | Owner | Value today | Moves when |
 | --- | --- | --- | --- |
-| **Product version** | release-please | `1.0.0-rc.3` (the manifest value); `0.1.0` at the first release | Every release. Covers the `vX.Y.Z` tag, `core/meson.build`'s `project(version:)`, `compat/python-vmaf`, the three fork-local Python distributions (`ai/`, `dev-llm/`, `mcp-server/vmaf-mcp/`), and the Helm chart's `appVersion`. It does **not** reach `libvmaf.pc` — see ADR-1235. |
+| **Product version** | release-please | the value in `.release-please-manifest.json` | Every release. Covers the `vX.Y.Z` tag, `core/meson.build`'s `project(version:)`, `compat/python-vmaf`, the three fork-local Python distributions (`ai/`, `dev-llm/`, `mcp-server/vmaf-mcp/`), and the Helm chart's `appVersion`. It does **not** reach `libvmaf.pc` — see ADR-1235. |
 | **ABI SONAME / interface version** | hand-maintained | `vmaf_soname_version = '3.0.0'` at `core/meson.build:38`, shipping `libvmaf.so.3` **and advertised as `libvmaf.pc`'s `Version:`** | Only on a C API change. **No product release resets it.** |
 
 `libvmaf.so` keeps its 3.x SONAME while the product is at 0.x, and
@@ -871,8 +874,7 @@ For a release asset and its matching `FILE.bundle`, use the
 the signer's numeric owner ID.
 
 ```bash
-# The release tag to verify. v1.0.0-rc.1 and v1.0.0-rc.2 use the
-# slsa-verifier recipe further down.
+# The release tag to verify.
 tag=v0.1.0
 
 # Release blob, build provenance (ADR-1356). gh fetches the attestation from
@@ -949,11 +951,26 @@ gh attestation verify vmaf --repo vidiko/vmafx \
   | jq -e 'length > 0 and all(.[]; .verificationResult.signature.certificate.sourceRepositoryOwnerIdentifier == "340303765")'
 ```
 
-For release blobs from v1.0.0-rc.3 or earlier, the certificate names the
+For a saved copy of a release blob from v1.0.0-rc.3 or earlier (the releases
+themselves are deleted), the certificate names the
 original organisation instead of `vidiko`. In `--certificate-identity`, `--repo`
 and `--signer-workflow`, replace `vidiko` with the organisation name in the
 [recorded rc.3 certificate](../research/2985-signer-owner-id-binding.md#findings),
 and use `288567244` in both the attestation and blob certificate owner checks.
+
+v1.0.0-rc.1 and v1.0.0-rc.2 have no GitHub attestation, so
+`gh attestation verify` cannot check them. They carry `slsa-github-generator`
+provenance as `vmafx-build-provenance.intoto.jsonl` and
+`vmaf-mcp-provenance.intoto.jsonl`. Verify a saved copy with its saved
+provenance file and
+[`slsa-verifier`](https://github.com/slsa-framework/slsa-verifier), and replace
+`ORGANISATION` with the name from the same recorded certificate:
+
+```bash
+slsa-verifier verify-artifact vmaf \
+  --provenance-path vmafx-build-provenance.intoto.jsonl \
+  --source-uri github.com/ORGANISATION/vmafx --source-tag v1.0.0-rc.2
+```
 
 ##### Verify a release blob
 
@@ -1098,37 +1115,25 @@ gh attestation verify vmaf \
   --repo vidiko/vmafx
 ```
 
-v1.0.0-rc.1 and v1.0.0-rc.2 predate ADR-1356. They carry
-`slsa-github-generator` provenance as `vmafx-build-provenance.intoto.jsonl` and
-`vmaf-mcp-provenance.intoto.jsonl` instead of the `.sigstore.json` bundles and
-have no GitHub attestation. Verify those with
-[`slsa-verifier`](https://github.com/slsa-framework/slsa-verifier):
-
-```bash
-slsa-verifier verify-artifact vmaf \
-  --provenance-path vmafx-build-provenance.intoto.jsonl \
-  --source-uri github.com/VMAFx/vmafx --source-tag v1.0.0-rc.2
-```
-
 An image rebuilt by a [recovery run](#recovering-a-releases-container-images)
 was signed by the workflow on `master`, not at the tag, so its identity ends
 in `@refs/heads/master`. Such an image carries the label
-`io.vmafx.build-recipe=<master commit>`; every v1.0.0-rc.1 image was built
-this way. Check the label, then verify with the `master` identity:
+`io.vmafx.build-recipe=<master commit>`. Check the label, then verify with the
+`master` identity:
 
 ```bash
-docker buildx imagetools inspect ghcr.io/vmafx/vmafx:v1.0.0-rc.1 \
+docker buildx imagetools inspect ghcr.io/vidiko/vmafx:TAG \
   --format '{{json .Image}}' | jq -r '.. | .Labels? // empty | ."io.vmafx.build-recipe"'
-cosign verify ghcr.io/vmafx/vmafx@sha256:DIGEST \
+cosign verify ghcr.io/vidiko/vmafx@sha256:DIGEST \
   --certificate-identity \
-    "https://github.com/VMAFx/vmafx/.github/workflows/docker-publish-production.yml@refs/heads/master" \
+    "https://github.com/vidiko/vmafx/.github/workflows/docker-publish-production.yml@refs/heads/master" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
 # vmafx-server, vmafx-operator and vmafx-node came from another workflow, which
 # signed them up to v0.1.2.
-cosign verify ghcr.io/vmafx/vmafx-node@sha256:DIGEST \
+cosign verify ghcr.io/vidiko/vmafx-node@sha256:DIGEST \
   --certificate-identity \
-    "https://github.com/VMAFx/vmafx/.github/workflows/docker-publish-operator-node.yml@refs/heads/master" \
+    "https://github.com/vidiko/vmafx/.github/workflows/docker-publish-operator-node.yml@refs/heads/master" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
@@ -1153,8 +1158,6 @@ GitHub build-provenance attestation records the run that built the image:
 `refs/heads/master` and the recipe commit. The built source is the tag's
 commit, which a recovery run also writes into
 `org.opencontainers.image.revision`.
-The v1.0.0-rc.1 images were recovered before that label was corrected, so
-theirs names the recipe commit `a919f3596` instead of the tag's `ce00cf245`.
 
 #### Post-push smoke jobs
 
@@ -1342,15 +1345,16 @@ check fails.
 
 #### The one-shot `release-as` of 0.1.0
 
-`release-please-config.json` carries `"release-as": "0.1.0"` on the root
+`release-please-config.json` carried `"release-as": "0.1.0"` on the root
 package for the first release only
 ([ADR-3292](../adr/3292-release-line-restart-0x.md)). release-please applies
-it before it reads the commits, so it moves the manifest's `1.0.0-rc.3` to
-`0.1.0` in one step; without it, the default strategy would propose
-`1.1.0-rc.3`. The rollover of the `0.1.0` cut checks that `release-as`
-equals `--version` and deletes it, together with any `bootstrap-sha`, in the
-cut commit. That removal is required: left in place, `release-as` proposes
-`0.1.0` again on every later release and swallows every bump.
+it before it reads the commits, so it moved the manifest's `1.0.0-rc.3` to
+`0.1.0` in one step; without it, the default strategy would have proposed
+`1.1.0-rc.3`. The rollover of the `0.1.0` cut checked that `release-as`
+equals `--version` and deleted it, together with any `bootstrap-sha`, in the
+cut commit. That removal is required for any such field: left in place,
+`release-as` proposes `0.1.0` again on every later release and swallows every
+bump.
 
 Two checks hold it:
 
@@ -1378,7 +1382,8 @@ and check its title before cutting it.
 #### Cutting the candidates of 1.0.0
 
 Only `1.0.0` has candidates, starting at `v1.0.0-rc.4` so that no tag of the
-withdrawn `rc.1` to `rc.3` is reused. Before the first of them, a pull request
+withdrawn and deleted `rc.1` to `rc.3` is reused (ADR-3292, [ADR-3398](../adr/3398-delete-withdrawn-rc-releases.md)).
+Before the first of them, a pull request
 sets the root package back to `"versioning": "prerelease"` with
 `"prerelease": true` and `"release-as": "1.0.0-rc.4"`; the rollover deletes
 the `release-as` again in that cut. Later candidates are then numbered by
@@ -1448,8 +1453,8 @@ policy=$(gh api -X POST \
   -f name=master -f type=branch --jq .id)
 
 # 2. Dispatch the recovery runs and approve their release-publish deployments.
-gh workflow run docker-publish-production.yml --ref master -f tag=v1.0.0-rc.1
-gh workflow run docker-publish-operator-node.yml --ref master -f tag=v1.0.0-rc.1
+gh workflow run docker-publish-production.yml --ref master -f tag=v0.1.2
+gh workflow run docker-publish-operator-node.yml --ref master -f tag=v0.1.2
 
 # 3. After both runs have finished (re-runs need the policy too), remove it.
 gh api -X DELETE \

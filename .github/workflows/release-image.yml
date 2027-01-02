@@ -64,6 +64,8 @@ env:
   # ADR-1594 (design notes); a caller's env does not reach a called workflow
   IMAGE_COMPRESSION: compression=zstd,compression-level=22,force-compression=true,oci-mediatypes=true
 
+
+  COSIGN_VERSION: "3.1.7"
 jobs:
   build:
     # ADR-1349 (design notes)
@@ -148,7 +150,7 @@ jobs:
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
-          cosign-release: "v3.1.7"
+          cosign-release: "v${{ env.COSIGN_VERSION }}"
 
       - name: Sign the platform image (keyless OIDC via Sigstore)
         env:
@@ -296,7 +298,7 @@ jobs:
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
-          cosign-release: "v3.1.7"
+          cosign-release: "v${{ env.COSIGN_VERSION }}"
 
       - name: Sign image (keyless OIDC via Sigstore)
         env:
