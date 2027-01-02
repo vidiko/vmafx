@@ -1009,8 +1009,10 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 ARG SVTAV1_VERSION=4.2.0
 RUN --mount=type=cache,target=/root/.cache/ccache,sharing=locked,id=ccache-dev-mcp \
     CCACHE_DIR=/root/.cache/ccache \
-    git clone --depth=1 --branch "v${SVTAV1_VERSION}" \
+    . /opt/vmafx/build-config.env \
+    && git clone --depth=1 --branch "v${SVTAV1_VERSION}" \
         https://gitlab.com/AOMediaCodec/SVT-AV1.git /tmp/SVT-AV1 \
+    && test "$(git -C /tmp/SVT-AV1 rev-parse HEAD)" = "$SVTAV1_COMMIT" \
     && cmake -S /tmp/SVT-AV1 -B /tmp/SVT-AV1/build \
         -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_INSTALL_PREFIX=/usr/local \
