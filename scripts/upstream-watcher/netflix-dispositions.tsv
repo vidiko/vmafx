@@ -58,3 +58,4 @@ f023d6e6d9c41b2b359c0bd1c820ab18cea887b9	not-applicable	compat/msvc/stdatomic.h 
 5b7c336980dc613768bbed43d2eb0c4429f984f2	ported	#3828
 2ac25352d871ec082f157382d5d09c23398ffb26	ported	#3828
 cf677baaa039723876fff8c2677164f25102e684	in-fork	#1601 (aaa1d97fd); std::min/std::max part not-applicable (fork keeps libsvm's own min/max on purpose: tie/NaN return order would change training results)
+300d98af79af906813bb8edc048fea704251cd50	ported	#3850
