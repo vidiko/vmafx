@@ -195,8 +195,9 @@ What this means for contributors:
    head when none of suites `0..29` is a completed test-app success (for example
    a head pushed on a draft before
    [ADR-3659](../adr/3659-scorecard-ci-tests-draft-window.md), or a draft head
-   whose `RC1 Tester Report` failed). Remedy: publish a new head commit while
-   the pull request is ready for review.
+   whose `RC1 Tester Report` failed or landed outside the window). Remedy:
+   publish a new head commit while the pull request is ready for review;
+   **Update branch** does that too.
 
 To preview CI status before merging, mark the PR ready-for-review. You can flip
 back to draft afterwards; the next `ready_for_review` fires a fresh matrix.

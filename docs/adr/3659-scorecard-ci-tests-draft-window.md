@@ -50,8 +50,10 @@ three changes:
    `!cancelled()` holds and either `needs.tier.outputs.light == 'true'` or
    `github.event_name == 'pull_request' && github.event.pull_request.draft == true`.
    On a draft pull request `tier` is skipped, and `!cancelled()` allows this one
-   unit-test job to run and record a completed `github-actions` test success
-   inside suites `0..29`. On a ready pull request, `needs.tier.outputs.light`
+   unit-test job to run and record a completed `github-actions` test success,
+   usually inside suites `0..29`. About 31 suites compete for 30 places, so the
+   `Tests` suite can still land outside now and then; the third change then
+   stops the head, and a new head published while ready clears it. On a ready pull request, `needs.tier.outputs.light`
    decides as before. Declare `tests-and-quality-gates.yml` /
    `rc1-tester-report` in `.github/ci-tier.json` under `untiered_jobs`.
 2. **Isolate draft concurrency**: Append

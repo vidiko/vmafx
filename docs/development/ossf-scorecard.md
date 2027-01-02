@@ -34,7 +34,8 @@ beyond index 30 where Scorecard counts the pull request as untested. Two
 defences keep draft-opened pull requests covered
 ([ADR-3659](../adr/3659-scorecard-ci-tests-draft-window.md)): **RC1 Tester
 Report** runs on draft heads in a separate `-draft` concurrency group so suites
-`0..29` hold a completed test pass, and Required Checks Aggregator runs
+`0..29` usually hold a completed test pass (about 31 suites compete for the 30
+places), and Required Checks Aggregator runs
 `scripts/ci/scorecard_ci_tests_window.py` on ready pull requests to fail any
 head with zero test successes in that window (remedy: publish a new head while
 ready for review).

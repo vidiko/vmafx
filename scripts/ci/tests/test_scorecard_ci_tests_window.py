@@ -8,6 +8,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import shutil
 import sys
 import tempfile
 import unittest
@@ -20,9 +21,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from scripts.ci import scorecard_ci_tests_window as window_mod
 from scripts.lib.safe_subprocess import CommandFailed, CommandResult, CommandTimedOut
+from scripts.lib.safe_subprocess import run as run_command
 
 REPO = "vidiko/vmafx"
-WORKFLOWS = Path(__file__).resolve().parents[3] / ".github" / "workflows"
+ROOT = Path(__file__).resolve().parents[3]
+WORKFLOWS = ROOT / ".github" / "workflows"
 PR_3778_SHA = "c75023a1a0b3774ba838808aad4d82f79ac6eb87"
 PR_3769_SHA = "fad47bc2fb49a0f98aad5dcdfd39bea7f069f161"
 
@@ -367,16 +370,116 @@ class DraftTestJobTests(unittest.TestCase):
             )
         )
 
-    def test_aggregator_checks_out_what_the_window_step_imports(self) -> None:
-        """The sparse checkout holds the script and the module it takes the pin from."""
+
+class WindowGateWiringTests(unittest.TestCase):
+    """The aggregator side: the gate runs, blocks, and has every file it imports."""
+
+    def setUp(self) -> None:
+        """Read the steps of the aggregator job."""
         text = (WORKFLOWS / "required-aggregator.yml").read_text(encoding="utf-8")
-        steps = yaml.safe_load(text)["jobs"]["aggregator"]["steps"]
-        paths = [
-            s["with"]["sparse-checkout"] for s in steps if "sparse-checkout" in s.get("with", {})
+        self.steps = yaml.safe_load(text)["jobs"]["aggregator"]["steps"]
+
+    def test_window_step_runs_the_script_and_blocks(self) -> None:
+        """The whole step is pinned: a changed command, input or blocking state fails here."""
+        found = [dict(step) for step in self.steps if step.get("id") == "window"]
+        self.assertEqual(
+            [sorted(step.pop("env").items()) for step in found],
+            [
+                [
+                    ("GH_TOKEN", "${{ github.token }}"),
+                    ("HEAD_SHA", "${{ github.event.pull_request.head.sha }}"),
+                    ("REPOSITORY", "${{ github.repository }}"),
+                ]
+            ],
+        )
+        self.assertEqual(
+            found,
+            [
+                {
+                    "name": "Scorecard CI-Tests window (ADR-3659)",
+                    "id": "window",
+                    "if": "github.event_name == 'pull_request' && "
+                    "github.event.pull_request.draft == false",
+                    "run": "python3 scripts/ci/scorecard_ci_tests_window.py "
+                    '--repository "$REPOSITORY" --sha "$HEAD_SHA"',
+                }
+            ],
+        )
+
+    def test_script_runs_from_the_sparse_checkout_alone(self) -> None:
+        """The script starts and judges with only the files the aggregator checks out."""
+        listed = [
+            step["with"]["sparse-checkout"].split()
+            for step in self.steps
+            if "sparse-checkout" in step.get("with", {})
         ]
-        self.assertEqual(len(paths), 1)
-        for needed in ("scripts/ci/scorecard_ci_tests_window.py", "scripts/ci/scorecard_gate.py"):
-            self.assertIn(needed, paths[0].split())
+        self.assertEqual(len(listed), 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp) / "tree"
+            for name in listed[0]:
+                source, target = ROOT / name, tree / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if source.is_dir():
+                    shutil.copytree(source, target)
+                else:
+                    shutil.copy2(source, target)
+            suites = Path(tmp) / "suites.json"
+            suites.write_text(json.dumps([node("github-actions", "COMPLETED", "SUCCESS")]))
+            script = tree / "scripts" / "ci" / "scorecard_ci_tests_window.py"
+            argv = [sys.executable, "-I", "-B", str(script), "--repository", REPO]
+            argv += ["--sha", PR_3778_SHA, "--suites-json", str(suites)]
+            result = run_command(
+                argv,
+                allowed_executables=(sys.executable,),
+                cwd=tree,
+                capture_output=True,
+                text=True,
+                timeout_seconds=60,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("pass: suite 0 (github-actions)", result.stdout)
+
+
+class FetchNodesTests(unittest.TestCase):
+    """The live query: what is asked, and what each answer becomes."""
+
+    def fetch(self, answer: object) -> tuple[list[dict[str, object]], list[str]]:
+        """Run fetch_nodes against one stubbed GraphQL answer; return nodes and argv."""
+        result = CommandResult(argv=(), returncode=0, stdout=json.dumps(answer), stderr="")
+        with (
+            mock.patch("shutil.which", return_value="/usr/bin/gh"),
+            mock.patch.object(window_mod, "run_command", return_value=result) as runner,
+        ):
+            nodes = window_mod.fetch_nodes(REPO, PR_3778_SHA)
+        return nodes, list(runner.call_args.args[0])
+
+    @staticmethod
+    def answer(head_object: object) -> dict[str, object]:
+        """Wrap a head object the way GitHub answers the query."""
+        return {"data": {"repository": {"object": head_object}}}
+
+    def test_query_and_answer(self) -> None:
+        """The first 30 suites of exactly this commit are asked for and returned in order."""
+        suites = nodes_from_rows(PR_3778_ROWS)
+        nodes, argv = self.fetch(self.answer({"checkSuites": {"nodes": suites}}))
+        self.assertEqual(nodes, suites)
+        query = next(arg for arg in argv if arg.startswith("query="))
+        self.assertIn("checkSuites(first: 30)", query)
+        for field in ("owner=vidiko", "name=vmafx", f"oid={PR_3778_SHA}"):
+            self.assertIn(field, argv)
+
+    def test_unusable_answers_raise(self) -> None:
+        """No commit, a missing key or wrong nodes never read as an empty window."""
+        cases: tuple[tuple[object, type[Exception]], ...] = (
+            (self.answer(None), ValueError),
+            (self.answer({}), KeyError),
+            (self.answer({"checkSuites": {"nodes": None}}), TypeError),
+            (self.answer({"checkSuites": {"nodes": [None]}}), TypeError),
+            ({"errors": [{"message": "x"}]}, KeyError),
+        )
+        for answer, error in cases:
+            with self.subTest(answer=answer), self.assertRaises(error):
+                self.fetch(answer)
 
 
 if __name__ == "__main__":
