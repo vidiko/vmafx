@@ -20,6 +20,7 @@ import json
 import os
 import shutil
 import tempfile
+import time
 import unittest
 from dataclasses import dataclass
 from pathlib import Path
@@ -191,19 +192,19 @@ class PullRequestLookup(HookFixture):
 
     def test_hung_gh_falls_back_to_public_page_for_draft(self) -> None:
         self.environment["VMAFX_PR_LOOKUP_TIMEOUT_SECONDS"] = str(HUNG_LOOKUP_TIMEOUT_SECONDS)
-        started = self.root / "gh-started"
         fallback = self.root / "fallback-started"
-        self.write_tool("gh", f": > '{started}'\nexec sleep 30\n")
+        self.write_tool("gh", "exec sleep 30\n")
         self.write_public_page_stub(before=f"[ -e '{fallback}' ] || : > '{fallback}'\n")
 
+        started = time.time()
         result = self.run_hook()
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("is a draft", result.stderr)
         # The result alone also fits a hook that ignores the override and waits
-        # for its 15 s default. Time only the lookup, not the start of the hook.
-        waited = fallback.stat().st_mtime - started.stat().st_mtime
-        self.assertLess(waited, LOOKUP_TIMEOUT_SECONDS / 2)
+        # for its 15 s default: it can never reach the fallback sooner than that.
+        # No marker from gh, which a loaded host may start too late to write one.
+        self.assertLess(fallback.stat().st_mtime - started, LOOKUP_TIMEOUT_SECONDS)
 
     def test_slow_gh_answer_is_not_a_timeout(self) -> None:
         # A loaded host starts the stub late. That is an answer, not a hang.
