@@ -38,6 +38,9 @@ REPLAY_MAINTENANCE = (
     "maintenance.auto=false",
     "maintenance.autoDetach=false",
 )
+# Keep the disposable checkout and the shared-series Git on LF text so `git am`
+# matches the LF patch context on Windows too.
+REPLAY_TEXT = ("core.autocrlf=false", "core.eol=lf")
 MIRRORS = (
     "Containerfile.vmafx",
     "Dockerfile",
@@ -96,6 +99,49 @@ SOURCES = {
 def read_repo_text_bytes(path: Path) -> bytes:
     """Read a repository text file with CRLF normalised to LF."""
     return path.read_bytes().replace(b"\r\n", b"\n")
+
+
+def select_bash(candidates: list[str]) -> str | None:
+    """Pick the first POSIX bash; on Windows, WSL stubs are not one."""
+    for candidate in candidates:
+        lowered = candidate.lower()
+        if "\\system32\\" in lowered or "\\windowsapps\\" in lowered:
+            continue  # WSL bash cannot run a Windows-path script argument
+        return candidate
+    return None
+
+
+def posix_bash() -> str:
+    """Locate a bash able to run the shared fix series script."""
+    if sys.platform != "win32":
+        found = shutil.which("bash")
+        if found is None:
+            raise RuntimeError("bash is required to apply the shared FFmpeg fix series")
+        return found
+    candidates = []
+    for directory in os.environ.get("PATH", "").split(os.pathsep):
+        if directory:
+            candidates.append(str(Path(directory) / "bash.exe"))
+    for variable in ("ProgramFiles", "ProgramFiles(x86)", "LocalAppData"):
+        base = os.environ.get(variable)
+        if base:
+            roots = [Path(base) / "Git"]
+            if variable == "LocalAppData":
+                roots.append(Path(base) / "Programs" / "Git")
+            for root in roots:
+                candidates.extend(
+                    [str(root / "bin" / "bash.exe"), str(root / "usr" / "bin" / "bash.exe")]
+                )
+    for candidate in candidates:
+        if not Path(candidate).is_file():
+            continue
+        selected = select_bash([candidate])
+        if selected is not None:
+            try:
+                return str(Path(selected).resolve(strict=True))
+            except OSError:
+                continue  # a broken or vanished candidate; try the next
+    raise RuntimeError("bash is required to apply the shared FFmpeg fix series")
 
 
 def stable_version(tag: str) -> tuple[int, int, int]:
@@ -209,6 +255,8 @@ class Replay:
         # Detached Git maintenance can race checkout cleanup and cause ENOTEMPTY.
         for setting in REPLAY_MAINTENANCE:
             self.prefix.extend(("-c", setting))
+        for setting in REPLAY_TEXT:
+            self.prefix.extend(("-c", setting))
 
     def git(self, *args: str) -> str:
         return self.run_git(["-C", str(self.checkout)], *args)
@@ -253,11 +301,9 @@ class Replay:
 
     def apply_shared_series(self, repo: Path) -> None:
         """Apply the pinned shared fix series to the checkout, as every build does."""
-        bash = shutil.which("bash")
-        if bash is None:
-            raise RuntimeError("bash is required to apply the shared FFmpeg fix series")
+        bash = posix_bash()
         # The shell helper launches its own Git, outside the command prefix.
-        for setting in REPLAY_MAINTENANCE:
+        for setting in (*REPLAY_MAINTENANCE, *REPLAY_TEXT):
             key, value = setting.split("=", 1)
             self.git("config", "--local", "--replace-all", key, value)
         result = run_command(
@@ -854,7 +900,9 @@ def keep_patched_tree(checkout: Path, destination: Path) -> None:
 def settle_updates(repo: Path, updates: dict[Path, bytes], refresh: bool, receipt: Receipt) -> None:
     """Write the rendered patch and configuration mirrors, or fail on drift in check mode."""
     changed = [
-        str(path.relative_to(repo))
+        # POSIX separators: the receipt and its consumers are platform-stable
+        # (issue #3675 — a Windows run named `ffmpeg-patches\README.md`).
+        path.relative_to(repo).as_posix()
         for path, data in updates.items()
         if read_repo_text_bytes(path) != data.replace(b"\r\n", b"\n")
     ]

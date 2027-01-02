@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import sys
 import tempfile
@@ -163,6 +164,14 @@ class SharedSeriesFallbackTest(unittest.TestCase):
             "    sys.exit(1)\n"
         )
         gh_path.chmod(0o755)
+
+    def write_stub_tool(self, name: str, body: str) -> None:
+        """Replace one isolated tool with a Python stub."""
+        path = self.bin_dir / name
+        if path.exists() or path.is_symlink():
+            path.unlink()
+        path.write_text(body, encoding="utf-8")
+        path.chmod(0o755)
 
     def write_config(self, repo: str = "https://github.com/fixture-owner/ffmpeg-patches") -> Path:
         """Write a temporary build-config.env pointing to the fixture."""
@@ -466,6 +475,55 @@ class SharedSeriesFallbackTest(unittest.TestCase):
         self.assertTrue((dest / "series.txt").exists())
         self.assertIn("fetching it with gh release download", res.stderr)
         self.assertIn("fetched", res.stderr)
+
+    def test_posix_path_invokes_cygpath(self) -> None:
+        """Verify fetch normalises and uses the cache directory cygpath returns."""
+        log = self.temp_dir / "cygpath.log"
+        converted_cache = self.temp_dir / "converted_cygpath_cache"
+        converted_cache.mkdir()
+        drive, tail = os.path.splitdrive(converted_cache.resolve().as_posix())
+        converted_posix = f"/{drive[0].lower()}{tail}" if drive else tail
+        self.write_stub_tool(
+            "cygpath",
+            "#!/usr/bin/env python3\n"
+            '"""Stub cygpath executable."""\n'
+            "import os, sys\n"
+            "from pathlib import Path\n"
+            "Path(os.environ['CYGPATH_LOG']).write_text(' '.join(sys.argv[1:]) + '\\n', encoding='utf-8')\n"
+            "print(os.environ['CYGPATH_CONVERTED_CACHE'])\n",
+        )
+        dest = self.temp_dir / "dest_cygpath"
+        res = self.run_script(
+            "fetch",
+            str(dest),
+            extra_env={
+                "CURL_STUB_MODE": "ok",
+                "CYGPATH_LOG": str(log),
+                "CYGPATH_CONVERTED_CACHE": converted_posix,
+            },
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertTrue((dest / "series.txt").exists())
+        self.assertTrue((converted_cache / self.tarball_path.name).is_file())
+        self.assertTrue(log.exists())
+        self.assertTrue(log.read_text(encoding="utf-8").startswith("-u "))
+
+    def test_sha256_tool_failure_is_not_reported_as_pin_mismatch(self) -> None:
+        """Verify a failing sha256sum aborts instead of reporting an empty digest as a pin mismatch."""
+        self.write_stub_tool(
+            "sha256sum",
+            "#!/usr/bin/env python3\n"
+            '"""Stub sha256sum that always fails."""\n'
+            "import sys\n"
+            "sys.stderr.write('sha256sum: simulated failure\\n')\n"
+            "sys.exit(1)\n",
+        )
+        dest = self.temp_dir / "dest_sha_failure"
+        res = self.run_script("fetch", str(dest), extra_env={"CURL_STUB_MODE": "ok"})
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("simulated failure", res.stderr)
+        self.assertNotIn("build-config.env pins", res.stderr)
+        self.assertFalse(dest.exists())
 
     def test_boundary_download_seconds_invalid(self) -> None:
         """Verify invalid FFMPEG_FIX_SERIES_DOWNLOAD_SECONDS values exit code 2."""
