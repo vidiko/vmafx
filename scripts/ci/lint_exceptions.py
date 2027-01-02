@@ -338,8 +338,17 @@ def main(argv: list[str]) -> int:
         print(f"lint_exceptions: {len(entries)} exception(s), {len(findings)} finding(s)")
         return 1 if findings else 0
     if len(argv) >= FILTER_ARGC and argv[1] == "filter" and argv[3] == "--":
-        for kept in still_read(argv[2], argv[4:]):
-            print(kept)
+        kept = still_read(argv[2], argv[4:])
+        # Write bytes with LF line endings on every platform. Text-mode stdout on
+        # Windows translates '\n' to CRLF, which would make a POSIX caller strip a
+        # real trailing CR from a filename (HISS-21).
+        buffer = getattr(sys.stdout, "buffer", None)
+        if buffer is None:
+            for path in kept:
+                print(path)
+        else:
+            for path in kept:
+                buffer.write(os.fsencode(path) + b"\n")
         return 0
     print(__doc__, file=sys.stderr)
     return 2

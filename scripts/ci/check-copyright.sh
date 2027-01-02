@@ -32,6 +32,8 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 declared_filter() {
   local rule="$1"
   shift
+  # lint_exceptions.py writes one LF-terminated path per line even on Windows,
+  # so a trailing CR that is part of a POSIX filename is never stripped (HISS-21).
   python3 "$here/lint_exceptions.py" filter "$rule" -- "$@"
 }
 

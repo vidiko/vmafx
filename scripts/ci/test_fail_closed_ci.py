@@ -255,7 +255,9 @@ def ci_text_paths(root: Path) -> list[Path]:
     ]
     if len(paths) > MAX_CI_TEXT_FILES:
         raise AssertionError(f"CI text exceeds {MAX_CI_TEXT_FILES} files")
-    return sorted(paths)
+    # Sort by the POSIX spelling: Windows Path sorting is case-insensitive and
+    # would reorder the report across platforms.
+    return sorted(paths, key=lambda path: path.as_posix())
 
 
 def _logical_ci_lines(text: str) -> list[tuple[int, str, bool]]:

@@ -9,6 +9,7 @@ import datetime as dt
 import importlib.util
 import io
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -255,6 +256,22 @@ class RootExceptionsTests(unittest.TestCase):
                 code = bare.main(["lint_exceptions.py", "filter", "spdx", "--", "README.md"])
         self.assertEqual((code, out.getvalue()), (0, "README.md\n"))
 
+    def test_filter_output_uses_lf_on_every_platform(self) -> None:
+        result = subprocess.run(  # noqa: S603 -- fixed interpreter and script argv
+            [
+                sys.executable,
+                str(ROOT / "scripts/ci/lint_exceptions.py"),
+                "filter",
+                "spdx",
+                "--",
+                "README.md",
+            ],
+            capture_output=True,
+            check=False,
+            timeout=60,
+        )
+        self.assertEqual((result.returncode, result.stdout), (0, b"README.md\n"), result.stderr)
+
     def test_repeated_keys_and_deep_nesting_are_refused(self) -> None:
         entry = "exceptions:\n  - rule: A\n    expires: 2026-01-01\n    expires: 2027-01-01\n"
         cases = {
@@ -398,6 +415,12 @@ class RepositoryListTests(unittest.TestCase):
 
     def run_cli(self, *args: str, today: str | None = None) -> subprocess.CompletedProcess[str]:
         env = {"PATH": "/usr/bin:/bin:/usr/local/bin"}
+        # A native Windows git is not under those POSIX prefixes; append the
+        # resolved git directory so the subprocess can resolve it (HISS-21).
+        git_dir = shutil.which("git")
+        if git_dir:
+            env["PATH"] += os.pathsep + str(Path(git_dir).parent)
+
         if today:
             env["LINT_EXCEPTIONS_TODAY"] = today
         return subprocess.run(  # noqa: S603 -- fixed interpreter and script argv

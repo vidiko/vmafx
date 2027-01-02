@@ -5,7 +5,9 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
+import sys
 import tempfile
 import tomllib
 import unittest
@@ -22,6 +24,48 @@ SPDX_SUFFIXES = frozenset(
         ".go", ".py", ".pyx", ".rs", ".sh",
     }
 )  # fmt: skip
+
+
+def git_bash_candidates(git: str | None = None) -> list[str]:
+    """Candidate Git for Windows Bash paths, derived from Git and Program Files."""
+    candidates: list[Path] = []
+    git_exe = git if git is not None else shutil.which("git")
+    if git_exe:
+        git_path = Path(git_exe).resolve()
+        for root in (git_path.parent, git_path.parent.parent):
+            candidates.extend((root / "bin/bash.exe", root / "usr/bin/bash.exe"))
+    for variable in ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"):
+        base = os.environ.get(variable)
+        if base:
+            root = Path(base) / "Git"
+            candidates.extend((root / "bin/bash.exe", root / "usr/bin/bash.exe"))
+    return [candidate.as_posix() for candidate in candidates]
+
+
+def locate_git_bash() -> str:
+    """The installed Git for Windows Bash, or an empty string when none is found."""
+    for candidate in git_bash_candidates():
+        if Path(candidate).is_file():
+            return candidate
+    return ""
+
+
+def usable_bash(found: str | None, windows: bool, located: str | None = None) -> str:
+    """The bash to run the hook with.
+
+    On Windows, bash.exe in System32 or WindowsApps starts WSL, where the Windows paths of
+    these tests do not exist, so Git for Windows' bash is located through Git itself and
+    the standard Program Files locations (ADR-1364, core/test/dnn/meson.build).
+    """
+    if not windows:
+        return found or "/bin/bash"
+    if found and not any(part in found.lower() for part in ("system32", "windowsapps")):
+        return found
+    git_bash = locate_git_bash() if located is None else located
+    return git_bash or "bash"
+
+
+BASH = usable_bash(shutil.which("bash"), os.name == "nt")
 
 
 def live_spdx_exception() -> str:
@@ -61,7 +105,7 @@ class CheckCopyrightTests(unittest.TestCase):
         if today:
             env["LINT_EXCEPTIONS_TODAY"] = today
         return subprocess.run(  # noqa: S603 -- fixed bash executable and script argv
-            ["/bin/bash", str(CHECK_SCRIPT), *(str(f) for f in files)],
+            [BASH, str(CHECK_SCRIPT), *(str(f) for f in files)],
             cwd=str(cwd or self.work_dir),
             capture_output=True,
             text=True,
@@ -69,6 +113,60 @@ class CheckCopyrightTests(unittest.TestCase):
             env=env,
             timeout=SCRIPT_TIMEOUT_S,
         )
+
+    def test_bash_is_never_the_wsl_launcher(self) -> None:
+        located = "D:/Tools/Git/bin/bash.exe"
+        for found, windows, expected in (
+            ("/usr/bin/bash", False, "/usr/bin/bash"),
+            (None, False, "/bin/bash"),
+            ("C:\\Windows\\System32\\bash.exe", True, located),
+            ("C:\\Users\\u\\AppData\\Local\\Microsoft\\WindowsApps\\bash.exe", True, located),
+            (None, True, located),
+            ("D:\\Git\\usr\\bin\\bash.exe", True, "D:\\Git\\usr\\bin\\bash.exe"),
+        ):
+            with self.subTest(found=found, windows=windows):
+                self.assertEqual(usable_bash(found, windows, located), expected)
+
+    def test_git_bash_candidates_follow_the_git_installation(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "Git"
+            git_exe = root / "cmd/git.exe"
+            bash = root / "bin/bash.exe"
+            git_exe.parent.mkdir(parents=True)
+            bash.parent.mkdir(parents=True)
+            git_exe.write_bytes(b"")
+            bash.write_bytes(b"")
+            candidates = git_bash_candidates(str(git_exe))
+        self.assertIn(bash.resolve().as_posix(), candidates[:4])
+
+    def test_usable_bash_needs_a_located_git_bash(self) -> None:
+        self.assertEqual(usable_bash("C:\\Windows\\System32\\bash.exe", True, ""), "bash")
+        self.assertEqual(usable_bash(None, True, ""), "bash")
+
+    @unittest.skipIf(os.name == "nt", "Windows file names hold no carriage return")
+    def test_a_carriage_return_inside_a_path_is_kept(self) -> None:
+        file = self.work_dir / "mid\rdle.c"
+        file.write_text("int x = 0;\n", encoding="utf-8")
+        res = self.run_check(file)
+        self.assertEqual(res.returncode, 1, res.stderr)
+        self.assertIn("missing Copyright header", res.stderr)
+
+    def test_a_trailing_carriage_return_reaches_the_filter_output(self) -> None:
+        # The filter, not the shell, owns line endings: a final CR belongs to the path.
+        result = subprocess.run(  # noqa: S603 -- fixed interpreter and script argv
+            [
+                sys.executable,
+                str(ROOT / "scripts/ci/lint_exceptions.py"),
+                "filter",
+                "spdx",
+                "--",
+                "trailing.c\r",
+            ],
+            capture_output=True,
+            check=False,
+            timeout=SCRIPT_TIMEOUT_S,
+        )
+        self.assertEqual((result.returncode, result.stdout), (0, b"trailing.c\r\n"), result.stderr)
 
     def test_valid_c_file_passes(self) -> None:
         file = self.work_dir / "sample.c"

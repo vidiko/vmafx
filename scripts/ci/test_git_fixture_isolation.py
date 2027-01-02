@@ -1272,6 +1272,18 @@ def linked_hook_command(root: Path, old_command: bool) -> list[str]:
     ]
 
 
+# Only the runs of this script are skipped on Windows; the static gate and the other
+# fixtures do not depend on it and keep running there.
+CLEANUP_FIXTURE = "scripts/dev/test-cleanup-agent-state.sh"
+ON_WINDOWS = os.name == "nt"
+skip_cleanup_fixture_on_windows = unittest.skipIf(
+    ON_WINDOWS,
+    "the Git Bash fixture quotes spaces in the scratch worktree path, so git "
+    "refuses to register it on Windows ('agent-clean\\ space: not a registered "
+    "worktree'); the Tooling Tests job (ubuntu-26.04) holds the evidence "
+    "(HISS-21)",
+)
+
 # Only the unfiltered hook runs every shard in this process. Pytest and
 # explicit unittest selections retain their independent shard budgets.
 FULL_HOOK = __name__ == "__main__" and len(sys.argv) == 1
@@ -1293,6 +1305,18 @@ def run_sentinels(scripts: list[str]) -> dict[str, list[str]]:
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         return dict(zip(scripts, pool.map(damage, scripts), strict=True))
+
+
+def hook_scripts(scripts: list[str]) -> list[str]:
+    """Drop the fixture Git Bash cannot register on Windows.
+
+    There is at most one entry to remove, so this avoids a comprehension whose
+    iteration bound a loop-bound gate cannot prove (HISS-02).
+    """
+    selected = list(scripts)
+    if ON_WINDOWS and CLEANUP_FIXTURE in selected:  # see skip_cleanup_fixture_on_windows
+        selected.remove(CLEANUP_FIXTURE)
+    return selected
 
 
 class GitFixtureIsolation(unittest.TestCase):
@@ -1356,8 +1380,9 @@ class GitFixtureIsolation(unittest.TestCase):
     def test_smoke_fixture(self) -> None:
         self.check_helper("scripts/ci/test_ffmpeg_patch_smoke_safety.py")
 
+    @skip_cleanup_fixture_on_windows
     def test_cleanup_fixture(self) -> None:
-        self.check_helper("scripts/dev/test-cleanup-agent-state.sh")
+        self.check_helper(CLEANUP_FIXTURE)
 
     def test_state_md_resolver_fixture(self) -> None:
         self.check_helper("scripts/dev/test-resolve-state-md-conflict.py")
@@ -2350,14 +2375,26 @@ class GitFixtureIsolation(unittest.TestCase):
             self.sentinel_run("b")
             self.assertEqual([c.args[0] for c in inspect.call_args_list], ["two"])
 
+    def test_hook_scripts_drops_only_the_windows_cleanup_fixture(self) -> None:
+        module = sys.modules[__name__]
+        scripts = ["a", CLEANUP_FIXTURE, "b"]
+        with patch.object(module, "ON_WINDOWS", True):
+            selected = hook_scripts(scripts)
+        self.assertEqual(selected, ["a", "b"])
+        self.assertEqual(scripts, ["a", CLEANUP_FIXTURE, "b"])
+        with patch.object(module, "ON_WINDOWS", False):
+            self.assertEqual(hook_scripts(scripts), scripts)
+        self.assertEqual(hook_scripts(["a", "b"]), ["a", "b"])
+
     def sentinel_run(self, shard: str) -> None:
         """Check this shard, sharing the full hook's four workers across all shards."""
         shards = sentinel_shards(scratch_scripts())
         scripts = shards[shard]
         self.assertTrue(scripts, f"shard {shard} holds no script")
+        scripts = hook_scripts(scripts)
         if FULL_HOOK:
             if GitFixtureIsolation._hook_results is None:
-                ordered = [name for group in shards.values() for name in group]
+                ordered = hook_scripts([name for group in shards.values() for name in group])
                 GitFixtureIsolation._hook_results = run_sentinels(ordered)
             results = GitFixtureIsolation._hook_results
         else:
