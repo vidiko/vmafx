@@ -1266,11 +1266,15 @@ test('test_picture_convert_api', test_picture_convert_api, suite : ['fast'])
 # (ADR-1003): a second compile of conversion_context.c gave CodeQL a copy
 # whose static helpers it reported unreachable (code-scanning alerts 1589,
 # 1590).
+# picture.c comes from libvmafx as well: VmafPicturePrivate has more members
+# with HAVE_CUDA or HAVE_SYCL, and test_picture_lib is compiled without them, so
+# its pictures have the wrong layout for libvmafx's objects.
 test_picture_convert_log = executable('test_picture_convert_log',
     ['test.c', 'test_picture_convert_log.c'],
     objects : [log_cpp23_test_objects,
                libvmafx.extract_objects(src_dir + 'conversion_context.c',
                                         src_dir + 'conversion_policy.c',
+                                        src_dir + 'picture.c',
                                         src_dir + 'picture_sample_range.c')],
     include_directories : [libvmaf_inc, test_inc, include_directories('../src/')],
     link_with : [picture_convert_lib, test_picture_lib],
@@ -1279,6 +1283,24 @@ test_picture_convert_log = executable('test_picture_convert_log',
     kwargs : test_link_kwargs,
 )
 test('test_picture_convert_log', test_picture_convert_log, suite : ['fast'])
+
+# A converter that fails to close stays owned until a retry closes it. The test
+# defines the three converter functions itself and does not link
+# picture_convert_lib, so it runs with and without zimg.
+# picture.c is libvmafx's own object, as in test_picture_convert_log above.
+test_conversion_context_close = executable('test_conversion_context_close',
+    ['test.c', 'test_conversion_context_close.c'],
+    objects : [log_cpp23_test_objects,
+               libvmafx.extract_objects(src_dir + 'conversion_context.c',
+                                        src_dir + 'conversion_policy.c',
+                                        src_dir + 'picture.c',
+                                        src_dir + 'picture_sample_range.c')],
+    include_directories : [libvmaf_inc, test_inc, include_directories('../src/')],
+    link_with : test_picture_lib,
+    dependencies : [stdatomic_dependency, pthread_dependency, thread_lib, gpu_all_deps],
+    kwargs : test_link_kwargs,
+)
+test('test_conversion_context_close', test_conversion_context_close, suite : ['fast'])
 
 # ADR-1822 status 2026-10-15 (Netflix/vmaf 0b94628): upstream's VmafPicture
 # ends in `VmafColor color`; ours has no colour member, so a caller that sets
@@ -5826,7 +5848,7 @@ test_vmafx_frame_input_cuda = executable('test_vmafx_frame_input_cuda',
     include_directories : [libvmaf_inc, test_inc, include_directories('../src')],
     link_with : vmafx_static_link,
     c_args : vmafx_cuda_test_args,
-    dependencies : [math_lib, pthread_dependency, thread_lib, cuda_dependency],
+    dependencies : [math_lib, stdatomic_dependency, pthread_dependency, thread_lib, cuda_dependency],
     kwargs : test_link_kwargs,
 )
 test('test_vmafx_frame_input_cuda', test_vmafx_frame_input_cuda,
@@ -6884,9 +6906,9 @@ test('test_motion_window_incremental', test_motion_window_incremental,
 # libvmaf-bpc-validation-and-or).
 test_validate_pic_params_bpc = executable('test_validate_pic_params_bpc',
     ['test.c', 'test_validate_pic_params_bpc.c'],
-    include_directories : [libvmaf_inc, test_inc],
+    include_directories : [libvmaf_inc, test_inc, include_directories('../src/')],
     link_with : vmaf_test_link,
-    dependencies: [pthread_dependency, thread_lib],
+    dependencies: [stdatomic_dependency, pthread_dependency, thread_lib],
     kwargs : test_link_kwargs,
 )
 test('test_validate_pic_params_bpc', test_validate_pic_params_bpc, suite : ['fast'])

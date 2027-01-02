@@ -16,9 +16,15 @@
 
 #include "libvmaf/libvmaf.h"
 #include "libvmaf/picture.h"
+#ifdef HAVE_SYCL
+#include "libvmaf/libvmaf_sycl.h"
+#endif
 #include "dict.h"
 #include "feature/feature_extractor.h"
 #include "libvmaf_priv.h"
+#include "log.h"
+#include "vmafx/engine.h"
+#include "picture.h"
 #include "mu_table.h"
 #include "test.h"
 
@@ -332,8 +338,197 @@ static char *test_report_follows_context_fallback(void)
     return NULL;
 }
 
+static char *with_vmaf_context(mu_message_t init_msg, mu_message_t close_msg,
+                               char *(*exercise)(VmafContext *))
+{
+    VmafContext *vmaf = NULL;
+    mu_assert(init_msg, !vmaf_init(&vmaf, (VmafConfiguration){0}));
+    char *const msg = exercise(vmaf);
+    const int closed = vmaf_close(vmaf);
+    mu_assert_msg(msg);
+    mu_assert(close_msg, !closed);
+    return NULL;
+}
+
+static char *alloc_qhd_pair(VmafPicture *ref, VmafPicture *dist, mu_message_t ref_msg,
+                            mu_message_t dist_msg)
+{
+    *ref = (VmafPicture){0};
+    *dist = (VmafPicture){0};
+    mu_assert(ref_msg, !vmaf_picture_alloc(ref, VMAF_PIX_FMT_YUV420P, 8, 960, 540));
+    if (!vmaf_picture_alloc(dist, VMAF_PIX_FMT_YUV420P, 8, 960, 540))
+        return NULL;
+    mu_assert("unref ref", !vmaf_picture_unref(ref));
+    return dist_msg;
+}
+
+/* Verify a SYCL device pair is refused when the fallback extractor runs on CPU. */
+static void capture_fallback_error(enum VmafLogLevel level, const char *line, void *user)
+{
+    bool *seen = user;
+    if (level == VMAF_LOG_LEVEL_ERROR && strstr(line, "mock_twin_sycl") &&
+        strstr(line, "float_ssim") && strstr(line, "960x540") && strstr(line, "host"))
+        *seen = true;
+}
+
+static char *reject_device_pair(VmafContext *vmaf)
+{
+    VmafPicture ref = {0};
+    VmafPicture dist = {0};
+    mu_assert_msg(alloc_qhd_pair(&ref, &dist, "ref", "dist"));
+    ((VmafPicturePrivate *)ref.priv)->buf_type = VMAF_PICTURE_BUFFER_TYPE_SYCL_DEVICE;
+    ((VmafPicturePrivate *)dist.priv)->buf_type = VMAF_PICTURE_BUFFER_TYPE_SYCL_DEVICE;
+    bool accepted = true;
+    bool explained = false;
+    const VmafLogSink sink = {capture_fallback_error, &explained, VMAF_LOG_LEVEL_ERROR};
+    const VmafLogSink *previous = vmaf_log_swap_thread_sink(&sink);
+    const int err = vmaf_engine_read_pair(vmaf, &ref, &dist, 0, &accepted);
+    (void)vmaf_log_swap_thread_sink(previous);
+    mu_assert("refused fallback explains the host copy", explained);
+    const char *name = NULL;
+    enum VmafBackend backend = VMAF_BACKEND_UNKNOWN;
+    const int report = vmaf_registered_feature_extractor(vmaf, 0, &name, &backend);
+    mu_assert("CPU fallback cannot read device data", err == -ENOTSUP);
+    mu_assert("device rejection leaves index zero available", !accepted);
+    mu_assert("original twin retained", !report && backend == VMAF_BACKEND_SYCL);
+    return NULL;
+}
+
+/* Exercise device-memory rejection followed by a host retry at index zero. */
+static char *exercise_cpu_fallback_refuses_device_memory(VmafContext *vmaf)
+{
+    VmafFeatureExtractor twin = mock_twin(true);
+    twin.context_fallback_name = "float_ssim";
+    mu_assert("append",
+              !vmaf_context_append_registered_feature_extractor_for_test(vmaf, &twin, true));
+    mu_assert_msg(reject_device_pair(vmaf));
+    VmafPicture ref = {0};
+    VmafPicture dist = {0};
+    bool accepted = false;
+    mu_assert_msg(alloc_qhd_pair(&ref, &dist, "host ref", "host dist"));
+    const int retry = vmaf_engine_read_pair(vmaf, &ref, &dist, 0, &accepted);
+    mu_assert("host pair accepted at index zero", !retry && accepted);
+    return NULL;
+}
+
+/* Verify CPU fallback refuses device memory before counting index zero. */
+static char *test_cpu_fallback_refuses_device_memory_before_acceptance(void)
+{
+    return with_vmaf_context("vmaf_init", "close", exercise_cpu_fallback_refuses_device_memory);
+}
+
+/* Check that a later fallback rejection leaves an earlier twin intact. */
+static char *check_fallback_rejection_keeps_first_twin(VmafContext *vmaf)
+{
+    VmafFeatureExtractor first = mock_twin(true);
+    first.context_fallback_name = "float_ssim";
+    VmafFeatureExtractor second = mock_twin(true);
+    second.name = "unavailable_twin_sycl";
+    mu_assert("first",
+              !vmaf_context_append_registered_feature_extractor_for_test(vmaf, &first, true));
+    mu_assert("second",
+              !vmaf_context_append_registered_feature_extractor_for_test(vmaf, &second, true));
+    const VmafPictureConfiguration cfg = geometry(960, 540);
+    const int err = vmaf_context_resolve_context_fallbacks_for_test(vmaf, &cfg);
+    const char *name = NULL;
+    enum VmafBackend backend = VMAF_BACKEND_UNKNOWN;
+    const int report = vmaf_registered_feature_extractor(vmaf, 0, &name, &backend);
+    mu_assert("second rejects", err == -EINVAL);
+    mu_assert("first twin must survive rejection", !report && backend == VMAF_BACKEND_SYCL);
+    return NULL;
+}
+
+/* A second twin can reject a geometry after the first chose its CPU fallback. */
+static char *test_fallback_rejection_keeps_first_twin(void)
+{
+    return with_vmaf_context("init", "close", check_fallback_rejection_keeps_first_twin);
+}
+
+static VmafFeatureExtractorContext *busy_extractor;
+
+/* Passes, and makes an extractor resolved before it need a close. */
+static int require_close_check(VmafFeatureExtractor *fex, enum VmafPixelFormat pix_fmt,
+                               unsigned bpc, unsigned w, unsigned h)
+{
+    (void)fex;
+    (void)pix_fmt;
+    (void)bpc;
+    (void)w;
+    (void)h;
+    busy_extractor->close_required = true;
+    return 0;
+}
+
+static char *check_busy_twin_keeps_every_twin(VmafContext *vmaf)
+{
+    VmafFeatureExtractor twins[] = {mock_twin(true), mock_twin(true), mock_twin(true)};
+    twins[0].context_fallback_name = "float_ssim";
+    twins[1].name = "second_twin_sycl";
+    twins[1].context_fallback_name = "float_psnr";
+    twins[2].name = "third_twin_sycl";
+    twins[2].context_check = require_close_check;
+    for (unsigned i = 0; i < 3; i++) {
+        mu_assert("append", !vmaf_context_append_registered_feature_extractor_for_test(
+                                vmaf, &twins[i], true));
+    }
+    busy_extractor = vmaf_context_extractor_for_test(vmaf, 1);
+    mu_assert("second twin registered", busy_extractor);
+    const VmafPictureConfiguration cfg = geometry(960, 540);
+    const int err = vmaf_context_resolve_context_fallbacks_for_test(vmaf, &cfg);
+    enum VmafBackend backend[2] = {VMAF_BACKEND_UNKNOWN, VMAF_BACKEND_UNKNOWN};
+    int report = 0;
+    for (unsigned i = 0; i < 2; i++) {
+        const char *name = NULL;
+        report |= vmaf_registered_feature_extractor(vmaf, i, &name, &backend[i]);
+    }
+    vmaf_context_extractor_for_test(vmaf, 1)->close_required = false;
+    mu_assert("a twin that needs a close refuses the change", err == -EBUSY);
+    mu_assert("no twin is replaced",
+              !report && backend[0] == VMAF_BACKEND_SYCL && backend[1] == VMAF_BACKEND_SYCL);
+    return NULL;
+}
+
+/* The commit replaces all twins or none, also when a later one cannot go. */
+static char *test_busy_twin_keeps_every_twin(void)
+{
+    return with_vmaf_context("init", "close", check_busy_twin_keeps_every_twin);
+}
+
+#ifdef HAVE_SYCL
+/* A rollback error closes admission before even a SYCL state can be attached. */
+static char *test_close_only_context_rejects_sycl(void)
+{
+    VmafContext *vmaf = NULL;
+    mu_assert("init", !vmaf_init(&vmaf, (VmafConfiguration){0}));
+    vmaf_context_fail_pool_rollback_for_test(vmaf);
+    VmafPicture pic = {0};
+    void *ref = NULL;
+    void *dist = NULL;
+    const int imported = vmaf_sycl_import_state(vmaf, NULL);
+    const int prealloc = vmaf_sycl_preallocate_pictures(vmaf, (VmafSyclPictureConfiguration){0});
+    const int fetch = vmaf_sycl_picture_fetch(vmaf, &pic);
+    const int release = !fetch ? vmaf_picture_unref(&pic) : 0;
+    const int init = vmaf_sycl_init_frame_buffers(vmaf, 64, 64, 8);
+    const int get = vmaf_sycl_get_frame_buffers(vmaf, &ref, &dist);
+    const int wait = vmaf_sycl_wait_compute(vmaf);
+    const int read = vmaf_read_pictures_sycl(vmaf, 0);
+    const int flush = vmaf_flush_sycl(vmaf);
+    const bool flushed = vmaf_context_is_flushed(vmaf);
+    const int closed = vmaf_close(vmaf);
+    mu_assert("import refused", imported == -EIO);
+    mu_assert("allocation refused", prealloc == -EIO && fetch == -EIO && !release);
+    mu_assert("frames inaccessible", init == -EIO && get == -EIO && wait == -EIO);
+    mu_assert("no read or flush", read == -EIO && flush == -EIO && !flushed);
+    mu_assert("close succeeds", !closed);
+    return NULL;
+}
+#endif
+
 char *run_tests(void)
 {
+#ifdef HAVE_SYCL
+    mu_run_test(test_close_only_context_rejects_sycl);
+#endif
     static const MuTest tests[] = {
         MU_TEST(test_verdict_honours_options),
         MU_TEST(test_verdict_checks_geometry),
@@ -344,6 +539,9 @@ char *run_tests(void)
         MU_TEST(test_registered_extractor_guards),
         MU_TEST(test_registered_extractors_empty),
         MU_TEST(test_report_follows_context_fallback),
+        MU_TEST(test_fallback_rejection_keeps_first_twin),
+        MU_TEST(test_busy_twin_keeps_every_twin),
+        MU_TEST(test_cpu_fallback_refuses_device_memory_before_acceptance),
     };
     return mu_run_table(tests, MU_TABLE_LEN(tests));
 }

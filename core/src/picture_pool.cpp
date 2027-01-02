@@ -42,6 +42,10 @@ struct VmafPicturePool {
     VmafPicture *pictures; /* Array of pre-allocated pictures */
 
     unsigned *free_list;    /* Stack of available picture indices */
+    unsigned release_index; /* first slot still owned during close */
+    unsigned waiters;       /* fetchers inside the wait; they still use the lock */
+    bool closing;           /* set before the drain: no slot is handed out any more */
+    bool drained;           /* every slot is back and the lock is no longer needed */
     unsigned free_list_top; /* Index of top of stack (# of free pictures) */
 };
 
@@ -77,7 +81,9 @@ int pooled_picture_release(VmafPicture *pic, void *cookie)
     /* Return picture to pool (thread-safe) - O(1) push onto free list */
     pthread_mutex_lock(&pool->lock);
     pool->free_list[pool->free_list_top++] = idx;
-    pthread_cond_signal(&pool->available); /* Wake one waiting thread */
+    /* Fetchers and a closer wait on the same condition; one signal could reach
+     * only a fetcher that has nothing left to do. */
+    pthread_cond_broadcast(&pool->available);
     pthread_mutex_unlock(&pool->lock);
 
     return 0;
@@ -85,33 +91,21 @@ int pooled_picture_release(VmafPicture *pic, void *cookie)
 
 int pool_preallocate_pictures(VmafPicturePool *p, const VmafPicturePoolConfig &cfg)
 {
-    /* ADR-0778 Fix-E: strip priv/ref only after the full allocation loop
-     * succeeds.  The original code stripped immediately after each
-     * vmaf_picture_alloc, leaving the unwind-path vmaf_picture_unref calls
-     * with pic->ref == nullptr, so they returned -EINVAL and leaked the buffer.
-     * Now: allocate all pictures first, then strip priv/ref in a second
-     * pass; the error unwind uses vmaf_picture_unref on intact pictures
-     * since the strip pass has not run yet. */
+    /* Give each completed slot to the pool. If a later allocation fails,
+     * close the completed prefix through the same retryable release callback
+     * used on normal shutdown. The failing slot never enters the pool. */
+    int err = 0;
     for (unsigned i = 0; i < cfg.pic_cnt; i++) {
-        const int err = cfg.alloc_picture_callback ?
-                            cfg.alloc_picture_callback(&p->pictures[i], cfg.cookie) :
-                            vmaf_picture_alloc(&p->pictures[i], cfg.pix_fmt, cfg.bpc, cfg.w, cfg.h);
+        err = cfg.alloc_picture_callback ?
+                  cfg.alloc_picture_callback(&p->pictures[i], cfg.cookie) :
+                  vmaf_picture_alloc(&p->pictures[i], cfg.pix_fmt, cfg.bpc, cfg.w, cfg.h);
         if (err) {
-            /* Free any pictures we've already fully allocated (priv/ref still
-             * intact on these since the strip pass has not run yet).
-             * ADR-0778 Fix-E: two-pass approach; vmaf_picture_unref is safe
-             * here because priv/ref have not yet been cleared. */
-            for (unsigned j = 0; j < i; j++) {
-                (void)vmaf_picture_unref(&p->pictures[j]);
-            }
-            return err;
+            p->cfg.pic_cnt = i;
+            break;
         }
     }
 
-    /* All pictures allocated successfully — now strip priv and ref so that
-     * pool_fetch can (re-)initialise them on every fetch without leaking the
-     * originals. */
-    for (unsigned i = 0; i < cfg.pic_cnt; i++) {
+    for (unsigned i = 0; i < p->cfg.pic_cnt; i++) {
         /* Clear priv and ref — we'll recreate them on each fetch */
         std::free(p->pictures[i].priv);
         vmaf_ref_close(p->pictures[i].ref);
@@ -121,8 +115,8 @@ int pool_preallocate_pictures(VmafPicturePool *p, const VmafPicturePoolConfig &c
         /* Push index onto free list (all pictures start available) */
         p->free_list[i] = i;
     }
-    p->free_list_top = cfg.pic_cnt; /* Stack is full initially */
-    return 0;
+    p->free_list_top = p->cfg.pic_cnt;
+    return err;
 }
 
 /* Construction stages in acquisition order.  pool_destruct_partial() releases
@@ -211,34 +205,69 @@ int vmaf_picture_pool_init(VmafPicturePool **pool, VmafPicturePoolConfig cfg)
     if (!err)
         return 0;
 
-    if (stage != POOL_STAGE_NONE)
+    if (stage == POOL_STAGE_COND) {
+        const int cleanup = vmaf_picture_pool_close(*pool);
+        if (cleanup)
+            return cleanup;
+    } else if (stage != POOL_STAGE_NONE) {
         pool_destruct_partial(*pool, stage);
+    }
     *pool = nullptr;
     return err;
 }
+
+namespace
+{
+
+/* Stop handing out slots, then wait until every picture is back and no fetcher
+ * is left inside the wait.  The state is kept on failure, so a second close
+ * resumes here. */
+int pool_drain(VmafPicturePool *pool)
+{
+    if (pool->drained)
+        return 0;
+    int err = pthread_mutex_lock(&pool->lock);
+    if (err)
+        return -err;
+    pool->closing = true;
+    err = pthread_cond_broadcast(&pool->available);
+    while (!err && (pool->free_list_top < pool->cfg.pic_cnt || pool->waiters))
+        err = pthread_cond_wait(&pool->available, &pool->lock);
+    pool->drained = !err;
+    const int unlock_err = pthread_mutex_unlock(&pool->lock);
+    return err ? -err : -unlock_err;
+}
+
+/* Release each remaining slot once.  Runs without the lock: the pool is drained
+ * and closing, so this thread is the only one that still uses a slot. */
+int pool_release_slots(VmafPicturePool *pool)
+{
+    for (; pool->release_index < pool->cfg.pic_cnt; pool->release_index++) {
+        VmafPicture *pic = &pool->pictures[pool->release_index];
+        if (pool->cfg.free_picture_callback) {
+            const int err = pool->cfg.free_picture_callback(pic, pool->cfg.cookie);
+            if (err)
+                return err > 0 ? -err : err;
+        } else {
+            aligned_free(pic->data[0]);
+        }
+    }
+    return 0;
+}
+
+} // namespace
 
 int vmaf_picture_pool_close(VmafPicturePool *pool)
 {
     if (!pool)
         return -EINVAL;
 
-    pthread_mutex_lock(&pool->lock);
+    int err = pool_drain(pool);
+    if (!err)
+        err = pool_release_slots(pool);
+    if (err)
+        return err;
 
-    /* Wait for all pictures to be returned to the pool */
-    while (pool->free_list_top < pool->cfg.pic_cnt) {
-        pthread_cond_wait(&pool->available, &pool->lock);
-    }
-
-    /* Free all pictures (including their data buffers) */
-    for (unsigned i = 0; i < pool->cfg.pic_cnt; i++) {
-        if (pool->cfg.free_picture_callback) {
-            pool->cfg.free_picture_callback(&pool->pictures[i], pool->cfg.cookie);
-        } else {
-            aligned_free(pool->pictures[i].data[0]);
-        }
-    }
-
-    pthread_mutex_unlock(&pool->lock);
     pthread_cond_destroy(&pool->available);
     pthread_mutex_destroy(&pool->lock);
 
@@ -251,21 +280,20 @@ int vmaf_picture_pool_close(VmafPicturePool *pool)
 namespace
 {
 
-/* Push `idx` back onto the free list and wake one waiter.  This is the former
- * `return_to_pool` label moved verbatim: same lock, same push, same signal,
- * same unlock, in the same order. */
+/* Push `idx` back onto the free list and wake the waiters, fetchers and a
+ * closer alike.  This is the former `return_to_pool` label. */
 void pool_return_index(VmafPicturePool *pool, unsigned idx)
 {
     /* If we failed after popping from free list, return the picture */
     pthread_mutex_lock(&pool->lock);
     pool->free_list[pool->free_list_top++] = idx;
-    /* ADR-0960 (round-25 audit A.2) — signal waiters; without this a
+    /* ADR-0960 (round-25 audit A.2) — wake waiters; without this a
      * thread blocked in pthread_cond_wait (pool exhausted) would not
      * wake after an index is pushed back on a fetch-error path.
      * See feedback_shared_resource_outlive_worker_scope (PR #1415,
      * ADR-0607) for the canonical "shared resource must outlive its
      * owner" pattern this mirrors. */
-    pthread_cond_signal(&pool->available);
+    pthread_cond_broadcast(&pool->available);
     pthread_mutex_unlock(&pool->lock);
 }
 
@@ -279,12 +307,17 @@ int pool_pop_slot(VmafPicturePool *pool, unsigned *idx, VmafPicture *snapshot)
         return err;
 
     /* Wait while no pictures are available (event-driven, no polling) */
-    while (pool->free_list_top == 0) {
+    pool->waiters++;
+    while (!err && !pool->closing && pool->free_list_top == 0)
         err = pthread_cond_wait(&pool->available, &pool->lock);
-        if (err) {
-            pthread_mutex_unlock(&pool->lock);
-            return err;
-        }
+    pool->waiters--;
+
+    /* A close that began before or during the wait owns every slot from here on.
+     * It may be waiting for this fetcher to leave before it frees the lock. */
+    if (err || pool->closing) {
+        pthread_cond_broadcast(&pool->available);
+        pthread_mutex_unlock(&pool->lock);
+        return err ? err : -EIO;
     }
 
     /* Pop picture index from free list - O(1) operation */

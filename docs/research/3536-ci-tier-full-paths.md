@@ -55,9 +55,9 @@ packaged tester, not every platform conditional elsewhere in the repository.
 
 ## Findings
 
-Every `full_paths` entry below names one exact tracked file. The first table
-uses paths relative to `scripts/lib/`; the second uses paths relative to
-`tools/rc1-tester/`.
+Every runner and tester `full_paths` entry below names one exact tracked file.
+The first table uses paths relative to `scripts/lib/`; the second uses paths
+relative to `tools/rc1-tester/`.
 
 | Listed shared-library path | Why full CI |
 | --- | --- |
@@ -100,6 +100,22 @@ The table uses the same two roots; tester entries are relative to
 `hw_cuda.host_access()` selects filesystem access facts on Windows; its
 device-probe launch is shared across hosts. The two in-process loader modules
 do not spawn children. Those differences do not meet this launch-path rule.
+
+## Addition: the C test definitions (2027-01-02)
+
+`core/test/meson.build` is listed for a second reason: the light tier builds
+without CUDA and SYCL, and a test can link correctly there and fail only with
+them. `test_conversion_context_close` passed on its pull request and failed in
+the merge queue, on the leg "Linux Intel LLVM". It mixed objects compiled with
+`HAVE_CUDA` and `HAVE_SYCL` with a `picture.c` compiled without, so the two
+halves disagreed about the layout of `VmafPicturePrivate`.
+`scripts/ci/tests/test_picture_layout_link.py` now refuses that mix; the full
+tier covers what a source check cannot see.
+
+The cost is small: 9 of the 212 commits that reached `master` in the 30 days
+before this entry changed the file. A new or changed C test nearly always
+changes it, because every test target is defined there. An edit to a test
+source alone stays on the light tier.
 
 ## Alternatives explored
 

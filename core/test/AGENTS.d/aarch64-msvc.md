@@ -3,6 +3,8 @@ paths:
   - core/test/test_ciede_neon.c
   - core/test/meson.build
   - core/test/test_win32_pthread_shim_contract.py
+  - scripts/ci/tests/test_ci_tier.py
+  - scripts/ci/tests/test_picture_layout_link.py
 invariant: Windows ARM64 MSVC builds tests gating on aarch64 with cl.exe; no POSIX-only headers or calls under ARCH_AARCH64.
 ---
 <!-- markdownlint-disable MD013 -->

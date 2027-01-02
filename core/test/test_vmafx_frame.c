@@ -295,11 +295,19 @@ static char *submit_null_arguments(Clip *clip)
               vmafx_submit(context, NULL, clip_frame(clip, false, 0), 0, &error) ==
                       VMAFX_E_INVALID &&
                   vt_failed(&error, VMAFX_E_INVALID, "reference", VMAFX_SUBJECT_PARAMETER));
+    mu_assert("NULL distorted",
+              vmafx_submit(context, clip_frame(clip, true, 0), NULL, 0, &error) ==
+                      VMAFX_E_INVALID &&
+                  vt_failed(&error, VMAFX_E_INVALID, "distorted", VMAFX_SUBJECT_PARAMETER));
+    VmafxFrame *const one = clip_frame(clip, true, 0);
+    mu_assert("NULL context with a single shared reference",
+              vmafx_submit(NULL, one, one, 0, &error) == VMAFX_E_INVALID &&
+                  vt_failed(&error, VMAFX_E_INVALID, "context", VMAFX_SUBJECT_PARAMETER));
     VmafxFrame *same = clip_frame(clip, true, 0);
     mu_assert("one reference for both inputs",
               vmafx_submit(context, same, same, 0, &error) == VMAFX_E_INVALID &&
                   vt_failed(&error, VMAFX_E_INVALID, "distorted", VMAFX_SUBJECT_FRAME));
-    mu_assert("consumed on every path", clip->released == 4);
+    mu_assert("consumed on every path", clip->released == 6);
     mu_assert("destroy", vmafx_context_destroy(context, NULL) == VMAFX_OK);
     return NULL;
 }

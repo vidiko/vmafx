@@ -430,8 +430,9 @@ typedef struct VmafFeatureExtractorContext {
     VmafDictionary *opts_dict;
     VmafFeatureExtractor *fex;
     bool allow_context_fallback; ///< Model dispatch may replace an unsupported GPU twin (ADR-1324)
-    bool gpu_pending;            ///< Has pending GPU submit awaiting collect
-    unsigned gpu_pending_index;  ///< Frame index of pending GPU work
+    struct VmafFeatureExtractorContext *pending_fallback; ///< Until frame preparation succeeds.
+    bool gpu_pending;           ///< Has pending GPU submit awaiting collect
+    unsigned gpu_pending_index; ///< Frame index of pending GPU work
     /**
      * The extractor registered with submit() and collect(): libvmaf drives it
      * through the double-buffer path on the thread that calls
@@ -483,6 +484,9 @@ int vmaf_feature_extractor_context_flush(VmafFeatureExtractorContext *fex_ctx,
 int vmaf_feature_extractor_context_close(VmafFeatureExtractorContext *fex_ctx);
 
 int vmaf_feature_extractor_context_delete(VmafFeatureExtractorContext *fex_ctx);
+
+/** True while `fex_ctx` must be closed before vmaf_feature_extractor_context_destroy(). */
+bool vmaf_feature_extractor_context_needs_close(const VmafFeatureExtractorContext *fex_ctx);
 
 int vmaf_feature_extractor_context_destroy(VmafFeatureExtractorContext *fex_ctx);
 

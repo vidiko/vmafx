@@ -47,6 +47,7 @@
 #include "test.h"
 
 #include "picture_pool.h"
+#include "mem.h"
 #include "libvmaf/picture.h"
 #include "picture.h"
 
@@ -236,11 +237,203 @@ static char *test_pool_fetch_unref_refetch(void)
     return NULL;
 }
 
+typedef struct {
+    VmafPicture *first;
+    unsigned calls;
+    bool repeated;
+    unsigned allocations;
+} CloseProbe;
+
+static int fail_second_release_once(VmafPicture *pic, void *cookie)
+{
+    CloseProbe *probe = cookie;
+    probe->calls++;
+    if (probe->calls == 2)
+        return -EIO;
+    if (pic == probe->first) {
+        probe->repeated = true;
+        return -EINVAL;
+    }
+    if (probe->calls == 1)
+        probe->first = pic;
+    aligned_free(pic->data[0]);
+    return 0;
+}
+
+static char *check_retained_pool(VmafPicturePool *pool, mu_message_t fetch_msg,
+                                 mu_message_t retry_msg)
+{
+    VmafPicture pic = {0};
+    const int fetched = vmaf_picture_pool_fetch(pool, &pic);
+    if (!fetched)
+        mu_assert("release unexpected picture", !vmaf_picture_unref(&pic));
+    const int retry = vmaf_picture_pool_close(pool);
+    if (retry)
+        mu_assert("final close", !vmaf_picture_pool_close(pool));
+    mu_assert(fetch_msg, fetched == -EIO);
+    mu_assert(retry_msg, !retry);
+    return NULL;
+}
+
+/* Verify retrying close on a pool after a release error frees each remaining slot once. */
+static char *test_close_retries_only_unreleased_slots(void)
+{
+    CloseProbe probe = {0};
+    VmafPicturePoolConfig cfg = {
+        .pic_cnt = 3,
+        .w = 64,
+        .h = 64,
+        .bpc = 8,
+        .pix_fmt = VMAF_PIX_FMT_YUV420P,
+        .free_picture_callback = fail_second_release_once,
+        .cookie = &probe,
+    };
+    VmafPicturePool *pool = NULL;
+    const int init_err = vmaf_picture_pool_init(&pool, cfg);
+    if (init_err) {
+        const int cleanup = pool ? vmaf_picture_pool_close(pool) : 0;
+        mu_assert("cleanup partial init", !cleanup);
+        return "init";
+    }
+    const int first_close = vmaf_picture_pool_close(pool);
+    if (first_close)
+        mu_assert_msg(check_retained_pool(pool, "closed slots cannot be fetched", "close retry"));
+    mu_assert("propagate the second slot error", first_close == -EIO);
+    mu_assert("release each slot exactly once", !probe.repeated && probe.calls == 4);
+    return NULL;
+}
+
+/* Fail picture allocation on the third slot to trigger partial-pool rollback. */
+static int fail_third_allocation(VmafPicture *pic, void *cookie)
+{
+    CloseProbe *probe = cookie;
+    if (++probe->allocations == 3)
+        return -ENOMEM;
+    return vmaf_picture_alloc(pic, VMAF_PIX_FMT_YUV420P, 8, 64, 64);
+}
+
+/* Verify failed rollback retains only allocated slots for a retryable close. */
+static char *test_partial_pool_preserves_failed_release(void)
+{
+    CloseProbe probe = {0};
+    VmafPicturePoolConfig cfg = {
+        .pic_cnt = 4,
+        .w = 64,
+        .h = 64,
+        .bpc = 8,
+        .pix_fmt = VMAF_PIX_FMT_YUV420P,
+        .alloc_picture_callback = fail_third_allocation,
+        .free_picture_callback = fail_second_release_once,
+        .cookie = &probe,
+    };
+    VmafPicturePool *pool = NULL;
+    const int err = vmaf_picture_pool_init(&pool, cfg);
+    mu_assert("rollback retains a pool", pool != NULL);
+    mu_assert_msg(
+        check_retained_pool(pool, "partial pool cannot be fetched", "retry failed release"));
+    mu_assert("failed rollback retains the partial pool", err == -EIO);
+    mu_assert("one retry and no unallocated slots", !probe.repeated && probe.calls == 3);
+    return NULL;
+}
+
+/* The release callback of test_close_wakes_blocked_fetcher: counts releases and
+ * asks the pool for a picture, which fails at once only if the pool is closing
+ * and its lock is free while callbacks run. */
+typedef struct {
+    VmafPicturePool *pool;
+    unsigned releases;
+    int fetch_err;
+} ReentrantProbe;
+
+static int release_and_fetch(VmafPicture *pic, void *cookie)
+{
+    ReentrantProbe *probe = cookie;
+    VmafPicture other = {0};
+    probe->releases++;
+    probe->fetch_err = vmaf_picture_pool_fetch(probe->pool, &other);
+    aligned_free(pic->data[0]);
+    return 0;
+}
+
+typedef struct {
+    VmafPicturePool *pool;
+    int result;
+} CloserData;
+
+static void *closer_thread_func(void *arg)
+{
+    CloserData *d = arg;
+    d->result = vmaf_picture_pool_close(d->pool);
+    return NULL;
+}
+
+static void wait_ms(unsigned ms)
+{
+#ifdef _WIN32
+    Sleep(ms);
+#else
+    const struct timespec ts = {.tv_sec = 0, .tv_nsec = (long)ms * 1000000L};
+    (void)nanosleep(&ts, NULL);
+#endif
+}
+
+/* Close `pool` while a fetch waits for the picture that `holder` still holds. */
+static char *close_past_a_blocked_fetcher(VmafPicturePool *pool, VmafPicture *holder)
+{
+    WaiterData fetcher = {.pool = pool, .result = 0, .woke = false};
+    CloserData closer = {.pool = pool, .result = -1};
+    pthread_t fetch_thread;
+    pthread_t close_thread;
+    mu_assert("start the fetcher",
+              !pthread_create(&fetch_thread, NULL, waiter_thread_func, &fetcher));
+    wait_ms(50);
+    mu_assert("start the closer",
+              !pthread_create(&close_thread, NULL, closer_thread_func, &closer));
+
+    /* The fetcher must return while the picture is still out. */
+    pthread_join(fetch_thread, NULL);
+    mu_assert("the closing pool hands out no picture", !fetcher.woke && fetcher.result == -EIO);
+
+    mu_assert("return the picture", !vmaf_picture_unref(holder));
+    pthread_join(close_thread, NULL);
+    mu_assert("close succeeds", !closer.result);
+    return NULL;
+}
+
+/* A close that waits for the last picture turns blocked fetchers away instead of
+ * handing that picture out again, and it ends once the picture is back. The
+ * order holds without the pause too: a fetch that starts late is refused. */
+static char *test_close_wakes_blocked_fetcher(void)
+{
+    ReentrantProbe probe = {0};
+    const VmafPicturePoolConfig cfg = {
+        .pic_cnt = 1,
+        .w = 64,
+        .h = 64,
+        .bpc = 8,
+        .pix_fmt = VMAF_PIX_FMT_YUV420P,
+        .free_picture_callback = release_and_fetch,
+        .cookie = &probe,
+    };
+    VmafPicturePool *pool = NULL;
+    mu_assert("init", !vmaf_picture_pool_init(&pool, cfg));
+    probe.pool = pool;
+    VmafPicture holder;
+    mu_assert("take the only picture", !vmaf_picture_pool_fetch(pool, &holder));
+    mu_assert_msg(close_past_a_blocked_fetcher(pool, &holder));
+    mu_assert("release runs once, without the lock, on a closed pool",
+              probe.releases == 1 && probe.fetch_err == -EIO);
+    return NULL;
+}
+
 char *run_tests(void)
 {
+    mu_run_test(test_partial_pool_preserves_failed_release);
+    mu_run_test(test_close_retries_only_unreleased_slots);
     mu_run_test(test_pool_fetch_priv_not_null_on_success);
     mu_run_test(test_pool_fetch_unref_refetch);
     mu_run_test(test_pool_waiter_woken_on_unref);
+    mu_run_test(test_close_wakes_blocked_fetcher);
     return NULL;
 }
 

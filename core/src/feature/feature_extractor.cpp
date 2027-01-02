@@ -1358,17 +1358,23 @@ int vmaf_feature_extractor_context_close(VmafFeatureExtractorContext *fex_ctx)
     return err;
 }
 
+/* Fail closed for both a completed initialization and an init callback that
+ * failed after acquiring resources. The separate close_required bit is published
+ * before init() is entered. */
+bool vmaf_feature_extractor_context_needs_close(const VmafFeatureExtractorContext *fex_ctx)
+{
+    return fex_ctx->fex &&
+           (fex_ctx->close_required ||
+            (fex_ctx->fex->close && fex_ctx->is_initialized && !fex_ctx->is_closed));
+}
+
 int vmaf_feature_extractor_context_destroy(VmafFeatureExtractorContext *fex_ctx)
 {
     if (!fex_ctx)
         return -EINVAL;
 
     if (fex_ctx->fex) {
-        /* Fail closed for both a completed initialization and an init callback
-         * that failed after acquiring resources. The separate close_required
-         * bit is published before init() is entered. */
-        if (fex_ctx->close_required ||
-            (fex_ctx->fex->close && fex_ctx->is_initialized && !fex_ctx->is_closed))
+        if (vmaf_feature_extractor_context_needs_close(fex_ctx))
             return -EBUSY;
         /* Release the picture references the PREV_REF window of
          * vmaf_feature_extractor_context_extract() still holds. */

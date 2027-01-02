@@ -86,6 +86,17 @@ by group:
 | Encode | `encode_record`: the digest of the encode record of the distorted input ([vidiko/pelorus#81](https://github.com/vidiko/pelorus/issues/81)), empty until a producer sets it |
 | Digests | `scores_digest`, `digest`; `elapsed_ns` is timing and not digested |
 
+`frame_width`, `frame_height`, `pix_fmt` and `bpc` record the submitted
+reference input before any model
+[`conversion_target`](../models/v1.md#model-declared-conversion-target)
+conversion or `resolution.display` scaling (`0` and `unknown` when no frames
+were read). In XML reports, `<params qualityWidth="..." qualityHeight="..." />`
+records the scored frame dimensions after any `conversion_target` scaling.
+After the first accepted frame the two pairs differ only when the reference
+is resized. Scaling just the distorted input leaves the reference dimensions
+unchanged. Before that frame, a preallocated CUDA ring can supply XML
+dimensions while the provenance fields are still zero.
+
 `device_runtime` (and the `runtime` field of feature extractors on the device)
 records the driver and runtime version as reported by each backend:
 `x86_64`-style host architecture on CPU, `cuda driver X.Y` on CUDA (both when a

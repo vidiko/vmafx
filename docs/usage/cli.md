@@ -1126,8 +1126,22 @@ shown are those of the Netflix pair):
     <metric name="vmaf" min="71.174759" max="87.180962" mean="76.667831" harmonic_mean="76.508907" />
     ...
   </pooled_metrics>
+  <aggregate_metrics />
+  <provenance ... frame_width="576" frame_height="324" pix_fmt="yuv420p" bpc="8" ...>
+    ...
+  </provenance>
 </VMAF>
 ```
+
+In XML output, `<params qualityWidth="..." qualityHeight="..." />` records the
+scored frame geometry after any model
+[`conversion_target`](../models/v1.md#model-declared-conversion-target)
+`resolution.display` scaling. Before the first frame, a preallocated CUDA
+ring supplies these dimensions. Reserving a host picture pool alone leaves
+both dimensions at `0`. The element
+`<provenance frame_width="..." frame_height="..." pix_fmt="..." bpc="...">`
+records the submitted reference input before conversion; see
+[Score provenance](provenance.md#fields).
 
 In report outputs (XML `<fyi>` and JSON root fields `"fps"` and `"wall_fps"`):
 

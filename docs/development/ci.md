@@ -224,6 +224,11 @@ explicit repository-relative path to `full_paths` in `.github/ci-tier.json` and
 verify with `python3 -B scripts/ci/ci_tier.py --check-full-paths` and
 `python3 -B scripts/ci/tests/test_ci_tier.py`.
 
+`core/test/meson.build` is on that list, so an own pull request that adds or
+changes a C test target also builds it with CUDA and SYCL before it enters the
+merge queue. An edit to a test source alone stays on the light tier; add the
+label `ci: full` when that source depends on a GPU build.
+
 Changing the tier definition owes full CI even when the change removes the
 last pattern, and that rule holds for exempt release pull requests too: a
 release branch touching `.github/ci-tier.json` runs the full tier even without

@@ -207,6 +207,18 @@ class Decide(unittest.TestCase):
         ):
             with self.subTest(path=non_match):
                 self.assertEqual(decide(event(), paths=(non_match,)).tier, ci_tier.LIGHT)
+
+    def test_a_c_test_definition_runs_the_gpu_builds_before_the_queue(self) -> None:
+        """Only the CUDA and SYCL builds link what core/test/meson.build defines for them."""
+        for path, tier in (
+            ("core/test/meson.build", ci_tier.FULL),
+            ("core/test/test_picture.c", ci_tier.LIGHT),
+            ("core/test/fuzz/meson.build", ci_tier.LIGHT),
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(decide(event(), paths=(path,)).tier, tier)
+
+    def test_a_wildcard_pattern_matches_across_one_folder(self) -> None:
         wildcard_cfg = {**CONFIG, "full_paths": ["scripts/*/safe_subprocess.py"]}
         decision = ci_tier.decide(
             event(),

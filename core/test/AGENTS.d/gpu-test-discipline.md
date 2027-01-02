@@ -1,25 +1,33 @@
 ---
 paths:
-  - core/test/test_cuda_buffer_alloc_oom.c
-  - core/test/test_cuda_pic_preallocation.c
-  - core/test/test_cuda_speed_chroma_smoke.c
-  - core/test/test_cuda_speed_temporal_smoke.c
-  - core/test/test_gpu_dispatch_runtime.c
+  - core/test/test_cuda_*.c
+  - core/test/test_gpu_*.c
+  - core/test/test_gpu_*.cpp
+  - core/test/test_hip_*.c
+  - core/test/test_metal_*.c
+  - core/test/test_metal_*.cpp
+  - core/test/test_sycl_*.c
+  - core/test/test_sycl_*.cpp
 invariant: GPU tests must skip gracefully when no device present; GPU-only extractors get smoke gate, not parity gate.
 ---
 <!-- markdownlint-disable MD013 -->
 # GPU test skip guards, smoke gates, and dispatch runtime
 
-- **GPU tests must skip gracefully when no device present.** Any
-  test calling `vmaf_cuda_state_init`, `vmaf_hip_state_init`, or
-  equivalent GPU-init helpers must check return value before
-  proceeding. On failure (`err != 0` or returned pointer is NULL),
-  emit `[skip: no CUDA/HIP/Vulkan device]` to stderr and
-  `return NULL` — do not hard-fail via `mu_assert`. Replacing
-  hard-fail `mu_assert` with skip guard is one-line pattern; see
-  `test_cuda_buffer_alloc_oom.c` and `test_cuda_pic_preallocation.c`
-  for reference. **Rebase-sensitive**: any new GPU test lacking this
-  guard will SIGSEGV on CPU-only CI runners.
+- **Skip only when runtime or device is missing.** Any test calling
+  `vmaf_cuda_state_init`, `vmaf_hip_state_init`,
+  `vmaf_metal_state_init`, or equivalent GPU-init helpers must check
+  return value and state pointer before using GPU. Reference:
+  [`test_cuda_pic_preallocation.c`](../test_cuda_pic_preallocation.c);
+  its `cuda_unavailable(err)` accepts `-ENOSYS` and `-ENODEV` only.
+  - Skip: unavailable error + null state -> release what was acquired,
+    set `mu_skipped`, print reason to stderr, `return NULL`.
+  - Fail via `mu_assert`: any other error (`-ENOMEM`, `-EIO`), success
+    with null state, error that leaves live state. Holds on CPU-only
+    runners too.
+  - HIP, SYCL, Metal, Vulkan: use documented "unavailable" result of
+    that backend (Metal returns `-ENODEV` on macOS Intel runners).
+  - **Rebase-sensitive**: new GPU test without this check will SIGSEGV
+    on CPU-only CI runners.
 - **GPU-only extractors get smoke gate, not parity gate.** When CUDA
   / HIP / SYCL feature extractor has no CPU twin emitting same
   feature name (e.g. `speed_chroma_cuda`, `speed_temporal_cuda` —
@@ -34,18 +42,6 @@ invariant: GPU tests must skip gracefully when no device present; GPU-only extra
   covariance matrix in ADR-0567 host-side eigendecomp path.
   **Rebase-sensitive**: do not "fix" smoke test by adding fake CPU
   twin — ADR-0956 alternatives table documents why.
-  calls `vmaf_cuda_state_init`, `vmaf_hip_state_init`,
-  `vmaf_metal_state_init`, or equivalent GPU-init helpers must check
-  return value before proceeding. On failure (`err != 0` or returned
-  pointer is NULL), emit `[skip: no CUDA/HIP/Metal/Vulkan device]` to
-  stderr and `return NULL` — do not hard-fail via `mu_assert`.
-  Replacing hard-fail `mu_assert` with skip guard is one-line
-  pattern; see `test_cuda_buffer_alloc_oom.c`,
-  `test_cuda_pic_preallocation.c`, `test_sycl_motion3_parity.c`, and
-  Metal parity tests `test_metal_*_parity.c` for reference.
-  **Rebase-sensitive**: any new GPU test lacking this guard will
-  SIGSEGV on CPU-only CI runners (and on macOS Intel runners, where
-  Metal returns `-ENODEV`).
 - **GPU dispatch-runtime test mutates process env.**
   [`test_gpu_dispatch_runtime.c`](../test_gpu_dispatch_runtime.c) calls
   `setenv()` on `VMAFX_TEST_DISPATCH_RUNTIME_*` keys + real

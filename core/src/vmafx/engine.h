@@ -125,6 +125,10 @@ enum VmafBackend vmaf_engine_extractor_backend(const char *extractor);
 /* True once the context was flushed (vmaf_read_pictures(NULL, NULL)). */
 bool vmaf_engine_is_flushed(const VmafContext *vmaf);
 
+/* Report acceptance by this call, including an extractor error after acceptance. */
+int vmaf_engine_read_pair(VmafContext *vmaf, VmafPicture *ref, VmafPicture *dist, unsigned index,
+                          bool *accepted);
+
 /* The VMAFx context an engine context belongs to (NULL for NULL). */
 struct VmafxContext *vmaf_engine_api_owner(const VmafContext *vmaf);
 void vmaf_engine_set_api_owner(VmafContext *vmaf, struct VmafxContext *owner);

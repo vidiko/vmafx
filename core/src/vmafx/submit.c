@@ -219,7 +219,7 @@ static void signal_release_early(VmafxFrame *reference, VmafxFrame *distorted)
 /* Hand both pictures to the engine, which releases them on every path
  * (ADR-1431); returns its errno. */
 static int engine_read(VmafxContext *context, VmafxFrame *reference, VmafxFrame *distorted,
-                       VmafPicture *ref, VmafPicture *dist, uint64_t index)
+                       VmafPicture *ref, VmafPicture *dist, uint64_t index, bool *accepted)
 {
     const bool early = vmafx_test_switch(VMAFX_TEST_EARLY_RELEASE);
     if (early) {
@@ -228,7 +228,7 @@ static int engine_read(VmafxContext *context, VmafxFrame *reference, VmafxFrame 
         (void)vmafx_frame_ref(distorted);
     }
     const VmafLogSink *const previous = vmafx_engine_enter(context);
-    const int err = vmaf_engine_read_pictures(context->engine, ref, dist, (unsigned)index);
+    const int err = vmaf_engine_read_pair(context->engine, ref, dist, (unsigned)index, accepted);
     vmafx_engine_leave(context, previous);
     if (early) {
         signal_release_early(reference, distorted);
@@ -249,6 +249,28 @@ static void drop_pictures(VmafPicture *ref, VmafPicture *dist)
     }
 }
 
+/* Name the first NULL argument of vmafx_submit(). */
+static const char *null_submit_subject(const VmafxContext *context, const VmafxFrame *reference)
+{
+    if (!context) {
+        return "context";
+    }
+    return reference ? "distorted" : "reference";
+}
+
+/* Record the baseline geometry and index once the engine accepts the pair. */
+static void record_accepted_pair(VmafxContext *context, const VmafxFrameDesc desc[2],
+                                 uint64_t index)
+{
+    if (!context->have_frame) {
+        context->first_desc[0] = desc[0];
+        context->first_desc[1] = desc[1];
+        context->have_frame = true;
+    }
+    context->last_index = index;
+}
+
+/* Submit one reference/distorted frame pair at `index`, consuming both references. */
 VmafxStatus vmafx_submit(VmafxContext *context, VmafxFrame *reference, VmafxFrame *distorted,
                          uint64_t index, VmafxError **error)
 {
@@ -256,16 +278,18 @@ VmafxStatus vmafx_submit(VmafxContext *context, VmafxFrame *reference, VmafxFram
     /* From here on the call owns one reference of each frame. */
     VmafPicture ref = reference ? vmafx_frame_take_picture(reference) : (VmafPicture){0};
     VmafPicture dist = distorted ? vmafx_frame_take_picture(distorted) : (VmafPicture){0};
+    const bool single = reference && reference == distorted && vmaf_ref_load(ref.ref) < 2;
     if (!context || !reference || !distorted) {
+        const char *const subject = null_submit_subject(context, reference);
+        if (single) {
+            /* The sole reference is consumed only once, even with no context. */
+            dist = (VmafPicture){0};
+        }
         drop_pictures(&ref, &dist);
-        return VMAFX_FAIL(&report, VMAFX_E_INVALID, 0, VMAFX_SUBJECT_PARAMETER,
-                          !context   ? "context" :
-                          !reference ? "reference" :
-                                       "distorted",
+        return VMAFX_FAIL(&report, VMAFX_E_INVALID, 0, VMAFX_SUBJECT_PARAMETER, subject,
                           "NULL argument");
     }
-    if (reference == distorted && vmaf_ref_load(ref.ref) < 2) {
-        /* One reference cannot be consumed twice: release it once. */
+    if (single) {
         (void)vmaf_picture_unref(&ref);
         return VMAFX_FAIL(&report, VMAFX_E_INVALID, 0, VMAFX_SUBJECT_FRAME, "distorted",
                           "the same frame as both inputs needs two references (vmafx_frame_ref)");
@@ -277,13 +301,11 @@ VmafxStatus vmafx_submit(VmafxContext *context, VmafxFrame *reference, VmafxFram
         return status;
     }
     assert(same_format(&desc[0], &desc[1]));
-    if (!context->have_frame) {
-        context->first_desc[0] = desc[0];
-        context->first_desc[1] = desc[1];
-        context->have_frame = true;
+    bool accepted = false;
+    const int err = engine_read(context, reference, distorted, &ref, &dist, index, &accepted);
+    if (accepted) {
+        record_accepted_pair(context, desc, index);
     }
-    context->last_index = index;
-    const int err = engine_read(context, reference, distorted, &ref, &dist, index);
     if (err) {
         return VMAFX_FAIL(&report, vmafx_status_from_errno(err), err, VMAFX_SUBJECT_FRAME, "index",
                           "the engine could not score frame %llu (%d)", (unsigned long long)index,

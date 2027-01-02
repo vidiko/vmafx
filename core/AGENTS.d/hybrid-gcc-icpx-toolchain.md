@@ -5,6 +5,8 @@ paths:
   - core/test/test_win32_pthread_shim_contract.py
   - dev/Containerfile
   - scripts/ci/tests/test_intel_oneapi_lock.py
+  - scripts/ci/tests/test_ci_tier.py
+  - scripts/ci/tests/test_picture_layout_link.py
 invariant: CC=gcc CXX=icpx builds give icpx C++ the strict spelling and link SYCL-on tests as C++.
 area: build-and-toolchains
 ---

@@ -643,6 +643,135 @@ static char *test_set_input_colorimetry_is_busy_after_conversion(void)
     vmaf_close(vmaf);
     return NULL;
 }
+
+/* Open an engine context registered with `target_color_only`. */
+static int open_color_target_context(VmafContext **vmaf, VmafModel **model)
+{
+    *vmaf = NULL;
+    *model = NULL;
+    const VmafConfiguration cfg = {.log_level = VMAF_LOG_LEVEL_NONE};
+    int err = vmaf_init(vmaf, cfg);
+    if (!err)
+        err = load_model(model, target_color_only);
+    if (!err)
+        err = vmaf_use_features_from_model(*vmaf, *model);
+    if (err) {
+        if (*model)
+            vmaf_model_destroy(*model);
+        if (*vmaf)
+            (void)vmaf_close(*vmaf);
+        *model = NULL;
+        *vmaf = NULL;
+    }
+    return err;
+}
+
+/* Allocate, fill and submit a ref_w x ref_h / dist_w x dist_h pair at `index`. */
+static int submit_pair_size(VmafContext *vmaf, unsigned ref_w, unsigned ref_h, unsigned dist_w,
+                            unsigned dist_h, unsigned index)
+{
+    VmafPicture ref;
+    VmafPicture dist;
+    int err = vmaf_picture_alloc(&ref, VMAF_PIX_FMT_YUV420P, BPC, ref_w, ref_h);
+    if (err)
+        return err;
+    err = vmaf_picture_alloc(&dist, VMAF_PIX_FMT_YUV420P, BPC, dist_w, dist_h);
+    if (err)
+        return vmaf_picture_unref(&ref) ? -EIO : err;
+    fill_picture(&ref, index, 0);
+    fill_picture(&dist, index, 20);
+    return vmaf_read_pictures(vmaf, &ref, &dist, index);
+}
+
+static char *with_color_target_context(char *(*exercise)(VmafContext *, VmafModel *))
+{
+    VmafContext *vmaf = NULL;
+    VmafModel *model = NULL;
+    mu_assert("open target context", !open_color_target_context(&vmaf, &model));
+    char *const msg = exercise(vmaf, model);
+    const int closed = vmaf_close(vmaf);
+    vmaf_model_destroy(model);
+    mu_assert_msg(msg);
+    mu_assert("close", !closed);
+    return NULL;
+}
+
+static char *exercise_rejected_first_pair_no_conversion(VmafContext *vmaf, VmafModel *model)
+{
+    mu_assert("set color",
+              !vmaf_set_input_colorimetry(vmaf, &pq_bt2020nc_color, &pq_bt2020nc_color));
+    mu_assert("mismatched first pair rejected",
+              submit_pair_size(vmaf, W, H, W / 2, H / 2, 0) == -EINVAL);
+    mu_assert("colorimetry stays editable after shape rejection",
+              !vmaf_set_input_colorimetry(vmaf, &pq_bt2020nc_color, &pq_bt2020nc_color));
+    double score = 0.0;
+    const bool retried = !submit_pair_size(vmaf, W / 2, H / 2, W / 2, H / 2, 0) &&
+                         !vmaf_read_pictures(vmaf, NULL, NULL, 0) &&
+                         !vmaf_score_pooled(vmaf, model, VMAF_POOL_METHOD_MEAN, &score, 0, 0);
+    mu_assert("retry at index 0", retried);
+    return NULL;
+}
+
+/* Rejected first pair with a colour-only target must not pin zimg contexts. */
+static char *test_rejected_first_pair_pins_no_conversion(void)
+{
+    return with_color_target_context(exercise_rejected_first_pair_no_conversion);
+}
+
+/* Exercise second-converter matrix refusal and subsequent index-0 retry. */
+static char *exercise_second_converter_rejection(VmafContext *vmaf, VmafModel *model)
+{
+    (void)model;
+    VmafColor unsupported = pq_bt2020nc_color;
+    unsupported.matrix = VMAF_COLOR_MATRIX_BT601;
+    mu_assert("set unsupported matrix",
+              !vmaf_set_input_colorimetry(vmaf, &pq_bt2020nc_color, &unsupported));
+    const int err = submit_pair_size(vmaf, W, H, W, H, 0);
+    const bool restored =
+        !vmaf_set_input_colorimetry(vmaf, &pq_bt2020nc_color, &pq_bt2020nc_color) &&
+        !submit_pair_size(vmaf, W / 2, H / 2, W / 2, H / 2, 0);
+    mu_assert("second converter refused", err == -EINVAL);
+    mu_assert("corrected colour and geometry at index zero", restored);
+    return NULL;
+}
+
+/* The reference converter succeeds before the distorted matrix is refused. */
+static char *test_second_converter_rejection_allows_retry(void)
+{
+    return with_color_target_context(exercise_second_converter_rejection);
+}
+
+/* Exercise post-conversion sample-range rejection and conversion-state rollback. */
+static char *exercise_post_convert_rejection(VmafContext *vmaf, VmafModel *model)
+{
+    (void)model;
+    mu_assert("enable range check", !vmaf_set_sample_range_check_enabled(vmaf, 1));
+    mu_assert("ref converts, dist matches target",
+              !vmaf_set_input_colorimetry(vmaf, &pq_bt2020nc_color, &pq_ictcp_color));
+    VmafPicture ref;
+    VmafPicture dist;
+    mu_assert("alloc ref", !vmaf_picture_alloc(&ref, VMAF_PIX_FMT_YUV420P, BPC, W, H));
+    if (vmaf_picture_alloc(&dist, VMAF_PIX_FMT_YUV420P, BPC, W, H)) {
+        mu_assert("unref ref", !vmaf_picture_unref(&ref));
+        return "alloc dist";
+    }
+    fill_picture(&ref, 0, 0);
+    fill_picture(&dist, 0, 20);
+    ((uint16_t *)dist.data[0])[0] = 2000u;
+    mu_assert("sample range rejects after ref conversion",
+              vmaf_read_pictures(vmaf, &ref, &dist, 0) == -EINVAL);
+    const bool restored =
+        !vmaf_set_input_colorimetry(vmaf, &pq_bt2020nc_color, &pq_bt2020nc_color) &&
+        !submit_pair_size(vmaf, W / 2, H / 2, W / 2, H / 2, 0);
+    mu_assert("conversion context rolled back", restored);
+    return NULL;
+}
+
+/* Post-conversion validation failure rolls back newly built zimg contexts. */
+static char *test_post_convert_rejection_restores_conversion_state(void)
+{
+    return with_color_target_context(exercise_post_convert_rejection);
+}
 #endif
 
 #ifdef HAVE_ZIMG
@@ -757,12 +886,21 @@ static char *test_models_with_different_displays_cannot_share_a_run(void)
 }
 #endif
 
-static char *run_conversion_tests(void)
+static char *run_color_and_retry_tests(void)
 {
     mu_run_test(test_set_input_colorimetry_contract);
 #ifdef HAVE_ZIMG
     mu_run_test(test_set_input_colorimetry_is_busy_after_conversion);
+    mu_run_test(test_rejected_first_pair_pins_no_conversion);
+    mu_run_test(test_post_convert_rejection_restores_conversion_state);
+    mu_run_test(test_second_converter_rejection_allows_retry);
 #endif
+    return NULL;
+}
+
+static char *run_conversion_tests(void)
+{
+    mu_assert_msg(run_color_and_retry_tests());
     mu_run_test(test_no_model_target_never_converts);
 #ifdef HAVE_ZIMG
     mu_run_test(test_model_target_converts_source);
