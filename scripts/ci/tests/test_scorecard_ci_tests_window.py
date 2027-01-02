@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import yaml
+import yaml  # type: ignore[import-untyped]  # no PyYAML stubs in the hook environment
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
@@ -96,7 +96,7 @@ def run_cli_with_patched_gh(side_effect: object) -> tuple[int, str]:
     ]
     buf = io.StringIO()
     with (
-        mock.patch.object(window_mod.shutil, "which", return_value="/usr/bin/gh"),
+        mock.patch("shutil.which", return_value="/usr/bin/gh"),
         mock.patch.object(window_mod, "run_command", side_effect=side_effect),
         mock.patch.object(sys, "argv", argv),
         contextlib.redirect_stdout(buf),
@@ -284,7 +284,7 @@ class ScorecardCiTestsWindowTests(unittest.TestCase):
             buf = io.StringIO()
             with (
                 mock.patch.object(sys, "argv", [*argv, "--suites-json", str(suites)]),
-                mock.patch.dict(window_mod.os.environ, {"GITHUB_OUTPUT": str(output)}),
+                mock.patch.dict("os.environ", {"GITHUB_OUTPUT": str(output)}),
                 contextlib.redirect_stdout(buf),
             ):
                 rc = window_mod.main()
