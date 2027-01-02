@@ -551,7 +551,17 @@ class WorkflowContract(unittest.TestCase):
         self.assertIn(aggregator_restart.DRAFT_STEP, names)
         self.assertIn(aggregator_restart.VERDICT_STEP, names)
         self.assertEqual(names[-1], aggregator_restart.JUDGED_STEP)
-        self.assertEqual(steps[-1]["if"], "failure() && steps.verdict.outputs.judged == 'true'")
+        self.assertEqual(
+            steps[-1]["if"],
+            "failure() && (steps.verdict.outputs.judged == 'true' || "
+            "steps.window.outputs.judged == 'true')",
+        )
+        ids = [step.get("id") for step in steps]
+        self.assertLess(ids.index("verdict"), ids.index("window"))
+        self.assertEqual(
+            steps[ids.index("window")]["if"],
+            "github.event_name == 'pull_request' && github.event.pull_request.draft == false",
+        )
 
 
 if __name__ == "__main__":

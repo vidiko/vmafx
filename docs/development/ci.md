@@ -157,9 +157,11 @@ range. See [ADR-1310](../adr/1310-mypy-ci-fail-closed.md) and the detailed
 ## Draft pull requests defer heavy CI
 
 A draft PR cannot satisfy the required aggregator. Per
-[ADR-0331](../adr/0331-skip-ci-on-draft-prs.md), every `pull_request`-triggered
-workflow is gated to skip while the PR is a draft, except the aggregator, which
-explicitly fails drafts:
+[ADR-0331](../adr/0331-skip-ci-on-draft-prs.md) (amended by
+[ADR-3659](../adr/3659-scorecard-ci-tests-draft-window.md)), every
+`pull_request`-triggered workflow defers its heavy suite while the PR is a
+draft, except the aggregator (which explicitly fails drafts) and one unit-test
+job:
 
 - each workflow's `pull_request:` block lists
   `types: [opened, synchronize, reopened, ready_for_review]`;
@@ -168,7 +170,13 @@ explicitly fails drafts:
   and every other job needs it ([ADR-2169](../adr/2169-ci-fewer-runs.md); before
   that each job carried the clause itself). The workflows that cannot carry it
   are the two praetor-locked ones, listed under
-  [Which jobs run when](#which-jobs-run-when-adr-2169).
+  [Which jobs run when](#which-jobs-run-when-adr-2169);
+- one unit-test job, **RC1 Tester Report** in `tests-and-quality-gates.yml`,
+  overrides the skipped `tier` via `!cancelled()` and runs on drafts in its own
+  `-draft` concurrency group
+  ([ADR-3659](../adr/3659-scorecard-ci-tests-draft-window.md)) so a head first
+  pushed while the PR is a draft records a passing `github-actions` test suite
+  inside the first 30 check suites that OpenSSF Scorecard `CI-Tests` reads.
 
 What this means for contributors:
 
@@ -182,6 +190,13 @@ What this means for contributors:
 3. **Pushing to `master` is unaffected.** The job-level `if:` clause
    short-circuits to `true` when there is no PR object (for example on `push:`
    events).
+4. **A ready PR head must have a test pass in its first 30 check suites.** The
+   aggregator's **Scorecard CI-Tests window (ADR-3659)** step fails a ready PR
+   head when none of suites `0..29` is a completed test-app success (for example
+   a head pushed on a draft before
+   [ADR-3659](../adr/3659-scorecard-ci-tests-draft-window.md), or a draft head
+   whose `RC1 Tester Report` failed). Remedy: publish a new head commit while
+   the pull request is ready for review.
 
 To preview CI status before merging, mark the PR ready-for-review. You can flip
 back to draft afterwards; the next `ready_for_review` fires a fresh matrix.
@@ -200,7 +215,7 @@ defines the tiers, and the workflows and the aggregator both read it.
 | Release pull request (`release-please--` branch, bot author or the maintainer account with a release-only diff) | release-light | `Release Script Contract` |
 | Release pull request with the label `autorelease: cut` | full | everything |
 | Release pull request that changes `.github/ci-tier.json` or a file under `.github/workflows/` | full | everything |
-| Draft pull request | none | nothing, but the aggregator, which fails it |
+| Draft pull request | none | RC1 Tester Report (ADR-3659), and the aggregator, which fails it |
 | Push to `master`, dispatch, schedule | full | everything |
 | Push to another branch, push of a tag | none | nothing |
 

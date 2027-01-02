@@ -139,6 +139,9 @@ collide on their content. Two rebase-sensitive surfaces:
   `Wait for sibling workflows + verify required-check outcomes` and
   `Block draft PRs from satisfying the required check` are read by
   `scripts/ci/aggregator_restart.py`. Rename them in both files.
+- The marker step also reads `steps.window.outputs.judged`, written by
+  `scripts/ci/scorecard_ci_tests_window.py` (ADR-3659). Keep the window step
+  between the verdict step and the marker, and both scripts in the sparse checkout.
 
 ## The to_xml formatter and the bootstrap correlation resampler carry golden-stability rules (2026-11-28)
 

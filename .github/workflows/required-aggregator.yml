@@ -1,17 +1,10 @@
 name: CI
 
-# ADR-1140 / BUG-098 — converted required consumer workflows always start and
-# route work through scripts/ci/plan-ci-impact.py, so a leg the diff does not
-# touch still reports success from its in-job planner.
-# ADR-0313 — Permanent fix for the doc/Python-only-PR vs C-build-required-checks
-# structural deadlock. This single workflow runs on every PR (no path filter)
-# and is the single required-status-check that branch protection enforces.
-# ADR-3293 — every named required check on the head SHA must report success.
-# A context that is absent, skipped or neutral fails, except where this run
-# decided it is not affected: the contexts the CI tier of this event does not
-# owe (ADR-2169), the named event-scoped list (pullRequestOnly) and a disabled
-# hardware lane. Required-context workflows route expensive work in-job; only
-# non-required/advisory workflows may retain trigger path filters.
+# The single check branch protection requires; it runs on every PR, with no path
+# filter (ADR-0313). Required workflows always start and route expensive work
+# in-job through scripts/ci/plan-ci-impact.py (ADR-1140, BUG-098). Every named
+# check on the head must succeed; absent, skipped or neutral fails, except a
+# context this run decided is not owed (ADR-3293, ADR-2169).
 
 on:
   pull_request:
@@ -52,11 +45,8 @@ jobs:
           echo "Mark the PR ready for review so this workflow reruns and judges the real gates."
           exit 1
 
-      # ADR-2169 — the tier of this event decides which required contexts it
-      # owes: a pull request from this repository owes the light tier, the
-      # release pull request without the cut label owes the release contract
-      # only, everything else owes the whole list. The decision and the lists
-      # come from the same definition the workflows read (.github/ci-tier.json).
+      # ADR-2169: the tier of this event decides which required contexts it owes,
+      # from the definition the workflows read (.github/ci-tier.json).
       - name: Check out the tier definition (ADR-2169)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -66,6 +56,8 @@ jobs:
             release-please-config.json
             scripts/ci/ci_tier.py
             scripts/ci/release-pr-exempt.sh
+            scripts/ci/scorecard_ci_tests_window.py
+            scripts/ci/scorecard_gate.py
             scripts/lib
           sparse-checkout-cone-mode: false
 
@@ -1237,7 +1229,18 @@ jobs:
               core.info('All owed required checks reported success; tier, event and disabled-lane exemptions are listed above.');
             }
 
+      # ADR-3659: Scorecard reads only the first 30 check suites of a pull
+      # request's head; a passing test suite must be among them.
+      - name: Scorecard CI-Tests window (ADR-3659)
+        id: window
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REPOSITORY: ${{ github.repository }}
+        run: python3 scripts/ci/scorecard_ci_tests_window.py --repository "$REPOSITORY" --sha "$HEAD_SHA"
+
       # aggregator_restart.py reads this step: skipped = no verdict, look again.
       - name: Judged, starts again only after another workflow
-        if: failure() && steps.verdict.outputs.judged == 'true'
+        if: failure() && (steps.verdict.outputs.judged == 'true' || steps.window.outputs.judged == 'true')
         run: echo "Restarted by aggregator-restart.yml when a workflow of this head completes."
