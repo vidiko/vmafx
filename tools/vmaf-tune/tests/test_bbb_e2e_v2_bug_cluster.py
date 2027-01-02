@@ -403,9 +403,8 @@ def test_vmaf_explicit_backend_failure_errors() -> None:
     ``test_vmaf_backend_receipt_written_by_library``. Pinning
     the source carries the same regression-prevention value as a live
     integration test for the dispatch policy; the test passes on CI
-    hosts without CUDA / SYCL / HIP. ADR-0726 dropped the Vulkan
-    backend on 2026-05-28, so ``vulkan`` is no longer one of the
-    per-backend targets.
+    hosts without CUDA / SYCL / HIP / Vulkan. ADR-3402 reintroduced the
+    Vulkan backend, so ``vulkan`` is one of the per-backend targets.
     """
     from _vmaf_cli import repo_source
 
@@ -416,16 +415,13 @@ def test_vmaf_explicit_backend_failure_errors() -> None:
     assert "return cli_backend_is_device(c->backend);" in src
     assert 'strcmp(backend, "auto") != 0' in backend_src, "auto exemption missing"
     # Each per-backend init failure has the explicit guard and refuses
-    # the CPU fallback. Vulkan was removed by ADR-0726 — guard against
-    # accidental reintroduction.
-    for backend in ("sycl", "cuda", "hip", "metal"):
+    # the CPU fallback. ADR-3402 reintroduced Vulkan, so it has the same
+    # guard as the other device backends.
+    for backend in ("sycl", "cuda", "hip", "metal", "vulkan"):
         guard = f'if (!explicit_backend_requested(c) || strcmp(c->backend, "{backend}") != 0)'
         assert guard in src, f"explicit-backend guard missing for --backend {backend}"
         message = f"vmaf: --backend {backend} requested but init failed; refusing to "
         assert message in src, f"explicit-backend error missing for --backend {backend}"
-    assert (
-        'strcmp(c->backend, "vulkan")' not in src
-    ), "ADR-0726 regression: Vulkan strcmp resurfaced in vmaf.cpp"
     # The not-compiled-in guard fires before any per-backend stanza so
     # an unknown ``--backend NAME`` on a CPU-only build also errors out.
     assert "libvmaf was built" in src

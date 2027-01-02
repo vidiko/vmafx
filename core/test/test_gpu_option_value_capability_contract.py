@@ -19,6 +19,8 @@ DEFAULT_ONLY_OPTIONS = (
     ("sycl/float_adm_sycl.cpp", "adm_csf_mode"),
     ("hip/float_adm_hip.c", "adm_csf_mode"),
     ("metal/float_adm_metal.mm", "adm_csf_mode"),
+    ("vulkan/integer_adm_vulkan.c", "adm_enhn_gain_limit"),
+    ("vulkan/integer_adm_vulkan.c", "adm_csf_mode"),
 )
 
 FULL_RANGE_OPTIONS = (

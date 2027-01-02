@@ -16,6 +16,10 @@
 typedef unsigned int mode_t;
 #endif
 
+#ifdef _WIN32
+#include <wchar.h>
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -97,6 +101,21 @@ int vmaf_mkdir_utf8(const char *path, mode_t mode);
  * @return 0 on success, -1 on failure with errno set.
  */
 int vmaf_remove_utf8(const char *path);
+
+/** Largest UTF-8 path, in bytes including the terminator, the helpers above accept. */
+#define VMAF_PATH_UTF8_MAX 4096
+
+#ifdef _WIN32
+/**
+ * Convert a UTF-8 path to UTF-16 for a wide Win32 call such as LoadLibraryExW.
+ *
+ * @param path UTF-8 encoded path, shorter than VMAF_PATH_UTF8_MAX bytes. Must not be NULL.
+ * @param wide Caller-owned destination. Must not be NULL.
+ * @param wide_len Size of @p wide in wchar_t units; VMAF_PATH_UTF8_MAX always suffices.
+ * @return 0 on success, -1 on failure with errno set (ENAMETOOLONG, EILSEQ, EINVAL).
+ */
+int vmaf_path_to_wide_utf8(const char *path, wchar_t *wide, size_t wide_len);
+#endif
 
 #ifdef __cplusplus
 }

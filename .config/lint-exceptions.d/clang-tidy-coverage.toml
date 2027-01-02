@@ -164,3 +164,52 @@ expires = 2027-03-31
 path = "core/src/feature/metal/ssimulacra2.metal"
 reason = "Metal Shading Language kernel. clang-tidy reads the languages the clang front end accepts; clang has no Metal language mode (`clang -x metal` answers \"language not recognized\" on clang 23.1.1, and the -x language list in https://clang.llvm.org/docs/ClangCommandLineReference.html names none; clang-tidy, https://clang.llvm.org/extra/clang-tidy/, runs on that front end). The kernels are compiled by Apple's `metal` compiler (-std=metal3.1) in the macOS Metal build leg and their arithmetic headers are held against the CPU by the device-free host-replay tests. Revisit when upstream clang gains a Metal mode."
 expires = 2027-03-31
+
+[[exception]]
+path = "core/src/compat/libvmaf/backend_absent_vulkan.c"
+category = "A"
+entered = 2026-12-02
+reason = "Category A, interval to the stated expiry. New C translation unit compiled in the CPU lane; the lanes' measured_sources change only when a tidy baseline is re-measured, and that re-measure adds this file. It is clean in the CPU build; remove this entry when the baseline is re-measured."
+expires = 2027-01-14
+
+[[exception]]
+path = "core/src/vulkan/stubs.c"
+category = "A"
+entered = 2026-12-02
+reason = "Category A, interval to the stated expiry. New C translation unit compiled in the CPU lane; the lanes' measured_sources change only when a tidy baseline is re-measured, and that re-measure adds this file. It is clean in the CPU build; remove this entry when the baseline is re-measured."
+expires = 2027-01-14
+
+[[exception]]
+path = "core/src/feature/vulkan/integer_adm_vulkan.c"
+category = "A"
+entered = 2026-12-02
+reason = "Category A, interval to the stated expiry. Built only with -Denable_vulkan=true (core/src/meson.build); the hosted Tidy Ratchet CPU lane deliberately configures Vulkan off and there is no Vulkan tidy lane yet. The lane lands with the Vulkan backend and re-measures this file; remove this entry then."
+expires = 2027-03-31
+
+[[exception]]
+path = "core/src/vulkan/common.c"
+category = "A"
+entered = 2026-12-02
+reason = "Category A, interval to the stated expiry. Built only with -Denable_vulkan=true (core/src/vulkan/meson.build); the hosted Tidy Ratchet CPU lane deliberately configures Vulkan off and there is no Vulkan tidy lane yet. The lane lands with the Vulkan backend and re-measures this file; remove this entry then."
+expires = 2027-03-31
+
+[[exception]]
+path = "core/test/test_vulkan_adm_parity.c"
+category = "A"
+entered = 2026-12-02
+reason = "Category A, interval to the stated expiry. Built only with -Denable_vulkan=true (core/test/meson.build); the hosted Tidy Ratchet CPU lane deliberately configures Vulkan off and there is no Vulkan tidy lane yet. The lane lands with the Vulkan backend and re-measures this file; remove this entry then."
+expires = 2027-03-31
+
+[[exception]]
+path = "core/test/test_vulkan_loader_failure.c"
+category = "A"
+entered = 2026-12-10
+reason = "Category A, interval to the stated expiry. Built only with -Denable_vulkan=true (core/test/meson.build); the hosted Tidy Ratchet CPU lane deliberately configures Vulkan off and there is no Vulkan tidy lane yet. The lane lands with the Vulkan backend and re-measures this file; remove this entry then."
+expires = 2027-03-31
+
+[[exception]]
+path = "core/test/vulkan_loader_broken.c"
+category = "A"
+entered = 2026-12-10
+reason = "Category A, interval to the stated expiry. Built only with -Denable_vulkan=true (core/test/meson.build); the hosted Tidy Ratchet CPU lane deliberately configures Vulkan off and there is no Vulkan tidy lane yet. The lane lands with the Vulkan backend and re-measures this file; remove this entry then."
+expires = 2027-03-31
