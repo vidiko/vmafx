@@ -44,22 +44,27 @@ characters and a `#rrggbb` colour, so a source cannot put markup into the SVG.
 ## When a source fails
 
 A source that times out or answers something unexpected keeps its last value
-for six hours. After that its badge reads `stale` in grey. Either way the run
-turns red at its last step (`readme_badges.py verdict`), so the failure shows
-in the Actions tab the same day, not when someone notices an old badge.
+for one failed read. A second failed read in a row turns its badge `stale` in
+grey, however recently the last value was read. The next successful read
+clears the streak and brings the value back. Either way the run turns red at
+its last step (`readme_badges.py verdict`), so the failure shows in the
+Actions tab the same day, not when someone notices an old badge.
 
 The last values live in `state.json` on the `badges` branch, next to the SVGs,
-with the time each one was read. A time without a UTC offset, or one that
-cannot be read, counts as stale.
+with the time each one was read and its consecutive missed-read count
+(`misses`, from 0 to 2). A previous entry without a read time has no value to
+carry and reads `stale` at once. A time without a UTC offset, or one that
+cannot be read, only cannot be compared for the commit rule below; it is not
+why a badge turns `stale`.
 
-The six hours run from the read time `state.json` holds. A run whose SVGs are
-all unchanged still commits once a badge's new read time is an hour or more
-newer than the one on the branch (see below), so that time trails the last
-successful read by less than an hour, also right after a source recovers with
-its old value. A badge can therefore turn `stale` up to an hour before six
-hours have passed since its last successful read, and one schedule step after,
-plus any delay GitHub adds to a scheduled run.
-Committing `state.json` on every run would close that gap at the cost of
+An entry whose value or missed-read count changed is always committed, even
+inside the quiet window below, so the next run sees a first failure and reads
+`stale` on the second. A run whose SVGs and state entries all match the branch
+still commits once a badge's new read time is an hour or more newer than the
+one on the branch (or the recorded time is missing or unreadable), so
+`state.json` trails the last successful read by less than an hour and the
+branch grows by about one commit an hour when nothing fails. Committing
+`state.json` on every successful refresh would close that lag at the cost of
 about four commits an hour instead of one.
 
 When `state.json` itself cannot be read (any answer but 404, which means the
@@ -76,12 +81,13 @@ GitHub API:
   published, and the branch stays where it was.
 - The branch only moves forward (`force: false`).
 - When every SVG is unchanged, the last commit is less than an hour old, and
-  `state.json` on the branch holds each badge's read time less than an hour
-  before this run's, nothing is committed, so the branch grows by about one
-  commit an hour. A badge whose source has never answered has no read time in
-  either file; that counts as recorded, since there is nothing to record. A
-  missing state file or badge entry, a different set of badges, or a read time
-  that is unreadable, in the future or on one side only means a commit.
+  `state.json` on the branch holds each badge's value and missed-read streak,
+  with a read time less than an hour before this run's, nothing is committed,
+  so the branch grows by about one commit an hour. A badge whose source has
+  never answered has no read time in either file; that counts as recorded,
+  since there is nothing to record. A missing state file or badge entry, a
+  different set of badges, a changed value or streak, or a read time that is
+  unreadable, in the future or on one side only means a commit.
 - A commit made with the workflow token starts no other workflow.
 
 The job's token has `contents: write`, the narrowest right that can make a
@@ -153,8 +159,8 @@ The `readme-badge-design` pre-commit hook runs the check whenever `README.md`
 or the script changes, at commit and at push, and the `test-readme-badges`
 hook runs both test files.
 
-The tests cover every value rule above, the six-hour carry, the publish rules,
-the design check and the README itself: the badge order and alt texts in
-`README.md` must match `BADGES` in `scripts/ci/readme_badges.py`, each
+The tests cover every value rule above, the two-missed-read carry, the publish
+rules, the design check and the README itself: the badge order and alt texts
+in `README.md` must match `BADGES` in `scripts/ci/readme_badges.py`, each
 workflow badge's label must be that workflow's `name:`, and the text and
 colour patterns of `render.mjs` must equal the Python ones.

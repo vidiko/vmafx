@@ -101,3 +101,8 @@ Praetor governance badge, which Praetor writes. The full rules are in
 - `badge-maker` package: <https://www.npmjs.com/package/badge-maker>.
 - GitHub Actions `workflow_run` event:
   <https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run>.
+
+### Status update 2027-01-02
+
+Two missed reads in a row now make a badge stale, and a successful read clears
+the streak. This replaces the six-hour carry described above (#4054).

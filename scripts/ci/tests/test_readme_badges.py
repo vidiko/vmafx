@@ -56,9 +56,14 @@ def commit_answering(answer: object, call: rb.Call) -> rb.Call:
     return answered
 
 
-def state_file(fetched_at: str | None, slug: str = "go") -> bytes:
+def state_file(fetched_at: str | None, slug: str = "go", misses: int = 0) -> bytes:
     """A state file holding one passing badge read at ``fetched_at``."""
-    entry = {"message": "passing", "color": rb.GREEN, "fetched_at": fetched_at}
+    entry = {
+        "message": "passing",
+        "color": rb.GREEN,
+        "fetched_at": fetched_at,
+        "misses": misses,
+    }
     return json.dumps({"version": 1, "badges": {slug: entry}}).encode("utf-8")
 
 
@@ -70,10 +75,18 @@ def http_error(code: int) -> urllib.error.HTTPError:
 
 
 def entry(
-    message: str = "passing", color: str = rb.GREEN, fetched: str | None = None
-) -> dict[str, str | None]:
+    message: str = "passing",
+    color: str = rb.GREEN,
+    fetched: str | None = None,
+    misses: int = 0,
+) -> dict[str, int | str | None]:
     """A state entry as ``refresh`` writes it, read at ``NOW`` unless ``fetched`` is set."""
-    return {"message": message, "color": color, "fetched_at": fetched or rb.stamp(NOW)}
+    return {
+        "message": message,
+        "color": color,
+        "fetched_at": fetched or rb.stamp(NOW),
+        "misses": misses,
+    }
 
 
 class WorkflowValue(unittest.TestCase):
@@ -260,15 +273,21 @@ class Usable(unittest.TestCase):
     """``usable`` accepts only entries this script could have written."""
 
     def test_an_entry_this_script_writes_is_usable(self) -> None:
-        """A written entry passes, and a missing read time becomes None."""
+        """A written entry passes; missing read time and misses default and normalize."""
         self.assertEqual(rb.usable(entry()), entry())
         self.assertEqual(
             rb.usable({"message": "x" * 40, "color": rb.RED}),
-            {"message": "x" * 40, "color": rb.RED, "fetched_at": None},
+            {"message": "x" * 40, "color": rb.RED, "fetched_at": None, "misses": 0},
         )
+        legacy = {"message": "passing", "color": rb.GREEN, "fetched_at": rb.stamp(NOW)}
+        self.assertEqual(rb.usable(legacy), {**legacy, "misses": 0})
+        capped = rb.usable({**entry(), "misses": 9})
+        self.assertIsNotNone(capped)
+        assert capped is not None
+        self.assertEqual(capped["misses"], rb.STALE_MISSES)
 
     def test_a_malformed_entry_is_not(self) -> None:
-        """Bad text, colour, time type or shape gives None."""
+        """Bad text, colour, time, missed-read count or shape gives None."""
         for bad in (
             entry(message=""),
             entry(message="x" * 41),
@@ -276,6 +295,10 @@ class Usable(unittest.TestCase):
             entry(color="red"),
             entry(color="#1F883D"),
             {**entry(), "fetched_at": 3},
+            {**entry(), "misses": -1},
+            {**entry(), "misses": True},
+            {**entry(), "misses": "1"},
+            {**entry(), "misses": None},
             "passing",
             None,
         ):
@@ -284,33 +307,37 @@ class Usable(unittest.TestCase):
 
 
 class Carried(unittest.TestCase):
-    """A failed source keeps its last value for six hours, then reads stale."""
+    """A failed source keeps its last value once; a second failure in a row reads stale."""
 
-    def test_a_value_is_kept_up_to_exactly_six_hours(self) -> None:
-        """A value read exactly six hours ago is still shown."""
-        fetched = rb.stamp(NOW - rb.STALE_AFTER)
-        self.assertEqual(rb.carried(entry(fetched=fetched), NOW)["message"], "passing")
+    def test_a_value_is_kept_on_the_first_missing_read_however_old_it_is(self) -> None:
+        """A last value read 400 minutes ago is still carried on the first failure."""
+        fetched = rb.stamp(NOW - timedelta(minutes=400))
+        got = rb.carried(entry(fetched=fetched))
+        self.assertEqual(
+            got, {"message": "passing", "color": rb.GREEN, "fetched_at": fetched, "misses": 1}
+        )
 
-    def test_one_second_past_six_hours_reads_stale(self) -> None:
-        """One second past six hours reads stale in grey and keeps the read time."""
-        fetched = rb.stamp(NOW - rb.STALE_AFTER - timedelta(seconds=1))
-        got = rb.carried(entry(fetched=fetched), NOW)
-        self.assertEqual(got, {"message": "stale", "color": rb.GREY, "fetched_at": fetched})
+    def test_the_second_missing_read_in_a_row_reads_stale_in_grey(self) -> None:
+        """The second consecutive failure shows stale grey and keeps the read time."""
+        fetched = rb.stamp(NOW - timedelta(minutes=400))
+        first = rb.carried(entry(fetched=fetched))
+        got = rb.carried(first)
+        self.assertEqual(
+            got, {"message": "stale", "color": rb.GREY, "fetched_at": fetched, "misses": 2}
+        )
 
-    def test_a_future_or_unreadable_time_reads_stale(self) -> None:
-        """A future, unreadable or naive read time reads stale."""
-        # The naive times are planted cases from the pull request 3393 review:
-        # they raised TypeError and stopped the run.
-        naive = ("2026-11-10T12:00:00", "2026-11-10")
-        for fetched in (rb.stamp(NOW + timedelta(seconds=1)), "yesterday", *naive):
-            with self.subTest(fetched=fetched):
-                self.assertEqual(rb.carried(entry(fetched=fetched), NOW)["message"], "stale")
+    def test_further_missing_reads_stay_stale_with_the_streak_capped(self) -> None:
+        """More failures keep stale grey and cap the missed-read count at two."""
+        got = rb.carried(entry(message="stale", color=rb.GREY, misses=2))
+        self.assertEqual(got["message"], "stale")
+        self.assertEqual(got["color"], rb.GREY)
+        self.assertEqual(got["misses"], rb.STALE_MISSES)
 
     def test_a_time_with_any_utc_offset_is_read(self) -> None:
         """A read time with any UTC offset counts."""
         for fetched in ("2026-11-10T13:00:00+01:00", "2026-11-10T12:00:00+00:00"):
             with self.subTest(fetched=fetched):
-                self.assertEqual(rb.carried(entry(fetched=fetched), NOW)["message"], "passing")
+                self.assertEqual(rb.read_time(fetched), NOW)
 
     def test_read_time_needs_an_offset(self) -> None:
         """``read_time`` returns None for a time without an offset."""
@@ -321,9 +348,18 @@ class Carried(unittest.TestCase):
 
     def test_no_previous_value_reads_stale(self) -> None:
         """No previous entry, or one without a read time, reads stale."""
-        self.assertEqual(rb.carried(None, NOW)["message"], "stale")
         self.assertEqual(
-            rb.carried({"message": "passing", "fetched_at": None}, NOW)["message"], "stale"
+            rb.carried(None),
+            {
+                "message": "stale",
+                "color": rb.GREY,
+                "fetched_at": None,
+                "misses": 1,
+            },
+        )
+        self.assertEqual(
+            rb.carried({"message": "passing", "fetched_at": None, "misses": 0})["message"],
+            "stale",
         )
 
 
@@ -333,10 +369,11 @@ class Refresh(unittest.TestCase):
     BADGE = (rb.Badge("go", "Go", "workflow", "go-ci.yml"),)
 
     def test_a_source_that_answers_gets_a_new_time(self) -> None:
-        """An answering source is stored with the current read time."""
+        """An answering source is stored with the current read time and a zero streak."""
         entries, failures = rb.refresh(self.BADGE, {}, NOW, lambda b: rb.FAILING)
         self.assertEqual(
-            entries["go"], {"message": "failing", "color": rb.RED, "fetched_at": rb.stamp(NOW)}
+            entries["go"],
+            {"message": "failing", "color": rb.RED, "fetched_at": rb.stamp(NOW), "misses": 0},
         )
         self.assertEqual(failures, [])
 
@@ -359,8 +396,38 @@ class Refresh(unittest.TestCase):
 
                 entries, failures = rb.refresh(self.BADGE, previous, NOW, read)
                 self.assertEqual(entries["go"]["message"], "passing")
+                self.assertEqual(entries["go"]["misses"], 1)
                 self.assertEqual(len(failures), 1)
                 self.assertTrue(failures[0].startswith("go: "))
+
+    def test_a_400_minute_old_value_survives_the_first_failure(self) -> None:
+        """A source that fails once keeps its last value however old that read is."""
+        previous = {"go": entry(fetched=rb.stamp(NOW - timedelta(minutes=400)))}
+        entries, failures = rb.refresh(self.BADGE, previous, NOW, self.failing)
+        self.assertEqual(entries["go"]["message"], "passing")
+        self.assertEqual(entries["go"]["color"], rb.GREEN)
+        self.assertEqual(entries["go"]["misses"], 1)
+        self.assertEqual(len(failures), 1)
+
+    def test_two_failures_in_a_row_read_stale_and_a_success_clears_the_streak(self) -> None:
+        """The second failed read in a row shows stale; the next good read starts over."""
+        previous = {"go": entry(fetched=rb.stamp(NOW))}
+        first, _ = rb.refresh(self.BADGE, previous, NOW, self.failing)
+        second, _ = rb.refresh(self.BADGE, first, NOW, self.failing)
+        self.assertEqual(second["go"]["message"], "stale")
+        self.assertEqual(second["go"]["color"], rb.GREY)
+        self.assertEqual(second["go"]["misses"], 2)
+        recovered, failures = rb.refresh(self.BADGE, second, NOW, lambda b: rb.PASSING)
+        self.assertEqual(recovered["go"]["misses"], 0)
+        self.assertEqual(recovered["go"]["message"], "passing")
+        self.assertEqual(failures, [])
+        again, _ = rb.refresh(self.BADGE, recovered, NOW, self.failing)
+        self.assertEqual(again["go"]["message"], "passing")
+        self.assertEqual(again["go"]["misses"], 1)
+
+    def failing(self, badge: rb.Badge) -> rb.Value:
+        """A source that fails its read."""
+        raise rb.BadgeError(f"{badge.slug}: down")
 
     def test_a_cut_off_answer_keeps_the_last_value(self) -> None:
         """A source whose answer breaks off mid-body keeps its last value."""
@@ -759,8 +826,8 @@ class Publish(unittest.TestCase):
 
         The branch holds the read time from before a five-hour outage and a
         commit five minutes old. The source answers again with its old value,
-        so the SVG is unchanged; the publish still commits the new read time,
-        and a failure 75 minutes later keeps "passing" instead of "stale".
+        so the SVG is unchanged; the publish still commits the new read time
+        and cleared streak, and a failure 75 minutes later keeps "passing".
         """
         go = rb.Badge("go", "Go", "workflow", "go-ci.yml")
         before = rb.stamp(NOW - timedelta(hours=5))
@@ -781,6 +848,36 @@ class Publish(unittest.TestCase):
         entries, _ = rb.refresh((go,), branch["badges"], later, fails)
         self.assertEqual(entries["go"]["message"], "passing")
         self.assertEqual(entries["go"]["fetched_at"], rb.stamp(NOW))
+        self.assertEqual(entries["go"]["misses"], 1)
+
+    def test_a_changed_message_or_color_inside_the_quiet_window_is_committed(self) -> None:
+        """A recorded entry differing only in message or colour is committed, not skipped."""
+        for key, value in (("message", "failing"), ("color", rb.RED)):
+            with self.subTest(key=key):
+                recorded = json.loads(state_file(rb.stamp(NOW)))
+                recorded["badges"]["go"][key] = value
+                self.assertEqual(self.young_publish(json.dumps(recorded).encode()), "c1")
+
+    def test_a_first_failed_read_commits_its_streak_inside_the_quiet_window(self) -> None:
+        """A first failure publishes its streak even when SVGs and read time look unchanged."""
+        go = rb.Badge("go", "Go", "workflow", "go-ci.yml")
+
+        def fails(badge: rb.Badge) -> rb.Value:
+            """The source fails."""
+            raise rb.BadgeError(f"{badge.slug}: down")
+
+        entries, _ = rb.refresh((go,), {"go": entry()}, NOW, fails)
+        files = {**self.FILES, "state.json": json.dumps({"badges": entries}).encode()}
+        self.assertEqual(self.young_publish(state_file(rb.stamp(NOW)), files), "c1")
+
+    def test_a_cleared_streak_commits_with_the_same_value_inside_the_quiet_window(self) -> None:
+        """A recovery with the same SVG commits the reset streak, not only the read time."""
+        go = rb.Badge("go", "Go", "workflow", "go-ci.yml")
+        recovered, _ = rb.refresh((go,), {}, NOW, lambda b: rb.PASSING)
+        files = {**self.FILES, "state.json": json.dumps({"badges": {**recovered}}).encode()}
+        recorded = json.loads(state_file(rb.stamp(NOW), misses=1))
+        state = json.dumps(recorded).encode()
+        self.assertEqual(self.young_publish(state, files), "c1")
 
     def test_a_ref_lookup_error_other_than_404_is_raised(self) -> None:
         """A failing ref lookup other than 404 propagates."""
@@ -858,10 +955,11 @@ class Verdict(unittest.TestCase):
         self.assertEqual(self.verdict({"failures": []})[0], 0)
 
     def test_a_failure_fails_the_run_with_an_annotation(self) -> None:
-        """A failure exits 1 with a GitHub error annotation."""
+        """A failure exits 1 with a GitHub error annotation and the carry rule."""
         rc, out = self.verdict({"failures": ["scorecard: down"]})
         self.assertEqual(rc, 1)
         self.assertIn("::error title=Badge source failed::scorecard: down", out)
+        self.assertIn("reads stale after 2 in a row", out)
 
     def test_a_state_without_a_failures_list_is_an_error(self) -> None:
         """A failures field that is not a list exits 2."""
@@ -1226,18 +1324,11 @@ class Consistency(unittest.TestCase):
         self.assertEqual(workflow.count("ref: ${{ github.sha }}"), 2)
         self.assertNotRegex(workflow, r"ref: (?!\$\{\{ github\.sha \}\})")
 
-    def test_a_carried_read_time_trails_by_less_than_the_stale_bound(self) -> None:
-        """The quiet window plus the largest schedule gap stays under a quarter of six hours."""
-        # The branch's state file holds each read time to within QUIET_WINDOW
-        # (reads_recorded), so `stale` comes at most that early and one
-        # schedule gap late; together they must stay well inside STALE_AFTER.
+    def test_the_workflow_comment_does_not_promise_a_maximum_badge_lag(self) -> None:
+        """The workflow comment states the schedule step, not a maximum lag."""
         workflow = (ROOT / ".github/workflows/readme-badges.yml").read_text(encoding="utf-8")
-        cron = re.search(r'cron: "(?P<minutes>[0-9,]+) \* \* \* \*"', workflow)
-        self.assertIsNotNone(cron)
-        minutes = sorted(int(m) for m in cron["minutes"].split(",")) if cron else []
-        gaps = [b - a for a, b in zip(minutes, [*minutes[1:], minutes[0] + 60], strict=True)]
-        lag = rb.QUIET_WINDOW + timedelta(minutes=max(gaps))
-        self.assertLess(lag, rb.STALE_AFTER / 4)
+        self.assertNotIn("lags a master run by at most", workflow)
+        self.assertIn("Every 15 minutes", workflow)
 
     def test_the_readme_shows_every_badge_once_with_its_label(self) -> None:
         """The README shows each badge of BADGES once, in order, with its label as alt text."""

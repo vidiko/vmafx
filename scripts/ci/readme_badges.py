@@ -19,8 +19,9 @@
 Sources: the latest decisive completed push run of each workflow on the
 default branch (GitHub API with GITHUB_TOKEN), and the OpenSSF Scorecard
 score and the OpenSSF Best Practices level (public APIs, sent no token). A
-source that fails keeps its last value for six hours; after that the badge
-reads "stale". The repository comes from GITHUB_REPOSITORY.
+source that fails keeps its last value for one read; a second failed read in
+a row makes the badge read "stale". The next successful read clears the
+streak. The repository comes from GITHUB_REPOSITORY.
 """
 
 from __future__ import annotations
@@ -54,7 +55,7 @@ from scripts.lib.safe_subprocess import run as run_command
 API = "https://api.github.com"
 BRANCH = "badges"
 STATE = "state.json"
-STALE_AFTER = timedelta(hours=6)
+STALE_MISSES = 2
 GIT_TIMEOUT_S = 30
 OBJECT_ID = re.compile(r"[0-9a-f]{40}")
 QUIET_WINDOW = timedelta(hours=1)
@@ -211,18 +212,30 @@ def read_value(badge: Badge, repository: str, github: GitHub, public: Public) ->
     raise BadgeError(f"{badge.slug}: unknown source kind {badge.kind!r}")
 
 
-def usable(entry: object) -> dict[str, str | None] | None:
-    """A previous state entry when its shape is one this script writes, else ``None``."""
+def usable(entry: object) -> dict[str, int | str | None] | None:
+    """A previous state entry when its shape is one this script writes, else ``None``.
+
+    Entries from before missed reads were counted have no ``misses`` key and
+    count as a fresh streak of zero.
+    """
     if not isinstance(entry, dict):
         return None
     message, color, fetched = entry.get("message"), entry.get("color"), entry.get("fetched_at")
+    misses = entry.get("misses", 0)
     if not (isinstance(message, str) and TEXT.fullmatch(message)):
         return None
     if not (isinstance(color, str) and COLOR.fullmatch(color)):
         return None
     if fetched is not None and not isinstance(fetched, str):
         return None
-    return {"message": message, "color": color, "fetched_at": fetched}
+    if isinstance(misses, bool) or not isinstance(misses, int) or misses < 0:
+        return None
+    return {
+        "message": message,
+        "color": color,
+        "fetched_at": fetched,
+        "misses": min(misses, STALE_MISSES),
+    }
 
 
 def read_time(text: str) -> datetime | None:
@@ -234,17 +247,23 @@ def read_time(text: str) -> datetime | None:
     return value if value.utcoffset() is not None else None
 
 
-def carried(previous: Mapping[str, str | None] | None, now: datetime) -> dict[str, str | None]:
-    """Keep the last value up to STALE_AFTER after it was read; then show "stale".
+def carried(previous: Mapping[str, int | str | None] | None) -> dict[str, int | str | None]:
+    """Keep the last value after one failed read; show "stale" after two in a row.
 
-    A read time that is unreadable, names no UTC offset or lies in the future
-    counts as stale.
+    The previous read time is kept as it was. A previous entry without a read
+    time has no value to carry and reads "stale" at once.
     """
     fetched = previous.get("fetched_at") if previous else None
-    read_at = read_time(fetched) if previous and fetched else None
-    if previous and read_at is not None and timedelta(0) <= now - read_at <= STALE_AFTER:
-        return dict(previous)
-    return {"message": "stale", "color": GREY, "fetched_at": fetched}
+    prior = previous.get("misses", 0) if previous else 0
+    misses = min((prior if isinstance(prior, int) else 0) + 1, STALE_MISSES)
+    if (
+        previous is None
+        or fetched is None
+        or previous.get("message") == "stale"
+        or misses >= STALE_MISSES
+    ):
+        return {"message": "stale", "color": GREY, "fetched_at": fetched, "misses": misses}
+    return {**previous, "misses": misses}
 
 
 def refresh(
@@ -252,23 +271,28 @@ def refresh(
     previous: Mapping[str, object],
     now: datetime,
     read: Callable[[Badge], Value],
-) -> tuple[dict[str, dict[str, str | None]], list[str]]:
+) -> tuple[dict[str, dict[str, int | str | None]], list[str]]:
     """New state entries for every badge, and one line per source that failed."""
-    entries: dict[str, dict[str, str | None]] = {}
+    entries: dict[str, dict[str, int | str | None]] = {}
     failures: list[str] = []
     for badge in badges:
         try:
             message, color = read(badge)
         except (BadgeError, ci_tier.TierError, OSError, ValueError, KeyError, TypeError) as error:
-            entries[badge.slug] = carried(usable(previous.get(badge.slug)), now)
+            entries[badge.slug] = carried(usable(previous.get(badge.slug)))
             failures.append(f"{badge.slug}: {error}")
             continue
-        entries[badge.slug] = {"message": message, "color": color, "fetched_at": stamp(now)}
+        entries[badge.slug] = {
+            "message": message,
+            "color": color,
+            "fetched_at": stamp(now),
+            "misses": 0,
+        }
     return entries, failures
 
 
 def render_list(
-    badges: tuple[Badge, ...], entries: Mapping[str, Mapping[str, str | None]]
+    badges: tuple[Badge, ...], entries: Mapping[str, Mapping[str, int | str | None]]
 ) -> list[dict[str, str]]:
     """The list tools/badges/render.mjs takes, in README order."""
     return [
@@ -387,28 +411,33 @@ def branch_head(call: Call, repository: str) -> dict[str, str] | None:
 def read_lag(recorded: object, fresh: object) -> timedelta | None:
     """How far a recorded state entry's read time trails a fresh one's; ``None`` if incomparable.
 
-    Two entries that both lack a read time trail by nothing. An entry this
-    script would not write, or a read time on one side only or unreadable,
+    Two entries that differ in message, colour or missed-read count return
+    ``None`` so the changed value or streak is committed rather than skipped.
+    Two matching entries that both lack a read time trail by nothing. An entry
+    this script would not write, or a read time on one side only or unreadable,
     cannot be compared.
     """
     old, new = usable(recorded), usable(fresh)
     if old is None or new is None:
         return None
+    if any(old[key] != new[key] for key in ("message", "color", "misses")):
+        return None
     old_at, new_at = old["fetched_at"], new["fetched_at"]
     if old_at is None or new_at is None:
         return timedelta(0) if old_at == new_at else None
-    then, latest = read_time(old_at), read_time(new_at)
+    then, latest = read_time(str(old_at)), read_time(str(new_at))
     return latest - then if then is not None and latest is not None else None
 
 
 def reads_recorded(call: Call, repository: str, files: Mapping[str, bytes]) -> bool:
-    """True when the branch's state file holds every badge's read time well enough.
+    """True when the branch's state file holds every badge's value, streak and read time.
 
-    Well enough: for the same badges, each recorded read time lies less than
-    QUIET_WINDOW before the one about to be published, and not after it. A
-    source that recovers with its old value thus gets its new read time
-    committed, so a later failure carries that time, not the one from before
-    the outage. An unreadable state on either side means commit.
+    Each recorded entry must match the fresh one in message, colour and missed
+    reads, and its read time must lie less than QUIET_WINDOW before the one
+    about to be published and not after it. A source that recovers with its old
+    value therefore commits its cleared streak and new read time, so a later
+    failure does not stand on the old streak. An unreadable state on either
+    side means commit.
     """
     recorded, problem = previous_state(lambda path: call("GET", path, None), repository)
     doc = json.loads(files[STATE].decode("utf-8"))
@@ -426,11 +455,10 @@ def unchanged(
 
     That is: the branch's last commit is younger than QUIET_WINDOW, every SVG
     matches the branch, and the branch's state file already holds each
-    badge's read time to within QUIET_WINDOW (``reads_recorded``). The state
-    file's bytes are not compared, since its run time changes every run. So a
-    carried value's read time trails the newest successful read by less than
-    QUIET_WINDOW, and the commit-age rule keeps the branch's run time and
-    failure list from aging past it either.
+    badge's value, missed-read streak and read time to within QUIET_WINDOW
+    (``reads_recorded``). The state file's bytes are not compared, since its
+    run time changes every run. A changed value or streak is always committed,
+    so a first failure is recorded for the next run to see.
     """
     committed = read_time(head["date"])
     if committed is None or now - committed >= QUIET_WINDOW:
@@ -727,7 +755,8 @@ def cmd_verdict(args: argparse.Namespace) -> int:
     if failures:
         print(
             f"{len(failures)} badge sources failed;"
-            f" the badges keep their last value up to {STALE_AFTER}"
+            f" a badge keeps its last value after {STALE_MISSES - 1} failed read"
+            f" and reads stale after {STALE_MISSES} in a row"
         )
         return 1
     print("every badge source answered")
