@@ -30,6 +30,19 @@ def measured_sources(data: Any, *, source: str = "") -> list[str]:
     return list(sources)
 
 
+def parse_document(raw: bytes, *, source: str) -> Any:
+    """Parse the bytes of one baseline; the error of an unreadable file names *source*."""
+    try:
+        return json.loads(raw.decode("utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise ValueError(f"{source}: baseline is not valid JSON: {exc}") from exc
+
+
+def load_document(path: Path) -> Any:
+    """Parse the baseline at *path*."""
+    return parse_document(path.read_bytes(), source=str(path))
+
+
 def load_measured_sources(path: Path) -> list[str]:
     """Read and validate ``measured_sources`` from the baseline at *path*."""
-    return measured_sources(json.loads(path.read_text(encoding="utf-8")), source=str(path))
+    return measured_sources(load_document(path), source=str(path))

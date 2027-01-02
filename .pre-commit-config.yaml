@@ -611,7 +611,7 @@ repos:
         name: Ratchet lane flags reach clang-tidy (ADR-1142, ADR-1283)
         entry: python3 -m unittest discover -s scripts/ci/tests -p test_tidy_ratchet.py
         language: system
-        files: '^(Makefile|scripts/ci/(tidy-ratchet\.py|tidy-baseline-arm64\.json|tests/test_tidy_ratchet\.py)|build-aux/aarch64-linux-gnu\.ini|\.pre-commit-config\.yaml)$'
+        files: '^(Makefile|scripts/ci/(tidy-ratchet\.py|tidy_baseline\.py|tidy-baseline-arm64\.json|tests/test_tidy_ratchet\.py)|build-aux/aarch64-linux-gnu\.ini|\.pre-commit-config\.yaml)$'
         pass_filenames: false
 
       - id: check-tidy-coverage
@@ -623,7 +623,7 @@ repos:
         name: Every translation unit is read by a tidy lane or excepted
         entry: python3 scripts/ci/check-tidy-coverage.py
         language: system
-        files: '(\.(c|cc|cpp|cxx|cu|hip|mm|metal)|scripts/ci/(tidy-baseline-[a-z0-9]+\.json|check-tidy-coverage\.py)|\.config/lint-exceptions\.d/clang-tidy-coverage\.toml)$'
+        files: '(\.(c|cc|cpp|cxx|cu|hip|mm|metal)|scripts/ci/(tidy-baseline-[a-z0-9]+\.json|tidy_baseline\.py|check-tidy-coverage\.py)|\.config/lint-exceptions\.d/clang-tidy-coverage\.toml)$'
         pass_filenames: false
 
       - id: test-tidy-changed-route
@@ -633,14 +633,14 @@ repos:
         name: The changed-files tidy routing refuses a file no lane measures
         entry: python3 -m unittest discover -s scripts/ci/tests -p test_tidy_changed_route.py
         language: system
-        files: '^(scripts/ci/(tidy_changed_route\.py|lint_exceptions\.py|tests/test_tidy_changed_route\.py)|\.github/workflows/lint-and-format\.yml|\.pre-commit-config\.yaml)$'
+        files: '^(scripts/ci/(tidy_changed_route\.py|tidy_baseline\.py|lint_exceptions\.py|tests/test_tidy_changed_route\.py)|\.github/workflows/lint-and-format\.yml|\.pre-commit-config\.yaml)$'
         pass_filenames: false
 
       - id: test-tidy-coverage
         name: The tidy coverage check refuses a unit no lane reads
         entry: python3 -m unittest discover -s scripts/ci/tests -p test_check_tidy_coverage.py
         language: system
-        files: '^(scripts/ci/(check-tidy-coverage\.py|tests/test_check_tidy_coverage\.py)|\.config/lint-exceptions\.d/clang-tidy-coverage\.toml|\.pre-commit-config\.yaml)$'
+        files: '^(scripts/ci/(check-tidy-coverage\.py|tidy_baseline\.py|tests/test_check_tidy_coverage\.py)|\.config/lint-exceptions\.d/clang-tidy-coverage\.toml|\.pre-commit-config\.yaml)$'
         pass_filenames: false
 
       - id: check-praetor-tidy-coverage
@@ -651,14 +651,14 @@ repos:
         name: Praetor's tidy coverage inputs match the lanes and the exception list
         entry: python3 scripts/ci/praetor_tidy_coverage.py --check
         language: system
-        files: '(\.(c|cc|cpp|cxx|cu|hip|mm)|scripts/ci/(tidy-baseline-[a-z0-9]+\.json|praetor_tidy_coverage\.py)|\.config/(lint-exceptions\.d/clang-tidy-coverage\.toml|clang-tidy/measured-sources\.txt)|\.standards\.yaml)$'
+        files: '(\.(c|cc|cpp|cxx|cu|hip|mm)|scripts/ci/(tidy-baseline-[a-z0-9]+\.json|tidy_baseline\.py|praetor_tidy_coverage\.py)|\.config/(lint-exceptions\.d/clang-tidy-coverage\.toml|clang-tidy/measured-sources\.txt)|\.standards\.yaml)$'
         pass_filenames: false
 
       - id: test-praetor-tidy-coverage
         name: The praetor tidy coverage renderer refuses a stale rendering
         entry: python3 -m unittest discover -s scripts/ci/tests -p test_praetor_tidy_coverage.py
         language: system
-        files: '^(scripts/ci/(praetor_tidy_coverage\.py|tests/test_praetor_tidy_coverage\.py)|\.pre-commit-config\.yaml)$'
+        files: '^(scripts/ci/(praetor_tidy_coverage\.py|tidy_baseline\.py|tests/test_praetor_tidy_coverage\.py)|\.pre-commit-config\.yaml)$'
         pass_filenames: false
 
       - id: test-tidy-lane-container
@@ -1663,7 +1663,7 @@ repos:
         entry: make docs-fragments-check
         language: system
         stages: [pre-commit]
-        files: '^(docs/adr/|docs/research/|docs/assets/|docs/charts/|docs/javascripts/vendor/|packaging/schemas/|docs/index\.md$|docs/backends/index\.md$|docs/development/(upstream-parity|netflix-benchmark-baselines)\.md$|testdata/scores_(cpu|sycl_[a-z0-9]+)_576\.json$|changelog\.d/|docs/state\.md$|docs/state\.d/|scripts/docs/|scripts/release/concat-changelog-fragments\.sh$|scripts/ci/exact_twins\.d/|scripts/ci/cross_backend_calibration\.py$|docs/development/cross-backend-exact-twins\.md$|scripts/ci/upstream_parity\.d/|scripts/ci/upstream_parity_allowlist\.py$|docs/development/upstream-parity-allowlist\.md$|(.*/)?AGENTS\.d/|(.*/)?AGENTS\.md$|mkdocs\.yml$|CHANGELOG\.md$|Makefile$)'
+        files: '^(docs/adr/|docs/metrics/|docs/reference/glossary\.md$|docs/research/|docs/assets/|docs/charts/|docs/javascripts/vendor/|packaging/schemas/|docs/index\.md$|docs/backends/index\.md$|docs/development/(upstream-parity|netflix-benchmark-baselines)\.md$|testdata/scores_(cpu|sycl_[a-z0-9]+)_576\.json$|changelog\.d/|docs/state\.md$|docs/state\.d/|scripts/docs/|scripts/release/concat-changelog-fragments\.sh$|scripts/ci/exact_twins\.d/|scripts/ci/cross_backend_calibration\.py$|docs/development/cross-backend-exact-twins\.md$|scripts/ci/upstream_parity\.d/|scripts/ci/upstream_parity_allowlist\.py$|docs/development/upstream-parity-allowlist\.md$|(.*/)?AGENTS\.d/|(.*/)?AGENTS\.md$|mkdocs\.yml$|CHANGELOG\.md$|Makefile$)'
         pass_filenames: false
 
       - id: check-docs-fragment-imports
