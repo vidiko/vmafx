@@ -1,6 +1,6 @@
 # VMAFx hash lock; regenerate with: make python-locks-write
 # vmafx-uv-version: 0.14.0
-# vmafx-input-sha256: 75fe70b8e8d08a9a027c33d7496788256050de05bbf53cfbb429058f0dd523f0
+# vmafx-input-sha256: e82cdca2df7bf4c7705bf232b5e5187e371b46f0f764aa995a5fd2faae053c57
 # vmafx-inputs: mcp-server/vmaf-mcp/pyproject.toml, requirements/locks/mcp-dev-overlay.in
 aiohappyeyeballs==2.7.1 \
     --hash=sha256:065665c041c42a5938ed220bdcd7230f22527fbec085e1853d2402c8a3615d9d \
