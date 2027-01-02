@@ -30,8 +30,6 @@
 #include <time.h>
 #include <unistd.h>
 
-/* Call the real parser initializer from the test target's interposer. */
-#undef json_open_buffer
 #include "pdjson.h"
 #include "json_open_buffer_interposer.h"
 #endif
@@ -200,9 +198,10 @@ static void *registry_realloc(void *ptr, size_t size)
     return fail_next_allocation() ? NULL : realloc(ptr, size);
 }
 
-void vmafx_test_json_open_buffer(json_stream *stream, const void *buffer, size_t size)
+/* Replaces the parser's own definition, which this target links under another name. */
+void json_open_buffer(json_stream *stream, const void *buffer, size_t size)
 {
-    json_open_buffer(stream, buffer, size);
+    vmafx_test_real_json_open_buffer(stream, buffer, size);
     if (fail_registry_allocation) {
         const json_allocator allocator = {registry_malloc, registry_realloc, free};
         json_set_allocator(stream, &allocator);

@@ -27,6 +27,10 @@ twice is a duplicate.
 The root ``osv-scanner.toml`` carries advisory exceptions. osv-scanner reads ``ignoreUntil``
 itself, but no CI job runs osv-scanner, so the date is enforced here.
 
+The root ``exceptions.yaml`` carries code-scanning findings that name no file. ``check``
+holds each entry to its fields, its praetor category (A-D) with the interval of that
+category, and its ``expires`` date.
+
 Usage:
     lint_exceptions.py check
     lint_exceptions.py filter <rule> -- <file>...   # print the files the rule still reads
@@ -42,12 +46,19 @@ import sys
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 LIST_DIR = Path(".config/lint-exceptions.d")
 OSV_FILE = Path("osv-scanner.toml")
+ROOT_FILE = Path("exceptions.yaml")
+ROOT_REQUIRED = ("rule", "category", "entered", "expires", "reason")
+# Longest interval per praetor category; an A entry states its own, up to MAX_DAYS.
+CATEGORY_DAYS = {"A": None, "B": 3, "C": 10, "D": 120}
 MAX_DAYS = 400
 MAX_ENTRIES = 4096
+YAML_MERGE_TAG = "tag:yaml.org,2002:merge"
+MAX_NODES = 65536  # YAML nodes read from the root exceptions.yaml
 CHECK_ARGC = 2  # lint_exceptions.py check
 FILTER_ARGC = 4  # lint_exceptions.py filter <rule> --
 REQUIRED = ("path", "reason", "expires")
@@ -196,6 +207,104 @@ def osv_findings(root: Path, now: dt.date) -> list[str]:
     return findings
 
 
+def _iso_date(value: object) -> dt.date | None:
+    """A date from a YAML date or an ISO string, else ``None``."""
+    if type(value) is dt.date:
+        return value
+    try:
+        return dt.date.fromisoformat(value) if isinstance(value, str) else None
+    except ValueError:
+        return None
+
+
+def _check_root_entry(raw: object, index: int, seen: set[str], now: dt.date) -> list[str]:
+    """Validate one entry of the root exceptions.yaml."""
+    fields = raw if isinstance(raw, dict) else {}
+    rule = str(fields.get("rule") or "").strip()
+    where = f"{ROOT_FILE} {rule}" if rule else f"{ROOT_FILE} entry {index}"
+    entered, expires = _iso_date(fields.get("entered")), _iso_date(fields.get("expires"))
+    texts = [fields.get(key) for key in ("rule", "category", "reason")]
+    if (
+        entered is None
+        or expires is None
+        or not all(isinstance(t, str) and t.strip() for t in texts)
+    ):
+        return [f"{where}: needs {', '.join(ROOT_REQUIRED)} (entered and expires ISO dates)"]
+    if set(fields) != set(ROOT_REQUIRED):
+        return [f"{where}: unknown key (a finding with a file belongs in {LIST_DIR})"]
+    category = str(fields["category"])
+    if category not in CATEGORY_DAYS:
+        return [f"{where}: category {category!r} is not one of {', '.join(CATEGORY_DAYS)}"]
+    findings = [f"{where}: declared twice"] if rule in seen else []
+    seen.add(rule)
+    days = (expires - entered).days
+    cap = CATEGORY_DAYS[category] or MAX_DAYS
+    if not 0 <= days <= cap:
+        findings.append(
+            f"{where}: {days} days from entered to expires, category {category}: 0 to {cap}"
+        )
+    if entered > now:
+        findings.append(f"{where}: entered {entered} is in the future")
+    if expires < now:
+        findings.append(f"{where}: expired on {expires}")
+    return findings
+
+
+def _repeated_keys(document: Any) -> list[str]:
+    """Keys a YAML mapping repeats or merges; ``safe_load`` keeps one value and drops the others."""
+    repeated: list[str] = []
+    pending = [document]
+    for _ in range(MAX_NODES):
+        if not pending:
+            return repeated
+        node = pending.pop()
+        children = node.value if node is not None and isinstance(node.value, list) else []
+        if node is not None and node.id == "mapping":
+            keys = [str(key.value) for key, _value in children]
+            merged = {str(key.value) for key, _value in children if key.tag == YAML_MERGE_TAG}
+            repeated += sorted(merged | {key for key in keys if keys.count(key) > 1})
+            children = [value for _key, value in children]
+        pending.extend(children)
+    raise ValueError(f"more than {MAX_NODES} YAML nodes")
+
+
+def root_findings(root: Path, now: dt.date) -> list[str]:
+    """Findings for the root exceptions.yaml: bad fields, intervals or expired dates."""
+    target = root / ROOT_FILE
+    if not target.is_file():
+        present = target.is_symlink() or target.exists()
+        return [f"{ROOT_FILE}: not a regular file"] if present else []
+    # Here, not at the top: ``filter`` also runs in jobs that install no PyYAML.
+    import yaml  # type: ignore[import-untyped]  # noqa: PLC0415 -- see above; no stubs
+
+    try:
+        text = target.read_text(encoding="utf-8")
+        repeated = _repeated_keys(yaml.compose(text, Loader=yaml.SafeLoader))
+        data = yaml.safe_load(text)
+    except (
+        yaml.YAMLError,
+        OSError,
+        ValueError,
+        RecursionError,
+        # PyYAML raises these two for ``!!bool abc`` and ``!!timestamp abc``.
+        KeyError,
+        AttributeError,
+    ) as exc:
+        return [f"{ROOT_FILE}: unreadable: {exc}"]
+    if repeated:
+        return [f"{ROOT_FILE}: repeated or merged key {key!r}" for key in repeated]
+    rows = data.get("exceptions") if isinstance(data, dict) else None
+    if not isinstance(rows, list) or set(data) != {"exceptions"}:
+        return [f"{ROOT_FILE}: needs one key, exceptions, with a list"]
+    if len(rows) > MAX_ENTRIES:
+        return [f"{ROOT_FILE}: more than {MAX_ENTRIES} entries"]
+    findings: list[str] = []
+    seen: set[str] = set()
+    for index, raw in enumerate(rows, start=1):
+        findings.extend(_check_root_entry(raw, index, seen, now))
+    return findings
+
+
 def relative(path: str, root: Path) -> str:
     """The repository-relative form of ``path`` (unchanged when it is outside the root)."""
     candidate = Path(path)
@@ -223,6 +332,7 @@ def main(argv: list[str]) -> int:
         entries, findings = load()
         findings += validate(entries, tracked_files(), today())
         findings += osv_findings(ROOT, today())
+        findings += root_findings(ROOT, today())
         for finding in findings:
             print(f"error: {finding}", file=sys.stderr)
         print(f"lint_exceptions: {len(entries)} exception(s), {len(findings)} finding(s)")
