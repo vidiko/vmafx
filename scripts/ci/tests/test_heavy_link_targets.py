@@ -10,6 +10,7 @@ import json
 import os
 import re
 import runpy
+import shutil
 import sys
 import tempfile
 import unittest
@@ -39,6 +40,7 @@ tokenize_setup = MODULE["tokenize_setup"]
 class HeavyLinkTargetsTest(unittest.TestCase):
     def setUp(self) -> None:
         self.build = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.build, True)
 
     def sample_fixtures(self) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
         targets = [

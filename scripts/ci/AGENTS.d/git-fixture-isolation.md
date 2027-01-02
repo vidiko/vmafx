@@ -8,6 +8,7 @@ paths:
   - .pre-commit-config.yaml
   - scripts/ci/tests/test_check_*.py
   - scripts/ci/tests/test_semgrep_new_session_leader_kill.py
+  - scripts/ci/tests/test_ci_impact.py
 invariant: ADR-3535 Python fixture filters exclude whole `GIT_` prefix; fixture files assign global + system config isolation.
 area: gates
 ---
