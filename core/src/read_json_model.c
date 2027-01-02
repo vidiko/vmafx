@@ -712,16 +712,14 @@ static int parse_conversion_target_assumed_color(json_stream *s, VmafModel *mode
     return 0;
 }
 
-/* "resolution": {"display": 1080 | 2160} (Netflix/vmaf ca2a2a111d) */
+/* "resolution": {"display": 480 | 720 | 1080 | 2160} (Netflix/vmaf ca2a2a111d, 3e3ccd9c690d) */
 static int parse_resolution_display(json_stream *s, unsigned *display_resolution)
 {
     if (json_next(s) != JSON_NUMBER)
         return -EINVAL;
     const double value = json_get_number(s);
-    if (value == 1080) {
-        *display_resolution = 1080;
-    } else if (value == 2160) {
-        *display_resolution = 2160;
+    if (value == 480 || value == 720 || value == 1080 || value == 2160) {
+        *display_resolution = (unsigned)value;
     } else {
         return -EINVAL;
     }
