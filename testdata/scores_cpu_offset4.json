@@ -1,0 +1,11 @@
+{
+  "version": "3.2.1",
+  "frames": [],
+  "pooled_metrics": {
+    "vmaf": {
+      "min": 84.807469,
+      "mean": 89.597908
+    }
+  },
+  "backend_used": "cpu"
+}
