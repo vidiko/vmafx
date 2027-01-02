@@ -169,6 +169,7 @@ extra_css:
 # chart (ADR-1508, scripts/docs/generate-charts.py).
 extra_javascript:
   - javascripts/charts.js
+  - javascripts/accessibility.js
   # Filters the hardware report table (issue #2325); no other page uses it.
   - javascripts/hardware-reports.js
   # Formulas (ADR-2705): the pinned KaTeX release in docs/javascripts/vendor/katex/,
@@ -503,6 +504,7 @@ nav:
       - CPU evidence from outside machines: development/cpu-evidence-offsite.md
       - CI: development/ci.md
       - Test suites: development/test-suites.md
+      - Accessibility check: development/accessibility.md
       - Whole-tree lint ratchet: development/tidy-ratchet.md
       - Local lint profile: development/local-lint.md
       - state.md gates: development/state-md-gates.md
